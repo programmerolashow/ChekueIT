@@ -1,0 +1,942 @@
+import crypto from 'node:crypto';
+import net from 'node:net';
+import tls from 'node:tls';
+import { ThinkingLevel, Type } from '@google/genai';
+import type {
+  ContextMismatchResult,
+  RedirectHop,
+  RiskClassification,
+  ScoreFactor,
+  TlsInspection,
+  UrlAnalysisReport,
+  UrlForensicSignals,
+  VerificationStatus,
+} from '../types/security.ts';
+import { getGeminiClient } from './geminiClient.ts';
+import { validateUrlForSsrf } from './ssrf.ts';
+import { lookupRdapDomainAge, runThreatIntelligence } from './threatIntel.ts';
+
+const URL_SHORTENERS = new Set([
+  'bit.ly',
+  'tinyurl.com',
+  't.co',
+  'ow.ly',
+  'is.gd',
+  'rb.gy',
+  'cutt.ly',
+  'shorturl.at',
+  'goo.gl',
+  'tiny.cc',
+  'buff.ly',
+  'rebrand.ly',
+  'lnkd.in',
+  's.id',
+]);
+
+const SUSPICIOUS_TLDS = new Set([
+  'zip',
+  'mov',
+  'top',
+  'xyz',
+  'tk',
+  'ml',
+  'ga',
+  'cf',
+  'gq',
+  'click',
+  'loan',
+  'work',
+  'support',
+  'cam',
+  'buzz',
+  'rest',
+]);
+
+const SENSITIVE_QUERY_KEYS = ['token', 'session', 'redirect', 'next', 'returnurl', 'wallet', 'seed', 'auth', 'pass', 'otp'];
+
+export function generateReferenceId(): string {
+  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const randPart = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `CHK-${datePart}-${randPart}`;
+}
+
+export function classifyRiskScore(score: number): RiskClassification {
+  if (score <= 19) return 'Low Risk';
+  if (score <= 39) return 'Moderate Risk';
+  if (score <= 59) return 'Elevated Risk';
+  if (score <= 79) return 'High Risk';
+  return 'Critical Risk';
+}
+
+function detectPayloadType(raw: string): UrlAnalysisReport['payloadType'] {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('http://') || lower.startsWith('https://')) return 'url';
+  if (lower.startsWith('upi://') || lower.startsWith('bitcoin:') || lower.startsWith('ethereum:') || lower.startsWith('payto:')) {
+    return 'payment_uri';
+  }
+  if (lower.startsWith('wifi:')) return 'wifi';
+  if (lower.startsWith('begin:vcard')) return 'vcard';
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(trimmed)) return 'url';
+  return 'text';
+}
+
+function hasMixedUnicodeScripts(host: string): boolean {
+  // Check for non-ASCII characters in domain (homograph risk)
+  return /[^\x00-\x7F]/.test(host);
+}
+
+async function inspectTlsCertificate(hostname: string, port = 443): Promise<TlsInspection> {
+  return new Promise((resolve) => {
+    const socket = tls.connect(
+      {
+        host: hostname,
+        port,
+        servername: net.isIP(hostname) ? undefined : hostname,
+        rejectUnauthorized: false,
+        timeout: 3500,
+      },
+      () => {
+        try {
+          const cert = socket.getPeerCertificate();
+          const authError = socket.authorizationError;
+          const protocol = socket.getProtocol() || undefined;
+          socket.end();
+
+          if (!cert || !Object.keys(cert).length) {
+            resolve({ checked: true, valid: false, error: 'Server returned no TLS certificate.' });
+            return;
+          }
+
+          const validToMs = cert.valid_to ? Date.parse(cert.valid_to) : NaN;
+          const daysRemaining = Number.isNaN(validToMs)
+            ? undefined
+            : Math.floor((validToMs - Date.now()) / (1000 * 60 * 60 * 24));
+
+          const formatCertField = (val: string | string[] | undefined): string | undefined =>
+            Array.isArray(val) ? val.join(', ') : val;
+
+          const issuerStr =
+            typeof cert.issuer === 'object' && cert.issuer
+              ? formatCertField(cert.issuer.O) || formatCertField(cert.issuer.CN) || JSON.stringify(cert.issuer)
+              : undefined;
+          const subjectStr =
+            typeof cert.subject === 'object' && cert.subject
+              ? formatCertField(cert.subject.CN) || JSON.stringify(cert.subject)
+              : undefined;
+
+          resolve({
+            checked: true,
+            valid: socket.authorized && (daysRemaining === undefined || daysRemaining >= 0),
+            issuer: issuerStr,
+            subject: subjectStr,
+            validFrom: cert.valid_from,
+            validTo: cert.valid_to,
+            daysRemaining,
+            protocol,
+            error: socket.authorized ? undefined : String(authError || 'Certificate chain not trusted'),
+          });
+        } catch (err) {
+          socket.destroy();
+          resolve({
+            checked: true,
+            valid: false,
+            error: err instanceof Error ? err.message : 'TLS inspection error',
+          });
+        }
+      }
+    );
+
+    socket.on('timeout', () => {
+      socket.destroy();
+      resolve({ checked: true, valid: false, error: 'TLS handshake timed out.' });
+    });
+
+    socket.on('error', (err) => {
+      resolve({ checked: true, valid: false, error: `TLS connection error: ${err.message}` });
+    });
+  });
+}
+
+async function safeInspectHttpChain(initialUrl: string): Promise<{
+  finalUrl: string;
+  redirectChain: RedirectHop[];
+  ssrfBlocked: boolean;
+  ssrfReason?: string;
+  pageTitle?: string;
+  hasPasswordField: boolean;
+  sensitiveInputSignals: string[];
+  externalFormActions: string[];
+}> {
+  let currentUrl = initialUrl;
+  const redirectChain: RedirectHop[] = [];
+  const maxHops = 5;
+
+  let pageTitle: string | undefined;
+  let hasPasswordField = false;
+  const sensitiveInputSignals: string[] = [];
+  const externalFormActions: string[] = [];
+
+  for (let hop = 0; hop <= maxHops; hop++) {
+    const ssrf = await validateUrlForSsrf(currentUrl);
+    if (!ssrf.safe) {
+      return {
+        finalUrl: currentUrl,
+        redirectChain,
+        ssrfBlocked: true,
+        ssrfReason: ssrf.blockedReason,
+        pageTitle,
+        hasPasswordField,
+        sensitiveInputSignals,
+        externalFormActions,
+      };
+    }
+
+    const parsed = new URL(currentUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+
+    try {
+      const res = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'ChekueIT-SecurityInspector/1.0 (+https://chekueit.security)',
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        },
+      });
+      clearTimeout(timer);
+
+      redirectChain.push({
+        step: hop + 1,
+        url: currentUrl,
+        statusCode: res.status,
+        host: parsed.hostname,
+        resolvedIp: ssrf.resolvedIps[0],
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location) break;
+        currentUrl = new URL(location, currentUrl).toString();
+        continue;
+      }
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
+        // Read strictly up to 64 KB without executing anything
+        const reader = res.body?.getReader();
+        let text = '';
+        if (reader) {
+          const decoder = new TextDecoder('utf-8', { fatal: false });
+          let totalBytes = 0;
+          while (totalBytes < 65536) {
+            const { done, value } = await reader.read();
+            if (done || !value) break;
+            totalBytes += value.byteLength;
+            text += decoder.decode(value, { stream: true });
+          }
+          reader.cancel().catch(() => {});
+        }
+
+        const titleMatch = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        if (titleMatch) {
+          pageTitle = titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 140);
+        }
+
+        if (/<input[^>]+type\s*=\s*["']?password/i.test(text)) {
+          hasPasswordField = true;
+          sensitiveInputSignals.push('Password input field detected in HTML');
+        }
+        if (/name\s*=\s*["']?(?:card|ccnum|cvv|pin|otp|ssn|bvn|nin|passcode)/i.test(text)) {
+          sensitiveInputSignals.push('Sensitive financial or identity input field name detected');
+        }
+
+        const formActions = text.matchAll(/<form[^>]+action\s*=\s*["']([^"']+)["']/gi);
+        for (const m of formActions) {
+          try {
+            const actionUrl = new URL(m[1], currentUrl);
+            if (actionUrl.hostname !== parsed.hostname) {
+              externalFormActions.push(actionUrl.hostname);
+            }
+          } catch {
+            // ignore relative/invalid form action
+          }
+        }
+      } else {
+        res.body?.cancel().catch(() => {});
+      }
+
+      break;
+    } catch {
+      clearTimeout(timer);
+      redirectChain.push({
+        step: hop + 1,
+        url: currentUrl,
+        statusCode: 0,
+        host: parsed.hostname,
+        resolvedIp: ssrf.resolvedIps[0],
+      });
+      break;
+    }
+  }
+
+  return {
+    finalUrl: currentUrl,
+    redirectChain,
+    ssrfBlocked: false,
+    pageTitle,
+    hasPasswordField,
+    sensitiveInputSignals: Array.from(new Set(sensitiveInputSignals)),
+    externalFormActions: Array.from(new Set(externalFormActions)),
+  };
+}
+
+async function evaluateContextAndPhishingWithAi(params: {
+  inputUrl: string;
+  finalUrl: string;
+  destinationDomain: string;
+  intendedPurpose?: string;
+  expectedDomain?: string;
+  pageTitle?: string;
+  hasPasswordField: boolean;
+  sensitiveInputSignals: string[];
+  domainAgeDays: number | null;
+  threatIntelSummary: string;
+}): Promise<{
+  contextMismatch?: ContextMismatchResult;
+  aiPhishingScoreAdjustment: number;
+  aiReasoning: string;
+  aiRecommendations: string[];
+}> {
+  if (!process.env.GEMINI_API_KEY) {
+    return {
+      contextMismatch: params.intendedPurpose
+        ? {
+            intendedPurpose: params.intendedPurpose,
+            expectedDomain: params.expectedDomain,
+            destinationDomain: params.destinationDomain,
+            matchAssessment:
+              params.expectedDomain &&
+              !params.destinationDomain.endsWith(params.expectedDomain.toLowerCase())
+                ? 'unverified_mismatch'
+                : 'aligned',
+            explanation: 'AI semantic inspection unavailable because GEMINI_API_KEY is not configured; evaluated deterministically.',
+            credentialHarvestingRisk: params.hasPasswordField,
+          }
+        : undefined,
+      aiPhishingScoreAdjustment: 0,
+      aiReasoning: 'Deterministic security heuristics applied.',
+      aiRecommendations: [],
+    };
+  }
+
+  try {
+    const ai = getGeminiClient();
+    const prompt = `Analyze this URL / QR destination security telemetry objectively.
+Never fabricate threat database hits. Only evaluate the concrete signals provided.
+Note: If an intended purpose is given, distinguish carefully between:
+- "aligned": Destination domain and title plausibly match the stated purpose.
+- "unverified_mismatch": Destination differs from expected domain/purpose (e.g., third-party form, external portal, or unrecognized vendor) WITHOUT clear deceptive impersonation or credential harvesting.
+- "deceptive_mismatch": Strong indicators of impersonation, typosquatting, credential harvesting (e.g., password form on unrelated domain claiming to be an official university/bank/gov portal), or deceptive mismatch.
+
+Telemetry:
+- Input URL: ${params.inputUrl}
+- Final Destination URL: ${params.finalUrl}
+- Destination Domain: ${params.destinationDomain}
+- Stated Intended Purpose: ${params.intendedPurpose || 'Not specified'}
+- Expected Official Domain: ${params.expectedDomain || 'Not specified'}
+- Observed HTML Page Title: ${params.pageTitle || 'Unavailable'}
+- Password Field Observed: ${params.hasPasswordField}
+- Sensitive Form Signals: ${params.sensitiveInputSignals.join('; ') || 'None'}
+- Domain Age (Days via RDAP): ${params.domainAgeDays ?? 'Unknown'}
+- Threat Intel Summary: ${params.threatIntelSummary}`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction:
+          'You are a cybersecurity threat analyst for ChekueIT. Return strict JSON. Be evidence-based, conservative, and avoid claiming authenticity without authoritative proof.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            matchAssessment: {
+              type: Type.STRING,
+              description: 'One of: aligned, unverified_mismatch, deceptive_mismatch, not_applicable',
+            },
+            explanation: {
+              type: Type.STRING,
+              description: 'Concise 1-2 sentence explanation of destination alignment or mismatch.',
+            },
+            credentialHarvestingRisk: {
+              type: Type.BOOLEAN,
+            },
+            additionalRiskPoints: {
+              type: Type.INTEGER,
+              description: '0 to 25 based strictly on semantic impersonation or deceptive intent.',
+            },
+            reasoning: {
+              type: Type.STRING,
+            },
+            recommendations: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+          },
+          required: [
+            'matchAssessment',
+            'explanation',
+            'credentialHarvestingRisk',
+            'additionalRiskPoints',
+            'reasoning',
+            'recommendations',
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      matchAssessment?: ContextMismatchResult['matchAssessment'];
+      explanation?: string;
+      credentialHarvestingRisk?: boolean;
+      additionalRiskPoints?: number;
+      reasoning?: string;
+      recommendations?: string[];
+    };
+
+    const validAssessments = new Set(['aligned', 'unverified_mismatch', 'deceptive_mismatch', 'not_applicable']);
+    const assessment = validAssessments.has(parsed.matchAssessment || '')
+      ? (parsed.matchAssessment as ContextMismatchResult['matchAssessment'])
+      : 'not_applicable';
+
+    return {
+      contextMismatch: params.intendedPurpose
+        ? {
+            intendedPurpose: params.intendedPurpose,
+            expectedDomain: params.expectedDomain,
+            destinationDomain: params.destinationDomain,
+            matchAssessment: assessment,
+            explanation: parsed.explanation || 'Evaluated destination context against stated purpose.',
+            credentialHarvestingRisk: Boolean(parsed.credentialHarvestingRisk),
+          }
+        : undefined,
+      aiPhishingScoreAdjustment: Math.max(0, Math.min(25, Number(parsed.additionalRiskPoints) || 0)),
+      aiReasoning: parsed.reasoning || 'Semantic URL inspection complete.',
+      aiRecommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations.slice(0, 4) : [],
+    };
+  } catch (err) {
+    return {
+      contextMismatch: params.intendedPurpose
+        ? {
+            intendedPurpose: params.intendedPurpose,
+            expectedDomain: params.expectedDomain,
+            destinationDomain: params.destinationDomain,
+            matchAssessment: 'unverified_mismatch',
+            explanation: `AI evaluation skipped (${err instanceof Error ? err.message : 'error'}); inspect destination manually before proceeding.`,
+            credentialHarvestingRisk: params.hasPasswordField,
+          }
+        : undefined,
+      aiPhishingScoreAdjustment: 0,
+      aiReasoning: 'AI semantic check fell back to deterministic rules.',
+      aiRecommendations: [],
+    };
+  }
+}
+
+export async function analyzeUrl(params: {
+  rawInput: string;
+  intendedPurpose?: string;
+  expectedDomain?: string;
+}): Promise<UrlAnalysisReport> {
+  const referenceId = generateReferenceId();
+  const timestamp = new Date().toISOString();
+  const trimmed = params.rawInput.trim();
+  const payloadType = detectPayloadType(trimmed);
+
+  // Non-URL QR payloads (WiFi, vCard, Payment URI, plain text)
+  if (payloadType !== 'url') {
+    const scoreFactors: ScoreFactor[] = [];
+    let riskScore = 5;
+    if (payloadType === 'payment_uri') {
+      riskScore = 30;
+      scoreFactors.push({
+        factor: 'Direct Payment URI Embedded',
+        category: 'Payment Security',
+        impact: 25,
+        severity: 'medium',
+        evidence: `QR encodes a direct payment protocol (${trimmed.split(':')[0]}). Verify recipient address and amount out-of-band before authorizing funds.`,
+      });
+    } else {
+      scoreFactors.push({
+        factor: `Non-HTTP QR Payload (${payloadType.toUpperCase()})`,
+        category: 'Payload Inspection',
+        impact: 5,
+        severity: 'info',
+        evidence: 'Payload does not point to a web URL; inspect decoded string carefully.',
+      });
+    }
+
+    return {
+      referenceId,
+      timestamp,
+      inputUrl: trimmed,
+      finalUrl: trimmed,
+      destinationDomain: payloadType,
+      payloadType,
+      riskScore,
+      riskClassification: classifyRiskScore(riskScore),
+      verificationStatus: payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED',
+      summary:
+        payloadType === 'payment_uri'
+          ? 'Decoded a direct payment URI. Confirm payee identity through an official channel before sending funds.'
+          : `Decoded a non-URL payload (${payloadType}). No external domain to inspect.`,
+      ssrfBlocked: false,
+      redirectChain: [],
+      tls: { checked: false, valid: false },
+      forensics: {
+        isShortener: false,
+        hasPunycode: false,
+        hasUnicodeHomoglyph: false,
+        hasIpLiteral: false,
+        hasCredentialAtSymbol: false,
+        subdomainCount: 0,
+        suspiciousTld: false,
+        suspiciousParams: [],
+        usesHttps: false,
+        sensitiveInputSignals: [],
+        externalFormActions: [],
+      },
+      threatIntel: [],
+      contextMismatch: params.intendedPurpose
+        ? {
+            intendedPurpose: params.intendedPurpose,
+            expectedDomain: params.expectedDomain,
+            destinationDomain: payloadType,
+            matchAssessment: 'unverified_mismatch',
+            explanation: `Stated purpose "${params.intendedPurpose}" expects a web destination, but payload contains a ${payloadType} directive.`,
+            credentialHarvestingRisk: false,
+          }
+        : undefined,
+      scoreFactors,
+      recommendedActions: [
+        'Inspect the raw decoded payload text before executing device actions.',
+        'Do not auto-connect to untrusted Wi-Fi configurations or send cryptocurrency/UPI funds without independent confirmation.',
+      ],
+    };
+  }
+
+  const normalizedInput = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let initialParsed: URL;
+  try {
+    initialParsed = new URL(normalizedInput);
+  } catch {
+    return {
+      referenceId,
+      timestamp,
+      inputUrl: trimmed,
+      finalUrl: trimmed,
+      destinationDomain: 'invalid',
+      payloadType: 'url',
+      riskScore: 50,
+      riskClassification: 'Elevated Risk',
+      verificationStatus: 'ANALYSIS FAILED',
+      summary: 'Input could not be parsed as a valid HTTP or HTTPS URL.',
+      ssrfBlocked: true,
+      ssrfReason: 'Malformed URL syntax.',
+      redirectChain: [],
+      tls: { checked: false, valid: false },
+      forensics: {
+        isShortener: false,
+        hasPunycode: false,
+        hasUnicodeHomoglyph: false,
+        hasIpLiteral: false,
+        hasCredentialAtSymbol: false,
+        subdomainCount: 0,
+        suspiciousTld: false,
+        suspiciousParams: [],
+        usesHttps: false,
+        sensitiveInputSignals: [],
+        externalFormActions: [],
+      },
+      threatIntel: [],
+      scoreFactors: [
+        {
+          factor: 'Malformed URL',
+          category: 'Structural Integrity',
+          impact: 50,
+          severity: 'medium',
+          evidence: 'URL failed standard RFC 3986 parsing.',
+        },
+      ],
+      recommendedActions: ['Verify the URL spelling and do not open malformed links.'],
+    };
+  }
+
+  const scoreFactors: ScoreFactor[] = [];
+
+  // 1. Safe SSRF-guarded HTTP inspection & redirect trace
+  const httpResult = await safeInspectHttpChain(initialParsed.toString());
+  let finalParsed = initialParsed;
+  try {
+    finalParsed = new URL(httpResult.finalUrl);
+  } catch {
+    // keep initialParsed
+  }
+
+  const destinationDomain = finalParsed.hostname.toLowerCase();
+  const labels = destinationDomain.split('.').filter(Boolean);
+  const tld = labels[labels.length - 1] || '';
+  const isShortener = URL_SHORTENERS.has(initialParsed.hostname.toLowerCase());
+  const hasPunycode = destinationDomain.includes('xn--') || initialParsed.hostname.toLowerCase().includes('xn--');
+  const hasUnicodeHomoglyph = hasMixedUnicodeScripts(finalParsed.hostname);
+  const hasIpLiteral = net.isIP(destinationDomain) !== 0;
+  const hasCredentialAtSymbol = Boolean(initialParsed.username || initialParsed.password || normalizedInput.includes('@'));
+  const subdomainCount = Math.max(0, labels.length - 2);
+  const suspiciousTld = SUSPICIOUS_TLDS.has(tld);
+  const usesHttps = finalParsed.protocol === 'https:';
+
+  const suspiciousParams: string[] = [];
+  for (const [k] of finalParsed.searchParams.entries()) {
+    if (SENSITIVE_QUERY_KEYS.some((sk) => k.toLowerCase().includes(sk))) {
+      suspiciousParams.push(k);
+    }
+  }
+
+  // 2. Parallel TLS, RDAP, and Threat Intelligence checks (only if SSRF check passed)
+  let tlsInfo: TlsInspection = { checked: false, valid: false };
+  let rdapInfo: { domainAgeDays: number | null; registrar?: string; status: string } = {
+    domainAgeDays: null,
+    status: 'Skipped',
+  };
+  let threatIntel: Awaited<ReturnType<typeof runThreatIntelligence>> = [];
+
+  if (!httpResult.ssrfBlocked) {
+    const [tlsRes, rdapRes, intelRes] = await Promise.all([
+      usesHttps ? inspectTlsCertificate(destinationDomain, Number(finalParsed.port) || 443) : Promise.resolve({ checked: false, valid: false }),
+      hasIpLiteral ? Promise.resolve({ domainAgeDays: null, status: 'Direct IP address has no RDAP domain record' }) : lookupRdapDomainAge(destinationDomain),
+      runThreatIntelligence(httpResult.finalUrl, destinationDomain),
+    ]);
+    tlsInfo = tlsRes;
+    rdapInfo = rdapRes;
+    threatIntel = intelRes;
+  } else {
+    scoreFactors.push({
+      factor: 'SSRF / Restricted Network Destination Blocked',
+      category: 'Network Safety',
+      impact: 85,
+      severity: 'critical',
+      evidence: httpResult.ssrfReason || 'Target resolved to a private or reserved network address.',
+    });
+  }
+
+  // 3. Evaluate forensic scoring factors
+  if (!usesHttps) {
+    scoreFactors.push({
+      factor: 'Unencrypted HTTP Transport',
+      category: 'Transport Security',
+      impact: 20,
+      severity: 'medium',
+      evidence: 'Destination does not enforce HTTPS encryption.',
+    });
+  } else if (tlsInfo.checked && !tlsInfo.valid) {
+    scoreFactors.push({
+      factor: 'Invalid or Untrusted TLS Certificate',
+      category: 'Transport Security',
+      impact: 28,
+      severity: 'high',
+      evidence: tlsInfo.error || 'Certificate chain failed validation.',
+    });
+  }
+
+  if (isShortener) {
+    scoreFactors.push({
+      factor: 'URL Shortener Obfuscation',
+      category: 'URL Structure',
+      impact: 12,
+      severity: 'low',
+      evidence: `Initial domain "${initialParsed.hostname}" is a link shortener concealing the true destination "${destinationDomain}".`,
+    });
+  }
+
+  if (httpResult.redirectChain.length > 2) {
+    scoreFactors.push({
+      factor: 'Multi-Hop Redirect Chain',
+      category: 'Redirect Behavior',
+      impact: 14,
+      severity: 'medium',
+      evidence: `Observed ${httpResult.redirectChain.length} hops before reaching "${destinationDomain}".`,
+    });
+  }
+
+  if (hasPunycode || hasUnicodeHomoglyph) {
+    scoreFactors.push({
+      factor: 'Punycode / Homograph Domain Risk',
+      category: 'Impersonation',
+      impact: 30,
+      severity: 'high',
+      evidence: `Hostname "${destinationDomain}" uses IDN/Punycode encoding that can visually spoof legitimate brands.`,
+    });
+  }
+
+  if (hasIpLiteral) {
+    scoreFactors.push({
+      factor: 'Raw IP Address Hostname',
+      category: 'URL Structure',
+      impact: 26,
+      severity: 'high',
+      evidence: `URL targets raw IP "${destinationDomain}" instead of a verifiable registered domain.`,
+    });
+  }
+
+  if (hasCredentialAtSymbol) {
+    scoreFactors.push({
+      factor: 'Userinfo (@) Masking Syntax',
+      category: 'Deceptive Syntax',
+      impact: 35,
+      severity: 'high',
+      evidence: 'URL contains "@" syntax often used to trick users about the real host.',
+    });
+  }
+
+  if (subdomainCount >= 3) {
+    scoreFactors.push({
+      factor: 'Deep Subdomain Nesting',
+      category: 'Impersonation',
+      impact: 15,
+      severity: 'medium',
+      evidence: `Hostname contains ${subdomainCount} subdomain levels (${destinationDomain}), a common brand-spoofing pattern.`,
+    });
+  }
+
+  if (suspiciousTld) {
+    scoreFactors.push({
+      factor: `High-Abuse Top-Level Domain (.${tld})`,
+      category: 'Domain Reputation',
+      impact: 14,
+      severity: 'medium',
+      evidence: `TLD ".${tld}" is frequently associated with disposable phishing campaigns.`,
+    });
+  }
+
+  if (suspiciousParams.length > 0) {
+    scoreFactors.push({
+      factor: 'Sensitive Query Parameters',
+      category: 'URL Structure',
+      impact: 10,
+      severity: 'low',
+      evidence: `Parameters observed: ${suspiciousParams.join(', ')}.`,
+    });
+  }
+
+  if (rdapInfo.domainAgeDays !== null && rdapInfo.domainAgeDays < 30) {
+    scoreFactors.push({
+      factor: 'Newly Registered Domain (< 30 Days)',
+      category: 'Domain Age',
+      impact: 25,
+      severity: 'high',
+      evidence: `RDAP shows domain was registered ${rdapInfo.domainAgeDays} day(s) ago.`,
+    });
+  } else if (rdapInfo.domainAgeDays !== null && rdapInfo.domainAgeDays < 90) {
+    scoreFactors.push({
+      factor: 'Recently Registered Domain (< 90 Days)',
+      category: 'Domain Age',
+      impact: 12,
+      severity: 'medium',
+      evidence: `RDAP shows domain is ${rdapInfo.domainAgeDays} days old.`,
+    });
+  }
+
+  if (httpResult.hasPasswordField) {
+    scoreFactors.push({
+      factor: 'Credential Collection Form Detected',
+      category: 'Page Content',
+      impact: 12,
+      severity: 'medium',
+      evidence: 'Destination HTML contains a password input field; verify domain ownership carefully before logging in.',
+    });
+  }
+
+  if (httpResult.externalFormActions.length > 0) {
+    scoreFactors.push({
+      factor: 'Cross-Domain Form Submission',
+      category: 'Page Content',
+      impact: 22,
+      severity: 'high',
+      evidence: `Form submits data to external host(s): ${httpResult.externalFormActions.join(', ')}.`,
+    });
+  }
+
+  for (const intel of threatIntel) {
+    if (intel.status === 'malicious') {
+      scoreFactors.push({
+        factor: `${intel.provider} Malicious Hit`,
+        category: 'Threat Intelligence',
+        impact: 55,
+        severity: 'critical',
+        evidence: intel.details,
+      });
+    } else if (intel.status === 'suspicious') {
+      scoreFactors.push({
+        factor: `${intel.provider} Suspicious Hit`,
+        category: 'Threat Intelligence',
+        impact: 30,
+        severity: 'high',
+        evidence: intel.details,
+      });
+    }
+  }
+
+  // 4. Gemini Context & Destination Mismatch + Phishing Intent (skipped if SSRF blocked)
+  const intelSummary = threatIntel.map((t) => `${t.provider}: ${t.status} (${t.details})`).join(' | ');
+  const aiEval = httpResult.ssrfBlocked
+    ? {
+        contextMismatch: params.intendedPurpose
+          ? {
+              intendedPurpose: params.intendedPurpose,
+              expectedDomain: params.expectedDomain,
+              destinationDomain,
+              matchAssessment: 'deceptive_mismatch' as const,
+              explanation: httpResult.ssrfReason || 'Destination targets a restricted internal network address.',
+              credentialHarvestingRisk: false,
+            }
+          : undefined,
+        aiPhishingScoreAdjustment: 0,
+        aiReasoning: 'Skipped AI inspection because destination was blocked by SSRF policy.',
+        aiRecommendations: [],
+      }
+    : await evaluateContextAndPhishingWithAi({
+        inputUrl: initialParsed.toString(),
+        finalUrl: httpResult.finalUrl,
+        destinationDomain,
+        intendedPurpose: params.intendedPurpose,
+        expectedDomain: params.expectedDomain,
+        pageTitle: httpResult.pageTitle,
+        hasPasswordField: httpResult.hasPasswordField,
+        sensitiveInputSignals: httpResult.sensitiveInputSignals,
+        domainAgeDays: rdapInfo.domainAgeDays,
+        threatIntelSummary: intelSummary,
+      });
+
+  if (aiEval.contextMismatch) {
+    if (aiEval.contextMismatch.matchAssessment === 'deceptive_mismatch') {
+      scoreFactors.push({
+        factor: 'Deceptive QR/URL Context Mismatch',
+        category: 'Context Verification',
+        impact: 38,
+        severity: 'critical',
+        evidence: aiEval.contextMismatch.explanation,
+      });
+    } else if (aiEval.contextMismatch.matchAssessment === 'unverified_mismatch') {
+      scoreFactors.push({
+        factor: 'Unverified Destination Mismatch',
+        category: 'Context Verification',
+        impact: 18,
+        severity: 'medium',
+        evidence: aiEval.contextMismatch.explanation,
+      });
+    }
+  }
+
+  if (aiEval.aiPhishingScoreAdjustment > 0) {
+    scoreFactors.push({
+      factor: 'AI Semantic Phishing & Impersonation Risk',
+      category: 'AI Threat Analysis',
+      impact: aiEval.aiPhishingScoreAdjustment,
+      severity: aiEval.aiPhishingScoreAdjustment >= 15 ? 'high' : 'medium',
+      evidence: aiEval.aiReasoning,
+    });
+  }
+
+  const totalScore = Math.min(
+    100,
+    Math.max(
+      0,
+      scoreFactors.reduce((sum, f) => sum + f.impact, 0)
+    )
+  );
+  const riskClassification = classifyRiskScore(totalScore);
+
+  let verificationStatus: VerificationStatus = 'SAFE INDICATORS';
+  if (httpResult.ssrfBlocked && totalScore >= 60) {
+    verificationStatus = 'HIGH RISK';
+  } else if (totalScore >= 60) {
+    verificationStatus = 'HIGH RISK';
+  } else if (totalScore >= 20) {
+    verificationStatus = 'SUSPICIOUS';
+  } else if (
+    params.expectedDomain &&
+    (destinationDomain === params.expectedDomain.toLowerCase() ||
+      destinationDomain.endsWith(`.${params.expectedDomain.toLowerCase()}`))
+  ) {
+    verificationStatus = 'SAFE INDICATORS';
+  }
+
+  const recommendedActions: string[] = [];
+  if (totalScore >= 60) {
+    recommendedActions.push('Do NOT open this destination or enter any credentials, payment details, or personal records.');
+    recommendedActions.push('Report the link or QR source to your institution security team.');
+  } else if (totalScore >= 20) {
+    recommendedActions.push('Proceed with caution: independently confirm the destination domain through an official bookmark or contact.');
+    if (httpResult.hasPasswordField) {
+      recommendedActions.push('Avoid entering login credentials until domain ownership is confirmed.');
+    }
+  } else {
+    recommendedActions.push('No active threats detected by available checks, though users should still confirm the domain matches their intended institution.');
+  }
+  for (const rec of aiEval.aiRecommendations) {
+    if (!recommendedActions.includes(rec)) recommendedActions.push(rec);
+  }
+
+  const forensics: UrlForensicSignals = {
+    isShortener,
+    hasPunycode,
+    hasUnicodeHomoglyph,
+    hasIpLiteral,
+    hasCredentialAtSymbol,
+    subdomainCount,
+    suspiciousTld,
+    suspiciousParams,
+    usesHttps,
+    pageTitle: httpResult.pageTitle,
+    hasPasswordField: httpResult.hasPasswordField,
+    sensitiveInputSignals: httpResult.sensitiveInputSignals,
+    externalFormActions: httpResult.externalFormActions,
+    domainAgeDays: rdapInfo.domainAgeDays,
+    registrar: rdapInfo.registrar,
+  };
+
+  const summary = httpResult.ssrfBlocked
+    ? `Blocked unsafe inspection: ${httpResult.ssrfReason}`
+    : totalScore >= 60
+    ? `High-risk destination (${destinationDomain}): ${scoreFactors[0]?.factor || 'multiple threat indicators detected'}.`
+    : totalScore >= 20
+    ? `Suspicious indicators found on ${destinationDomain} (${riskClassification}, score ${totalScore}/100).`
+    : `Available security checks found no malicious indicators on ${destinationDomain} (${riskClassification}).`;
+
+  return {
+    referenceId,
+    timestamp,
+    inputUrl: initialParsed.toString(),
+    finalUrl: httpResult.finalUrl,
+    destinationDomain,
+    payloadType: 'url',
+    riskScore: totalScore,
+    riskClassification,
+    verificationStatus,
+    summary,
+    ssrfBlocked: httpResult.ssrfBlocked,
+    ssrfReason: httpResult.ssrfReason,
+    redirectChain: httpResult.redirectChain,
+    tls: tlsInfo,
+    forensics,
+    threatIntel,
+    contextMismatch: aiEval.contextMismatch,
+    scoreFactors,
+    recommendedActions,
+    aiReasoning: aiEval.aiReasoning,
+  };
+}

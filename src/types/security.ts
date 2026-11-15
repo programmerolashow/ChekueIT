@@ -1,0 +1,183 @@
+export type RiskClassification =
+  | 'Low Risk'
+  | 'Moderate Risk'
+  | 'Elevated Risk'
+  | 'High Risk'
+  | 'Critical Risk';
+
+export type VerificationStatus =
+  | 'VERIFIED'
+  | 'SAFE INDICATORS'
+  | 'SUSPICIOUS'
+  | 'HIGH RISK'
+  | 'UNVERIFIED'
+  | 'ANALYSIS FAILED';
+
+export type UserRole = 'guest' | 'user' | 'business' | 'admin';
+
+export type VerificationType = 'document' | 'qr' | 'url';
+
+export interface ScoreFactor {
+  factor: string;
+  category: string;
+  impact: number;
+  severity: 'info' | 'low' | 'medium' | 'high' | 'critical';
+  evidence: string;
+}
+
+export interface RedirectHop {
+  step: number;
+  url: string;
+  statusCode: number;
+  host: string;
+  resolvedIp?: string;
+}
+
+export interface TlsInspection {
+  checked: boolean;
+  valid: boolean;
+  issuer?: string;
+  subject?: string;
+  validFrom?: string;
+  validTo?: string;
+  daysRemaining?: number;
+  protocol?: string;
+  error?: string;
+}
+
+export interface ThreatProviderResult {
+  provider: string;
+  configured: boolean;
+  status: 'clean' | 'malicious' | 'suspicious' | 'unavailable' | 'unconfigured';
+  details: string;
+  cached?: boolean;
+  checkedAt: string;
+}
+
+export interface ContextMismatchResult {
+  intendedPurpose: string;
+  expectedDomain?: string;
+  destinationDomain: string;
+  matchAssessment: 'aligned' | 'unverified_mismatch' | 'deceptive_mismatch' | 'not_applicable';
+  explanation: string;
+  credentialHarvestingRisk: boolean;
+}
+
+export interface UrlForensicSignals {
+  isShortener: boolean;
+  hasPunycode: boolean;
+  hasUnicodeHomoglyph: boolean;
+  hasIpLiteral: boolean;
+  hasCredentialAtSymbol: boolean;
+  subdomainCount: number;
+  suspiciousTld: boolean;
+  suspiciousParams: string[];
+  usesHttps: boolean;
+  pageTitle?: string;
+  hasPasswordField?: boolean;
+  sensitiveInputSignals: string[];
+  externalFormActions: string[];
+  domainAgeDays?: number | null;
+  registrar?: string;
+}
+
+export interface UrlAnalysisReport {
+  referenceId: string;
+  timestamp: string;
+  inputUrl: string;
+  finalUrl: string;
+  destinationDomain: string;
+  payloadType: 'url' | 'payment_uri' | 'text' | 'wifi' | 'vcard' | 'other';
+  riskScore: number;
+  riskClassification: RiskClassification;
+  verificationStatus: VerificationStatus;
+  summary: string;
+  ssrfBlocked: boolean;
+  ssrfReason?: string;
+  redirectChain: RedirectHop[];
+  tls: TlsInspection;
+  forensics: UrlForensicSignals;
+  threatIntel: ThreatProviderResult[];
+  contextMismatch?: ContextMismatchResult;
+  scoreFactors: ScoreFactor[];
+  recommendedActions: string[];
+  aiReasoning?: string;
+}
+
+export interface ExtractedDocumentField {
+  label: string;
+  value: string;
+  confidence: 'high' | 'medium' | 'low';
+}
+
+export interface DocumentInconsistency {
+  title: string;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  description: string;
+}
+
+export interface AuthoritativeMatchInfo {
+  matched: boolean;
+  recordId?: string;
+  organizationName?: string;
+  status?: 'active' | 'revoked';
+  referenceNumber?: string;
+  issuedDate?: string;
+}
+
+export interface DocumentAnalysisReport {
+  referenceId: string;
+  timestamp: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  sha256Hash: string;
+  pageCount: number;
+  detectedCategory: string;
+  claimedCategory?: string;
+  expectedIssuer?: string;
+  riskScore: number;
+  riskClassification: RiskClassification;
+  verificationStatus: VerificationStatus;
+  summary: string;
+  ocrText: string;
+  extractedFields: ExtractedDocumentField[];
+  inconsistencies: DocumentInconsistency[];
+  editingIndicators: string[];
+  embeddedUrls: string[];
+  embeddedQrPayloads: string[];
+  qrAnalyses: UrlAnalysisReport[];
+  authoritativeMatch: AuthoritativeMatchInfo;
+  duplicateIndicator: {
+    detected: boolean;
+    details: string;
+  };
+  scoreFactors: ScoreFactor[];
+  recommendedActions: string[];
+  aiForensicNotes: string;
+}
+
+export interface UnifiedVerificationRecord {
+  id: string;
+  referenceId: string;
+  ownerUid: string;
+  orgId?: string;
+  type: VerificationType;
+  subjectTitle: string;
+  riskScore: number;
+  riskClassification: RiskClassification;
+  verificationStatus: VerificationStatus;
+  summary: string;
+  reportPayload: UrlAnalysisReport | DocumentAnalysisReport;
+  createdAtIso: string;
+}
+
+export interface ProviderHealthInfo {
+  id: string;
+  name: string;
+  category: 'threat_intel' | 'domain_intel' | 'ai_engine';
+  configured: boolean;
+  mode: string;
+  description: string;
+  cacheEntries: number;
+}

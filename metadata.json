@@ -1,0 +1,6 @@
+{
+  "name": "ChekueIT",
+  "description": "AI-powered document authentication, QR code security, and fraud detection platform making digital trust verifiable.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

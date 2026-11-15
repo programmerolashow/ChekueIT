@@ -1,0 +1,170 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated ChekueIT user profile and role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["user", "business", "admin"] },
+        "orgId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "retentionDays": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "retentionDays", "createdAt", "updatedAt"]
+    },
+    "VerificationReport": {
+      "title": "VerificationReport",
+      "description": "Completed document, QR code, or URL verification report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceId": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["document", "qr", "url"] },
+        "subjectTitle": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "riskScore": { "type": "number" },
+        "riskClassification": { "type": "string", "enum": ["Low Risk", "Moderate Risk", "Elevated Risk", "High Risk", "Critical Risk"] },
+        "verificationStatus": { "type": "string", "enum": ["VERIFIED", "SAFE INDICATORS", "SUSPICIOUS", "HIGH RISK", "UNVERIFIED", "ANALYSIS FAILED"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "reportPayload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "referenceId", "ownerUid", "type", "subjectTitle", "riskScore", "riskClassification", "verificationStatus", "summary", "reportPayload", "createdAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Business or institutional verification organization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "officialDomain": { "type": "string", "minLength": 3, "maxLength": 253 },
+        "sector": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "officialDomain", "sector", "ownerUid", "createdAt"]
+    },
+    "OrganizationMember": {
+      "title": "OrganizationMember",
+      "description": "Membership record for an organization.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "memberRole": { "type": "string", "enum": ["owner", "analyst", "viewer"] },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "memberRole", "addedAt"]
+    },
+    "AuthoritativeRecord": {
+      "title": "AuthoritativeRecord",
+      "description": "Official issued document hash and reference number registered by an institution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceNumber": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "sha256Hash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "documentCategory": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "issuedDate": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "referenceNumber", "sha256Hash", "documentCategory", "recipientName", "issuedDate", "status", "createdByUid", "createdAt"]
+    },
+    "ApiKeyRecord": {
+      "title": "ApiKeyRecord",
+      "description": "Developer API key metadata (prefix and hash only, never raw secret).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "keyPrefix": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "keyHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "usageCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "keyPrefix", "keyHash", "status", "usageCount", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and verification audit event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "targetType", "targetId", "details", "createdAt"]
+    },
+    "SharedReport": {
+      "title": "SharedReport",
+      "description": "Immutable, PII-free permanent snapshot of a verification report accessible via unguessable share ID.",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceId": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "type": { "type": "string", "enum": ["document", "qr", "url"] },
+        "subjectTitle": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "riskScore": { "type": "number" },
+        "riskClassification": { "type": "string", "enum": ["Low Risk", "Moderate Risk", "Elevated Risk", "High Risk", "Critical Risk"] },
+        "verificationStatus": { "type": "string", "enum": ["VERIFIED", "SAFE INDICATORS", "SUSPICIOUS", "HIGH RISK", "UNVERIFIED", "ANALYSIS FAILED"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "reportPayload": { "type": "object" },
+        "originalCreatedAtIso": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shareId", "referenceId", "type", "subjectTitle", "riskScore", "riskClassification", "verificationStatus", "summary", "reportPayload", "originalCreatedAtIso", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, role, and retention preferences."
+    },
+    "/verifications/{verificationId}": {
+      "schema": { "$ref": "#/entities/VerificationReport" },
+      "description": "Verification reports created by authenticated users."
+    },
+    "/sharedReports/{shareId}": {
+      "schema": { "$ref": "#/entities/SharedReport" },
+      "description": "Publicly resolvable immutable verification report snapshots keyed by unguessable share ID (listing forbidden)."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Registered institutional and business organizations."
+    },
+    "/organizations/{orgId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/OrganizationMember" },
+      "description": "Organization membership and access roles."
+    },
+    "/organizations/{orgId}/authoritativeRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/AuthoritativeRecord" },
+      "description": "Authoritative document hashes and reference numbers issued by an organization."
+    },
+    "/apiKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/ApiKeyRecord" },
+      "description": "Developer API key hashes and usage metrics."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only security audit trail."
+    }
+  }
+}

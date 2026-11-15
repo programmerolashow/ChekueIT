@@ -1,0 +1,478 @@
+import type { ProviderHealthInfo, ThreatProviderResult } from '../types/security.ts';
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const urlIntelCache = new Map<string, CacheEntry<ThreatProviderResult[]>>();
+const rdapCache = new Map<string, CacheEntry<{ domainAgeDays: number | null; registrar?: string; createdDate?: string; status: string }>>();
+let openPhishFeedCache: { hosts: Set<string>; urls: Set<string>; expiresAt: number } | null = null;
+
+const INTEL_TTL_MS = 10 * 60 * 1000;
+const FEED_TTL_MS = 30 * 60 * 1000;
+const RDAP_TTL_MS = 60 * 60 * 1000;
+
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 4000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function extractRegistrableDomain(hostname: string): string {
+  const parts = hostname.toLowerCase().split('.').filter(Boolean);
+  if (parts.length <= 2) return parts.join('.');
+  const secondLevelSuffixes = new Set(['co', 'com', 'org', 'net', 'edu', 'gov', 'ac', 'mil']);
+  const penultimate = parts[parts.length - 2];
+  if (parts.length >= 3 && parts[parts.length - 1].length === 2 && secondLevelSuffixes.has(penultimate)) {
+    return parts.slice(-3).join('.');
+  }
+  return parts.slice(-2).join('.');
+}
+
+export async function lookupRdapDomainAge(hostname: string): Promise<{
+  domainAgeDays: number | null;
+  registrar?: string;
+  createdDate?: string;
+  status: string;
+}> {
+  const domain = extractRegistrableDomain(hostname);
+  const now = Date.now();
+  const cached = rdapCache.get(domain);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
+  try {
+    const res = await fetchWithTimeout(`https://rdap.org/domain/${encodeURIComponent(domain)}`, {
+      headers: { Accept: 'application/rdap+json, application/json' },
+    }, 4500);
+
+    if (!res.ok) {
+      const result = { domainAgeDays: null, status: `RDAP lookup returned HTTP ${res.status}` };
+      rdapCache.set(domain, { value: result, expiresAt: now + 15 * 60 * 1000 });
+      return result;
+    }
+
+    const data = (await res.json()) as {
+      events?: Array<{ eventAction?: string; eventDate?: string }>;
+      entities?: Array<{ roles?: string[]; vcardArray?: unknown[] }>;
+    };
+
+    const regEvent = data.events?.find((e) => e.eventAction === 'registration');
+    let domainAgeDays: number | null = null;
+    if (regEvent?.eventDate) {
+      const createdMs = Date.parse(regEvent.eventDate);
+      if (!Number.isNaN(createdMs)) {
+        domainAgeDays = Math.max(0, Math.floor((now - createdMs) / (1000 * 60 * 60 * 24)));
+      }
+    }
+
+    let registrar: string | undefined;
+    const registrarEntity = data.entities?.find((e) => e.roles?.includes('registrar'));
+    if (registrarEntity && Array.isArray(registrarEntity.vcardArray) && Array.isArray(registrarEntity.vcardArray[1])) {
+      const fnEntry = (registrarEntity.vcardArray[1] as unknown[]).find(
+        (item) => Array.isArray(item) && item[0] === 'fn'
+      ) as unknown[] | undefined;
+      if (fnEntry && typeof fnEntry[3] === 'string') {
+        registrar = fnEntry[3];
+      }
+    }
+
+    const result = {
+      domainAgeDays,
+      registrar,
+      createdDate: regEvent?.eventDate,
+      status: domainAgeDays !== null ? 'Resolved via RDAP' : 'RDAP record lacked registration date',
+    };
+    rdapCache.set(domain, { value: result, expiresAt: now + RDAP_TTL_MS });
+    return result;
+  } catch (err) {
+    return {
+      domainAgeDays: null,
+      status: `RDAP unavailable: ${err instanceof Error ? err.message : 'Request failed'}`,
+    };
+  }
+}
+
+async function checkUrlhaus(targetUrl: string, hostname: string): Promise<ThreatProviderResult> {
+  const checkedAt = new Date().toISOString();
+  try {
+    const form = new URLSearchParams();
+    form.set('url', targetUrl);
+    const res = await fetchWithTimeout('https://urlhaus-api.abuse.ch/v1/url/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    }, 3500);
+
+    if (!res.ok) {
+      return {
+        provider: 'URLhaus (abuse.ch)',
+        configured: true,
+        status: 'unavailable',
+        details: `URLhaus API responded with HTTP ${res.status}.`,
+        checkedAt,
+      };
+    }
+
+    const data = (await res.json()) as { query_status?: string; threat?: string; url_status?: string };
+    if (data.query_status === 'ok') {
+      return {
+        provider: 'URLhaus (abuse.ch)',
+        configured: true,
+        status: 'malicious',
+        details: `Matched URLhaus malware database (${data.threat || 'malware_download'}, status: ${data.url_status || 'active'}).`,
+        checkedAt,
+      };
+    }
+
+    // Also check host
+    const hostForm = new URLSearchParams();
+    hostForm.set('host', hostname);
+    const hostRes = await fetchWithTimeout('https://urlhaus-api.abuse.ch/v1/host/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: hostForm.toString(),
+    }, 3500);
+
+    if (hostRes.ok) {
+      const hostData = (await hostRes.json()) as { query_status?: string; url_count?: number };
+      if (hostData.query_status === 'ok' && (hostData.url_count ?? 0) > 0) {
+        return {
+          provider: 'URLhaus (abuse.ch)',
+          configured: true,
+          status: 'suspicious',
+          details: `Host "${hostname}" has ${hostData.url_count} malicious URLs catalogued on URLhaus.`,
+          checkedAt,
+        };
+      }
+    }
+
+    return {
+      provider: 'URLhaus (abuse.ch)',
+      configured: true,
+      status: 'clean',
+      details: 'No active malware distribution records found for URL or host.',
+      checkedAt,
+    };
+  } catch (err) {
+    return {
+      provider: 'URLhaus (abuse.ch)',
+      configured: true,
+      status: 'unavailable',
+      details: `Lookup unavailable: ${err instanceof Error ? err.message : 'Network error'}.`,
+      checkedAt,
+    };
+  }
+}
+
+async function checkOpenPhish(targetUrl: string, hostname: string): Promise<ThreatProviderResult> {
+  const checkedAt = new Date().toISOString();
+  const now = Date.now();
+
+  try {
+    if (!openPhishFeedCache || openPhishFeedCache.expiresAt <= now) {
+      const res = await fetchWithTimeout('https://openphish.com/feed.txt', {}, 4000);
+      if (!res.ok) {
+        return {
+          provider: 'OpenPhish Feed',
+          configured: true,
+          status: 'unavailable',
+          details: `Community feed returned HTTP ${res.status}.`,
+          checkedAt,
+        };
+      }
+      const text = await res.text();
+      const urls = new Set<string>();
+      const hosts = new Set<string>();
+      for (const line of text.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        urls.add(trimmed);
+        try {
+          hosts.add(new URL(trimmed).hostname.toLowerCase());
+        } catch {
+          // ignore malformed line
+        }
+      }
+      openPhishFeedCache = { urls, hosts, expiresAt: now + FEED_TTL_MS };
+    }
+
+    const normalizedUrl = targetUrl.trim();
+    const normalizedHost = hostname.toLowerCase();
+    if (openPhishFeedCache.urls.has(normalizedUrl)) {
+      return {
+        provider: 'OpenPhish Feed',
+        configured: true,
+        status: 'malicious',
+        details: 'Exact URL matched active OpenPhish community phishing feed.',
+        cached: true,
+        checkedAt,
+      };
+    }
+    if (openPhishFeedCache.hosts.has(normalizedHost)) {
+      return {
+        provider: 'OpenPhish Feed',
+        configured: true,
+        status: 'suspicious',
+        details: `Host "${normalizedHost}" appears in active OpenPhish phishing feed.`,
+        cached: true,
+        checkedAt,
+      };
+    }
+
+    return {
+      provider: 'OpenPhish Feed',
+      configured: true,
+      status: 'clean',
+      details: `Not listed in cached OpenPhish community feed (${openPhishFeedCache.urls.size} active signatures).`,
+      cached: true,
+      checkedAt,
+    };
+  } catch (err) {
+    return {
+      provider: 'OpenPhish Feed',
+      configured: true,
+      status: 'unavailable',
+      details: `Feed unavailable: ${err instanceof Error ? err.message : 'Network error'}.`,
+      checkedAt,
+    };
+  }
+}
+
+async function checkGoogleSafeBrowsing(targetUrl: string): Promise<ThreatProviderResult> {
+  const checkedAt = new Date().toISOString();
+  const apiKey = process.env.GOOGLE_SAFE_BROWSING_API_KEY;
+  if (!apiKey) {
+    return {
+      provider: 'Google Safe Browsing',
+      configured: false,
+      status: 'unconfigured',
+      details: 'Adapter ready; GOOGLE_SAFE_BROWSING_API_KEY not configured on server.',
+      checkedAt,
+    };
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      `https://safebrowsing.googleapis.com/v4/threatMatches:find?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client: { clientId: 'chekueit', clientVersion: '1.0.0' },
+          threatInfo: {
+            threatTypes: ['MALWARE', 'SOCIAL_ENGINEERING', 'UNWANTED_SOFTWARE', 'POTENTIALLY_HARMFUL_APPLICATION'],
+            platformTypes: ['ANY_PLATFORM'],
+            threatEntryTypes: ['URL'],
+            threatEntries: [{ url: targetUrl }],
+          },
+        }),
+      },
+      4000
+    );
+
+    if (!res.ok) {
+      return {
+        provider: 'Google Safe Browsing',
+        configured: true,
+        status: 'unavailable',
+        details: `Safe Browsing API returned HTTP ${res.status}.`,
+        checkedAt,
+      };
+    }
+
+    const data = (await res.json()) as { matches?: Array<{ threatType?: string }> };
+    if (data.matches && data.matches.length > 0) {
+      const types = data.matches.map((m) => m.threatType).filter(Boolean).join(', ');
+      return {
+        provider: 'Google Safe Browsing',
+        configured: true,
+        status: 'malicious',
+        details: `Flagged by Safe Browsing: ${types}.`,
+        checkedAt,
+      };
+    }
+
+    return {
+      provider: 'Google Safe Browsing',
+      configured: true,
+      status: 'clean',
+      details: 'No threat matches returned by Google Safe Browsing v4.',
+      checkedAt,
+    };
+  } catch (err) {
+    return {
+      provider: 'Google Safe Browsing',
+      configured: true,
+      status: 'unavailable',
+      details: `Safe Browsing request failed: ${err instanceof Error ? err.message : 'Network error'}.`,
+      checkedAt,
+    };
+  }
+}
+
+async function checkVirusTotal(targetUrl: string): Promise<ThreatProviderResult> {
+  const checkedAt = new Date().toISOString();
+  const apiKey = process.env.VIRUSTOTAL_API_KEY;
+  if (!apiKey) {
+    return {
+      provider: 'VirusTotal v3',
+      configured: false,
+      status: 'unconfigured',
+      details: 'Adapter ready; VIRUSTOTAL_API_KEY not configured on server.',
+      checkedAt,
+    };
+  }
+
+  try {
+    const urlId = Buffer.from(targetUrl).toString('base64url');
+    const res = await fetchWithTimeout(`https://www.virustotal.com/api/v3/urls/${urlId}`, {
+      headers: { 'x-apikey': apiKey },
+    }, 4000);
+
+    if (res.status === 404) {
+      return {
+        provider: 'VirusTotal v3',
+        configured: true,
+        status: 'clean',
+        details: 'URL has no prior malicious submissions in VirusTotal dataset.',
+        checkedAt,
+      };
+    }
+    if (!res.ok) {
+      return {
+        provider: 'VirusTotal v3',
+        configured: true,
+        status: 'unavailable',
+        details: `VirusTotal API returned HTTP ${res.status}.`,
+        checkedAt,
+      };
+    }
+
+    const data = (await res.json()) as {
+      data?: { attributes?: { last_analysis_stats?: { malicious?: number; suspicious?: number } } };
+    };
+    const stats = data.data?.attributes?.last_analysis_stats;
+    const malicious = stats?.malicious ?? 0;
+    const suspicious = stats?.suspicious ?? 0;
+
+    if (malicious > 0) {
+      return {
+        provider: 'VirusTotal v3',
+        configured: true,
+        status: 'malicious',
+        details: `${malicious} security vendors flagged this URL as malicious (${suspicious} suspicious).`,
+        checkedAt,
+      };
+    }
+    if (suspicious > 0) {
+      return {
+        provider: 'VirusTotal v3',
+        configured: true,
+        status: 'suspicious',
+        details: `${suspicious} security vendors flagged this URL as suspicious.`,
+        checkedAt,
+      };
+    }
+
+    return {
+      provider: 'VirusTotal v3',
+      configured: true,
+      status: 'clean',
+      details: '0 vendors flagged this URL on VirusTotal.',
+      checkedAt,
+    };
+  } catch (err) {
+    return {
+      provider: 'VirusTotal v3',
+      configured: true,
+      status: 'unavailable',
+      details: `VirusTotal request failed: ${err instanceof Error ? err.message : 'Network error'}.`,
+      checkedAt,
+    };
+  }
+}
+
+export async function runThreatIntelligence(targetUrl: string, hostname: string): Promise<ThreatProviderResult[]> {
+  const cacheKey = `${targetUrl}::${hostname}`;
+  const now = Date.now();
+  const cached = urlIntelCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value.map((item) => ({ ...item, cached: true }));
+  }
+
+  const results = await Promise.all([
+    checkUrlhaus(targetUrl, hostname),
+    checkOpenPhish(targetUrl, hostname),
+    checkGoogleSafeBrowsing(targetUrl),
+    checkVirusTotal(targetUrl),
+  ]);
+
+  urlIntelCache.set(cacheKey, { value: results, expiresAt: now + INTEL_TTL_MS });
+  return results;
+}
+
+export function getProviderHealthStatus(): ProviderHealthInfo[] {
+  return [
+    {
+      id: 'gemini_forensics',
+      name: 'Gemini Multimodal Forensic Engine',
+      category: 'ai_engine',
+      configured: Boolean(process.env.GEMINI_API_KEY),
+      mode: process.env.GEMINI_API_KEY ? 'Active (Server-Side)' : 'Missing API Key',
+      description: 'Performs document OCR, layout/forgery analysis, and QR context-to-destination intent matching.',
+      cacheEntries: 0,
+    },
+    {
+      id: 'urlhaus',
+      name: 'URLhaus (abuse.ch)',
+      category: 'threat_intel',
+      configured: true,
+      mode: 'Live Public API',
+      description: 'Checks URLs and hosts against active malware distribution intelligence.',
+      cacheEntries: urlIntelCache.size,
+    },
+    {
+      id: 'openphish',
+      name: 'OpenPhish Community Feed',
+      category: 'threat_intel',
+      configured: true,
+      mode: 'Cached Public Feed (30m TTL)',
+      description: 'Cross-references decoded URLs and hostnames against active phishing signatures.',
+      cacheEntries: openPhishFeedCache ? openPhishFeedCache.urls.size : 0,
+    },
+    {
+      id: 'rdap',
+      name: 'RDAP Domain Age & Registrar',
+      category: 'domain_intel',
+      configured: true,
+      mode: 'Live Public Protocol',
+      description: 'Queries authoritative RDAP registries to detect newly registered or ephemeral domains.',
+      cacheEntries: rdapCache.size,
+    },
+    {
+      id: 'safe_browsing',
+      name: 'Google Safe Browsing v4',
+      category: 'threat_intel',
+      configured: Boolean(process.env.GOOGLE_SAFE_BROWSING_API_KEY),
+      mode: process.env.GOOGLE_SAFE_BROWSING_API_KEY ? 'Active (API Key)' : 'Standby (Env Key Not Set)',
+      description: 'Evaluates URLs against Google social engineering, malware, and unwanted software lists.',
+      cacheEntries: urlIntelCache.size,
+    },
+    {
+      id: 'virustotal',
+      name: 'VirusTotal URL Analysis v3',
+      category: 'threat_intel',
+      configured: Boolean(process.env.VIRUSTOTAL_API_KEY),
+      mode: process.env.VIRUSTOTAL_API_KEY ? 'Active (API Key)' : 'Standby (Env Key Not Set)',
+      description: 'Aggregates multi-vendor URL reputation verdicts when VIRUSTOTAL_API_KEY is configured.',
+      cacheEntries: urlIntelCache.size,
+    },
+  ];
+}

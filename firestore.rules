@@ -1,0 +1,310 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShareId(id) {
+      return id is string && id.size() >= 16 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'olanrewajuillias@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOrgOwner(orgId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/organizations/$(orgId)) &&
+        get(/databases/$(database)/documents/organizations/$(orgId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isOrgMember(orgId) {
+      return isVerifiedUser() && (
+        isOrgOwner(orgId) ||
+        exists(/databases/$(database)/documents/organizations/$(orgId)/members/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'retentionDays', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'orgId', 'retentionDays', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['user', 'business', 'admin'] &&
+        (!('orgId' in data) || (data.orgId is string && data.orgId.size() <= 128)) &&
+        data.retentionDays is int && data.retentionDays >= 1 && data.retentionDays <= 3650 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVerificationReport(data) {
+      return data.keys().hasAll(['id', 'referenceId', 'ownerUid', 'type', 'subjectTitle', 'riskScore', 'riskClassification', 'verificationStatus', 'summary', 'reportPayload', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'referenceId', 'ownerUid', 'orgId', 'type', 'subjectTitle', 'riskScore', 'riskClassification', 'verificationStatus', 'summary', 'reportPayload', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.referenceId is string && data.referenceId.size() >= 4 && data.referenceId.size() <= 64 &&
+        isValidId(data.ownerUid) &&
+        (!('orgId' in data) || (data.orgId is string && data.orgId.size() <= 128)) &&
+        data.type in ['document', 'qr', 'url'] &&
+        data.subjectTitle is string && data.subjectTitle.size() >= 1 && data.subjectTitle.size() <= 240 &&
+        data.riskScore is number && data.riskScore >= 0 && data.riskScore <= 100 &&
+        data.riskClassification in ['Low Risk', 'Moderate Risk', 'Elevated Risk', 'High Risk', 'Critical Risk'] &&
+        data.verificationStatus in ['VERIFIED', 'SAFE INDICATORS', 'SUSPICIOUS', 'HIGH RISK', 'UNVERIFIED', 'ANALYSIS FAILED'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 2000 &&
+        data.reportPayload is map &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['id', 'name', 'officialDomain', 'sector', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'officialDomain', 'sector', 'ownerUid', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+        data.officialDomain is string && data.officialDomain.size() >= 3 && data.officialDomain.size() <= 253 &&
+        data.sector is string && data.sector.size() >= 2 && data.sector.size() <= 80 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOrgMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'memberRole', 'addedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'memberRole', 'addedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.memberRole in ['owner', 'analyst', 'viewer'] &&
+        data.addedAt is timestamp;
+    }
+
+    function isValidAuthoritativeRecord(data) {
+      return data.keys().hasAll(['id', 'orgId', 'referenceNumber', 'sha256Hash', 'documentCategory', 'recipientName', 'issuedDate', 'status', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'orgId', 'referenceNumber', 'sha256Hash', 'documentCategory', 'recipientName', 'issuedDate', 'status', 'createdByUid', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.orgId) &&
+        data.referenceNumber is string && data.referenceNumber.size() >= 2 && data.referenceNumber.size() <= 128 &&
+        data.sha256Hash is string && data.sha256Hash.size() == 64 &&
+        data.documentCategory is string && data.documentCategory.size() >= 2 && data.documentCategory.size() <= 100 &&
+        data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 140 &&
+        data.issuedDate is string && data.issuedDate.size() >= 4 && data.issuedDate.size() <= 40 &&
+        data.status in ['active', 'revoked'] &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidApiKey(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'keyPrefix', 'keyHash', 'status', 'usageCount', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'orgId', 'name', 'keyPrefix', 'keyHash', 'status', 'usageCount', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        (!('orgId' in data) || (data.orgId is string && data.orgId.size() <= 128)) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.keyPrefix is string && data.keyPrefix.size() >= 6 && data.keyPrefix.size() <= 24 &&
+        data.keyHash is string && data.keyHash.size() == 64 &&
+        data.status in ['active', 'revoked'] &&
+        data.usageCount is int && data.usageCount >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 254 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 100 &&
+        data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 60 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 600 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSharedReport(data) {
+      return data.keys().hasAll(['shareId', 'referenceId', 'type', 'subjectTitle', 'riskScore', 'riskClassification', 'verificationStatus', 'summary', 'reportPayload', 'originalCreatedAtIso', 'createdAt']) &&
+        data.keys().hasOnly(['shareId', 'referenceId', 'type', 'subjectTitle', 'riskScore', 'riskClassification', 'verificationStatus', 'summary', 'reportPayload', 'originalCreatedAtIso', 'createdAt']) &&
+        isValidShareId(data.shareId) &&
+        data.referenceId is string && data.referenceId.size() >= 4 && data.referenceId.size() <= 64 &&
+        data.type in ['document', 'qr', 'url'] &&
+        data.subjectTitle is string && data.subjectTitle.size() >= 1 && data.subjectTitle.size() <= 240 &&
+        data.riskScore is number && data.riskScore >= 0 && data.riskScore <= 100 &&
+        data.riskClassification in ['Low Risk', 'Moderate Risk', 'Elevated Risk', 'High Risk', 'Critical Risk'] &&
+        data.verificationStatus in ['VERIFIED', 'SAFE INDICATORS', 'SUSPICIOUS', 'HIGH RISK', 'UNVERIFIED', 'ANALYSIS FAILED'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 2000 &&
+        data.reportPayload is map &&
+        data.originalCreatedAtIso is string && data.originalCreatedAtIso.size() >= 8 && data.originalCreatedAtIso.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    // Admins collection
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminUid));
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // Users collection (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerifiedUser() &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role in ['user', 'business'] || isAdmin());
+      allow update: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'orgId', 'retentionDays', 'role', 'updatedAt']) &&
+            incoming().role in ['user', 'business']
+          )
+        );
+      allow delete: if isValidId(userId) && (isAdmin() || (isVerifiedUser() && request.auth.uid == userId));
+    }
+
+    // Verifications collection
+    match /verifications/{verificationId} {
+      allow get: if isValidId(verificationId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(verificationId) && isVerifiedUser() &&
+        isValidVerificationReport(incoming()) &&
+        incoming().id == verificationId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(verificationId) && isAdmin() && isValidVerificationReport(incoming());
+      allow delete: if isValidId(verificationId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    // Organizations and subcollections
+    match /organizations/{orgId} {
+      allow get: if isValidId(orgId) && isVerifiedUser() && (isOrgMember(orgId) || isAdmin());
+      allow list: if isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(orgId) && isVerifiedUser() &&
+        isValidOrganization(incoming()) &&
+        incoming().id == orgId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(orgId) && isVerifiedUser() &&
+        isValidOrganization(incoming()) &&
+        (isOrgOwner(orgId) || isAdmin()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'officialDomain', 'sector']);
+      allow delete: if isValidId(orgId) && (isOrgOwner(orgId) || isAdmin());
+
+      match /members/{memberUid} {
+        allow get: if isValidId(orgId) && isValidId(memberUid) && isVerifiedUser() && (isOrgMember(orgId) || isAdmin());
+        allow list: if isVerifiedUser() && (existing().uid == request.auth.uid || isAdmin());
+        allow create: if isValidId(orgId) && isValidId(memberUid) && isVerifiedUser() &&
+          (isOrgOwner(orgId) || isAdmin()) &&
+          isValidOrgMember(incoming()) &&
+          incoming().uid == memberUid &&
+          incoming().addedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(memberUid) && isVerifiedUser() &&
+          (isOrgOwner(orgId) || isAdmin()) &&
+          isValidOrgMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().addedAt == existing().addedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberRole']);
+        allow delete: if isValidId(orgId) && isValidId(memberUid) && (isOrgOwner(orgId) || isAdmin());
+      }
+
+      match /authoritativeRecords/{recordId} {
+        allow get: if isValidId(orgId) && isValidId(recordId) && isVerifiedUser() && (isOrgMember(orgId) || isAdmin());
+        allow list: if isVerifiedUser() && (existing().createdByUid == request.auth.uid || isAdmin());
+        allow create: if isValidId(orgId) && isValidId(recordId) && isVerifiedUser() &&
+          isOrgMember(orgId) &&
+          isValidAuthoritativeRecord(incoming()) &&
+          incoming().id == recordId &&
+          incoming().orgId == orgId &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(recordId) && isVerifiedUser() &&
+          (isOrgOwner(orgId) || isAdmin()) &&
+          isValidAuthoritativeRecord(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().orgId == existing().orgId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+        allow delete: if isValidId(orgId) && isValidId(recordId) && (isOrgOwner(orgId) || isAdmin());
+      }
+    }
+
+    // API Keys collection
+    match /apiKeys/{keyId} {
+      allow get: if isValidId(keyId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(keyId) && isVerifiedUser() &&
+        isValidApiKey(incoming()) &&
+        incoming().id == keyId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().usageCount == 0 &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(keyId) && isVerifiedUser() &&
+        isValidApiKey(incoming()) &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().keyPrefix == existing().keyPrefix &&
+        incoming().keyHash == existing().keyHash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'usageCount', 'name']);
+      allow delete: if isValidId(keyId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    // Append-only Audit Logs
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isVerifiedUser() && (existing().actorUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().actorUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(logId) && isVerifiedUser() &&
+        isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Immutable, PII-free Shared Reports (single-doc get by unguessable ID only; listing forbidden)
+    match /sharedReports/{shareId} {
+      allow get: if isValidShareId(shareId);
+      allow list: if false;
+      allow create: if isValidShareId(shareId) &&
+        isValidSharedReport(incoming()) &&
+        incoming().shareId == shareId &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
