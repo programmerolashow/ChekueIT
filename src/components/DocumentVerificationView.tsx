@@ -20,6 +20,7 @@ const DOCUMENT_CATEGORIES = [
 export function DocumentVerificationView({
   authToken,
   onSaveReport,
+  onStartBulkDocumentUpload,
 }: {
   authToken: string | null;
   onSaveReport: (
@@ -27,21 +28,42 @@ export function DocumentVerificationView({
     subjectTitle: string,
     report: DocumentAnalysisReport
   ) => Promise<UnifiedVerificationRecord>;
+  onStartBulkDocumentUpload: (
+    files: File[],
+    options?: {
+      claimedCategory?: string;
+      expectedIssuer?: string;
+      expectedDomain?: string;
+    }
+  ) => void;
 }) {
   const [processed, setProcessed] = useState<ProcessedDocumentClientResult | null>(null);
+  const [bulkFiles, setBulkFiles] = useState<File[]>([]);
   const [claimedCategory, setClaimedCategory] = useState('Auto-Detect Category');
   const [expectedIssuer, setExpectedIssuer] = useState('');
   const [expectedDomain, setExpectedDomain] = useState('');
   const [stage, setStage] = useState<'idle' | 'parsing' | 'analyzing'>('idle');
   const [error, setError] = useState<string | null>(null);
   const [latestRecord, setLatestRecord] = useState<UnifiedVerificationRecord | null>(null);
+  const [bulkQueuedNotice, setBulkQueuedNotice] = useState<string | null>(null);
 
-  const handleFileSelected = async (file: File) => {
+  const handleFilesSelected = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
     setError(null);
+    setBulkQueuedNotice(null);
     setLatestRecord(null);
+
+    if (files.length > 1) {
+      setProcessed(null);
+      setBulkFiles(files.slice(0, 10));
+      return;
+    }
+
+    setBulkFiles([]);
     setStage('parsing');
     try {
-      const result = await processDocumentFile(file);
+      const result = await processDocumentFile(files[0]);
       setProcessed(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to parse uploaded file.');
@@ -52,14 +74,16 @@ export function DocumentVerificationView({
   };
 
   const handleFileInput = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) void handleFileSelected(file);
+    if (e.target.files && e.target.files.length > 0) {
+      void handleFilesSelected(e.target.files);
+    }
   };
 
   const handleDrop = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
-    const file = e.dataTransfer.files?.[0];
-    if (file) void handleFileSelected(file);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void handleFilesSelected(e.dataTransfer.files);
+    }
   };
 
   const handleAnalyze = async () => {
@@ -121,15 +145,22 @@ export function DocumentVerificationView({
           >
             <input
               type="file"
+              multiple
               accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
               onChange={handleFileInput}
               className="sr-only"
             />
             <Upload className="w-8 h-8 text-slate-500 dark:text-slate-400 mx-auto mb-2.5" />
             <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              {stage === 'parsing' ? 'Rendering pages & computing SHA-256...' : 'Drop a document here or click to browse'}
+              {stage === 'parsing'
+                ? 'Rendering pages & computing SHA-256...'
+                : bulkFiles.length > 1
+                ? `${bulkFiles.length} documents staged for bulk verification`
+                : 'Drop one or multiple documents here or click to browse'}
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">PDF, PNG, or JPEG · Maximum 10 MB</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              PDF, PNG, or JPEG · Maximum 10 MB per file (up to 10 files per batch)
+            </div>
           </label>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -179,32 +210,81 @@ export function DocumentVerificationView({
             </div>
           )}
 
+          {bulkQueuedNotice && (
+            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 rounded-md flex items-start gap-2.5 text-xs text-emerald-800 dark:text-emerald-300">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{bulkQueuedNotice}</span>
+            </div>
+          )}
+
           <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
             <div className="text-xs text-slate-500 dark:text-slate-400">
               Visual quality alone never marks a file VERIFIED.
             </div>
-            <button
-              type="button"
-              disabled={!processed || stage !== 'idle'}
-              onClick={handleAnalyze}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-            >
-              {stage === 'analyzing' ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Analysing Document...</span>
-                </>
-              ) : (
-                <span>Run Verification</span>
-              )}
-            </button>
+            {bulkFiles.length > 1 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const count = bulkFiles.length;
+                  onStartBulkDocumentUpload(bulkFiles, {
+                    claimedCategory: claimedCategory === 'Auto-Detect Category' ? undefined : claimedCategory,
+                    expectedIssuer: expectedIssuer.trim() || undefined,
+                    expectedDomain: expectedDomain.trim() || undefined,
+                  });
+                  setBulkFiles([]);
+                  setBulkQueuedNotice(`Queued ${count} documents for background verification. Track live progress on the Dashboard.`);
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>Queue Bulk Verification ({bulkFiles.length})</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!processed || stage !== 'idle'}
+                onClick={handleAnalyze}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+              >
+                {stage === 'analyzing' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Analysing Document...</span>
+                  </>
+                ) : (
+                  <span>Run Verification</span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
         {/* Live Pre-Analysis Preview & Fingerprint Panel */}
         <div className="lg:col-span-5 bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-6 space-y-4">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Document Staging & Pre-Scan</h3>
-          {!processed ? (
+          {bulkFiles.length > 1 ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                <span className="font-semibold">{bulkFiles.length} Files Staged for Batch Upload</span>
+                <button
+                  type="button"
+                  onClick={() => setBulkFiles([])}
+                  className="text-blue-700 dark:text-blue-400 hover:underline font-medium"
+                >
+                  Clear Batch
+                </button>
+              </div>
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md bg-slate-50 dark:bg-[#11192C] max-h-64 overflow-y-auto text-xs">
+                {bulkFiles.map((file, idx) => (
+                  <li key={`${file.name}-${idx}`} className="px-3 py-2 flex items-center justify-between gap-2">
+                    <span className="font-medium text-slate-800 dark:text-slate-200 truncate">{file.name}</span>
+                    <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                      {(file.size / 1024).toFixed(1)} KB
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : !processed ? (
             <div className="py-16 text-center text-xs text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800 rounded-md bg-slate-50 dark:bg-[#11192C]">
               <FileText className="w-8 h-8 text-slate-400 mx-auto mb-2" />
               Select a document to compute its SHA-256 fingerprint and extract embedded QR codes before server inspection.

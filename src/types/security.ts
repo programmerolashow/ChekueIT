@@ -181,3 +181,24 @@ export interface ProviderHealthInfo {
   description: string;
   cacheEntries: number;
 }
+
+export type BulkItemStatus = 'pending' | 'processing' | 'completed' | 'failed';
+
+export interface BulkVerificationItem {
+  id: string;
+  title: string;
+  kind: 'document' | 'url';
+  status: BulkItemStatus;
+  error?: string;
+  record?: UnifiedVerificationRecord;
+}
+
+export interface BulkVerificationJob {
+  id: string;
+  label: string;
+  kind: 'document' | 'url';
+  startedAtIso: string;
+  status: 'running' | 'completed' | 'completed_with_errors';
+  items: BulkVerificationItem[];
+}
+

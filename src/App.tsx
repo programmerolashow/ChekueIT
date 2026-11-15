@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   LogIn,
   Menu,
+  MessageSquarePlus,
   Plug,
   QrCode,
   ScrollText,
@@ -23,10 +24,12 @@ import { HistoryView } from './components/HistoryView';
 import { IntegrationsView } from './components/IntegrationsView';
 import { OrganizationView } from './components/OrganizationView';
 import { QrScannerView } from './components/QrScannerView';
+import { QuickFeedbackModal } from './components/QuickFeedbackModal';
 import { ReportDetailView } from './components/ReportDetailView';
 import { isHighOrCriticalRisk, RiskAlertToast, type RiskAlertItem } from './components/RiskAlertToast';
 import { SettingsView, type ThemeMode } from './components/SettingsView';
 import { UrlCheckerView } from './components/UrlCheckerView';
+import { processDocumentFile } from './lib/clientMedia';
 import { auth, googleProvider } from './lib/firebase';
 import {
   deleteGuestVerification,
@@ -41,6 +44,8 @@ import {
   type UserProfileDoc,
 } from './lib/storageService';
 import type {
+  BulkVerificationItem,
+  BulkVerificationJob,
   DocumentAnalysisReport,
   UnifiedVerificationRecord,
   UrlAnalysisReport,
@@ -74,6 +79,8 @@ export default function App() {
   const [selectedReport, setSelectedReport] = useState<UnifiedVerificationRecord | null>(null);
   const [riskAlerts, setRiskAlerts] = useState<RiskAlertItem[]>([]);
   const [sharedReportLoading, setSharedReportLoading] = useState(false);
+  const [bulkJobs, setBulkJobs] = useState<BulkVerificationJob[]>([]);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
       return localStorage.getItem('chekueit_theme_v1') === 'dark' ? 'dark' : 'light';
@@ -210,45 +217,231 @@ export default function App() {
     setRiskAlerts((prev) => prev.filter((a) => a.alertId !== alertId));
   }, []);
 
-  const handleSaveReport = async (
-    type: VerificationType,
-    subjectTitle: string,
-    report: UrlAnalysisReport | DocumentAnalysisReport
-  ): Promise<UnifiedVerificationRecord> => {
-    if (firebaseUser && profile) {
-      const saved = await saveVerificationToFirestore({
-        ownerUid: firebaseUser.uid,
-        ownerEmail: profile.email,
-        orgId: profile.orgId,
+  const handleSaveReport = useCallback(
+    async (
+      type: VerificationType,
+      subjectTitle: string,
+      report: UrlAnalysisReport | DocumentAnalysisReport,
+      options?: { selectAfterSave?: boolean }
+    ): Promise<UnifiedVerificationRecord> => {
+      const shouldSelect = options?.selectAfterSave !== false;
+      if (firebaseUser && profile) {
+        const saved = await saveVerificationToFirestore({
+          ownerUid: firebaseUser.uid,
+          ownerEmail: profile.email,
+          orgId: profile.orgId,
+          type,
+          subjectTitle,
+          report,
+        });
+        setRecords((prev) => [saved, ...prev]);
+        if (shouldSelect) setSelectedReport(saved);
+        triggerRiskAlertIfNeeded(saved);
+        return saved;
+      }
+
+      const guestRecord: UnifiedVerificationRecord = {
+        id: `guest_${crypto.randomUUID().slice(0, 12)}`,
+        referenceId: report.referenceId,
+        ownerUid: 'guest',
         type,
         subjectTitle,
-        report,
-      });
-      setRecords((prev) => [saved, ...prev]);
-      setSelectedReport(saved);
-      triggerRiskAlertIfNeeded(saved);
-      return saved;
-    }
+        riskScore: report.riskScore,
+        riskClassification: report.riskClassification,
+        verificationStatus: report.verificationStatus,
+        summary: report.summary,
+        reportPayload: report,
+        createdAtIso: report.timestamp,
+      };
+      const updated = saveGuestVerification(guestRecord);
+      setRecords(updated);
+      if (shouldSelect) setSelectedReport(guestRecord);
+      triggerRiskAlertIfNeeded(guestRecord);
+      return guestRecord;
+    },
+    [firebaseUser, profile, triggerRiskAlertIfNeeded]
+  );
 
-    const guestRecord: UnifiedVerificationRecord = {
-      id: `guest_${crypto.randomUUID().slice(0, 12)}`,
-      referenceId: report.referenceId,
-      ownerUid: 'guest',
-      type,
-      subjectTitle,
-      riskScore: report.riskScore,
-      riskClassification: report.riskClassification,
-      verificationStatus: report.verificationStatus,
-      summary: report.summary,
-      reportPayload: report,
-      createdAtIso: report.timestamp,
-    };
-    const updated = saveGuestVerification(guestRecord);
-    setRecords(updated);
-    setSelectedReport(guestRecord);
-    triggerRiskAlertIfNeeded(guestRecord);
-    return guestRecord;
-  };
+  const updateBulkJobItem = useCallback(
+    (jobId: string, itemId: string, patch: Partial<BulkVerificationItem>) => {
+      setBulkJobs((prev) =>
+        prev.map((job) => {
+          if (job.id !== jobId) return job;
+          return {
+            ...job,
+            items: job.items.map((item) => (item.id === itemId ? { ...item, ...patch } : item)),
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const finalizeBulkJob = useCallback((jobId: string) => {
+    setBulkJobs((prev) =>
+      prev.map((job) => {
+        if (job.id !== jobId) return job;
+        const hasFailures = job.items.some((item) => item.status === 'failed');
+        return {
+          ...job,
+          status: hasFailures ? 'completed_with_errors' : 'completed',
+        };
+      })
+    );
+  }, []);
+
+  const handleDismissBulkJob = useCallback((jobId: string) => {
+    setBulkJobs((prev) => prev.filter((job) => job.id !== jobId));
+  }, []);
+
+  const handleStartBulkDocumentUpload = useCallback(
+    (
+      files: File[],
+      options?: {
+        claimedCategory?: string;
+        expectedIssuer?: string;
+        expectedDomain?: string;
+      }
+    ) => {
+      const batch = files.slice(0, 10);
+      if (batch.length === 0) return;
+
+      const jobId = `job_doc_${crypto.randomUUID().slice(0, 8)}`;
+      const items: BulkVerificationItem[] = batch.map((file, idx) => ({
+        id: `${jobId}_item_${idx}`,
+        title: file.name,
+        kind: 'document',
+        status: 'pending',
+      }));
+
+      const newJob: BulkVerificationJob = {
+        id: jobId,
+        label: `Document Batch (${batch.length} files)`,
+        kind: 'document',
+        startedAtIso: new Date().toISOString(),
+        status: 'running',
+        items,
+      };
+
+      setBulkJobs((prev) => [newJob, ...prev].slice(0, 5));
+
+      void (async () => {
+        for (let i = 0; i < batch.length; i++) {
+          const file = batch[i];
+          const itemId = items[i].id;
+          updateBulkJobItem(jobId, itemId, { status: 'processing' });
+          try {
+            const processed = await processDocumentFile(file);
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+            const res = await fetch('/api/analyze/document', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                fileName: processed.fileName,
+                mimeType: processed.mimeType,
+                fileSizeBytes: processed.fileSizeBytes,
+                rawBase64: processed.rawBase64,
+                pageImagesBase64: processed.pageImagesBase64,
+                extractedPdfText: processed.extractedPdfText,
+                pageCount: processed.pageCount,
+                embeddedQrPayloads: processed.embeddedQrPayloads,
+                claimedCategory: options?.claimedCategory,
+                expectedIssuer: options?.expectedIssuer,
+                expectedDomain: options?.expectedDomain,
+              }),
+            });
+
+            const data = (await res.json()) as { report?: DocumentAnalysisReport; error?: string };
+            if (!res.ok || !data.report) {
+              throw new Error(data.error || 'Document forensic analysis failed.');
+            }
+
+            const saved = await handleSaveReport('document', processed.fileName, data.report, {
+              selectAfterSave: false,
+            });
+            updateBulkJobItem(jobId, itemId, { status: 'completed', record: saved });
+          } catch (err) {
+            updateBulkJobItem(jobId, itemId, {
+              status: 'failed',
+              error: err instanceof Error ? err.message : 'Document verification failed.',
+            });
+          }
+        }
+        finalizeBulkJob(jobId);
+      })();
+    },
+    [authToken, finalizeBulkJob, handleSaveReport, updateBulkJobItem]
+  );
+
+  const handleStartBulkUrlJob = useCallback(
+    async (
+      urls: string[],
+      options?: { intendedPurpose?: string; expectedDomain?: string }
+    ): Promise<UnifiedVerificationRecord[]> => {
+      const batch = urls.slice(0, 10);
+      if (batch.length === 0) return [];
+
+      const jobId = `job_url_${crypto.randomUUID().slice(0, 8)}`;
+      const items: BulkVerificationItem[] = batch.map((url, idx) => ({
+        id: `${jobId}_item_${idx}`,
+        title: url,
+        kind: 'url',
+        status: 'pending',
+      }));
+
+      const newJob: BulkVerificationJob = {
+        id: jobId,
+        label: `URL Batch (${batch.length} links)`,
+        kind: 'url',
+        startedAtIso: new Date().toISOString(),
+        status: 'running',
+        items,
+      };
+
+      setBulkJobs((prev) => [newJob, ...prev].slice(0, 5));
+
+      const completedRecords: UnifiedVerificationRecord[] = [];
+      for (let i = 0; i < batch.length; i++) {
+        const line = batch[i];
+        const itemId = items[i].id;
+        updateBulkJobItem(jobId, itemId, { status: 'processing' });
+        try {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+          const res = await fetch('/api/analyze/url', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              url: line,
+              intendedPurpose: options?.intendedPurpose,
+              expectedDomain: options?.expectedDomain,
+            }),
+          });
+          const data = (await res.json()) as { report?: UrlAnalysisReport; error?: string };
+          if (!res.ok || !data.report) {
+            throw new Error(data.error || 'URL verification failed.');
+          }
+          const saved = await handleSaveReport('url', data.report.destinationDomain || line, data.report, {
+            selectAfterSave: false,
+          });
+          completedRecords.push(saved);
+          updateBulkJobItem(jobId, itemId, { status: 'completed', record: saved });
+        } catch (err) {
+          updateBulkJobItem(jobId, itemId, {
+            status: 'failed',
+            error: err instanceof Error ? err.message : 'URL verification failed.',
+          });
+        }
+      }
+
+      finalizeBulkJob(jobId);
+      return completedRecords;
+    },
+    [authToken, finalizeBulkJob, handleSaveReport, updateBulkJobItem]
+  );
 
   const handleDeleteRecord = async (id: string) => {
     if (firebaseUser) {
@@ -308,6 +501,17 @@ export default function App() {
           })}
         </nav>
 
+        <div className="px-3 pb-3">
+          <button
+            type="button"
+            onClick={() => setFeedbackOpen(true)}
+            className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-300 bg-slate-900/80 hover:bg-slate-800 hover:text-white border border-slate-800 rounded-md transition-colors whitespace-nowrap"
+          >
+            <MessageSquarePlus className="w-4 h-4 text-blue-400 shrink-0" />
+            <span>Quick Feedback</span>
+          </button>
+        </div>
+
         <div className="p-4 border-t border-slate-800/80 text-xs">
           <div className="text-slate-400">Access Level</div>
           <div className="font-mono uppercase font-semibold text-white mt-0.5">
@@ -352,6 +556,19 @@ export default function App() {
                 );
               })}
             </nav>
+            <div className="p-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setFeedbackOpen(true);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-md transition-colors"
+              >
+                <MessageSquarePlus className="w-4 h-4 text-blue-400 shrink-0" />
+                <span>Quick Feedback</span>
+              </button>
+            </div>
           </aside>
         </div>
       )}
@@ -415,9 +632,12 @@ export default function App() {
               isSignedIn={Boolean(firebaseUser)}
               authToken={authToken}
               isDark={theme === 'dark'}
+              bulkJobs={bulkJobs}
+              onDismissBulkJob={handleDismissBulkJob}
               onNavigate={setActivePage}
               onSelectReport={handleSelectReport}
               onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+              onStartBulkDocumentUpload={handleStartBulkDocumentUpload}
             />
           )}
 
@@ -425,6 +645,7 @@ export default function App() {
             <DocumentVerificationView
               authToken={authToken}
               onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+              onStartBulkDocumentUpload={handleStartBulkDocumentUpload}
             />
           )}
 
@@ -472,6 +693,7 @@ export default function App() {
               authToken={authToken}
               onSignIn={handleSignIn}
               onSaveUrlReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+              onStartBulkUrlJob={handleStartBulkUrlJob}
               onSelectReport={handleSelectReport}
             />
           )}
@@ -515,6 +737,14 @@ export default function App() {
           handleDismissRiskAlert(alertId);
         }}
         onDismiss={handleDismissRiskAlert}
+      />
+
+      <QuickFeedbackModal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        uid={firebaseUser?.uid || null}
+        defaultEmail={profile?.email || firebaseUser?.email || null}
+        pageContext={activeNavLabel}
       />
     </div>
   );

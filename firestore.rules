@@ -158,6 +158,21 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidFeedbackSubmission(data) {
+      return data.keys().hasAll(['id', 'submitterUid', 'category', 'severityOrPriority', 'subject', 'message', 'pageContext', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'submitterUid', 'contactEmail', 'category', 'severityOrPriority', 'subject', 'message', 'pageContext', 'status', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.submitterUid) &&
+        (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 254)) &&
+        data.category in ['feature_request', 'bug_report'] &&
+        data.severityOrPriority in ['low', 'medium', 'high'] &&
+        data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 140 &&
+        data.message is string && data.message.size() >= 10 && data.message.size() <= 2000 &&
+        data.pageContext is string && data.pageContext.size() >= 1 && data.pageContext.size() <= 60 &&
+        data.status in ['new', 'reviewed', 'resolved'] &&
+        data.createdAt is timestamp;
+    }
+
     // Admins collection
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminUid));
@@ -305,6 +320,29 @@ service cloud.firestore {
         incoming().shareId == shareId &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // Quick Feedback submissions (PII-isolated to submitter or admin)
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) && (isAdmin() || (isVerifiedUser() && existing().submitterUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().submitterUid == request.auth.uid);
+      allow create: if isValidId(feedbackId) &&
+        isValidFeedbackSubmission(incoming()) &&
+        incoming().id == feedbackId &&
+        incoming().status == 'new' &&
+        incoming().createdAt == request.time &&
+        (
+          (isVerifiedUser() && incoming().submitterUid == request.auth.uid) ||
+          (request.auth == null && incoming().submitterUid == 'guest')
+        );
+      allow update: if isValidId(feedbackId) &&
+        isAdmin() &&
+        isValidFeedbackSubmission(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().submitterUid == existing().submitterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(feedbackId) && isAdmin();
     }
   }
 }

@@ -742,4 +742,58 @@ export async function fetchSharedReport(shareId: string): Promise<UnifiedVerific
   }
 }
 
+export type FeedbackCategory = 'feature_request' | 'bug_report';
+export type FeedbackPriority = 'low' | 'medium' | 'high';
+
+export async function submitQuickFeedback(params: {
+  uid: string | null;
+  contactEmail?: string;
+  category: FeedbackCategory;
+  severityOrPriority: FeedbackPriority;
+  subject: string;
+  message: string;
+  pageContext: string;
+}): Promise<{ id: string }> {
+  const id = makeSafeId('fbk');
+  const path = `feedback/${id}`;
+  const cleanSubject = params.subject.trim().slice(0, 140);
+  const cleanMessage = params.message.trim().slice(0, 2000);
+  const cleanPage = (params.pageContext.trim() || 'dashboard').slice(0, 60);
+  const cleanEmail = params.contactEmail?.trim().slice(0, 254) || '';
+  const submitterUid = params.uid || 'guest';
+
+  try {
+    await setDoc(doc(db, 'feedback', id), {
+      id,
+      submitterUid,
+      ...(cleanEmail ? { contactEmail: cleanEmail } : {}),
+      category: params.category,
+      severityOrPriority: params.severityOrPriority,
+      subject: cleanSubject,
+      message: cleanMessage,
+      pageContext: cleanPage,
+      status: 'new',
+      createdAt: serverTimestamp(),
+    });
+
+    if (params.uid) {
+      try {
+        await writeAuditLog({
+          actorUid: params.uid,
+          actorEmail: cleanEmail || 'user@chekueit.local',
+          action: 'FEEDBACK_SUBMITTED',
+          targetType: 'feedback',
+          targetId: id,
+          details: `[${params.category}] (${params.severityOrPriority}) ${cleanSubject}`,
+        });
+      } catch {
+        // Non-blocking audit log write
+      }
+    }
+
+    return { id };
+  } catch (error) {
+    handleFirestoreError(error, 'create', path);
+  }
+}
 

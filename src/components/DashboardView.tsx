@@ -13,11 +13,13 @@ import {
   YAxis,
 } from 'recharts';
 import type {
+  BulkVerificationJob,
   DocumentAnalysisReport,
   UnifiedVerificationRecord,
   UrlAnalysisReport,
   UserRole,
 } from '../types/security';
+import { BulkUploadProgressCard } from './BulkUploadProgressCard';
 import { QuickScanWidget } from './QuickScanWidget';
 import { RiskScorePill, VerificationStatusBadge } from './StatusBadge';
 
@@ -39,15 +41,20 @@ export function DashboardView({
   isSignedIn,
   authToken,
   isDark,
+  bulkJobs,
+  onDismissBulkJob,
   onNavigate,
   onSelectReport,
   onSaveReport,
+  onStartBulkDocumentUpload,
 }: {
   records: UnifiedVerificationRecord[];
   role: UserRole;
   isSignedIn: boolean;
   authToken: string | null;
   isDark: boolean;
+  bulkJobs: BulkVerificationJob[];
+  onDismissBulkJob: (jobId: string) => void;
   onNavigate: (page: NavPage) => void;
   onSelectReport: (record: UnifiedVerificationRecord) => void;
   onSaveReport: (
@@ -55,6 +62,10 @@ export function DashboardView({
     subjectTitle: string,
     report: DocumentAnalysisReport | UrlAnalysisReport
   ) => Promise<UnifiedVerificationRecord>;
+  onStartBulkDocumentUpload: (
+    files: File[],
+    options?: { expectedIssuer?: string }
+  ) => void;
 }) {
   const docsAnalyzed = records.filter((r) => r.type === 'document').length;
   const qrScanned = records.filter((r) => r.type === 'qr').length;
@@ -153,12 +164,20 @@ export function DashboardView({
         </div>
       </div>
 
+      {/* Live Bulk Verification Upload Progress Indicator */}
+      <BulkUploadProgressCard
+        jobs={bulkJobs}
+        onDismissJob={onDismissBulkJob}
+        onSelectReport={onSelectReport}
+      />
+
       {/* Inline Quick Scan Widget (Document Uploader & QR Scanner) */}
       <QuickScanWidget
         authToken={authToken}
         onSaveReport={onSaveReport}
         onSelectReport={onSelectReport}
         onOpenFullTool={(page) => onNavigate(page)}
+        onStartBulkDocumentUpload={onStartBulkDocumentUpload}
       />
 
       {/* Risk Severity Distribution & 7-Day Verification Trends */}

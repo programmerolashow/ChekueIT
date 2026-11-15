@@ -33,6 +33,7 @@ export function QuickScanWidget({
   onSaveReport,
   onSelectReport,
   onOpenFullTool,
+  onStartBulkDocumentUpload,
 }: {
   authToken: string | null;
   onSaveReport: (
@@ -42,11 +43,16 @@ export function QuickScanWidget({
   ) => Promise<UnifiedVerificationRecord>;
   onSelectReport: (record: UnifiedVerificationRecord) => void;
   onOpenFullTool: (page: 'documents' | 'qr') => void;
+  onStartBulkDocumentUpload: (
+    files: File[],
+    options?: { expectedIssuer?: string }
+  ) => void;
 }) {
   const [activeTab, setActiveTab] = useState<QuickTab>('document');
 
   // Document state
   const [processedDoc, setProcessedDoc] = useState<ProcessedDocumentClientResult | null>(null);
+  const [bulkFiles, setBulkFiles] = useState<File[]>([]);
   const [expectedIssuer, setExpectedIssuer] = useState('');
   const [docStage, setDocStage] = useState<'idle' | 'parsing' | 'analyzing'>('idle');
 
@@ -88,12 +94,23 @@ export function QuickScanWidget({
     }
   }, [activeTab, qrMode]);
 
-  const handleDocFile = async (file: File) => {
+  const handleDocFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
     setError(null);
     setLatestResult(null);
+
+    if (files.length > 1) {
+      setProcessedDoc(null);
+      setBulkFiles(files.slice(0, 10));
+      return;
+    }
+
+    setBulkFiles([]);
     setDocStage('parsing');
     try {
-      const parsed = await processDocumentFile(file);
+      const parsed = await processDocumentFile(files[0]);
       setProcessedDoc(parsed);
     } catch (err) {
       setProcessedDoc(null);
@@ -274,8 +291,9 @@ export function QuickScanWidget({
 
   const handleDocDrop = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
-    const file = e.dataTransfer.files?.[0];
-    if (file) void handleDocFile(file);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void handleDocFiles(e.dataTransfer.files);
+    }
   };
 
   return (
@@ -343,10 +361,12 @@ export function QuickScanWidget({
             >
               <input
                 type="file"
+                multiple
                 accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleDocFile(file);
+                  if (e.target.files && e.target.files.length > 0) {
+                    void handleDocFiles(e.target.files);
+                  }
                 }}
                 className="sr-only"
               />
@@ -354,14 +374,18 @@ export function QuickScanWidget({
               <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
                 {docStage === 'parsing'
                   ? 'Computing SHA-256 & extracting text...'
+                  : bulkFiles.length > 1
+                  ? `Bulk Batch Ready: ${bulkFiles.length} documents selected`
                   : processedDoc
                   ? `Staged: ${processedDoc.fileName}`
-                  : 'Drop a PDF, PNG, or JPEG document here or browse'}
+                  : 'Drop one or multiple PDF, PNG, or JPEG documents here'}
               </div>
               <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono tabular-nums">
-                {processedDoc
+                {bulkFiles.length > 1
+                  ? `${bulkFiles.map((f) => f.name).slice(0, 3).join(', ')}${bulkFiles.length > 3 ? ` +${bulkFiles.length - 3} more` : ''}`
+                  : processedDoc
                   ? `${(processedDoc.fileSizeBytes / 1024).toFixed(1)} KB · ${processedDoc.pageCount} page(s) · ${processedDoc.embeddedQrPayloads.length} QR(s)`
-                  : 'Up to 10 MB · Click to select another file anytime'}
+                  : 'Single file or up to 10 documents for bulk upload'}
               </div>
             </label>
           </div>
@@ -387,23 +411,51 @@ export function QuickScanWidget({
                   <span className="font-mono truncate">SHA-256: {processedDoc.sha256Hash.slice(0, 20)}...</span>
                 </div>
               )}
+
+              {bulkFiles.length > 1 && (
+                <div className="p-2.5 bg-slate-50 dark:bg-[#11192C] border border-slate-200 dark:border-slate-800 rounded-md flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  <span className="font-medium tabular-nums">{bulkFiles.length} documents queued for batch run</span>
+                  <button
+                    type="button"
+                    onClick={() => setBulkFiles([])}
+                    className="text-blue-700 dark:text-blue-400 hover:underline font-medium shrink-0"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
             </div>
 
-            <button
-              type="button"
-              disabled={!processedDoc || docStage !== 'idle'}
-              onClick={() => void handleAnalyzeDoc()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-            >
-              {docStage === 'analyzing' ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Analysing Document...</span>
-                </>
-              ) : (
-                <span>Run Document Verification</span>
-              )}
-            </button>
+            {bulkFiles.length > 1 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onStartBulkDocumentUpload(bulkFiles, {
+                    expectedIssuer: expectedIssuer.trim() || undefined,
+                  });
+                  setBulkFiles([]);
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap"
+              >
+                <span>Queue {bulkFiles.length} Documents for Verification</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!processedDoc || docStage !== 'idle'}
+                onClick={() => void handleAnalyzeDoc()}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              >
+                {docStage === 'analyzing' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Analysing Document...</span>
+                  </>
+                ) : (
+                  <span>Run Document Verification</span>
+                )}
+              </button>
+            )}
           </div>
         </div>
       ) : (

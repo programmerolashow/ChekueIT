@@ -131,6 +131,24 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["shareId", "referenceId", "type", "subjectTitle", "riskScore", "riskClassification", "verificationStatus", "summary", "reportPayload", "originalCreatedAtIso", "createdAt"]
+    },
+    "FeedbackSubmission": {
+      "title": "FeedbackSubmission",
+      "description": "User-submitted feature request or bug report sent from the Quick Feedback modal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submitterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contactEmail": { "type": "string", "minLength": 0, "maxLength": 254 },
+        "category": { "type": "string", "enum": ["feature_request", "bug_report"] },
+        "severityOrPriority": { "type": "string", "enum": ["low", "medium", "high"] },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "pageContext": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["new", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "submitterUid", "category", "severityOrPriority", "subject", "message", "pageContext", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -165,6 +183,10 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Append-only security audit trail."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackSubmission" },
+      "description": "Feature requests and bug reports submitted via Quick Feedback."
     }
   }
 }

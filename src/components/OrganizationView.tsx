@@ -20,6 +20,7 @@ export function OrganizationView({
   authToken,
   onSignIn,
   onSaveUrlReport,
+  onStartBulkUrlJob,
   onSelectReport,
 }: {
   uid: string | null;
@@ -32,6 +33,10 @@ export function OrganizationView({
     subjectTitle: string,
     report: UrlAnalysisReport
   ) => Promise<UnifiedVerificationRecord>;
+  onStartBulkUrlJob: (
+    urls: string[],
+    options?: { intendedPurpose?: string; expectedDomain?: string }
+  ) => Promise<UnifiedVerificationRecord[]>;
   onSelectReport: (record: UnifiedVerificationRecord) => void;
 }) {
   const [orgs, setOrgs] = useState<OrganizationDoc[]>([]);
@@ -183,29 +188,14 @@ export function OrganizationView({
     if (!lines.length) return;
     setError(null);
     setBulkRunning(true);
-    const out: UnifiedVerificationRecord[] = [];
     const activeOrg = orgs.find((o) => o.id === selectedOrgId);
 
     try {
-      for (const line of lines) {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (authToken) headers.Authorization = `Bearer ${authToken}`;
-        const res = await fetch('/api/analyze/url', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            url: line,
-            intendedPurpose: activeOrg ? `Official link for ${activeOrg.name}` : undefined,
-            expectedDomain: activeOrg?.officialDomain,
-          }),
-        });
-        const data = (await res.json()) as { report?: UrlAnalysisReport };
-        if (res.ok && data.report) {
-          const saved = await onSaveUrlReport('url', data.report.destinationDomain || line, data.report);
-          out.push(saved);
-          setBulkResults([...out]);
-        }
-      }
+      const completed = await onStartBulkUrlJob(lines, {
+        intendedPurpose: activeOrg ? `Official link for ${activeOrg.name}` : undefined,
+        expectedDomain: activeOrg?.officialDomain,
+      });
+      setBulkResults(completed);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Bulk verification interrupted.');
     } finally {
