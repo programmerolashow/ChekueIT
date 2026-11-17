@@ -1,21 +1,4 @@
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import {
-  Building2,
-  ClipboardList,
-  FileCheck2,
-  FileText,
-  Globe,
-  LayoutDashboard,
-  LogIn,
-  Menu,
-  MessageSquarePlus,
-  Plug,
-  QrCode,
-  ScrollText,
-  Settings,
-  ShieldCheck,
-  X,
-} from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { AuditLogsView } from './components/AuditLogsView';
 import { DashboardView, type NavPage } from './components/DashboardView';
@@ -29,6 +12,11 @@ import { ReportDetailView } from './components/ReportDetailView';
 import { isHighOrCriticalRisk, RiskAlertToast, type RiskAlertItem } from './components/RiskAlertToast';
 import { SettingsView, type ThemeMode } from './components/SettingsView';
 import { UrlCheckerView } from './components/UrlCheckerView';
+import { CommandPalette } from './components/shell/CommandPalette';
+import { ErrorBoundary } from './components/shell/ErrorBoundary';
+import { NAV } from './components/shell/nav';
+import { BottomTabBar, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
+import { useHashRoute } from './lib/router';
 import { processDocumentFile } from './lib/clientMedia';
 import { auth, googleProvider } from './lib/firebase';
 import {
@@ -53,22 +41,11 @@ import type {
   VerificationType,
 } from './types/security';
 
-const NAV_ITEMS: Array<{ id: NavPage; label: string; Icon: typeof LayoutDashboard; adminOnly?: boolean }> = [
-  { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
-  { id: 'documents', label: 'Document Verification', Icon: FileCheck2 },
-  { id: 'qr', label: 'QR Scanner', Icon: QrCode },
-  { id: 'url', label: 'URL Security Checker', Icon: Globe },
-  { id: 'history', label: 'Verification History', Icon: ClipboardList },
-  { id: 'reports', label: 'Detailed Reports', Icon: FileText },
-  { id: 'organization', label: 'Organization Management', Icon: Building2 },
-  { id: 'integrations', label: 'API Integrations', Icon: Plug },
-  { id: 'audit', label: 'Audit Logs', Icon: ScrollText, adminOnly: true },
-  { id: 'settings', label: 'Settings', Icon: Settings },
-];
-
 export default function App() {
-  const [activePage, setActivePage] = useState<NavPage>('dashboard');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activePage, setActivePage] = useHashRoute('dashboard');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [scanSheetOpen, setScanSheetOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -107,7 +84,7 @@ export default function App() {
 
     let cancelled = false;
     setSharedReportLoading(true);
-    setActivePage('reports');
+    setActivePage('reports', { replace: true });
 
     fetchSharedReport(shareId)
       .then((sharedRecord) => {
@@ -131,6 +108,19 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Global shortcut: Ctrl/⌘ K opens the command palette from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   useEffect(() => {
@@ -468,267 +458,206 @@ export default function App() {
     }
   };
 
-  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || role === 'admin');
-  const activeNavLabel = NAV_ITEMS.find((n) => n.id === activePage)?.label || 'Dashboard';
+  const activeNav = NAV[activePage];
+  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  const shellUser = {
+    displayName: profile?.displayName || firebaseUser?.displayName || firebaseUser?.email || 'Guest',
+    email: profile?.email || firebaseUser?.email || null,
+    role,
+    signedIn: Boolean(firebaseUser),
+  };
+
+  // Non-admins landing on #/audit (e.g. via an old link) fall back to the overview.
+  useEffect(() => {
+    if (activeNav.adminOnly && role !== 'admin' && profile !== null) {
+      setActivePage('dashboard', { replace: true });
+    }
+  }, [activeNav.adminOnly, role, profile, setActivePage]);
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-slate-100">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 bg-[#0B1220] text-slate-200 border-r border-slate-800 shrink-0 print:hidden">
-        <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-800/80">
-          <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
-          <span className="text-base font-bold tracking-tight text-white whitespace-nowrap">ChekueIT</span>
-        </div>
+    <div className="min-h-dvh flex bg-canvas text-ink">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-full focus:bg-brand focus:text-brand-ink"
+      >
+        Skip to content
+      </a>
 
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {visibleNavItems.map(({ id, label, Icon }) => {
-            const active = activePage === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setActivePage(id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-md transition-colors text-left whitespace-nowrap ${
-                  active
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{label}</span>
-              </button>
-            );
-          })}
-        </nav>
+      <Sidebar
+        active={activePage}
+        role={role}
+        user={shellUser}
+        onNavigate={setActivePage}
+        onOpenFeedback={() => setFeedbackOpen(true)}
+        onOpenPalette={() => setPaletteOpen(true)}
+      />
 
-        <div className="px-3 pb-3">
-          <button
-            type="button"
-            onClick={() => setFeedbackOpen(true)}
-            className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-300 bg-slate-900/80 hover:bg-slate-800 hover:text-white border border-slate-800 rounded-md transition-colors whitespace-nowrap"
-          >
-            <MessageSquarePlus className="w-4 h-4 text-blue-400 shrink-0" />
-            <span>Quick Feedback</span>
-          </button>
-        </div>
-
-        <div className="p-4 border-t border-slate-800/80 text-xs">
-          <div className="text-slate-400">Access Level</div>
-          <div className="font-mono uppercase font-semibold text-white mt-0.5">
-            {role === 'business' ? 'Business / Institution' : role}
-          </div>
-          {profile && <div className="text-slate-400 truncate mt-1">{profile.email}</div>}
-        </div>
-      </aside>
-
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex print:hidden">
-          <div className="fixed inset-0 bg-slate-950/60" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="relative w-64 max-w-xs bg-[#0B1220] text-slate-200 flex flex-col z-10">
-            <div className="h-16 px-5 flex items-center justify-between border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-400" />
-                <span className="text-base font-bold text-white">ChekueIT</span>
-              </div>
-              <button type="button" onClick={() => setMobileMenuOpen(false)} className="p-1 text-slate-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-              {visibleNavItems.map(({ id, label, Icon }) => {
-                const active = activePage === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      setActivePage(id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-md text-left ${
-                      active ? 'bg-blue-700 text-white' : 'text-slate-300 hover:bg-slate-800/70'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-            <div className="p-3 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setFeedbackOpen(true);
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-md transition-colors"
-              >
-                <MessageSquarePlus className="w-4 h-4 text-blue-400 shrink-0" />
-                <span>Quick Feedback</span>
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
-
-      {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar */}
-        <header className="h-16 bg-white dark:bg-[#0B1220] border-b border-slate-200 dark:border-slate-800 px-4 lg:px-8 flex items-center justify-between gap-4 shrink-0 print:hidden">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="lg:hidden p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-500 dark:text-slate-400 hidden sm:inline">ChekueIT</span>
-              <span className="text-slate-400 dark:text-slate-600 hidden sm:inline">/</span>
-              <h1 className="font-semibold text-slate-900 dark:text-slate-100 truncate">{activeNavLabel}</h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            {firebaseUser ? (
-              <button
-                type="button"
-                onClick={() => setActivePage('settings')}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
-              >
-                {profile?.displayName || firebaseUser.email}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSignIn}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 dark:bg-blue-700 rounded-md hover:bg-slate-800 dark:hover:bg-blue-600 transition-colors whitespace-nowrap shrink-0"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Sign In</span>
-              </button>
-            )}
-          </div>
-        </header>
+        <TopBar
+          active={activePage}
+          user={shellUser}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          onNavigate={setActivePage}
+          onOpenPalette={() => setPaletteOpen(true)}
+        />
 
         {authError && (
-          <div className="mx-4 lg:mx-8 mt-4 p-3 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 rounded-md text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
-            <span>{authError}</span>
-            <button type="button" onClick={() => setAuthError(null)} className="font-medium underline">
+          <div
+            role="alert"
+            className="mx-4 lg:mx-8 mt-4 px-4 py-3 bg-risk-elevated-soft text-risk-elevated rounded-2xl text-[13px] flex items-start justify-between gap-3 print:hidden"
+          >
+            <span className="min-w-0 wrap-break-word">{authError}</span>
+            <button type="button" onClick={() => setAuthError(null)} className="font-medium underline shrink-0">
               Dismiss
             </button>
           </div>
         )}
 
-        <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">
-          {activePage === 'dashboard' && (
-            <DashboardView
-              records={records}
-              role={role}
-              isSignedIn={Boolean(firebaseUser)}
-              authToken={authToken}
-              isDark={theme === 'dark'}
-              bulkJobs={bulkJobs}
-              onDismissBulkJob={handleDismissBulkJob}
-              onNavigate={setActivePage}
-              onSelectReport={handleSelectReport}
-              onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
-              onStartBulkDocumentUpload={handleStartBulkDocumentUpload}
-            />
-          )}
-
-          {activePage === 'documents' && (
-            <DocumentVerificationView
-              authToken={authToken}
-              onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
-              onStartBulkDocumentUpload={handleStartBulkDocumentUpload}
-            />
-          )}
-
-          {activePage === 'qr' && (
-            <QrScannerView
-              authToken={authToken}
-              onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
-            />
-          )}
-
-          {activePage === 'url' && (
-            <UrlCheckerView
-              authToken={authToken}
-              onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
-            />
-          )}
-
-          {activePage === 'history' && (
-            <HistoryView
-              records={records}
-              onSelectReport={handleSelectReport}
-              onDeleteRecord={handleDeleteRecord}
-            />
-          )}
-
-          {activePage === 'reports' && (
-            sharedReportLoading ? (
-              <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-12 text-center text-sm text-slate-600 dark:text-slate-400">
-                Loading shared verification report...
-              </div>
-            ) : (
-              <ReportDetailView
-                record={selectedReport}
+        <main
+          id="main"
+          tabIndex={-1}
+          className="flex-1 w-full max-w-7xl mx-auto px-4 pt-4 pb-28 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8 lg:pb-12 focus:outline-none print:p-0 print:max-w-none"
+        >
+          <ErrorBoundary resetKey={activePage}>
+            {activePage === 'dashboard' && (
+              <DashboardView
+                records={records}
+                role={role}
+                isSignedIn={Boolean(firebaseUser)}
                 authToken={authToken}
-                onBack={() => setActivePage('history')}
+                isDark={theme === 'dark'}
+                bulkJobs={bulkJobs}
+                onDismissBulkJob={handleDismissBulkJob}
+                onNavigate={setActivePage}
+                onSelectReport={handleSelectReport}
+                onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+                onStartBulkDocumentUpload={handleStartBulkDocumentUpload}
               />
-            )
-          )}
+            )}
 
-          {activePage === 'organization' && (
-            <OrganizationView
-              uid={firebaseUser?.uid || null}
-              email={profile?.email || firebaseUser?.email || null}
-              role={role}
-              authToken={authToken}
-              onSignIn={handleSignIn}
-              onSaveUrlReport={(type, title, rep) => handleSaveReport(type, title, rep)}
-              onStartBulkUrlJob={handleStartBulkUrlJob}
-              onSelectReport={handleSelectReport}
-            />
-          )}
+            {activePage === 'documents' && (
+              <DocumentVerificationView
+                authToken={authToken}
+                onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+                onStartBulkDocumentUpload={handleStartBulkDocumentUpload}
+              />
+            )}
 
-          {activePage === 'integrations' && (
-            <IntegrationsView
-              uid={firebaseUser?.uid || null}
-              email={profile?.email || firebaseUser?.email || null}
-              role={role}
-              onSignIn={handleSignIn}
-            />
-          )}
+            {activePage === 'qr' && (
+              <QrScannerView
+                authToken={authToken}
+                onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+              />
+            )}
 
-          {activePage === 'audit' && (
-            <AuditLogsView
-              uid={firebaseUser?.uid || null}
-              role={role}
-              onSignIn={handleSignIn}
-            />
-          )}
+            {activePage === 'url' && (
+              <UrlCheckerView
+                authToken={authToken}
+                onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+              />
+            )}
 
-          {activePage === 'settings' && (
-            <SettingsView
-              profile={profile}
-              role={role}
-              theme={theme}
-              onThemeChange={setTheme}
-              onProfileUpdated={setProfile}
-              onClearGuestHistory={handleClearGuestCache}
-              onSignIn={handleSignIn}
-              onSignOut={handleSignOut}
-            />
-          )}
+            {activePage === 'history' && (
+              <HistoryView
+                records={records}
+                onSelectReport={handleSelectReport}
+                onDeleteRecord={handleDeleteRecord}
+              />
+            )}
+
+            {activePage === 'reports' && (
+              sharedReportLoading ? (
+                <div className="bg-surface border border-line rounded-2xl p-12 text-center text-sm text-ink-muted">
+                  Loading shared verification report…
+                </div>
+              ) : (
+                <ReportDetailView
+                  record={selectedReport}
+                  authToken={authToken}
+                  onBack={() => setActivePage('history')}
+                />
+              )
+            )}
+
+            {activePage === 'organization' && (
+              <OrganizationView
+                uid={firebaseUser?.uid || null}
+                email={profile?.email || firebaseUser?.email || null}
+                role={role}
+                authToken={authToken}
+                onSignIn={handleSignIn}
+                onSaveUrlReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+                onStartBulkUrlJob={handleStartBulkUrlJob}
+                onSelectReport={handleSelectReport}
+              />
+            )}
+
+            {activePage === 'integrations' && (
+              <IntegrationsView
+                uid={firebaseUser?.uid || null}
+                email={profile?.email || firebaseUser?.email || null}
+                role={role}
+                onSignIn={handleSignIn}
+              />
+            )}
+
+            {activePage === 'audit' && (
+              <AuditLogsView
+                uid={firebaseUser?.uid || null}
+                role={role}
+                onSignIn={handleSignIn}
+              />
+            )}
+
+            {activePage === 'settings' && (
+              <SettingsView
+                profile={profile}
+                role={role}
+                theme={theme}
+                onThemeChange={setTheme}
+                onProfileUpdated={setProfile}
+                onClearGuestHistory={handleClearGuestCache}
+                onSignIn={handleSignIn}
+                onSignOut={handleSignOut}
+              />
+            )}
+          </ErrorBoundary>
         </main>
       </div>
+
+      <BottomTabBar
+        active={activePage}
+        onNavigate={setActivePage}
+        onOpenScan={() => setScanSheetOpen(true)}
+        onOpenMore={() => setMoreSheetOpen(true)}
+      />
+      <ScanSheet open={scanSheetOpen} active={activePage} onClose={() => setScanSheetOpen(false)} onNavigate={setActivePage} />
+      <MoreSheet
+        open={moreSheetOpen}
+        active={activePage}
+        role={role}
+        onClose={() => setMoreSheetOpen(false)}
+        onNavigate={setActivePage}
+        onOpenFeedback={() => setFeedbackOpen(true)}
+      />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        role={role}
+        records={records}
+        theme={theme}
+        signedIn={Boolean(firebaseUser)}
+        onNavigate={setActivePage}
+        onOpenRecord={handleSelectReport}
+        onToggleTheme={toggleTheme}
+        onOpenFeedback={() => setFeedbackOpen(true)}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+      />
+
 
       <RiskAlertToast
         alerts={riskAlerts}
@@ -744,7 +673,7 @@ export default function App() {
         onClose={() => setFeedbackOpen(false)}
         uid={firebaseUser?.uid || null}
         defaultEmail={profile?.email || firebaseUser?.email || null}
-        pageContext={activeNavLabel}
+        pageContext={activeNav.label}
       />
     </div>
   );

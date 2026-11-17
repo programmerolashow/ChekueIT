@@ -1,32 +1,189 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+/*
+ * ChekueIT design tokens
+ * ----------------------
+ * Semantic colours live in CSS variables so light/dark are a single swap and
+ * components never hardcode palette steps. Use the Tailwind utilities generated
+ * from @theme below: bg-canvas, bg-surface, bg-sunken, border-line, text-ink,
+ * text-ink-muted, text-ink-faint, bg-brand, text-brand, bg-brand-soft and the
+ * risk-* scale. Rules: rounded-full buttons, no box shadows, Solar icons.
+ */
+:root {
+  --canvas: #f6f7f9;
+  --surface: #ffffff;
+  --sunken: #f1f3f6;
+  --raised: #fbfcfd;
+  --line: #e3e6eb;
+  --line-strong: #cfd4dc;
+  --ink: #0d1421;
+  --ink-muted: #4d5767;
+  --ink-faint: #7d8696;
+  --brand: #0b6b57;
+  --brand-hover: #095a49;
+  --brand-ink: #ffffff;
+  --brand-soft: #e6f2ee;
+  --brand-soft-ink: #0b5847;
+  --focus: #0b6b57;
+
+  --risk-low: #0f7b55;
+  --risk-low-soft: #e5f4ed;
+  --risk-moderate: #2f6fb0;
+  --risk-moderate-soft: #e8f0f9;
+  --risk-elevated: #a86a00;
+  --risk-elevated-soft: #fbf1df;
+  --risk-high: #c2410c;
+  --risk-high-soft: #fcebe2;
+  --risk-critical: #b42318;
+  --risk-critical-soft: #fbe8e6;
+
+  --nav: #ffffff;
+  --nav-line: #e3e6eb;
+  --nav-ink: #4d5767;
+  --nav-ink-active: #0d1421;
+  --nav-active: #eef1f4;
+
+  --chart-grid: #e8ebef;
+  --chart-axis: #7d8696;
+
+  color-scheme: light;
+}
+
+.dark {
+  --canvas: #070c16;
+  --surface: #0b1220;
+  --sunken: #0f1828;
+  --raised: #111b2d;
+  --line: #1c2638;
+  --line-strong: #2a3650;
+  --ink: #e8ecf2;
+  --ink-muted: #a3adbd;
+  --ink-faint: #6f7a8d;
+  --brand: #3cc4a0;
+  --brand-hover: #5ad3b2;
+  --brand-ink: #04140f;
+  --brand-soft: #0e2a24;
+  --brand-soft-ink: #7fe0c4;
+  --focus: #3cc4a0;
+
+  --risk-low: #4ccf96;
+  --risk-low-soft: #0f2a20;
+  --risk-moderate: #6aa7e8;
+  --risk-moderate-soft: #112238;
+  --risk-elevated: #e3a83b;
+  --risk-elevated-soft: #2b2110;
+  --risk-high: #f0844f;
+  --risk-high-soft: #2f1a10;
+  --risk-critical: #f2655a;
+  --risk-critical-soft: #331414;
+
+  --nav: #0b1220;
+  --nav-line: #1c2638;
+  --nav-ink: #a3adbd;
+  --nav-ink-active: #ffffff;
+  --nav-active: #16213a;
+
+  --chart-grid: #1a2436;
+  --chart-axis: #6f7a8d;
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-soft-ink: var(--brand-soft-ink);
+  --color-focus: var(--focus);
+
+  --color-risk-low: var(--risk-low);
+  --color-risk-low-soft: var(--risk-low-soft);
+  --color-risk-moderate: var(--risk-moderate);
+  --color-risk-moderate-soft: var(--risk-moderate-soft);
+  --color-risk-elevated: var(--risk-elevated);
+  --color-risk-elevated-soft: var(--risk-elevated-soft);
+  --color-risk-high: var(--risk-high);
+  --color-risk-high-soft: var(--risk-high-soft);
+  --color-risk-critical: var(--risk-critical);
+  --color-risk-critical-soft: var(--risk-critical-soft);
+
+  --color-nav: var(--nav);
+  --color-nav-line: var(--nav-line);
+  --color-nav-ink: var(--nav-ink);
+  --color-nav-ink-active: var(--nav-ink-active);
+  --color-nav-active: var(--nav-active);
 }
 
 @layer base {
-  body {
-    font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
   }
 
-  .dark body {
-    background-color: #060b16;
-    color: #e2e8f0;
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-feature-settings: "ss01", "cv11";
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
     text-wrap: balance;
+    letter-spacing: -0.012em;
+  }
+
+  /* One consistent, visible focus ring for keyboard users */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* Prevent iOS zoom on focus: inputs must be >= 16px on small screens */
+  @media (max-width: 639px) {
+    input, select, textarea {
+      font-size: 16px;
+    }
+  }
+
+  ::selection {
+    background: var(--brand-soft);
+    color: var(--brand-soft-ink);
   }
 }
 
-.tabular-nums {
+@utility tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* iOS/Android safe areas for the mobile top bar & bottom tab bar */
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -34,5 +191,25 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .chekueit-no-print {
+    display: none !important;
+  }
+  .chekueit-print-card {
+    break-inside: avoid;
+    border-color: #d0d5dd !important;
+    background: #ffffff !important;
   }
 }

@@ -1,75 +1,86 @@
-import { AlertOctagon, AlertTriangle, CheckCircle2, HelpCircle, ShieldCheck, XCircle } from 'lucide-react';
 import type { RiskClassification, VerificationStatus } from '../types/security';
+import { AlertOctagon, AlertTriangle, CheckCircle2, HelpCircle, ShieldCheck, XCircle, type IconComponent } from './ui/icons';
+import { Badge, cx, riskTone, type Tone } from './ui/primitives';
+
+const STATUS_CONFIG: Record<VerificationStatus, { label: string; tone: Tone; Icon: IconComponent }> = {
+  VERIFIED: { label: 'Verified', tone: 'low', Icon: ShieldCheck },
+  'SAFE INDICATORS': { label: 'Safe indicators', tone: 'moderate', Icon: CheckCircle2 },
+  UNVERIFIED: { label: 'Unverified', tone: 'neutral', Icon: HelpCircle },
+  SUSPICIOUS: { label: 'Suspicious', tone: 'elevated', Icon: AlertTriangle },
+  'HIGH RISK': { label: 'High risk', tone: 'critical', Icon: AlertOctagon },
+  'ANALYSIS FAILED': { label: 'Analysis failed', tone: 'neutral', Icon: XCircle },
+};
 
 export function VerificationStatusBadge({ status }: { status: VerificationStatus }) {
-  const config: Record<
-    VerificationStatus,
-    { label: string; classes: string; Icon: typeof ShieldCheck }
-  > = {
-    VERIFIED: {
-      label: 'VERIFIED',
-      classes: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80',
-      Icon: ShieldCheck,
-    },
-    'SAFE INDICATORS': {
-      label: 'SAFE INDICATORS',
-      classes: 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border-sky-200 dark:border-sky-800/80',
-      Icon: CheckCircle2,
-    },
-    UNVERIFIED: {
-      label: 'UNVERIFIED',
-      classes: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700',
-      Icon: HelpCircle,
-    },
-    SUSPICIOUS: {
-      label: 'SUSPICIOUS',
-      classes: 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/80',
-      Icon: AlertTriangle,
-    },
-    'HIGH RISK': {
-      label: 'HIGH RISK',
-      classes: 'bg-red-50 dark:bg-red-950/60 text-red-800 dark:text-red-300 border-red-200 dark:border-red-800/80',
-      Icon: AlertOctagon,
-    },
-    'ANALYSIS FAILED': {
-      label: 'ANALYSIS FAILED',
-      classes: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700',
-      Icon: XCircle,
-    },
-  };
-
-  const { label, classes, Icon } = config[status] || config.UNVERIFIED;
-
+  const { label, tone, Icon } = STATUS_CONFIG[status] || STATUS_CONFIG.UNVERIFIED;
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tracking-tight border rounded-md whitespace-nowrap shrink-0 ${classes}`}
-    >
-      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-      <span>{label}</span>
+    <Badge tone={tone} icon={Icon}>
+      {label}
+    </Badge>
+  );
+}
+
+const SCORE_TEXT: Record<Tone, string> = {
+  neutral: 'text-ink-muted',
+  brand: 'text-brand',
+  low: 'text-risk-low',
+  moderate: 'text-risk-moderate',
+  elevated: 'text-risk-elevated',
+  high: 'text-risk-high',
+  critical: 'text-risk-critical',
+};
+
+const SCORE_BAR: Record<Tone, string> = {
+  neutral: 'bg-ink-faint',
+  brand: 'bg-brand',
+  low: 'bg-risk-low',
+  moderate: 'bg-risk-moderate',
+  elevated: 'bg-risk-elevated',
+  high: 'bg-risk-high',
+  critical: 'bg-risk-critical',
+};
+
+/** Compact score readout: number + 0–100 meter + classification. */
+export function RiskScorePill({
+  score,
+  classification,
+  compact,
+}: {
+  score: number;
+  classification: RiskClassification;
+  compact?: boolean;
+}) {
+  const tone = riskTone(score);
+  const pct = Math.min(100, Math.max(0, score));
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap shrink-0" title={`${score}/100 · ${classification}`}>
+      <span className={cx('font-mono text-[13px] font-semibold tabular-nums w-6 text-right', SCORE_TEXT[tone])}>{score}</span>
+      <span className="relative h-1.5 w-12 rounded-full bg-sunken overflow-hidden" aria-hidden="true">
+        <span className={cx('absolute inset-y-0 left-0 rounded-full', SCORE_BAR[tone])} style={{ width: `${Math.max(4, pct)}%` }} />
+      </span>
+      {!compact && <span className="text-xs text-ink-muted">{classification.replace(' Risk', '')}</span>}
+      <span className="sr-only">{`Risk score ${score} of 100, ${classification}`}</span>
     </span>
   );
 }
 
-export function RiskScorePill({
-  score,
-  classification,
-}: {
-  score: number;
-  classification: RiskClassification;
-}) {
-  let colorClass = 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800/80';
-  if (score >= 80) colorClass = 'text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-800/80';
-  else if (score >= 60) colorClass = 'text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-800/80';
-  else if (score >= 40) colorClass = 'text-orange-800 dark:text-orange-300 bg-orange-50 dark:bg-orange-950/60 border-orange-200 dark:border-orange-800/80';
-  else if (score >= 20) colorClass = 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80';
-
+export function RiskMeterLarge({ score, classification }: { score: number; classification: RiskClassification }) {
+  const tone = riskTone(score);
+  const pct = Math.min(100, Math.max(0, score));
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium border rounded-md whitespace-nowrap shrink-0 tabular-nums ${colorClass}`}
-    >
-      <span className="font-mono font-semibold">{score}/100</span>
-      <span aria-hidden="true">·</span>
-      <span>{classification}</span>
-    </span>
+    <div className="min-w-0">
+      <div className="flex items-baseline gap-1.5">
+        <span className={cx('font-mono text-4xl font-semibold tabular-nums leading-none', SCORE_TEXT[tone])}>{score}</span>
+        <span className="text-sm text-ink-faint">/100</span>
+      </div>
+      <div className="mt-3 flex gap-1" aria-hidden="true">
+        {[20, 40, 60, 80, 100].map((edge, i) => {
+          const segTone: Tone = (['low', 'moderate', 'elevated', 'high', 'critical'] as Tone[])[i];
+          const filled = pct >= edge - 20;
+          return <span key={edge} className={cx('h-1.5 flex-1 rounded-full', filled ? SCORE_BAR[segTone] : 'bg-sunken')} />;
+        })}
+      </div>
+      <div className={cx('mt-2 text-sm font-medium', SCORE_TEXT[tone])}>{classification}</div>
+    </div>
   );
 }

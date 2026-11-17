@@ -11,6 +11,7 @@ import helmet from 'helmet';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 import { analyzeDocument } from './src/server/documentAnalyzer.ts';
 import { signReport, verifyReportSignature } from './src/server/reportIntegrity.ts';
+import { probeProviderHealth } from './src/server/providerProbe.ts';
 import { getProviderHealthStatus } from './src/server/threatIntel.ts';
 import { analyzeUrl } from './src/server/urlAnalyzer.ts';
 import type {
@@ -177,8 +178,17 @@ async function startServer() {
     });
   });
 
-  app.get('/api/providers', apiGeneralLimiter, (_req, res) => {
-    res.json({ providers: getProviderHealthStatus() });
+  app.get('/api/providers', apiGeneralLimiter, async (req, res) => {
+    if (req.query.probe !== '1') {
+      res.json({ providers: getProviderHealthStatus() });
+      return;
+    }
+    try {
+      res.json({ providers: await probeProviderHealth(req.query.refresh === '1') });
+    } catch (err) {
+      console.error('Provider probe failed:', err);
+      res.json({ providers: getProviderHealthStatus() });
+    }
   });
 
   app.post('/api/analyze/url', analysisLimiter, optionalFirebaseAuth, async (req: AuthenticatedRequest, res) => {
@@ -362,7 +372,9 @@ async function startServer() {
       }
 
       const keyDoc = keySnap.docs[0];
-      await keyDoc.ref.update({ usageCount: FieldValue.increment(1) }).catch(() => {});
+      await keyDoc.ref
+        .update({ usageCount: FieldValue.increment(1), lastUsedAt: FieldValue.serverTimestamp() })
+        .catch(() => {});
 
       const body = req.body as {
         url?: string;

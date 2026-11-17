@@ -13,11 +13,27 @@ const INTEL_TTL_MS = 10 * 60 * 1000;
 const FEED_TTL_MS = 30 * 60 * 1000;
 const RDAP_TTL_MS = 60 * 60 * 1000;
 
-async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 4000): Promise<Response> {
+/** abuse.ch issues free Auth-Keys; when URLHAUS_AUTH_KEY is set it is sent on every request. */
+export function urlhausHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
+  const authKey = process.env.URLHAUS_AUTH_KEY?.trim();
+  if (authKey) headers['Auth-Key'] = authKey;
+  return headers;
+}
+
+/**
+ * Some providers (notably rdap.org) answer HTTP 403 to Node's default
+ * User-Agent, which silently disabled domain-age checks. Identify ourselves.
+ */
+const PROVIDER_USER_AGENT = 'ChekueIT/1.0 (security verification service)';
+
+export async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 4000): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const headers = new Headers(init.headers);
+  if (!headers.has('User-Agent')) headers.set('User-Agent', PROVIDER_USER_AGENT);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, { ...init, headers, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
@@ -106,7 +122,7 @@ async function checkUrlhaus(targetUrl: string, hostname: string): Promise<Threat
     form.set('url', targetUrl);
     const res = await fetchWithTimeout('https://urlhaus-api.abuse.ch/v1/url/', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: urlhausHeaders(),
       body: form.toString(),
     }, 3500);
 
@@ -136,7 +152,7 @@ async function checkUrlhaus(targetUrl: string, hostname: string): Promise<Threat
     hostForm.set('host', hostname);
     const hostRes = await fetchWithTimeout('https://urlhaus-api.abuse.ch/v1/host/', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: urlhausHeaders(),
       body: hostForm.toString(),
     }, 3500);
 
@@ -475,4 +491,9 @@ export function getProviderHealthStatus(): ProviderHealthInfo[] {
       cacheEntries: urlIntelCache.size,
     },
   ];
+}
+
+/** Number of URLs in the cached OpenPhish feed, or null when not cached / expired. */
+export function getOpenPhishCachedSize(): number | null {
+  return openPhishFeedCache && openPhishFeedCache.expiresAt > Date.now() ? openPhishFeedCache.urls.size : null;
 }

@@ -186,6 +186,12 @@ export interface ProviderHealthInfo {
   mode: string;
   description: string;
   cacheEntries: number;
+  /** Populated by live probes (GET /api/providers?probe=1). */
+  health?: 'operational' | 'degraded' | 'down' | 'not_configured';
+  detail?: string;
+  latencyMs?: number;
+  httpStatus?: number;
+  checkedAt?: string;
 }
 
 export type BulkItemStatus = 'pending' | 'processing' | 'completed' | 'failed';

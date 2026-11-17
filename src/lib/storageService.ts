@@ -66,6 +66,8 @@ export interface ApiKeyDoc {
   status: 'active' | 'revoked';
   usageCount: number;
   createdAtIso: string;
+  /** Set by the server on each authenticated /api/v1 request; null if never used. */
+  lastUsedAtIso: string | null;
 }
 
 export interface AuditLogDoc {
@@ -568,6 +570,7 @@ export async function createDeveloperApiKey(params: {
         status: 'active',
         usageCount: 0,
         createdAtIso: new Date().toISOString(),
+        lastUsedAtIso: null,
       },
     };
   } catch (error) {
@@ -579,9 +582,9 @@ export async function fetchDeveloperApiKeys(uid: string, role: UserRole): Promis
   const path = 'apiKeys';
   try {
     const colRef = collection(db, 'apiKeys');
-    const q = role === 'admin' ? query(colRef, limit(50)) : query(colRef, where('ownerUid', '==', uid), limit(50));
+    const q = role === 'admin' ? query(colRef, limit(200)) : query(colRef, where('ownerUid', '==', uid), limit(200));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    const keys: ApiKeyDoc[] = snap.docs.map((d) => {
       const data = d.data();
       return {
         id: d.id,
@@ -593,8 +596,11 @@ export async function fetchDeveloperApiKeys(uid: string, role: UserRole): Promis
         status: data.status === 'revoked' ? 'revoked' : 'active',
         usageCount: Number(data.usageCount || 0),
         createdAtIso: tsToIso(data.createdAt),
+        lastUsedAtIso: data.lastUsedAt instanceof Timestamp ? data.lastUsedAt.toDate().toISOString() : null,
       };
     });
+    // Sorted client-side (newest first) to avoid requiring a new composite index.
+    return keys.sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
   } catch (error) {
     handleFirestoreError(error, 'list', path);
   }
