@@ -1,0 +1,127 @@
+import type { DocumentAnalysisReport, UrlAnalysisReport } from '../types/security';
+import type { ProcessedDocumentClientResult } from './clientMedia';
+
+/**
+ * Single client for the analysis endpoints. Previously each scan surface
+ * (three pages, the dashboard widget and the bulk queue) carried its own copy
+ * of this fetch logic.
+ */
+
+export interface DocumentContext {
+  claimedCategory?: string;
+  expectedIssuer?: string;
+  expectedDomain?: string;
+}
+
+export interface UrlContext {
+  intendedPurpose?: string;
+  expectedDomain?: string;
+}
+
+export const AUTO_CATEGORY = 'Auto-detect';
+
+export const DOCUMENT_CATEGORIES = [
+  AUTO_CATEGORY,
+  'Academic Transcript',
+  'University Certificate / Diploma',
+  'Admission Letter',
+  'Student Identification Card',
+  'Government-Issued ID',
+  'Employment Letter',
+  'Business Registration Document',
+  'Invoice / Financial Receipt',
+  'Other Digital Credential',
+];
+
+export const QR_PURPOSE_PRESETS = [
+  'University Admission Verification',
+  'Student Portal Access',
+  'Certificate Verification',
+  'Payment Confirmation',
+  'Event Registration',
+  'Official Institutional Website',
+];
+
+function clean(value: string | undefined, max: number): string | undefined {
+  const v = value?.trim();
+  return v ? v.slice(0, max) : undefined;
+}
+
+async function postJson<T>(path: string, body: unknown, authToken: string | null): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  let res: Response;
+  try {
+    res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body) });
+  } catch {
+    throw new Error('Network error. Check your connection and try again.');
+  }
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    if (res.status === 429) throw new Error(data.error || 'Too many checks in a minute. Wait a moment and try again.');
+    if (res.status === 413) throw new Error('This file is too large to analyse. The limit is 10 MB.');
+    throw new Error(data.error || `Analysis failed (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export async function requestUrlAnalysis(
+  url: string,
+  context: UrlContext,
+  authToken: string | null
+): Promise<UrlAnalysisReport> {
+  const data = await postJson<{ report?: UrlAnalysisReport }>(
+    '/api/analyze/url',
+    {
+      url: url.trim(),
+      intendedPurpose: clean(context.intendedPurpose, 300),
+      expectedDomain: clean(context.expectedDomain, 200),
+    },
+    authToken
+  );
+  if (!data.report) throw new Error('The server returned no report.');
+  return data.report;
+}
+
+export async function requestDocumentAnalysis(
+  doc: ProcessedDocumentClientResult,
+  context: DocumentContext,
+  authToken: string | null
+): Promise<DocumentAnalysisReport> {
+  const data = await postJson<{ report?: DocumentAnalysisReport }>(
+    '/api/analyze/document',
+    {
+      fileName: doc.fileName,
+      mimeType: doc.mimeType,
+      fileSizeBytes: doc.fileSizeBytes,
+      rawBase64: doc.rawBase64,
+      pageImagesBase64: doc.pageImagesBase64,
+      extractedPdfText: doc.extractedPdfText,
+      pageCount: doc.pageCount,
+      embeddedQrPayloads: doc.embeddedQrPayloads,
+      claimedCategory: context.claimedCategory === AUTO_CATEGORY ? undefined : clean(context.claimedCategory, 100),
+      expectedIssuer: clean(context.expectedIssuer, 140),
+      expectedDomain: clean(context.expectedDomain, 200),
+    },
+    authToken
+  );
+  if (!data.report) throw new Error('The server returned no report.');
+  return data.report;
+}
+
+/** Best-effort guess of what a QR payload is, for display before analysis. */
+export function describePayload(payload: string): { kind: string; display: string } {
+  const p = payload.trim();
+  if (/^https?:\/\//i.test(p)) {
+    try {
+      return { kind: 'Link', display: new URL(p).host };
+    } catch {
+      return { kind: 'Link', display: p.slice(0, 80) };
+    }
+  }
+  if (/^WIFI:/i.test(p)) return { kind: 'Wi-Fi network', display: /S:([^;]+)/i.exec(p)?.[1] ?? 'Wi-Fi' };
+  if (/^BEGIN:VCARD/i.test(p)) return { kind: 'Contact card', display: /FN:([^\n\r]+)/i.exec(p)?.[1] ?? 'vCard' };
+  if (/^(upi|bitcoin|ethereum|lightning|paypal):/i.test(p)) return { kind: 'Payment request', display: p.split(':')[0].toUpperCase() };
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(p)) return { kind: 'Link', display: p.split('/')[0] };
+  return { kind: 'Text', display: p.slice(0, 80) };
+}

@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey: st
     if (!this.state.error) return this.props.children;
     return (
       <Card className="text-center py-12">
-        <div className="size-12 rounded-full bg-risk-elevated-soft text-risk-elevated flex items-center justify-center mx-auto mb-4">
+        <div className="size-12 rounded-full bg-risk-elevated-soft text-risk-elevated-ink flex items-center justify-center mx-auto mb-4">
           <AlertTriangle weight="bold" className="size-6" />
         </div>
         <h2 className="text-base font-semibold text-ink">This screen ran into a problem</h2>

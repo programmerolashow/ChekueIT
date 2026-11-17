@@ -17,6 +17,7 @@ import { ErrorBoundary } from './components/shell/ErrorBoundary';
 import { NAV } from './components/shell/nav';
 import { BottomTabBar, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
 import { useHashRoute } from './lib/router';
+import { requestDocumentAnalysis, requestUrlAnalysis } from './lib/analysisApi';
 import { processDocumentFile } from './lib/clientMedia';
 import { auth, googleProvider } from './lib/firebase';
 import {
@@ -322,33 +323,8 @@ export default function App() {
           updateBulkJobItem(jobId, itemId, { status: 'processing' });
           try {
             const processed = await processDocumentFile(file);
-            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-            if (authToken) headers.Authorization = `Bearer ${authToken}`;
-
-            const res = await fetch('/api/analyze/document', {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                fileName: processed.fileName,
-                mimeType: processed.mimeType,
-                fileSizeBytes: processed.fileSizeBytes,
-                rawBase64: processed.rawBase64,
-                pageImagesBase64: processed.pageImagesBase64,
-                extractedPdfText: processed.extractedPdfText,
-                pageCount: processed.pageCount,
-                embeddedQrPayloads: processed.embeddedQrPayloads,
-                claimedCategory: options?.claimedCategory,
-                expectedIssuer: options?.expectedIssuer,
-                expectedDomain: options?.expectedDomain,
-              }),
-            });
-
-            const data = (await res.json()) as { report?: DocumentAnalysisReport; error?: string };
-            if (!res.ok || !data.report) {
-              throw new Error(data.error || 'Document forensic analysis failed.');
-            }
-
-            const saved = await handleSaveReport('document', processed.fileName, data.report, {
+            const report = await requestDocumentAnalysis(processed, options ?? {}, authToken);
+            const saved = await handleSaveReport('document', processed.fileName, report, {
               selectAfterSave: false,
             });
             updateBulkJobItem(jobId, itemId, { status: 'completed', record: saved });
@@ -398,23 +374,8 @@ export default function App() {
         const itemId = items[i].id;
         updateBulkJobItem(jobId, itemId, { status: 'processing' });
         try {
-          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-          if (authToken) headers.Authorization = `Bearer ${authToken}`;
-
-          const res = await fetch('/api/analyze/url', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              url: line,
-              intendedPurpose: options?.intendedPurpose,
-              expectedDomain: options?.expectedDomain,
-            }),
-          });
-          const data = (await res.json()) as { report?: UrlAnalysisReport; error?: string };
-          if (!res.ok || !data.report) {
-            throw new Error(data.error || 'URL verification failed.');
-          }
-          const saved = await handleSaveReport('url', data.report.destinationDomain || line, data.report, {
+          const report = await requestUrlAnalysis(line, options ?? {}, authToken);
+          const saved = await handleSaveReport('url', report.destinationDomain || line, report, {
             selectAfterSave: false,
           });
           completedRecords.push(saved);
@@ -507,7 +468,7 @@ export default function App() {
         {authError && (
           <div
             role="alert"
-            className="mx-4 lg:mx-8 mt-4 px-4 py-3 bg-risk-elevated-soft text-risk-elevated rounded-2xl text-[13px] flex items-start justify-between gap-3 print:hidden"
+            className="mx-4 lg:mx-8 mt-4 px-4 py-3 bg-risk-elevated-soft text-risk-elevated-ink rounded-2xl text-[13px] flex items-start justify-between gap-3 print:hidden"
           >
             <span className="min-w-0 wrap-break-word">{authError}</span>
             <button type="button" onClick={() => setAuthError(null)} className="font-medium underline shrink-0">
@@ -535,6 +496,7 @@ export default function App() {
                 onSelectReport={handleSelectReport}
                 onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
                 onStartBulkDocumentUpload={handleStartBulkDocumentUpload}
+                onSignIn={handleSignIn}
               />
             )}
 
@@ -543,6 +505,7 @@ export default function App() {
                 authToken={authToken}
                 onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
                 onStartBulkDocumentUpload={handleStartBulkDocumentUpload}
+                onSelectReport={handleSelectReport}
               />
             )}
 
@@ -550,6 +513,7 @@ export default function App() {
               <QrScannerView
                 authToken={authToken}
                 onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+                onSelectReport={handleSelectReport}
               />
             )}
 
@@ -557,6 +521,7 @@ export default function App() {
               <UrlCheckerView
                 authToken={authToken}
                 onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
+                onSelectReport={handleSelectReport}
               />
             )}
 

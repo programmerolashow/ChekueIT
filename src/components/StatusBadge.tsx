@@ -23,11 +23,11 @@ export function VerificationStatusBadge({ status }: { status: VerificationStatus
 const SCORE_TEXT: Record<Tone, string> = {
   neutral: 'text-ink-muted',
   brand: 'text-brand',
-  low: 'text-risk-low',
-  moderate: 'text-risk-moderate',
-  elevated: 'text-risk-elevated',
-  high: 'text-risk-high',
-  critical: 'text-risk-critical',
+  low: 'text-risk-low-ink',
+  moderate: 'text-risk-moderate-ink',
+  elevated: 'text-risk-elevated-ink',
+  high: 'text-risk-high-ink',
+  critical: 'text-risk-critical-ink',
 };
 
 const SCORE_BAR: Record<Tone, string> = {

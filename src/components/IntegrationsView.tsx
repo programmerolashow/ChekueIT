@@ -26,6 +26,7 @@ import {
   EmptyState,
   Field,
   Input,
+  Notice as BaseNotice,
   PageHeader,
   SegmentedControl,
   Skeleton,
@@ -193,16 +194,10 @@ function ProviderHealthSection() {
 }
 
 function Notice({ tone, children }: { tone: 'critical' | 'elevated' | 'low'; children: React.ReactNode }) {
-  const cls = {
-    critical: 'bg-risk-critical-soft text-risk-critical',
-    elevated: 'bg-risk-elevated-soft text-risk-elevated',
-    low: 'bg-risk-low-soft text-risk-low',
-  }[tone];
   return (
-    <div role={tone === 'low' ? 'status' : 'alert'} className={cx('flex items-start gap-2.5 px-4 py-3 rounded-2xl text-[13px] leading-5', cls)}>
-      <AlertTriangle weight="bold" className="size-4 shrink-0 mt-0.5" />
-      <div className="min-w-0">{children}</div>
-    </div>
+    <BaseNotice tone={tone} icon={AlertTriangle}>
+      {children}
+    </BaseNotice>
   );
 }
 
@@ -343,7 +338,7 @@ function ApiKeysSection({
                   aria-describedby={nameError ? 'key-label-error' : undefined}
                 />
                 {nameError && (
-                  <p id="key-label-error" className="text-xs text-risk-critical mt-1.5">
+                  <p id="key-label-error" className="text-xs text-risk-critical-ink mt-1.5">
                     {nameError}
                   </p>
                 )}
@@ -383,7 +378,7 @@ function ApiKeysSection({
                   {copiedKey === 'secret' ? 'Copied' : 'Copy key'}
                 </Button>
               </div>
-              {copyFailed && <p className="text-xs text-risk-critical">Clipboard blocked. Select the key above and copy it manually.</p>}
+              {copyFailed && <p className="text-xs text-risk-critical-ink">Clipboard blocked. Select the key above and copy it manually.</p>}
               <button type="button" onClick={() => setNewSecret(null)} className="text-[13px] font-medium text-brand-soft-ink underline">
                 I've stored it safely. Hide the key.
               </button>
@@ -422,7 +417,7 @@ function ApiKeysSection({
                         </div>
                       </div>
                       {k.status === 'active' && (
-                        <Button size="sm" variant="ghost" className="text-risk-critical -mr-2" onClick={() => setRevokeTarget(k)}>
+                        <Button size="sm" variant="ghost" className="text-risk-critical-ink -mr-2" onClick={() => setRevokeTarget(k)}>
                           Revoke
                         </Button>
                       )}
@@ -455,7 +450,7 @@ function ApiKeysSection({
                           <td className="py-3 px-3 text-ink-muted whitespace-nowrap" title={k.createdAtIso}>{relativeTime(k.createdAtIso)}</td>
                           <td className="py-3 pl-3 pr-5 text-right">
                             {k.status === 'active' && (
-                              <Button size="sm" variant="ghost" className="text-risk-critical" onClick={() => setRevokeTarget(k)}>
+                              <Button size="sm" variant="ghost" className="text-risk-critical-ink" onClick={() => setRevokeTarget(k)}>
                                 Revoke
                               </Button>
                             )}
@@ -605,7 +600,7 @@ function ApiConsoleSection({ sessionSecret }: { sessionSecret: string | null }) 
           <Button type="submit" variant="primary" icon={Send} loading={sending} disabled={!keyLooksValid || !url.trim()}>
             {sending ? 'Analysing… (up to ~20 s)' : 'Send request'}
           </Button>
-          {!keyLooksValid && apiKey.length > 0 && <span className="text-xs text-risk-critical">Keys start with chk_ followed by letters and digits.</span>}
+          {!keyLooksValid && apiKey.length > 0 && <span className="text-xs text-risk-critical-ink">Keys start with chk_ followed by letters and digits.</span>}
         </div>
       </form>
 
@@ -833,7 +828,7 @@ function ParamTable({ rows }: { rows: Array<[string, string, string, string]> })
           <dt className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-mono text-[13px] text-ink">{name}</span>
             <span className="text-xs text-ink-faint">{type}</span>
-            {req === 'Required' && <span className="text-[11px] font-medium text-risk-high">required</span>}
+            {req === 'Required' && <span className="text-[11px] font-medium text-risk-high-ink">required</span>}
           </dt>
           <dd className="text-[13px] text-ink-muted leading-5 mt-1 sm:mt-0">{desc}</dd>
         </div>

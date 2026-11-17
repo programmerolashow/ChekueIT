@@ -175,11 +175,11 @@ export type Tone = 'neutral' | 'brand' | 'low' | 'moderate' | 'elevated' | 'high
 const TONES: Record<Tone, string> = {
   neutral: 'bg-sunken text-ink-muted',
   brand: 'bg-brand-soft text-brand-soft-ink',
-  low: 'bg-risk-low-soft text-risk-low',
-  moderate: 'bg-risk-moderate-soft text-risk-moderate',
-  elevated: 'bg-risk-elevated-soft text-risk-elevated',
-  high: 'bg-risk-high-soft text-risk-high',
-  critical: 'bg-risk-critical-soft text-risk-critical',
+  low: 'bg-risk-low-soft text-risk-low-ink',
+  moderate: 'bg-risk-moderate-soft text-risk-moderate-ink',
+  elevated: 'bg-risk-elevated-soft text-risk-elevated-ink',
+  high: 'bg-risk-high-soft text-risk-high-ink',
+  critical: 'bg-risk-critical-soft text-risk-critical-ink',
 };
 
 export function Badge({
@@ -244,7 +244,7 @@ export function Field({
       </label>
       {children}
       {error ? (
-        <p className="text-xs text-risk-critical">{error}</p>
+        <p className="text-xs text-risk-critical-ink">{error}</p>
       ) : hint ? (
         <p className="text-xs text-ink-faint leading-5">{hint}</p>
       ) : null}
@@ -502,4 +502,39 @@ export function ConfirmDialog({
 
 export function Skeleton({ className }: { className?: string }) {
   return <div className={cx('animate-pulse rounded-lg bg-sunken', className)} aria-hidden="true" />;
+}
+
+/* --------------------------------------------------------------- Notice */
+
+const NOTICE_TONES = {
+  critical: 'bg-risk-critical-soft text-risk-critical-ink',
+  elevated: 'bg-risk-elevated-soft text-risk-elevated-ink',
+  low: 'bg-risk-low-soft text-risk-low-ink',
+  neutral: 'bg-sunken text-ink-muted',
+} as const;
+
+/** Inline callout. Errors and warnings are announced; success/neutral are polite. */
+export function Notice({
+  tone,
+  icon: Icon,
+  children,
+  className,
+  action,
+}: {
+  tone: keyof typeof NOTICE_TONES;
+  icon?: IconComponent;
+  children: ReactNode;
+  className?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div
+      role={tone === 'critical' || tone === 'elevated' ? 'alert' : 'status'}
+      className={cx('flex items-start gap-2.5 px-4 py-3 rounded-2xl text-[13px] leading-5', NOTICE_TONES[tone], className)}
+    >
+      {Icon && <Icon weight="bold" className="size-4 shrink-0 mt-0.5" />}
+      <div className="min-w-0 flex-1 wrap-break-word">{children}</div>
+      {action && <div className="shrink-0 -my-1">{action}</div>}
+    </div>
+  );
 }

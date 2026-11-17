@@ -27,16 +27,24 @@
   --brand-soft-ink: #0b5847;
   --focus: #0b6b57;
 
-  --risk-low: #0f7b55;
+  /* Risk marks (bars, dots, lines). Validated with the dataviz palette checker:
+     light set passes all checks; amber's sub-3:1 contrast is relieved by labels. */
+  --risk-low: #12805a;
+  --risk-moderate: #3a6fd0;
+  --risk-elevated: #d9a404;
+  --risk-high: #cf4d12;
+  --risk-critical: #9c1c38;
+  /* Risk text (labels on soft fills / surface). >= 4.5:1, never the mark colour. */
+  --risk-low-ink: #0b5e41;
+  --risk-moderate-ink: #2552a6;
+  --risk-elevated-ink: #7d5400;
+  --risk-high-ink: #a03a0c;
+  --risk-critical-ink: #8a1631;
   --risk-low-soft: #e5f4ed;
-  --risk-moderate: #2f6fb0;
-  --risk-moderate-soft: #e8f0f9;
-  --risk-elevated: #a86a00;
-  --risk-elevated-soft: #fbf1df;
-  --risk-high: #c2410c;
+  --risk-moderate-soft: #e9f0fb;
+  --risk-elevated-soft: #fbf3dc;
   --risk-high-soft: #fcebe2;
-  --risk-critical: #b42318;
-  --risk-critical-soft: #fbe8e6;
+  --risk-critical-soft: #fae8ec;
 
   --nav: #ffffff;
   --nav-line: #e3e6eb;
@@ -46,6 +54,8 @@
 
   --chart-grid: #e8ebef;
   --chart-axis: #7d8696;
+  --chart-total: #3a6fd0;
+  --chart-flagged: #cf4d12;
 
   color-scheme: light;
 }
@@ -67,16 +77,22 @@
   --brand-soft-ink: #7fe0c4;
   --focus: #3cc4a0;
 
-  --risk-low: #4ccf96;
+  /* Dark risk marks: own steps, validated against #0b1220 (all checks pass). */
+  --risk-low: #26a06a;
+  --risk-moderate: #4d89e0;
+  --risk-elevated: #b18d2a;
+  --risk-high: #ba4e25;
+  --risk-critical: #ab3782;
+  --risk-low-ink: #74d9aa;
+  --risk-moderate-ink: #9dbff5;
+  --risk-elevated-ink: #e6c463;
+  --risk-high-ink: #f3a27a;
+  --risk-critical-ink: #f29ac4;
   --risk-low-soft: #0f2a20;
-  --risk-moderate: #6aa7e8;
   --risk-moderate-soft: #112238;
-  --risk-elevated: #e3a83b;
-  --risk-elevated-soft: #2b2110;
-  --risk-high: #f0844f;
+  --risk-elevated-soft: #2b2310;
   --risk-high-soft: #2f1a10;
-  --risk-critical: #f2655a;
-  --risk-critical-soft: #331414;
+  --risk-critical-soft: #2f1426;
 
   --nav: #0b1220;
   --nav-line: #1c2638;
@@ -86,6 +102,8 @@
 
   --chart-grid: #1a2436;
   --chart-axis: #6f7a8d;
+  --chart-total: #4d89e0;
+  --chart-flagged: #ba4e25;
 
   color-scheme: dark;
 }
@@ -121,6 +139,11 @@
   --color-risk-high-soft: var(--risk-high-soft);
   --color-risk-critical: var(--risk-critical);
   --color-risk-critical-soft: var(--risk-critical-soft);
+  --color-risk-low-ink: var(--risk-low-ink);
+  --color-risk-moderate-ink: var(--risk-moderate-ink);
+  --color-risk-elevated-ink: var(--risk-elevated-ink);
+  --color-risk-high-ink: var(--risk-high-ink);
+  --color-risk-critical-ink: var(--risk-critical-ink);
 
   --color-nav: var(--nav);
   --color-nav-line: var(--nav-line);
