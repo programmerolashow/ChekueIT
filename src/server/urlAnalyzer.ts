@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
+import { domainToUnicode } from 'node:url';
 import { ThinkingLevel, Type } from '@google/genai';
 import type {
   ContextMismatchResult,
@@ -81,9 +82,49 @@ function detectPayloadType(raw: string): UrlAnalysisReport['payloadType'] {
   return 'text';
 }
 
+/**
+ * Extracts the hostname exactly as typed, before WHATWG URL parsing converts
+ * Unicode labels to punycode (which would hide homoglyphs from inspection).
+ */
+function extractRawHostname(input: string): string {
+  const match = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]+\]|[^/?#:]+)/i.exec(input);
+  return match ? match[1] : '';
+}
+
+const CONFUSABLE_SCRIPTS = [/\p{Script=Latin}/u, /\p{Script=Cyrillic}/u, /\p{Script=Greek}/u, /\p{Script=Armenian}/u];
+
+/**
+ * True when any single hostname label mixes Latin with Cyrillic/Greek/Armenian
+ * letters (classic homograph spoofing, e.g. "pаypal" with a Cyrillic "а"), or
+ * when a label is written entirely in a non-Latin confusable script.
+ * Operates on the Unicode form, so punycode input is decoded first.
+ */
 function hasMixedUnicodeScripts(host: string): boolean {
-  // Check for non-ASCII characters in domain (homograph risk)
-  return /[^\x00-\x7F]/.test(host);
+  const unicodeHost = host.includes('xn--') ? domainToUnicode(host) || host : host;
+  if (!/[^\x00-\x7F]/.test(unicodeHost)) return false;
+  return unicodeHost.split('.').some((label) => {
+    const scripts = CONFUSABLE_SCRIPTS.filter((re) => re.test(label)).length;
+    const latin = CONFUSABLE_SCRIPTS[0].test(label);
+    return scripts > 1 || (scripts === 1 && !latin);
+  });
+}
+
+const SECOND_LEVEL_SUFFIX_LABELS = new Set([
+  'co', 'com', 'gov', 'edu', 'org', 'net', 'ac', 'sch', 'mil', 'ltd', 'plc', 'nom', 'name', 'mobi', 'info', 'or', 'ne', 'go',
+]);
+
+/**
+ * Number of labels left of the registrable domain. Accounts for two-part
+ * country suffixes (gov.ng, com.ng, co.uk, com.au ...) so "portal.nimc.gov.ng"
+ * counts as one subdomain, not two. Not a full Public Suffix List, but covers
+ * the ccTLD second-level pattern that caused false positives.
+ */
+function countSubdomainLevels(labels: string[]): number {
+  if (labels.length < 2) return 0;
+  const tld = labels[labels.length - 1];
+  const sld = labels[labels.length - 2];
+  const suffixLength = tld.length === 2 && SECOND_LEVEL_SUFFIX_LABELS.has(sld) ? 2 : 1;
+  return Math.max(0, labels.length - suffixLength - 1);
 }
 
 async function inspectTlsCertificate(hostname: string, port = 443): Promise<TlsInspection> {
@@ -592,10 +633,13 @@ export async function analyzeUrl(params: {
   const tld = labels[labels.length - 1] || '';
   const isShortener = URL_SHORTENERS.has(initialParsed.hostname.toLowerCase());
   const hasPunycode = destinationDomain.includes('xn--') || initialParsed.hostname.toLowerCase().includes('xn--');
-  const hasUnicodeHomoglyph = hasMixedUnicodeScripts(finalParsed.hostname);
+  const hasUnicodeHomoglyph =
+    hasMixedUnicodeScripts(extractRawHostname(normalizedInput)) || hasMixedUnicodeScripts(finalParsed.hostname);
   const hasIpLiteral = net.isIP(destinationDomain) !== 0;
-  const hasCredentialAtSymbol = Boolean(initialParsed.username || initialParsed.password || normalizedInput.includes('@'));
-  const subdomainCount = Math.max(0, labels.length - 2);
+  // Only userinfo ("https://bank.com@evil.tld/") masks the real host; an "@" in
+  // the path or query (e.g. medium.com/@author) is harmless.
+  const hasCredentialAtSymbol = Boolean(initialParsed.username || initialParsed.password);
+  const subdomainCount = countSubdomainLevels(labels);
   const suspiciousTld = SUSPICIOUS_TLDS.has(tld);
   const usesHttps = finalParsed.protocol === 'https:';
 

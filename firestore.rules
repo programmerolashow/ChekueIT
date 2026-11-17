@@ -142,22 +142,6 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function isValidSharedReport(data) {
-      return data.keys().hasAll(['shareId', 'referenceId', 'type', 'subjectTitle', 'riskScore', 'riskClassification', 'verificationStatus', 'summary', 'reportPayload', 'originalCreatedAtIso', 'createdAt']) &&
-        data.keys().hasOnly(['shareId', 'referenceId', 'type', 'subjectTitle', 'riskScore', 'riskClassification', 'verificationStatus', 'summary', 'reportPayload', 'originalCreatedAtIso', 'createdAt']) &&
-        isValidShareId(data.shareId) &&
-        data.referenceId is string && data.referenceId.size() >= 4 && data.referenceId.size() <= 64 &&
-        data.type in ['document', 'qr', 'url'] &&
-        data.subjectTitle is string && data.subjectTitle.size() >= 1 && data.subjectTitle.size() <= 240 &&
-        data.riskScore is number && data.riskScore >= 0 && data.riskScore <= 100 &&
-        data.riskClassification in ['Low Risk', 'Moderate Risk', 'Elevated Risk', 'High Risk', 'Critical Risk'] &&
-        data.verificationStatus in ['VERIFIED', 'SAFE INDICATORS', 'SUSPICIOUS', 'HIGH RISK', 'UNVERIFIED', 'ANALYSIS FAILED'] &&
-        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 2000 &&
-        data.reportPayload is map &&
-        data.originalCreatedAtIso is string && data.originalCreatedAtIso.size() >= 8 && data.originalCreatedAtIso.size() <= 64 &&
-        data.createdAt is timestamp;
-    }
-
     function isValidFeedbackSubmission(data) {
       return data.keys().hasAll(['id', 'submitterUid', 'category', 'severityOrPriority', 'subject', 'message', 'pageContext', 'status', 'createdAt']) &&
         data.keys().hasOnly(['id', 'submitterUid', 'contactEmail', 'category', 'severityOrPriority', 'subject', 'message', 'pageContext', 'status', 'createdAt']) &&
@@ -295,7 +279,9 @@ service cloud.firestore {
         incoming().keyPrefix == existing().keyPrefix &&
         incoming().keyHash == existing().keyHash &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'usageCount', 'name']);
+        // usageCount is incremented only by the server (Admin SDK); clients may not reset it.
+        incoming().usageCount == existing().usageCount &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name']);
       allow delete: if isValidId(keyId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
     }
 
@@ -311,15 +297,13 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Immutable, PII-free Shared Reports (single-doc get by unguessable ID only; listing forbidden)
+    // Immutable, PII-free Shared Reports (single-doc get by unguessable ID only; listing forbidden).
+    // Created exclusively by the server (POST /api/share, Admin SDK) after verifying the
+    // report's HMAC integrity signature. Clients can never write share documents.
     match /sharedReports/{shareId} {
       allow get: if isValidShareId(shareId);
       allow list: if false;
-      allow create: if isValidShareId(shareId) &&
-        isValidSharedReport(incoming()) &&
-        incoming().shareId == shareId &&
-        incoming().createdAt == request.time;
-      allow update, delete: if false;
+      allow create, update, delete: if false;
     }
 
     // Quick Feedback submissions (PII-isolated to submitter or admin)

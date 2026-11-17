@@ -204,6 +204,20 @@ export function ReportDetailView({
         </div>
       )}
 
+      {record.ownerUid === 'shared' && record.sharedIntegrity === 'legacy_unverified' && (
+        <div
+          role="alert"
+          className="bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 rounded-lg px-4 py-3 flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            <strong className="font-semibold">Integrity not verifiable.</strong> This link was created before ChekueIT
+            began signing reports, so the contents below cannot be confirmed as server-issued. Do not rely on its verdict;
+            ask the sender to re-run the verification and share a new link.
+          </span>
+        </div>
+      )}
+
       {/* Top Report Header */}
       <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-6 chekueit-print-card">
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">

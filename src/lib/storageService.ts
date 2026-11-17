@@ -671,40 +671,24 @@ export async function publishSharedReport(
     return cached;
   }
 
-  const randomHex = Array.from(crypto.getRandomValues(new Uint8Array(12)))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  const shareId = `shr_${randomHex}`;
-  const path = `sharedReports/${shareId}`;
-
-  const referenceId = (record.referenceId || shareId).trim().slice(0, 64);
-  const subjectTitle = (record.subjectTitle || 'Verification Report').trim().slice(0, 240);
-  const summary = (record.summary || 'Verification analysis completed.').trim().slice(0, 2000);
-  const originalCreatedAtIso =
-    typeof record.createdAtIso === 'string' && record.createdAtIso.length >= 8 && record.createdAtIso.length <= 64
-      ? record.createdAtIso
-      : new Date().toISOString();
-
-  try {
-    await setDoc(doc(db, 'sharedReports', shareId), {
-      shareId,
-      referenceId: referenceId.length >= 4 ? referenceId : shareId.slice(0, 16),
+  // Share links are minted server-side: the server verifies the report's
+  // integrity signature and derives every displayed field from the payload.
+  const res = await fetch('/api/share', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
       type: record.type,
-      subjectTitle: subjectTitle.length >= 1 ? subjectTitle : 'Verification Report',
-      riskScore: Math.min(100, Math.max(0, Math.round(Number(record.riskScore) || 0))),
-      riskClassification: record.riskClassification,
-      verificationStatus: record.verificationStatus,
-      summary: summary.length >= 1 ? summary : 'Verification analysis completed.',
-      reportPayload: JSON.parse(JSON.stringify(record.reportPayload)),
-      originalCreatedAtIso,
-      createdAt: serverTimestamp(),
-    });
-
-    sharedReportIdCache.set(cacheKey, shareId);
-    return shareId;
-  } catch (error) {
-    handleFirestoreError(error, 'create', path);
+      subjectTitle: record.subjectTitle,
+      report: record.reportPayload,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { shareId?: string; error?: string };
+  if (!res.ok || !data.shareId || !SHARE_ID_PATTERN.test(data.shareId)) {
+    throw new Error(data.error || 'Unable to create permanent share link.');
   }
+
+  sharedReportIdCache.set(cacheKey, data.shareId);
+  return data.shareId;
 }
 
 export async function fetchSharedReport(shareId: string): Promise<UnifiedVerificationRecord | null> {
@@ -732,6 +716,7 @@ export async function fetchSharedReport(shareId: string): Promise<UnifiedVerific
       verificationStatus: data.verificationStatus,
       summary: String(data.summary || ''),
       reportPayload: data.reportPayload as UrlAnalysisReport | DocumentAnalysisReport,
+      sharedIntegrity: data.integrity === 'server_signed' ? 'server_signed' : 'legacy_unverified',
       createdAtIso:
         typeof data.originalCreatedAtIso === 'string' && data.originalCreatedAtIso
           ? data.originalCreatedAtIso

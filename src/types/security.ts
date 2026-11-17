@@ -102,6 +102,8 @@ export interface UrlAnalysisReport {
   scoreFactors: ScoreFactor[];
   recommendedActions: string[];
   aiReasoning?: string;
+  /** HMAC issued by the ChekueIT server; required to publish a share link. */
+  serverSignature?: string;
 }
 
 export interface ExtractedDocumentField {
@@ -155,6 +157,8 @@ export interface DocumentAnalysisReport {
   scoreFactors: ScoreFactor[];
   recommendedActions: string[];
   aiForensicNotes: string;
+  /** HMAC issued by the ChekueIT server; required to publish a share link. */
+  serverSignature?: string;
 }
 
 export interface UnifiedVerificationRecord {
@@ -170,6 +174,8 @@ export interface UnifiedVerificationRecord {
   summary: string;
   reportPayload: UrlAnalysisReport | DocumentAnalysisReport;
   createdAtIso: string;
+  /** Only set on records loaded from a public share link. */
+  sharedIntegrity?: 'server_signed' | 'legacy_unverified';
 }
 
 export interface ProviderHealthInfo {

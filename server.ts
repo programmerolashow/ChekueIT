@@ -10,9 +10,15 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import helmet from 'helmet';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 import { analyzeDocument } from './src/server/documentAnalyzer.ts';
+import { signReport, verifyReportSignature } from './src/server/reportIntegrity.ts';
 import { getProviderHealthStatus } from './src/server/threatIntel.ts';
 import { analyzeUrl } from './src/server/urlAnalyzer.ts';
-import type { AuthoritativeMatchInfo } from './src/types/security.ts';
+import type {
+  AuthoritativeMatchInfo,
+  DocumentAnalysisReport,
+  UrlAnalysisReport,
+  VerificationType,
+} from './src/types/security.ts';
 
 dotenv.config();
 
@@ -102,13 +108,15 @@ async function checkDuplicateDocumentHash(sha256Hash: string, currentUid?: strin
     const snap = await adminDb
       .collection('verifications')
       .where('ownerUid', '==', currentUid)
-      .where('type', '==', 'document')
-      .limit(50)
+      .orderBy('createdAt', 'desc')
+      .limit(500)
+      .select('type', 'referenceId', 'reportPayload.sha256Hash')
       .get();
 
     const matches = snap.docs.filter((d) => {
-      const payload = d.data()?.reportPayload as { sha256Hash?: string } | undefined;
-      return payload?.sha256Hash === sha256Hash;
+      const data = d.data();
+      const payload = data?.reportPayload as { sha256Hash?: string } | undefined;
+      return data?.type === 'document' && payload?.sha256Hash === sha256Hash;
     });
 
     if (matches.length > 0) {
@@ -195,7 +203,7 @@ async function startServer() {
         expectedDomain: typeof body.expectedDomain === 'string' ? body.expectedDomain.slice(0, 200) : undefined,
       });
 
-      res.json({ report });
+      res.json({ report: signReport(report) });
     } catch (err) {
       console.error('URL analysis failed:', err);
       res.status(500).json({
@@ -255,12 +263,76 @@ async function startServer() {
         duplicateMatch,
       });
 
-      res.json({ report });
+      res.json({ report: signReport(report) });
     } catch (err) {
       console.error('Document analysis failed:', err);
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to analyze uploaded document.',
       });
+    }
+  });
+
+  // Public share links: only server-signed reports may be published, and every
+  // displayed field is derived from the verified payload, never from the client.
+  app.post('/api/share', analysisLimiter, async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        type?: string;
+        subjectTitle?: string;
+        createdAtIso?: string;
+        report?: (UrlAnalysisReport | DocumentAnalysisReport) & { serverSignature?: string };
+      };
+      const type = body.type as VerificationType;
+      if (!['document', 'qr', 'url'].includes(type) || !body.report || typeof body.report !== 'object') {
+        res.status(400).json({ error: 'A verification type and report payload are required.' });
+        return;
+      }
+      if (!verifyReportSignature(body.report)) {
+        res.status(422).json({
+          error:
+            'This report cannot be shared because its integrity signature is missing or invalid. Re-run the verification to generate a shareable report.',
+        });
+        return;
+      }
+
+      const report = body.report;
+      const isDocument = 'sha256Hash' in report;
+      if ((type === 'document') !== isDocument) {
+        res.status(400).json({ error: 'Report payload does not match the declared verification type.' });
+        return;
+      }
+
+      const shareId = `shr_${crypto.randomBytes(16).toString('hex')}`;
+      const fallbackTitle = isDocument
+        ? (report as DocumentAnalysisReport).fileName
+        : (report as UrlAnalysisReport).destinationDomain || 'Verification Report';
+      const subjectTitle = (typeof body.subjectTitle === 'string' && body.subjectTitle.trim()
+        ? body.subjectTitle.trim()
+        : fallbackTitle
+      ).slice(0, 240);
+
+      await adminDb
+        .collection('sharedReports')
+        .doc(shareId)
+        .set({
+          shareId,
+          referenceId: report.referenceId.slice(0, 64),
+          type,
+          subjectTitle,
+          riskScore: report.riskScore,
+          riskClassification: report.riskClassification,
+          verificationStatus: report.verificationStatus,
+          summary: report.summary.slice(0, 2000),
+          reportPayload: JSON.parse(JSON.stringify(report)),
+          originalCreatedAtIso: report.timestamp,
+          integrity: 'server_signed',
+          createdAt: FieldValue.serverTimestamp(),
+        });
+
+      res.json({ shareId });
+    } catch (err) {
+      console.error('Share link creation failed:', err);
+      res.status(500).json({ error: 'Unable to create share link.' });
     }
   });
 
@@ -298,16 +370,22 @@ async function startServer() {
         expectedDomain?: string;
       };
 
-      if (!body.url || typeof body.url !== 'string') {
+      if (!body.url || typeof body.url !== 'string' || !body.url.trim()) {
         res.status(400).json({ error: 'Request body must include "url" string.' });
         return;
       }
+      if (body.url.length > 4096) {
+        res.status(400).json({ error: 'Payload exceeds maximum allowed length (4096 characters).' });
+        return;
+      }
 
-      const report = await analyzeUrl({
-        rawInput: body.url,
-        intendedPurpose: body.intendedPurpose,
-        expectedDomain: body.expectedDomain,
-      });
+      const report = signReport(
+        await analyzeUrl({
+          rawInput: body.url,
+          intendedPurpose: typeof body.intendedPurpose === 'string' ? body.intendedPurpose.trim().slice(0, 300) : undefined,
+          expectedDomain: typeof body.expectedDomain === 'string' ? body.expectedDomain.trim().slice(0, 200) : undefined,
+        })
+      );
 
       res.json({
         referenceId: report.referenceId,
