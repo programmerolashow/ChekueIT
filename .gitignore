@@ -7,6 +7,5 @@ coverage/
 .env*
 !.env.example
 !.env.cloudflare.example
-!.dev.vars.example
 .dev.vars
 .wrangler/

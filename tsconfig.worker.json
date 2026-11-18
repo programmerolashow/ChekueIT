@@ -14,6 +14,5 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["worker-configuration.d.ts", "src/worker/**/*.ts", "src/server/**/*.ts", "src/types/**/*.ts"],
-  "exclude": ["src/server/db/**"]
+  "include": ["worker-configuration.d.ts", "src/worker/**/*.ts", "src/server/**/*.ts", "src/types/**/*.ts"]
 }
