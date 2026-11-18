@@ -1,12 +1,40 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { initializeApp, type FirebaseOptions } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
 
-const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const googleProvider = new GoogleAuthProvider();
+/**
+ * Firebase is initialised at runtime from GET /api/public-config, so no API
+ * keys or project IDs are compiled into the frontend bundle, and the same build
+ * runs against staging and production. Call initFirebase() before rendering.
+ *
+ * `auth`, `db` and `googleProvider` are ES-module live bindings: they are
+ * assigned once by initFirebase() and every importer sees the value.
+ */
+export let auth: Auth;
+export let db: Firestore;
+export let googleProvider: GoogleAuthProvider;
+
+let initPromise: Promise<void> | null = null;
+
+export function initFirebase(): Promise<void> {
+  initPromise ??= (async () => {
+    const res = await fetch('/api/public-config', { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`Configuration request failed (HTTP ${res.status}).`);
+    const data = (await res.json()) as { firebase?: FirebaseOptions; firestoreDatabaseId?: string };
+    const options = data.firebase;
+    if (!options?.apiKey || !options.authDomain || !options.projectId || !options.appId) {
+      throw new Error('Sign-in is not configured on the server (Firebase web config is incomplete).');
+    }
+    const app = initializeApp(options);
+    auth = getAuth(app);
+    // Transitional until storage moves to MySQL.
+    db = data.firestoreDatabaseId ? getFirestore(app, data.firestoreDatabaseId) : getFirestore(app);
+    googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
+    void testFirestoreConnection();
+  })();
+  return initPromise;
+}
 
 export type OperationType = 'create' | 'update' | 'delete' | 'list' | 'get' | 'write';
 
@@ -59,4 +87,3 @@ export async function testFirestoreConnection(): Promise<void> {
   }
 }
 
-void testFirestoreConnection();

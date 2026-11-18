@@ -1,14 +1,15 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import helmet from 'helmet';
-import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
+import { cacheHeaders, rateLimitKey, requireCloudflareOrigin } from './src/server/cloudflare.ts';
+import { assertRequiredConfig, config } from './src/server/config.ts';
+import { isDatabaseConfigured, pingDatabase } from './src/server/db/client.ts';
 import { analyzeDocument } from './src/server/documentAnalyzer.ts';
 import { signReport, verifyReportSignature } from './src/server/reportIntegrity.ts';
 import { probeProviderHealth } from './src/server/providerProbe.ts';
@@ -21,19 +22,23 @@ import type {
   VerificationType,
 } from './src/types/security.ts';
 
-dotenv.config();
+assertRequiredConfig();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 if (!getApps().length) {
+  // Only the project ID is needed to verify Firebase ID tokens (public certs).
   initializeApp({
-    projectId: firebaseConfig.projectId,
+    projectId: config.firebase.projectId,
   });
 }
 
 const adminAuth = getAuth();
-const adminDb = getFirestore(getApps()[0], firebaseConfig.firestoreDatabaseId);
+// Transitional: removed when storage moves to MySQL (slice 4).
+const adminDb = config.firebase.firestoreDatabaseId
+  ? getFirestore(getApps()[0], config.firebase.firestoreDatabaseId)
+  : getFirestore(getApps()[0]);
 
 interface AuthenticatedRequest extends Request {
   authUser?: DecodedIdToken;
@@ -141,17 +146,26 @@ async function checkDuplicateDocumentHash(sha256Hash: string, currentUid?: strin
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = config.port;
 
+  // Exactly one trusted hop (Cloud Run's Google Front End). Never `true`: that
+  // would trust a client-supplied X-Forwarded-For and let anyone dodge rate limits.
+  // Behind Cloudflare, the visitor IP comes from CF-Connecting-IP once the origin
+  // secret is verified (see src/server/cloudflare.ts).
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
 
   app.use(
     helmet({
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
-      frameguard: false, // Allow embedding inside AI Studio preview iframe
+      // Clickjacking protection: no longer embedded in the AI Studio preview iframe.
+      frameguard: { action: 'sameorigin' },
     })
   );
+
+  app.use(requireCloudflareOrigin);
+  app.use(cacheHeaders);
 
   app.use(express.json({ limit: '16mb' }));
 
@@ -160,6 +174,7 @@ async function startServer() {
     max: 35,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: rateLimitKey,
     message: { error: 'Rate limit exceeded. Please wait a minute before submitting additional security scans.' },
   });
 
@@ -168,13 +183,27 @@ async function startServer() {
     max: 120,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: rateLimitKey,
   });
 
-  app.get('/api/health', apiGeneralLimiter, (_req, res) => {
+  app.get('/api/health', apiGeneralLimiter, async (_req, res) => {
+    const database = isDatabaseConfigured() ? await pingDatabase() : { ok: false, error: 'not_configured' };
     res.json({
       status: 'ok',
       service: 'ChekueIT Security Platform',
       timestamp: new Date().toISOString(),
+      database: { ok: database.ok, ...('latencyMs' in database ? { latencyMs: database.latencyMs } : {}) },
+    });
+  });
+
+  // Public Firebase web config, served at runtime so no keys or project IDs are
+  // compiled into the frontend bundle and one build serves staging and production.
+  app.get('/api/public-config', apiGeneralLimiter, (_req, res) => {
+    const { web, firestoreDatabaseId } = config.firebase;
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({
+      firebase: Object.fromEntries(Object.entries(web).filter(([, v]) => v)),
+      ...(firestoreDatabaseId ? { firestoreDatabaseId } : {}),
     });
   });
 
@@ -423,9 +452,10 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
-    app.use(express.static(distPath));
+    // cacheControl:false so the policy from cacheHeaders() is what Cloudflare sees.
+    app.use(express.static(distPath, { cacheControl: false, index: false }));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.sendFile(path.join(distPath, 'index.html'), { cacheControl: false });
     });
   }
 
