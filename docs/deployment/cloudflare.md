@@ -33,7 +33,7 @@ Current URLs:
 
 ```
 npm install
-cp .dev.vars.example .dev.vars   # or keep using .env; .dev.vars wins if present
+cp .env.example .env            # fill in values
 npm run dev                      # http://localhost:3000, Worker runs inside workerd
 ```
 
@@ -81,7 +81,7 @@ JSON with `"runtime":"cloudflare-workers"`.
 3. **Firestore rules and indexes:** `firebase deploy --only firestore`.
 4. **Service account** for the Worker: Project settings → Service accounts →
    Generate new private key. Put `client_email` and `private_key` into
-   `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` (locally in `.dev.vars`,
+   `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` (locally in `.env`,
    in production via `wrangler secret put`). Never commit the JSON file.
 
 ## Runtime differences from the old Node/Express server
@@ -97,9 +97,8 @@ JSON with `"runtime":"cloudflare-workers"`.
   `CF-Connecting-IP`: 35 requests/min for analysis, share and `/api/v1`,
   120/min for the rest. Counters are per Cloudflare location, so treat them as
   abuse protection, not exact quotas.
-- **MySQL** (`src/server/db`, `drizzle`, `npm run db:migrate`) is not used by
-  the Worker. It stays for future use. Reaching Cloud SQL from Workers would
-  need Hyperdrive.
+- **Data store:** Firestore only. The MySQL/Cloud SQL layer (Drizzle schema,
+  migrations, `db:*` scripts) was removed.
 
 ## Limits
 

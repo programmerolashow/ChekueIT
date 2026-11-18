@@ -27,7 +27,7 @@ export function initFirebase(): Promise<void> {
     }
     const app = initializeApp(options);
     auth = getAuth(app);
-    // Transitional until storage moves to MySQL.
+    // Firestore is the app's data store; a named database is optional.
     db = data.firestoreDatabaseId ? getFirestore(app, data.firestoreDatabaseId) : getFirestore(app);
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: 'select_account' });

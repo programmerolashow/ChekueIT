@@ -1,7 +1,7 @@
 /**
  * Server configuration, read from the Worker's environment. On Cloudflare
  * Workers (nodejs_compat, compatibility date >= 2025-04-01) vars and secrets
- * are exposed on process.env. Locally they come from .dev.vars / .env via the
+ * are exposed on process.env. Locally they come from .env via the
  * Cloudflare Vite plugin; in production from `wrangler secret put`.
  *
  * Nothing here is ever bundled into the frontend. The browser receives only the
@@ -49,10 +49,14 @@ export function assertRequiredConfig(): void {
   if (!w.appId) missing.push('FIREBASE_APP_ID');
   if (config.env === 'production') {
     if (!optional('REPORT_SIGNING_SECRET')) missing.push('REPORT_SIGNING_SECRET');
-    if (!optional('GEMINI_API_KEY')) missing.push('GEMINI_API_KEY');
   }
   if (missing.length) {
-    throw new Error(`Missing required environment variables: ${missing.join(', ')}. See .env.example / .dev.vars.example.`);
+    throw new Error(`Missing required environment variables: ${missing.join(', ')}. See .env.example.`);
+  }
+  // Not fatal: URL analysis falls back to deterministic checks and document
+  // analysis returns a clear error, but the app (sign-in, history) still works.
+  if (!optional('GEMINI_API_KEY')) {
+    console.warn('[config] GEMINI_API_KEY not set: AI checks disabled, document analysis unavailable.');
   }
   if (!config.firebase.clientEmail || !config.firebase.privateKey) {
     console.warn('[config] FIREBASE_CLIENT_EMAIL / FIREBASE_PRIVATE_KEY not set: sharing, API keys and document history are disabled.');
