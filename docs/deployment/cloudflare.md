@@ -26,6 +26,15 @@ The server side is already in the code (`src/server/cloudflare.ts`):
 
 Work through the steps in order.
 
+**Automated:** steps 1 (DNS record), 2 (SSL/TLS, except HSTS), 3 (Transform
+Rule), 4 (cache rules), 5 (rate limiting, Rocket Loader off) are applied by
+`npm run cf:setup` (dry run) / `npm run cf:setup -- --apply`, configured from
+`.env.cloudflare` (template: `.env.cloudflare.example`). Run it first with
+`CF_PROXIED=false`, map the domain in Cloud Run, then set `CF_PROXIED=true` and
+re-run once Google shows the certificate as Active. Still manual: the Cloud Run
+domain mapping, HSTS, Secret Manager, Bot Fight Mode, and Firebase authorized
+domains.
+
 ### 1. Map the domain to Cloud Run
 
 - Cloud Run → service → **Manage custom domains** → add `staging.<your-domain>`.
