@@ -1,0 +1,26 @@
+{
+  // ChekueIT on Cloudflare Workers. Deploys to https://chekueit.<account>.workers.dev
+  // Secrets are NOT stored here: set them with `npx wrangler secret put NAME`
+  // (see .dev.vars.example for the list). Locally they come from .env / .dev.vars.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "chekueit",
+  "main": "./src/worker/index.ts",
+  "compatibility_date": "2025-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Only API requests run the Worker; everything else is served from the Vite build.
+    "run_worker_first": ["/api/*"]
+  },
+  "vars": {
+    "NODE_ENV": "production"
+  },
+  "ratelimits": [
+    // Per client IP (CF-Connecting-IP). Counters are per Cloudflare location.
+    { "name": "ANALYSIS_LIMITER", "namespace_id": "1001", "simple": { "limit": 35, "period": 60 } },
+    { "name": "API_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
+  ]
+}

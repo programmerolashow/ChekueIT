@@ -1,5 +1,4 @@
-import dns from 'node:dns/promises';
-import net from 'node:net';
+import { isIP, isIPv4, isIPv6 } from './ip.ts';
 
 export interface SsrfValidationResult {
   safe: boolean;
@@ -21,7 +20,7 @@ function inIpv4Cidr(ip: string, cidrBase: string, prefixLen: number): boolean {
 
 export function isPrivateOrReservedIp(ip: string): boolean {
   const cleaned = ip.trim().toLowerCase();
-  if (net.isIPv4(cleaned)) {
+  if (isIPv4(cleaned)) {
     const blockedRanges: Array<[string, number]> = [
       ['0.0.0.0', 8],       // "This" network
       ['10.0.0.0', 8],      // Private RFC1918
@@ -41,11 +40,11 @@ export function isPrivateOrReservedIp(ip: string): boolean {
     return blockedRanges.some(([base, prefix]) => inIpv4Cidr(cleaned, base, prefix));
   }
 
-  if (net.isIPv6(cleaned)) {
+  if (isIPv6(cleaned)) {
     // Handle IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
     if (cleaned.startsWith('::ffff:')) {
       const mapped = cleaned.slice(7);
-      if (net.isIPv4(mapped)) {
+      if (isIPv4(mapped)) {
         return isPrivateOrReservedIp(mapped);
       }
     }
@@ -100,7 +99,7 @@ export async function validateUrlForSsrf(rawUrl: string): Promise<SsrfValidation
     };
   }
 
-  if (net.isIP(host)) {
+  if (isIP(host)) {
     if (isPrivateOrReservedIp(host)) {
       return {
         safe: false,
@@ -112,11 +111,10 @@ export async function validateUrlForSsrf(rawUrl: string): Promise<SsrfValidation
   }
 
   try {
-    const records = await dns.lookup(host, { all: true, verbatim: true });
-    if (!records.length) {
+    const ips = await resolveHost(host);
+    if (!ips.length) {
       return { safe: false, resolvedIps: [], blockedReason: `DNS lookup returned no addresses for "${host}".` };
     }
-    const ips = records.map((r) => r.address);
     const blockedIp = ips.find((ip) => isPrivateOrReservedIp(ip));
     if (blockedIp) {
       return {
@@ -133,4 +131,32 @@ export async function validateUrlForSsrf(rawUrl: string): Promise<SsrfValidation
       blockedReason: `DNS resolution failed for "${host}": ${err instanceof Error ? err.message : 'Unknown error'}`,
     };
   }
+}
+
+/**
+ * A + AAAA lookup over DNS-over-HTTPS (Workers has no system resolver).
+ * Workers cannot reach private networks anyway, so this is defence in depth.
+ */
+async function resolveHost(host: string): Promise<string[]> {
+  const lookup = async (type: 'A' | 'AAAA'): Promise<string[]> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`, {
+        headers: { Accept: 'application/dns-json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`DoH HTTP ${res.status}`);
+      const json = (await res.json()) as { Status: number; Answer?: { type: number; data: string }[] };
+      if (json.Status === 3) return []; // NXDOMAIN
+      if (json.Status !== 0) throw new Error(`DNS status ${json.Status}`);
+      const wanted = type === 'A' ? 1 : 28;
+      return (json.Answer ?? []).filter((a) => a.type === wanted).map((a) => a.data);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const [v4, v6] = await Promise.allSettled([lookup('A'), lookup('AAAA')]);
+  if (v4.status === 'rejected' && v6.status === 'rejected') throw v4.reason;
+  return [...(v4.status === 'fulfilled' ? v4.value : []), ...(v6.status === 'fulfilled' ? v6.value : [])];
 }

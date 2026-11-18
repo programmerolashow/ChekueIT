@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import net from 'node:net';
-import tls from 'node:tls';
 import { domainToUnicode } from 'node:url';
+import { isIP } from './ip.ts';
 import { ThinkingLevel, Type } from '@google/genai';
 import type {
   ContextMismatchResult,
@@ -127,76 +126,51 @@ function countSubdomainLevels(labels: string[]): number {
   return Math.max(0, labels.length - suffixLength - 1);
 }
 
+/**
+ * TLS check on Workers. Raw sockets cannot read the peer certificate, so this
+ * makes an HTTPS request with full certificate validation (which the Workers
+ * runtime always enforces): success means the chain is trusted and in date.
+ * Issuer and expiry details are not available on this runtime.
+ */
 async function inspectTlsCertificate(hostname: string, port = 443): Promise<TlsInspection> {
-  return new Promise((resolve) => {
-    const socket = tls.connect(
-      {
-        host: hostname,
-        port,
-        servername: net.isIP(hostname) ? undefined : hostname,
-        rejectUnauthorized: false,
-        timeout: 3500,
-      },
-      () => {
-        try {
-          const cert = socket.getPeerCertificate();
-          const authError = socket.authorizationError;
-          const protocol = socket.getProtocol() || undefined;
-          socket.end();
-
-          if (!cert || !Object.keys(cert).length) {
-            resolve({ checked: true, valid: false, error: 'Server returned no TLS certificate.' });
-            return;
-          }
-
-          const validToMs = cert.valid_to ? Date.parse(cert.valid_to) : NaN;
-          const daysRemaining = Number.isNaN(validToMs)
-            ? undefined
-            : Math.floor((validToMs - Date.now()) / (1000 * 60 * 60 * 24));
-
-          const formatCertField = (val: string | string[] | undefined): string | undefined =>
-            Array.isArray(val) ? val.join(', ') : val;
-
-          const issuerStr =
-            typeof cert.issuer === 'object' && cert.issuer
-              ? formatCertField(cert.issuer.O) || formatCertField(cert.issuer.CN) || JSON.stringify(cert.issuer)
-              : undefined;
-          const subjectStr =
-            typeof cert.subject === 'object' && cert.subject
-              ? formatCertField(cert.subject.CN) || JSON.stringify(cert.subject)
-              : undefined;
-
-          resolve({
-            checked: true,
-            valid: socket.authorized && (daysRemaining === undefined || daysRemaining >= 0),
-            issuer: issuerStr,
-            subject: subjectStr,
-            validFrom: cert.valid_from,
-            validTo: cert.valid_to,
-            daysRemaining,
-            protocol,
-            error: socket.authorized ? undefined : String(authError || 'Certificate chain not trusted'),
-          });
-        } catch (err) {
-          socket.destroy();
-          resolve({
-            checked: true,
-            valid: false,
-            error: err instanceof Error ? err.message : 'TLS inspection error',
-          });
-        }
-      }
-    );
-
-    socket.on('timeout', () => {
-      socket.destroy();
-      resolve({ checked: true, valid: false, error: 'TLS handshake timed out.' });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  const host = isIP(hostname) === 6 ? `[${hostname}]` : hostname;
+  try {
+    const res = await fetch(`https://${host}${port === 443 ? '' : `:${port}`}/`, {
+      method: 'HEAD',
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: { 'User-Agent': 'ChekueIT-SecurityInspector/1.0 (+https://chekueit.security)' },
     });
+    res.body?.cancel().catch(() => {});
+    // 525/526 are Cloudflare's "SSL handshake failed" / "invalid SSL certificate" upstream errors.
+    if (res.status === 525 || res.status === 526) {
+      return { checked: true, valid: false, error: `Upstream TLS failure (HTTP ${res.status}).` };
+    }
+    return { checked: true, valid: true, protocol: 'HTTPS' };
+  } catch (err) {
+    if (controller.signal.aborted) return { checked: true, valid: false, error: 'TLS handshake timed out.' };
+    return {
+      checked: true,
+      valid: false,
+      error: `TLS connection failed or certificate not trusted: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-    socket.on('error', (err) => {
-      resolve({ checked: true, valid: false, error: `TLS connection error: ${err.message}` });
-    });
-  });
+/** True when the last redirect hop got an HTTP response over https from `host` (Workers validates certs). */
+function finalHopReachedOverHttps(chain: RedirectHop[], host: string): boolean {
+  const last = chain[chain.length - 1];
+  if (!last || last.statusCode === 0 || last.statusCode === 525 || last.statusCode === 526) return false;
+  try {
+    const u = new URL(last.url);
+    return u.protocol === 'https:' && u.hostname.toLowerCase() === host;
+  } catch {
+    return false;
+  }
 }
 
 async function safeInspectHttpChain(initialUrl: string): Promise<{
@@ -270,7 +244,7 @@ async function safeInspectHttpChain(initialUrl: string): Promise<{
         const reader = res.body?.getReader();
         let text = '';
         if (reader) {
-          const decoder = new TextDecoder('utf-8', { fatal: false });
+          const decoder = new TextDecoder('utf-8', { fatal: false, ignoreBOM: false });
           let totalBytes = 0;
           while (totalBytes < 65536) {
             const { done, value } = await reader.read();
@@ -635,7 +609,7 @@ export async function analyzeUrl(params: {
   const hasPunycode = destinationDomain.includes('xn--') || initialParsed.hostname.toLowerCase().includes('xn--');
   const hasUnicodeHomoglyph =
     hasMixedUnicodeScripts(extractRawHostname(normalizedInput)) || hasMixedUnicodeScripts(finalParsed.hostname);
-  const hasIpLiteral = net.isIP(destinationDomain) !== 0;
+  const hasIpLiteral = isIP(destinationDomain) !== 0;
   // Only userinfo ("https://bank.com@evil.tld/") masks the real host; an "@" in
   // the path or query (e.g. medium.com/@author) is harmless.
   const hasCredentialAtSymbol = Boolean(initialParsed.username || initialParsed.password);
@@ -660,7 +634,12 @@ export async function analyzeUrl(params: {
 
   if (!httpResult.ssrfBlocked) {
     const [tlsRes, rdapRes, intelRes] = await Promise.all([
-      usesHttps ? inspectTlsCertificate(destinationDomain, Number(finalParsed.port) || 443) : Promise.resolve({ checked: false, valid: false }),
+      !usesHttps
+        ? Promise.resolve<TlsInspection>({ checked: false, valid: false })
+        : finalHopReachedOverHttps(httpResult.redirectChain, destinationDomain)
+        ? // The chain already completed a validated HTTPS request to this host.
+          Promise.resolve<TlsInspection>({ checked: true, valid: true, protocol: 'HTTPS' })
+        : inspectTlsCertificate(destinationDomain, Number(finalParsed.port) || 443),
       hasIpLiteral ? Promise.resolve({ domainAgeDays: null, status: 'Direct IP address has no RDAP domain record' }) : lookupRdapDomainAge(destinationDomain),
       runThreatIntelligence(httpResult.finalUrl, destinationDomain),
     ]);
