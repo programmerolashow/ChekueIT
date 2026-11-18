@@ -34,7 +34,18 @@ export interface Env {
 
 type AppEnv = { Bindings: Env; Variables: { authUser?: FirebaseUser } };
 
-assertRequiredConfig();
+// Never throw at module scope: a missing secret would make `wrangler deploy`
+// fail validation. Instead the API answers 503 (health stays up) until fixed.
+const configError: string | null = (() => {
+  try {
+    assertRequiredConfig();
+    return null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[config]', msg);
+    return msg;
+  }
+})();
 
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 
@@ -51,6 +62,12 @@ app.use(
 app.use('*', async (c, next) => {
   await next();
   c.header('Cache-Control', 'no-store');
+});
+app.use('*', async (c, next) => {
+  if (configError && c.req.path !== '/api/health') {
+    return c.json({ error: 'Service is not fully configured yet. Please try again later.' }, 503);
+  }
+  await next();
 });
 
 function clientIp(c: Context<AppEnv>): string {
@@ -193,6 +210,8 @@ app.get('/health', apiLimit, (c) =>
     service: 'ChekueIT Security Platform',
     runtime: 'cloudflare-workers',
     timestamp: new Date().toISOString(),
+    configured: !configError,
+    ...(configError ? { configError } : {}),
     firestore: { configured: isFirestoreConfigured() },
   })
 );
