@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
  * Every report produced by the analysis endpoints is signed with an HMAC over a
  * canonical (key-sorted) JSON encoding of the payload. Canonical encoding makes
  * the signature survive storage round-trips that reorder object keys
- * (Firestore maps, localStorage). Only reports carrying a valid signature can be
+ * (database JSON, localStorage). Only reports carrying a valid signature can be
  * published as public share links, so a client can no longer fabricate a
  * "VERIFIED" report and distribute it under the ChekueIT domain.
  */
