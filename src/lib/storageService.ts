@@ -1,19 +1,3 @@
-import type { User } from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import type {
   DocumentAnalysisReport,
   UnifiedVerificationRecord,
@@ -21,7 +5,7 @@ import type {
   UserRole,
   VerificationType,
 } from '../types/security';
-import { db, handleFirestoreError } from './firebase';
+import { getAuthToken, type AppUser } from './auth';
 
 const GUEST_STORAGE_KEY = 'chekueit_guest_verifications_v1';
 
@@ -81,17 +65,6 @@ export interface AuditLogDoc {
   createdAtIso: string;
 }
 
-function makeSafeId(prefix: string): string {
-  const rand = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
-  return `${prefix}_${rand}`;
-}
-
-function tsToIso(val: unknown): string {
-  if (val instanceof Timestamp) return val.toDate().toISOString();
-  if (typeof val === 'string') return val;
-  return new Date().toISOString();
-}
-
 export function loadGuestVerifications(): UnifiedVerificationRecord[] {
   try {
     const raw = localStorage.getItem(GUEST_STORAGE_KEY);
@@ -124,85 +97,41 @@ export function deleteGuestVerification(id: string): UnifiedVerificationRecord[]
   return updated;
 }
 
-export async function syncUserProfile(user: User): Promise<UserProfileDoc> {
-  const userRef = doc(db, 'users', user.uid);
-  const isBootstrappedAdmin = user.email?.toLowerCase() === 'olanrewajuillias@gmail.com';
+/**
+ * All persistent data goes through the Worker (/api/data/*), which verifies the
+ * Neon Auth token and enforces ownership server-side. The browser never talks
+ * to the database directly.
+ */
+async function api<T>(
+  path: string,
+  init: { method?: string; body?: unknown; auth?: 'required' | 'optional' } = {}
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const token = await getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  else if (init.auth !== 'optional') throw new Error('Your session has expired. Please sign in again.');
+  if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`/api/data${path}`, {
+    method: init.method ?? 'GET',
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error || `Request failed (HTTP ${res.status}).`);
+  return data;
+}
 
-  let isAdminDoc = false;
-  try {
-    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    isAdminDoc = adminSnap.exists();
-  } catch {
-    isAdminDoc = false;
-  }
-
-  try {
-    const snap = await getDoc(userRef);
-    if (snap.exists()) {
-      const data = snap.data() as Partial<UserProfileDoc>;
-      const resolvedRole: UserProfileDoc['role'] =
-        isBootstrappedAdmin || isAdminDoc ? 'admin' : data.role === 'business' ? 'business' : 'user';
-      return {
-        uid: user.uid,
-        email: data.email || user.email || '',
-        displayName: data.displayName || user.displayName || 'ChekueIT User',
-        role: resolvedRole,
-        orgId: data.orgId || '',
-        retentionDays: typeof data.retentionDays === 'number' ? data.retentionDays : 90,
-      };
-    }
-
-    const initialRole: UserProfileDoc['role'] = isBootstrappedAdmin || isAdminDoc ? 'admin' : 'user';
-    const payload = {
-      uid: user.uid,
-      email: (user.email || 'user@chekueit.local').slice(0, 254),
-      displayName: (user.displayName || 'ChekueIT User').slice(0, 120),
-      role: initialRole,
-      orgId: '',
-      retentionDays: 90,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    await setDoc(userRef, payload);
-
-    return {
-      uid: user.uid,
-      email: payload.email,
-      displayName: payload.displayName,
-      role: initialRole,
-      orgId: '',
-      retentionDays: 90,
-    };
-  } catch (error) {
-    handleFirestoreError(error, 'write', `users/${user.uid}`);
-  }
+export async function syncUserProfile(_user: AppUser): Promise<UserProfileDoc> {
+  const { profile } = await api<{ profile: UserProfileDoc }>('/me/sync', { method: 'POST' });
+  return profile;
 }
 
 export async function updateUserProfileSettings(
-  uid: string,
+  _uid: string,
   updates: { displayName?: string; role?: 'user' | 'business'; retentionDays?: number; orgId?: string },
   actorEmail?: string
 ): Promise<void> {
-  const path = `users/${uid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      ...updates,
-      updatedAt: serverTimestamp(),
-    });
-    if (actorEmail) {
-      const changed = Object.keys(updates).join(', ');
-      await writeAuditLog({
-        actorUid: uid,
-        actorEmail,
-        action: 'USER_SETTINGS_UPDATED',
-        targetType: 'userProfile',
-        targetId: uid,
-        details: `Updated account preferences (${changed}).`,
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, 'update', path);
-  }
+  await api('/me', { method: 'PATCH', body: { ...updates, audit: Boolean(actorEmail) } });
 }
 
 export async function writeAuditLog(params: {
@@ -213,22 +142,11 @@ export async function writeAuditLog(params: {
   targetId: string;
   details: string;
 }): Promise<void> {
-  const id = makeSafeId('log');
-  const path = `auditLogs/${id}`;
-  try {
-    await setDoc(doc(db, 'auditLogs', id), {
-      id,
-      actorUid: params.actorUid,
-      actorEmail: params.actorEmail.slice(0, 254),
-      action: params.action.slice(0, 100),
-      targetType: params.targetType.slice(0, 60),
-      targetId: params.targetId.slice(0, 128),
-      details: params.details.slice(0, 600),
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, 'create', path);
-  }
+  // The actor is taken from the verified token on the server, never from the client.
+  await api('/audit-logs', {
+    method: 'POST',
+    body: { action: params.action, targetType: params.targetType, targetId: params.targetId, details: params.details },
+  });
 }
 
 export async function saveVerificationToFirestore(params: {
@@ -239,105 +157,20 @@ export async function saveVerificationToFirestore(params: {
   subjectTitle: string;
   report: UrlAnalysisReport | DocumentAnalysisReport;
 }): Promise<UnifiedVerificationRecord> {
-  const id = makeSafeId('ver');
-  const path = `verifications/${id}`;
-  try {
-    await setDoc(doc(db, 'verifications', id), {
-      id,
-      referenceId: params.report.referenceId.slice(0, 64),
-      ownerUid: params.ownerUid,
-      orgId: params.orgId || '',
-      type: params.type,
-      subjectTitle: params.subjectTitle.slice(0, 240),
-      riskScore: params.report.riskScore,
-      riskClassification: params.report.riskClassification,
-      verificationStatus: params.report.verificationStatus,
-      summary: params.report.summary.slice(0, 2000),
-      reportPayload: JSON.parse(JSON.stringify(params.report)),
-      createdAt: serverTimestamp(),
-    });
-
-    await writeAuditLog({
-      actorUid: params.ownerUid,
-      actorEmail: params.ownerEmail,
-      action: `VERIFY_${params.type.toUpperCase()}`,
-      targetType: 'verification',
-      targetId: id,
-      details: `${params.report.referenceId}: ${params.report.verificationStatus} (${params.report.riskScore}/100) for ${params.subjectTitle.slice(0, 100)}`,
-    });
-
-    if (params.report.verificationStatus === 'HIGH RISK' || params.report.riskScore >= 60) {
-      await writeAuditLog({
-        actorUid: params.ownerUid,
-        actorEmail: params.ownerEmail,
-        action: 'SECURITY_ALERT_TRIGGERED',
-        targetType: 'securityAlert',
-        targetId: id,
-        details: `[${params.report.riskClassification}] ${params.report.referenceId} (${params.report.riskScore}/100) flagged on ${params.type.toUpperCase()} scan: ${params.subjectTitle.slice(0, 120)}`,
-      });
-    }
-
-    return {
-      id,
-      referenceId: params.report.referenceId,
-      ownerUid: params.ownerUid,
-      orgId: params.orgId,
-      type: params.type,
-      subjectTitle: params.subjectTitle,
-      riskScore: params.report.riskScore,
-      riskClassification: params.report.riskClassification,
-      verificationStatus: params.report.verificationStatus,
-      summary: params.report.summary,
-      reportPayload: params.report,
-      createdAtIso: params.report.timestamp,
-    };
-  } catch (error) {
-    handleFirestoreError(error, 'create', path);
-  }
+  const { verification } = await api<{ verification: UnifiedVerificationRecord }>('/verifications', {
+    method: 'POST',
+    body: { type: params.type, subjectTitle: params.subjectTitle, orgId: params.orgId, report: params.report },
+  });
+  return verification;
 }
 
-export async function fetchVerificationsFromFirestore(
-  uid: string,
-  role: UserRole
-): Promise<UnifiedVerificationRecord[]> {
-  const path = 'verifications';
-  try {
-    const colRef = collection(db, 'verifications');
-    const q =
-      role === 'admin'
-        ? query(colRef, orderBy('createdAt', 'desc'), limit(100))
-        : query(colRef, where('ownerUid', '==', uid), orderBy('createdAt', 'desc'), limit(100));
-
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        referenceId: String(data.referenceId || d.id),
-        ownerUid: String(data.ownerUid || ''),
-        orgId: data.orgId ? String(data.orgId) : undefined,
-        type: (data.type as VerificationType) || 'url',
-        subjectTitle: String(data.subjectTitle || 'Verification Report'),
-        riskScore: Number(data.riskScore || 0),
-        riskClassification: data.riskClassification,
-        verificationStatus: data.verificationStatus,
-        summary: String(data.summary || ''),
-        reportPayload: data.reportPayload as UrlAnalysisReport | DocumentAnalysisReport,
-        createdAtIso: tsToIso(data.createdAt),
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, 'list', path);
-  }
+export async function fetchVerificationsFromFirestore(_uid: string, _role: UserRole): Promise<UnifiedVerificationRecord[]> {
+  const { verifications } = await api<{ verifications: UnifiedVerificationRecord[] }>('/verifications');
+  return verifications;
 }
 
 export async function deleteVerificationFromFirestore(id: string): Promise<void> {
-  const path = `verifications/${id}`;
-  try {
-    await deleteDoc(doc(db, 'verifications', id));
-  } catch (error) {
-    handleFirestoreError(error, 'delete', path);
-  }
+  await api(`/verifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export async function createOrganization(params: {
@@ -347,69 +180,16 @@ export async function createOrganization(params: {
   officialDomain: string;
   sector: string;
 }): Promise<OrganizationDoc> {
-  const id = makeSafeId('org');
-  const path = `organizations/${id}`;
-  try {
-    await setDoc(doc(db, 'organizations', id), {
-      id,
-      name: params.name.trim().slice(0, 140),
-      officialDomain: params.officialDomain.trim().toLowerCase().slice(0, 253),
-      sector: params.sector.trim().slice(0, 80),
-      ownerUid: params.ownerUid,
-      createdAt: serverTimestamp(),
-    });
-
-    await setDoc(doc(db, 'organizations', id, 'members', params.ownerUid), {
-      uid: params.ownerUid,
-      email: params.ownerEmail,
-      memberRole: 'owner',
-      addedAt: serverTimestamp(),
-    });
-
-    await updateUserProfileSettings(params.ownerUid, { orgId: id, role: 'business' });
-
-    await writeAuditLog({
-      actorUid: params.ownerUid,
-      actorEmail: params.ownerEmail,
-      action: 'ORG_CREATED',
-      targetType: 'organization',
-      targetId: id,
-      details: `Created organization "${params.name}" (${params.officialDomain}).`,
-    });
-
-    return {
-      id,
-      name: params.name,
-      officialDomain: params.officialDomain,
-      sector: params.sector,
-      ownerUid: params.ownerUid,
-      createdAtIso: new Date().toISOString(),
-    };
-  } catch (error) {
-    handleFirestoreError(error, 'create', path);
-  }
+  const { organization } = await api<{ organization: OrganizationDoc }>('/organizations', {
+    method: 'POST',
+    body: { name: params.name, officialDomain: params.officialDomain, sector: params.sector },
+  });
+  return organization;
 }
 
-export async function fetchUserOrganizations(uid: string, role: UserRole): Promise<OrganizationDoc[]> {
-  const path = 'organizations';
-  try {
-    const colRef = collection(db, 'organizations');
-    const q = role === 'admin' ? query(colRef, limit(50)) : query(colRef, where('ownerUid', '==', uid), limit(25));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        name: String(data.name || ''),
-        officialDomain: String(data.officialDomain || ''),
-        sector: String(data.sector || ''),
-        ownerUid: String(data.ownerUid || ''),
-        createdAtIso: tsToIso(data.createdAt),
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, 'list', path);
-  }
+export async function fetchUserOrganizations(_uid: string, _role: UserRole): Promise<OrganizationDoc[]> {
+  const { organizations } = await api<{ organizations: OrganizationDoc[] }>('/organizations');
+  return organizations;
 }
 
 export async function createAuthoritativeRecord(params: {
@@ -422,98 +202,43 @@ export async function createAuthoritativeRecord(params: {
   recipientName: string;
   issuedDate: string;
 }): Promise<AuthoritativeRecordDoc> {
-  const id = makeSafeId('rec');
-  const path = `organizations/${params.orgId}/authoritativeRecords/${id}`;
-  try {
-    await setDoc(doc(db, 'organizations', params.orgId, 'authoritativeRecords', id), {
-      id,
-      orgId: params.orgId,
-      referenceNumber: params.referenceNumber.trim().slice(0, 128),
-      sha256Hash: params.sha256Hash.trim().toLowerCase(),
-      documentCategory: params.documentCategory.trim().slice(0, 100),
-      recipientName: params.recipientName.trim().slice(0, 140),
-      issuedDate: params.issuedDate.trim().slice(0, 40),
-      status: 'active',
-      createdByUid: params.createdByUid,
-      createdAt: serverTimestamp(),
-    });
-
-    await writeAuditLog({
-      actorUid: params.createdByUid,
-      actorEmail: params.actorEmail,
-      action: 'AUTHORITATIVE_RECORD_REGISTERED',
-      targetType: 'authoritativeRecord',
-      targetId: id,
-      details: `Registered authoritative ${params.documentCategory} (${params.referenceNumber}).`,
-    });
-
-    return {
-      id,
-      orgId: params.orgId,
-      referenceNumber: params.referenceNumber,
-      sha256Hash: params.sha256Hash.toLowerCase(),
-      documentCategory: params.documentCategory,
-      recipientName: params.recipientName,
-      issuedDate: params.issuedDate,
-      status: 'active',
-      createdByUid: params.createdByUid,
-      createdAtIso: new Date().toISOString(),
-    };
-  } catch (error) {
-    handleFirestoreError(error, 'create', path);
-  }
+  const { record } = await api<{ record: AuthoritativeRecordDoc }>(
+    `/organizations/${encodeURIComponent(params.orgId)}/records`,
+    {
+      method: 'POST',
+      body: {
+        referenceNumber: params.referenceNumber,
+        sha256Hash: params.sha256Hash,
+        documentCategory: params.documentCategory,
+        recipientName: params.recipientName,
+        issuedDate: params.issuedDate,
+      },
+    }
+  );
+  return record;
 }
 
-export async function fetchAuthoritativeRecords(orgId: string, uid: string, role: UserRole): Promise<AuthoritativeRecordDoc[]> {
-  const path = `organizations/${orgId}/authoritativeRecords`;
-  try {
-    const colRef = collection(db, 'organizations', orgId, 'authoritativeRecords');
-    const q = role === 'admin' ? query(colRef, limit(100)) : query(colRef, where('createdByUid', '==', uid), limit(100));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        orgId: String(data.orgId || orgId),
-        referenceNumber: String(data.referenceNumber || ''),
-        sha256Hash: String(data.sha256Hash || ''),
-        documentCategory: String(data.documentCategory || ''),
-        recipientName: String(data.recipientName || ''),
-        issuedDate: String(data.issuedDate || ''),
-        status: data.status === 'revoked' ? 'revoked' : 'active',
-        createdByUid: String(data.createdByUid || ''),
-        createdAtIso: tsToIso(data.createdAt),
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, 'list', path);
-  }
+export async function fetchAuthoritativeRecords(
+  orgId: string,
+  _uid: string,
+  _role: UserRole
+): Promise<AuthoritativeRecordDoc[]> {
+  const { records } = await api<{ records: AuthoritativeRecordDoc[] }>(
+    `/organizations/${encodeURIComponent(orgId)}/records`
+  );
+  return records;
 }
 
 export async function toggleAuthoritativeRecordStatus(
   orgId: string,
   recordId: string,
   nextStatus: 'active' | 'revoked',
-  actor?: { uid: string; email: string; referenceNumber?: string }
+  _actor?: { uid: string; email: string; referenceNumber?: string }
 ): Promise<void> {
-  const path = `organizations/${orgId}/authoritativeRecords/${recordId}`;
-  try {
-    await updateDoc(doc(db, 'organizations', orgId, 'authoritativeRecords', recordId), {
-      status: nextStatus,
-    });
-    if (actor) {
-      await writeAuditLog({
-        actorUid: actor.uid,
-        actorEmail: actor.email,
-        action: nextStatus === 'revoked' ? 'AUTHORITATIVE_RECORD_REVOKED' : 'AUTHORITATIVE_RECORD_RESTORED',
-        targetType: 'authoritativeRecord',
-        targetId: recordId,
-        details: `${nextStatus === 'revoked' ? 'Revoked' : 'Restored'} authoritative record ${actor.referenceNumber || recordId} in org ${orgId}.`,
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, 'update', path);
-  }
+  await api(`/organizations/${encodeURIComponent(orgId)}/records/${encodeURIComponent(recordId)}`, {
+    method: 'PATCH',
+    body: { status: nextStatus },
+  });
 }
 
 export async function createDeveloperApiKey(params: {
@@ -522,142 +247,28 @@ export async function createDeveloperApiKey(params: {
   orgId?: string;
   name: string;
 }): Promise<{ record: ApiKeyDoc; rawSecret: string }> {
-  const id = makeSafeId('key');
-  const randomHex = Array.from(crypto.getRandomValues(new Uint8Array(24)))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  const rawSecret = `chk_live_${randomHex}`;
-  const keyPrefix = rawSecret.slice(0, 15);
-
-  const encoded = new TextEncoder().encode(rawSecret);
-  const hashBuffer = await window.crypto.subtle.digest('SHA-256', encoded);
-  const keyHash = Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-
-  const path = `apiKeys/${id}`;
-  try {
-    await setDoc(doc(db, 'apiKeys', id), {
-      id,
-      ownerUid: params.ownerUid,
-      orgId: params.orgId || '',
-      name: params.name.trim().slice(0, 100),
-      keyPrefix,
-      keyHash,
-      status: 'active',
-      usageCount: 0,
-      createdAt: serverTimestamp(),
-    });
-
-    await writeAuditLog({
-      actorUid: params.ownerUid,
-      actorEmail: params.ownerEmail,
-      action: 'API_KEY_CREATED',
-      targetType: 'apiKey',
-      targetId: id,
-      details: `Issued API key "${params.name}" (${keyPrefix}...).`,
-    });
-
-    return {
-      rawSecret,
-      record: {
-        id,
-        ownerUid: params.ownerUid,
-        orgId: params.orgId,
-        name: params.name,
-        keyPrefix,
-        keyHash,
-        status: 'active',
-        usageCount: 0,
-        createdAtIso: new Date().toISOString(),
-        lastUsedAtIso: null,
-      },
-    };
-  } catch (error) {
-    handleFirestoreError(error, 'create', path);
-  }
+  // The secret is generated server-side and returned once; only its hash is stored.
+  return api<{ record: ApiKeyDoc; rawSecret: string }>('/api-keys', {
+    method: 'POST',
+    body: { name: params.name, orgId: params.orgId },
+  });
 }
 
-export async function fetchDeveloperApiKeys(uid: string, role: UserRole): Promise<ApiKeyDoc[]> {
-  const path = 'apiKeys';
-  try {
-    const colRef = collection(db, 'apiKeys');
-    const q = role === 'admin' ? query(colRef, limit(200)) : query(colRef, where('ownerUid', '==', uid), limit(200));
-    const snap = await getDocs(q);
-    const keys: ApiKeyDoc[] = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        ownerUid: String(data.ownerUid || ''),
-        orgId: data.orgId ? String(data.orgId) : undefined,
-        name: String(data.name || ''),
-        keyPrefix: String(data.keyPrefix || ''),
-        keyHash: String(data.keyHash || ''),
-        status: data.status === 'revoked' ? 'revoked' : 'active',
-        usageCount: Number(data.usageCount || 0),
-        createdAtIso: tsToIso(data.createdAt),
-        lastUsedAtIso: data.lastUsedAt instanceof Timestamp ? data.lastUsedAt.toDate().toISOString() : null,
-      };
-    });
-    // Sorted client-side (newest first) to avoid requiring a new composite index.
-    return keys.sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
-  } catch (error) {
-    handleFirestoreError(error, 'list', path);
-  }
+export async function fetchDeveloperApiKeys(_uid: string, _role: UserRole): Promise<ApiKeyDoc[]> {
+  const { keys } = await api<{ keys: ApiKeyDoc[] }>('/api-keys');
+  return keys;
 }
 
 export async function revokeDeveloperApiKey(
   keyId: string,
-  actor?: { uid: string; email: string; keyName?: string }
+  _actor?: { uid: string; email: string; keyName?: string }
 ): Promise<void> {
-  const path = `apiKeys/${keyId}`;
-  try {
-    await updateDoc(doc(db, 'apiKeys', keyId), { status: 'revoked' });
-    if (actor) {
-      await writeAuditLog({
-        actorUid: actor.uid,
-        actorEmail: actor.email,
-        action: 'API_KEY_REVOKED',
-        targetType: 'apiKey',
-        targetId: keyId,
-        details: `Revoked API key "${actor.keyName || keyId}".`,
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, 'update', path);
-  }
+  await api(`/api-keys/${encodeURIComponent(keyId)}/revoke`, { method: 'POST' });
 }
 
-export async function fetchAuditLogs(
-  uid: string,
-  role: UserRole,
-  limitCount?: number
-): Promise<AuditLogDoc[]> {
-  const path = 'auditLogs';
-  try {
-    const colRef = collection(db, 'auditLogs');
-    const resolvedLimit = limitCount ?? (role === 'admin' ? 250 : 60);
-    const q =
-      role === 'admin'
-        ? query(colRef, orderBy('createdAt', 'desc'), limit(resolvedLimit))
-        : query(colRef, where('actorUid', '==', uid), orderBy('createdAt', 'desc'), limit(resolvedLimit));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        actorUid: String(data.actorUid || ''),
-        actorEmail: String(data.actorEmail || ''),
-        action: String(data.action || ''),
-        targetType: String(data.targetType || ''),
-        targetId: String(data.targetId || ''),
-        details: String(data.details || ''),
-        createdAtIso: tsToIso(data.createdAt),
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, 'list', path);
-  }
+export async function fetchAuditLogs(_uid: string, _role: UserRole, limitCount?: number): Promise<AuditLogDoc[]> {
+  const { logs } = await api<{ logs: AuditLogDoc[] }>(`/audit-logs${limitCount ? `?limit=${limitCount}` : ''}`);
+  return logs;
 }
 
 const sharedReportIdCache = new Map<string, string>();
@@ -702,35 +313,11 @@ export async function fetchSharedReport(shareId: string): Promise<UnifiedVerific
   if (!SHARE_ID_PATTERN.test(cleanId)) {
     return null;
   }
-
-  const path = `sharedReports/${cleanId}`;
-  try {
-    const snap = await getDoc(doc(db, 'sharedReports', cleanId));
-    if (!snap.exists()) {
-      return null;
-    }
-
-    const data = snap.data();
-    return {
-      id: cleanId,
-      referenceId: String(data.referenceId || cleanId),
-      ownerUid: 'shared',
-      type: (data.type as VerificationType) || 'url',
-      subjectTitle: String(data.subjectTitle || 'Shared Verification Report'),
-      riskScore: Number(data.riskScore || 0),
-      riskClassification: data.riskClassification,
-      verificationStatus: data.verificationStatus,
-      summary: String(data.summary || ''),
-      reportPayload: data.reportPayload as UrlAnalysisReport | DocumentAnalysisReport,
-      sharedIntegrity: data.integrity === 'server_signed' ? 'server_signed' : 'legacy_unverified',
-      createdAtIso:
-        typeof data.originalCreatedAtIso === 'string' && data.originalCreatedAtIso
-          ? data.originalCreatedAtIso
-          : tsToIso(data.createdAt),
-    };
-  } catch (error) {
-    handleFirestoreError(error, 'get', path);
-  }
+  const { report } = await api<{ report: UnifiedVerificationRecord | null }>(
+    `/shared/${encodeURIComponent(cleanId)}`,
+    { auth: 'optional' }
+  );
+  return report;
 }
 
 export type FeedbackCategory = 'feature_request' | 'bug_report';
@@ -745,46 +332,16 @@ export async function submitQuickFeedback(params: {
   message: string;
   pageContext: string;
 }): Promise<{ id: string }> {
-  const id = makeSafeId('fbk');
-  const path = `feedback/${id}`;
-  const cleanSubject = params.subject.trim().slice(0, 140);
-  const cleanMessage = params.message.trim().slice(0, 2000);
-  const cleanPage = (params.pageContext.trim() || 'dashboard').slice(0, 60);
-  const cleanEmail = params.contactEmail?.trim().slice(0, 254) || '';
-  const submitterUid = params.uid || 'guest';
-
-  try {
-    await setDoc(doc(db, 'feedback', id), {
-      id,
-      submitterUid,
-      ...(cleanEmail ? { contactEmail: cleanEmail } : {}),
+  return api<{ id: string }>('/feedback', {
+    method: 'POST',
+    auth: 'optional',
+    body: {
+      contactEmail: params.contactEmail,
       category: params.category,
       severityOrPriority: params.severityOrPriority,
-      subject: cleanSubject,
-      message: cleanMessage,
-      pageContext: cleanPage,
-      status: 'new',
-      createdAt: serverTimestamp(),
-    });
-
-    if (params.uid) {
-      try {
-        await writeAuditLog({
-          actorUid: params.uid,
-          actorEmail: cleanEmail || 'user@chekueit.local',
-          action: 'FEEDBACK_SUBMITTED',
-          targetType: 'feedback',
-          targetId: id,
-          details: `[${params.category}] (${params.severityOrPriority}) ${cleanSubject}`,
-        });
-      } catch {
-        // Non-blocking audit log write
-      }
-    }
-
-    return { id };
-  } catch (error) {
-    handleFirestoreError(error, 'create', path);
-  }
+      subject: params.subject,
+      message: params.message,
+      pageContext: params.pageContext,
+    },
+  });
 }
-

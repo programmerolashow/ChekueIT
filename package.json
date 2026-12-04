@@ -11,16 +11,18 @@
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "cf:setup": "tsx scripts/cloudflare-setup.ts",
     "deploy": "vite build && wrangler deploy",
-    "cf:types": "wrangler types --env-interface CloudflareBindings --env-file .env.example"
+    "cf:types": "wrangler types --env-interface CloudflareBindings --env-file .env.example",
+    "db:migrate": "tsx scripts/migrate.ts"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",
+    "@neon/auth": "^0.8.2",
+    "@neondatabase/serverless": "^1.2.2",
     "@solar-icons/react": "^2.6.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
-    "firebase": "^13.3.0",
     "hono": "^4.13.19",
     "jose": "^6.2.17",
     "jspdf": "^4.2.1",

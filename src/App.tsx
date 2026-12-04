@@ -1,4 +1,3 @@
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { useCallback, useEffect, useState } from 'react';
 import { AuditLogsView } from './components/AuditLogsView';
 import { DashboardView, type NavPage } from './components/DashboardView';
@@ -19,7 +18,7 @@ import { BottomTabBar, MoreSheet, ScanSheet, Sidebar, TopBar } from './component
 import { useHashRoute } from './lib/router';
 import { requestDocumentAnalysis, requestUrlAnalysis } from './lib/analysisApi';
 import { processDocumentFile } from './lib/clientMedia';
-import { auth, googleProvider } from './lib/firebase';
+import { getCurrentSession, signInWithGoogle, signOutUser, type AppUser } from './lib/auth';
 import {
   deleteGuestVerification,
   deleteVerificationFromFirestore,
@@ -48,7 +47,7 @@ export default function App() {
   const [scanSheetOpen, setScanSheetOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
 
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authUser, setAuthUser] = useState<AppUser | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -125,9 +124,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (!user) {
+    // Neon Auth: the session is restored from its cookie on load (and after the
+    // Google OAuth redirect lands back here).
+    let cancelled = false;
+    (async () => {
+      let session: Awaited<ReturnType<typeof getCurrentSession>> = null;
+      try {
+        session = await getCurrentSession();
+      } catch {
+        session = null;
+      }
+      if (cancelled) return;
+      const user = session?.user ?? null;
+      setAuthUser(user);
+      if (!session || !user) {
         setAuthToken(null);
         setProfile(null);
         setRecords(loadGuestVerifications());
@@ -135,8 +145,7 @@ export default function App() {
       }
 
       try {
-        const token = await user.getIdToken();
-        setAuthToken(token);
+        setAuthToken(session.token);
         const syncedProfile = await syncUserProfile(user);
         setProfile(syncedProfile);
 
@@ -162,36 +171,43 @@ export default function App() {
       } catch (err) {
         setAuthError(err instanceof Error ? err.message : 'Unable to sync account profile.');
       }
-    });
-    return () => unsub();
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleSignIn = async () => {
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      // Redirects to Google and back; the effect above restores the session.
+      await signInWithGoogle();
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled or blocked.');
     }
   };
 
   const handleSignOut = async () => {
-    if (firebaseUser && profile) {
+    if (authUser && profile) {
       try {
-        sessionStorage.removeItem(`chekueit_login_logged_${firebaseUser.uid}`);
+        sessionStorage.removeItem(`chekueit_login_logged_${authUser.uid}`);
         await writeAuditLog({
-          actorUid: firebaseUser.uid,
+          actorUid: authUser.uid,
           actorEmail: profile.email,
           action: 'USER_LOGOUT',
           targetType: 'userSession',
-          targetId: firebaseUser.uid,
+          targetId: authUser.uid,
           details: 'User signed out of authenticated ChekueIT session.',
         });
       } catch {
         // Non-blocking audit log write
       }
     }
-    await signOut(auth);
+    await signOutUser();
+    setAuthUser(null);
+    setAuthToken(null);
+    setProfile(null);
+    setRecords(loadGuestVerifications());
     setSelectedReport(null);
     if (activePage === 'audit') {
       setActivePage('dashboard');
@@ -216,9 +232,9 @@ export default function App() {
       options?: { selectAfterSave?: boolean }
     ): Promise<UnifiedVerificationRecord> => {
       const shouldSelect = options?.selectAfterSave !== false;
-      if (firebaseUser && profile) {
+      if (authUser && profile) {
         const saved = await saveVerificationToFirestore({
-          ownerUid: firebaseUser.uid,
+          ownerUid: authUser.uid,
           ownerEmail: profile.email,
           orgId: profile.orgId,
           type,
@@ -250,7 +266,7 @@ export default function App() {
       triggerRiskAlertIfNeeded(guestRecord);
       return guestRecord;
     },
-    [firebaseUser, profile, triggerRiskAlertIfNeeded]
+    [authUser, profile, triggerRiskAlertIfNeeded]
   );
 
   const updateBulkJobItem = useCallback(
@@ -395,7 +411,7 @@ export default function App() {
   );
 
   const handleDeleteRecord = async (id: string) => {
-    if (firebaseUser) {
+    if (authUser) {
       await deleteVerificationFromFirestore(id);
       setRecords((prev) => prev.filter((r) => r.id !== id));
     } else {
@@ -413,7 +429,7 @@ export default function App() {
 
   const handleClearGuestCache = () => {
     localStorage.removeItem('chekueit_guest_verifications_v1');
-    if (!firebaseUser) {
+    if (!authUser) {
       setRecords([]);
       setSelectedReport(null);
     }
@@ -422,10 +438,10 @@ export default function App() {
   const activeNav = NAV[activePage];
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   const shellUser = {
-    displayName: profile?.displayName || firebaseUser?.displayName || firebaseUser?.email || 'Guest',
-    email: profile?.email || firebaseUser?.email || null,
+    displayName: profile?.displayName || authUser?.displayName || authUser?.email || 'Guest',
+    email: profile?.email || authUser?.email || null,
     role,
-    signedIn: Boolean(firebaseUser),
+    signedIn: Boolean(authUser),
   };
 
   // Non-admins landing on #/audit (e.g. via an old link) fall back to the overview.
@@ -487,7 +503,7 @@ export default function App() {
               <DashboardView
                 records={records}
                 role={role}
-                isSignedIn={Boolean(firebaseUser)}
+                isSignedIn={Boolean(authUser)}
                 authToken={authToken}
                 isDark={theme === 'dark'}
                 bulkJobs={bulkJobs}
@@ -549,8 +565,8 @@ export default function App() {
 
             {activePage === 'organization' && (
               <OrganizationView
-                uid={firebaseUser?.uid || null}
-                email={profile?.email || firebaseUser?.email || null}
+                uid={authUser?.uid || null}
+                email={profile?.email || authUser?.email || null}
                 role={role}
                 authToken={authToken}
                 onSignIn={handleSignIn}
@@ -562,8 +578,8 @@ export default function App() {
 
             {activePage === 'integrations' && (
               <IntegrationsView
-                uid={firebaseUser?.uid || null}
-                email={profile?.email || firebaseUser?.email || null}
+                uid={authUser?.uid || null}
+                email={profile?.email || authUser?.email || null}
                 role={role}
                 onSignIn={handleSignIn}
               />
@@ -571,7 +587,7 @@ export default function App() {
 
             {activePage === 'audit' && (
               <AuditLogsView
-                uid={firebaseUser?.uid || null}
+                uid={authUser?.uid || null}
                 role={role}
                 onSignIn={handleSignIn}
               />
@@ -614,7 +630,7 @@ export default function App() {
         role={role}
         records={records}
         theme={theme}
-        signedIn={Boolean(firebaseUser)}
+        signedIn={Boolean(authUser)}
         onNavigate={setActivePage}
         onOpenRecord={handleSelectReport}
         onToggleTheme={toggleTheme}
@@ -636,8 +652,8 @@ export default function App() {
       <QuickFeedbackModal
         open={feedbackOpen}
         onClose={() => setFeedbackOpen(false)}
-        uid={firebaseUser?.uid || null}
-        defaultEmail={profile?.email || firebaseUser?.email || null}
+        uid={authUser?.uid || null}
+        defaultEmail={profile?.email || authUser?.email || null}
         pageContext={activeNav.label}
       />
     </div>

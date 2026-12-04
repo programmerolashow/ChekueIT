@@ -1,4 +1,5 @@
 import type { DocumentAnalysisReport, UrlAnalysisReport } from '../types/security';
+import { getAuthToken } from './auth';
 import type { ProcessedDocumentClientResult } from './clientMedia';
 
 /**
@@ -49,7 +50,9 @@ function clean(value: string | undefined, max: number): string | undefined {
 
 async function postJson<T>(path: string, body: unknown, authToken: string | null): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  // Neon Auth JWTs last 15 minutes: when signed in, always send a fresh one.
+  const token = authToken ? ((await getAuthToken()) ?? authToken) : null;
+  if (token) headers.Authorization = `Bearer ${token}`;
   let res: Response;
   try {
     res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body) });

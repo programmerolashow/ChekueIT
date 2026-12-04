@@ -11,8 +11,9 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { assertRequiredConfig, config } from '../server/config.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
-import { verifyFirebaseIdToken, type FirebaseUser } from '../server/firebaseAuth.ts';
-import { getDocument, isFirestoreConfigured, runQuery, setDocument, transformDocument } from '../server/firestore.ts';
+import { db, isDbConfigured } from '../server/db.ts';
+import type { AuthUser } from '../server/neonAuth.ts';
+import { data, optionalAuth } from './dataRoutes.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
@@ -32,7 +33,7 @@ export interface Env {
   API_LIMITER: RateLimit;
 }
 
-type AppEnv = { Bindings: Env; Variables: { authUser?: FirebaseUser } };
+type AppEnv = { Bindings: Env; Variables: { authUser?: AuthUser } };
 
 // Never throw at module scope: a missing secret would make `wrangler deploy`
 // fail validation. Instead the API answers 503 (health stays up) until fixed.
@@ -112,51 +113,22 @@ async function readJson<T>(c: Context<AppEnv>): Promise<T | null> {
   }
 }
 
-const optionalFirebaseAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const authHeader = c.req.header('authorization');
-  if (authHeader?.startsWith('Bearer ') && !authHeader.startsWith('Bearer chk_')) {
-    const token = authHeader.slice(7).trim();
-    if (token) {
-      try {
-        c.set('authUser', await verifyFirebaseIdToken(token));
-      } catch {
-        // Guest fallback allowed for public inspection routes
-      }
-    }
-  }
-  await next();
-};
-
 async function lookupAuthoritativeHash(sha256Hash: string): Promise<AuthoritativeMatchInfo> {
-  if (!isFirestoreConfigured()) return { matched: false };
+  if (!isDbConfigured()) return { matched: false };
   try {
-    const [record] = await runQuery({
-      collection: 'authoritativeRecords',
-      allDescendants: true,
-      where: [['sha256Hash', 'EQUAL', sha256Hash]],
-      limit: 1,
-    });
-    if (!record) return { matched: false };
-    const data = record.data as {
-      orgId?: string;
-      referenceNumber?: string;
-      issuedDate?: string;
-      status?: 'active' | 'revoked';
-    };
-
-    let organizationName: string | undefined;
-    if (data.orgId) {
-      const org = await getDocument(`organizations/${encodeURIComponent(data.orgId)}`);
-      organizationName = (org?.data as { name?: string } | undefined)?.name;
-    }
-
+    const sql = db();
+    const [r] = await sql`
+      SELECT a.id, a.reference_number, a.issued_date, a.status, o.name AS org_name
+      FROM authoritative_records a LEFT JOIN organizations o ON o.id = a.org_id
+      WHERE a.sha256_hash = ${sha256Hash} LIMIT 1`;
+    if (!r) return { matched: false };
     return {
       matched: true,
-      recordId: record.id,
-      organizationName,
-      status: data.status || 'active',
-      referenceNumber: data.referenceNumber,
-      issuedDate: data.issuedDate,
+      recordId: r.id,
+      organizationName: r.org_name ?? undefined,
+      status: r.status === 'revoked' ? 'revoked' : 'active',
+      referenceNumber: r.reference_number,
+      issuedDate: r.issued_date,
     };
   } catch (err) {
     console.error('Authoritative hash lookup failed:', err);
@@ -171,25 +143,18 @@ async function checkDuplicateDocumentHash(
   if (!currentUid) {
     return { detected: false, details: 'Sign in to compare against historical document submissions.' };
   }
-  if (!isFirestoreConfigured()) {
+  if (!isDbConfigured()) {
     return { detected: false, details: 'Duplicate check skipped due to unavailable history index.' };
   }
   try {
-    const docs = await runQuery({
-      collection: 'verifications',
-      where: [['ownerUid', 'EQUAL', currentUid]],
-      orderBy: [['createdAt', 'DESCENDING']],
-      select: ['type', 'referenceId', 'reportPayload.sha256Hash'],
-      limit: 500,
-    });
-
-    const matches = docs.filter((d) => {
-      const payload = d.data.reportPayload as { sha256Hash?: string } | undefined;
-      return d.data.type === 'document' && payload?.sha256Hash === sha256Hash;
-    });
+    const sql = db();
+    const matches = await sql`
+      SELECT id, reference_id FROM verifications
+      WHERE owner_id = ${currentUid} AND type = 'document' AND sha256_hash = ${sha256Hash}
+      ORDER BY created_at DESC LIMIT 3`;
 
     if (matches.length > 0) {
-      const refIds = matches.map((m) => (m.data.referenceId as string) || m.id).slice(0, 3);
+      const refIds = matches.map((m) => (m.reference_id as string) || (m.id as string));
       return {
         detected: true,
         details: `Identical SHA-256 fingerprint previously analyzed under report(s): ${refIds.join(', ')}.`,
@@ -212,20 +177,19 @@ app.get('/health', apiLimit, (c) =>
     timestamp: new Date().toISOString(),
     configured: !configError,
     ...(configError ? { configError } : {}),
-    firestore: { configured: isFirestoreConfigured() },
+    database: { configured: isDbConfigured() },
   })
 );
 
-// Public Firebase web config, served at runtime so no keys or project IDs are
-// compiled into the frontend bundle and one build serves every environment.
+// Public auth config, served at runtime so one build serves every environment.
+// The Neon Auth URL is public by design; nothing secret is exposed here.
 app.get('/public-config', apiLimit, (c) => {
-  const { web, firestoreDatabaseId } = config.firebase;
   c.header('Cache-Control', 'public, max-age=300');
-  return c.json({
-    firebase: Object.fromEntries(Object.entries(web).filter(([, v]) => v)),
-    ...(firestoreDatabaseId ? { firestoreDatabaseId } : {}),
-  });
+  return c.json({ neonAuthUrl: config.neonAuth.baseUrl ?? null });
 });
+
+app.use('/data/*', apiLimit, bodyLimit);
+app.route('/data', data);
 
 app.get('/providers', apiLimit, async (c) => {
   if (c.req.query('probe') !== '1') return c.json({ providers: getProviderHealthStatus() });
@@ -237,7 +201,7 @@ app.get('/providers', apiLimit, async (c) => {
   }
 });
 
-app.post('/analyze/url', analysisLimit, bodyLimit, optionalFirebaseAuth, async (c) => {
+app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, async (c) => {
   try {
     const body = await readJson<{ url?: string; intendedPurpose?: string; expectedDomain?: string }>(c);
     if (!body?.url || typeof body.url !== 'string' || !body.url.trim()) {
@@ -259,7 +223,7 @@ app.post('/analyze/url', analysisLimit, bodyLimit, optionalFirebaseAuth, async (
   }
 });
 
-app.post('/analyze/document', analysisLimit, bodyLimit, optionalFirebaseAuth, async (c) => {
+app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, async (c) => {
   try {
     const body = await readJson<{
       fileName?: string;
@@ -341,7 +305,7 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
     if ((type === 'document') !== isDocument) {
       return c.json({ error: 'Report payload does not match the declared verification type.' }, 400);
     }
-    if (!isFirestoreConfigured()) {
+    if (!isDbConfigured()) {
       return c.json({ error: 'Sharing is not configured on this deployment.' }, 503);
     }
 
@@ -353,23 +317,13 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
       typeof body.subjectTitle === 'string' && body.subjectTitle.trim() ? body.subjectTitle.trim() : fallbackTitle
     ).slice(0, 240);
 
-    await setDocument(
-      `sharedReports/${shareId}`,
-      {
-        shareId,
-        referenceId: report.referenceId.slice(0, 64),
-        type,
-        subjectTitle,
-        riskScore: report.riskScore,
-        riskClassification: report.riskClassification,
-        verificationStatus: report.verificationStatus,
-        summary: report.summary.slice(0, 2000),
-        reportPayload: JSON.parse(JSON.stringify(report)),
-        originalCreatedAtIso: report.timestamp,
-        integrity: 'server_signed',
-      },
-      ['createdAt']
-    );
+    const sql = db();
+    await sql`
+      INSERT INTO shared_reports (id, reference_id, type, subject_title, risk_score, risk_classification,
+        verification_status, summary, report_payload, original_created_at, integrity)
+      VALUES (${shareId}, ${report.referenceId.slice(0, 64)}, ${type}, ${subjectTitle}, ${report.riskScore},
+        ${report.riskClassification}, ${report.verificationStatus}, ${report.summary.slice(0, 2000)},
+        ${JSON.stringify(report)}::jsonb, ${report.timestamp}, 'server_signed')`;
 
     return c.json({ shareId });
   } catch (err) {
@@ -378,7 +332,7 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
   }
 });
 
-// External Developer API endpoint authenticated via API key hash in Firestore
+// External Developer API endpoint authenticated via API key hash in Postgres
 app.post('/v1/verify', analysisLimit, bodyLimit, async (c) => {
   try {
     const authz = c.req.header('authorization') ?? '';
@@ -386,25 +340,19 @@ app.post('/v1/verify', analysisLimit, bodyLimit, async (c) => {
     if (!apiKey || !apiKey.startsWith('chk_')) {
       return c.json({ error: 'Valid ChekueIT API key required (x-api-key or Bearer chk_...).' }, 401);
     }
-    if (!isFirestoreConfigured()) {
+    if (!isDbConfigured()) {
       return c.json({ error: 'Developer API is not configured on this deployment.' }, 503);
     }
 
     const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
-    const [keyDoc] = await runQuery({
-      collection: 'apiKeys',
-      where: [
-        ['keyHash', 'EQUAL', keyHash],
-        ['status', 'EQUAL', 'active'],
-      ],
-      limit: 1,
-    });
-    if (!keyDoc) return c.json({ error: 'API key is invalid or revoked.' }, 401);
+    const sql = db();
+    const [keyRow] = await sql`SELECT id FROM api_keys WHERE key_hash = ${keyHash} AND status = 'active' LIMIT 1`;
+    if (!keyRow) return c.json({ error: 'API key is invalid or revoked.' }, 401);
 
     c.executionCtx.waitUntil(
-      transformDocument(keyDoc.name, { usageCount: 1 }, ['lastUsedAt']).catch((err) =>
-        console.error('API key usage update failed:', err)
-      )
+      sql`UPDATE api_keys SET usage_count = usage_count + 1, last_used_at = now() WHERE id = ${keyRow.id}`
+        .then(() => undefined)
+        .catch((err: unknown) => console.error('API key usage update failed:', err))
     );
 
     const body = await readJson<{ url?: string; intendedPurpose?: string; expectedDomain?: string }>(c);

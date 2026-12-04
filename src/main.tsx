@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
-import { initFirebase } from './lib/firebase';
+import { initAuth } from './lib/auth';
 import './index.css';
 
 const root = createRoot(document.getElementById('root')!);
@@ -23,7 +23,7 @@ function ConfigError({ message }: { message: string }) {
   );
 }
 
-initFirebase()
+initAuth()
   .then(() => root.render(<App />))
   .catch((err: unknown) => {
     console.error('Startup failed:', err);

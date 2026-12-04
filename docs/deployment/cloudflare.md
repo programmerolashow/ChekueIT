@@ -2,14 +2,15 @@
 
 ChekueIT runs entirely on **Cloudflare Workers**: one Worker serves the React
 build as static assets and the `/api/*` routes. Data and sign-in live in
-**Firebase** (project `chekueit`): Firebase Auth (Google sign-in) and Firestore.
+**Neon** (project `ChekueIT`, id `wild-glitter-50885583`, AWS eu-central-1):
+Postgres for data and Neon Auth (Managed Better Auth, Google sign-in).
 
 ```
 Browser ──HTTPS──▶ Cloudflare Worker "chekueit"
                     ├─ static assets (Vite build, SPA fallback)
                     └─ /api/*  (Hono) ──▶ Gemini, threat-intel APIs
-                                       └─▶ Firestore REST (service account)
-Browser ──▶ Firebase Auth / Firestore (client SDK, protected by firestore.rules)
+                                       └─▶ Neon Postgres (HTTP driver, DATABASE_URL)
+Browser ──▶ Neon Auth (sign-in only; sends its JWT to /api/data/*)
 ```
 
 Current URLs:
@@ -24,10 +25,11 @@ Current URLs:
 | `wrangler.jsonc` | Worker config: assets, `nodejs_compat`, rate-limit bindings, `NODE_ENV=production` |
 | `src/worker/index.ts` | Worker entry: Hono app for `/api/*` |
 | `src/server/*` | Analysis, threat intel, report signing (shared by the Worker) |
-| `src/server/firebaseAuth.ts` | Firebase ID token verification (jose, Google public keys) |
-| `src/server/firestore.ts` | Firestore REST client (service-account JWT) |
+| `src/worker/dataRoutes.ts` | `/api/data/*`: all app data; verifies the JWT and enforces ownership |
+| `src/server/neonAuth.ts` | Neon Auth JWT verification (jose, EdDSA, branch JWKS) |
+| `src/server/db.ts` | Neon Postgres client (`@neondatabase/serverless`) |
+| `migrations/*.sql`, `scripts/migrate.ts` | Schema, applied with `npm run db:migrate` (applied files are frozen) |
 | `public/_headers` | Security and cache headers for static assets |
-| `firebase.json`, `firestore.rules`, `firestore.indexes.json` | Firestore rules and indexes (`firebase deploy --only firestore`) |
 
 ## Local development
 
@@ -48,15 +50,8 @@ One-time:
 npx wrangler login
 npx wrangler secret put REPORT_SIGNING_SECRET     # >= 32 chars
 npx wrangler secret put GEMINI_API_KEY
-npx wrangler secret put FIREBASE_PROJECT_ID
-npx wrangler secret put FIREBASE_WEB_API_KEY
-npx wrangler secret put FIREBASE_AUTH_DOMAIN
-npx wrangler secret put FIREBASE_APP_ID
-npx wrangler secret put FIREBASE_MESSAGING_SENDER_ID
-npx wrangler secret put FIREBASE_STORAGE_BUCKET
-npx wrangler secret put FIREBASE_MEASUREMENT_ID
-npx wrangler secret put FIREBASE_CLIENT_EMAIL
-npx wrangler secret put FIREBASE_PRIVATE_KEY
+npx wrangler secret put DATABASE_URL
+npx wrangler secret put NEON_AUTH_BASE_URL
 npx wrangler secret put URLHAUS_AUTH_KEY           # optional
 npx wrangler secret put GOOGLE_SAFE_BROWSING_API_KEY  # optional
 npx wrangler secret put VIRUSTOTAL_API_KEY         # optional
@@ -71,18 +66,20 @@ npm run deploy     # vite build && wrangler deploy
 Check: `curl https://chekueit.olanrewajuillias.workers.dev/api/health` returns
 JSON with `"runtime":"cloudflare-workers"`.
 
-## Firebase setup
+## Neon setup
 
-1. **Authentication:** Firebase console → Authentication → Get started →
-   Sign-in method → **Google** → Enable → pick a support email → Save.
-2. **Authorized domains** (Authentication → Settings): `localhost`,
-   `chekueit.firebaseapp.com`, `chekueit.web.app`,
-   `chekueit.olanrewajuillias.workers.dev`, and any custom domain later.
-3. **Firestore rules and indexes:** `firebase deploy --only firestore`.
-4. **Service account** for the Worker: Project settings → Service accounts →
-   Generate new private key. Put `client_email` and `private_key` into
-   `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` (locally in `.env`,
-   in production via `wrangler secret put`). Never commit the JSON file.
+1. **Schema:** `npm run db:migrate` (reads `DATABASE_URL` from `.env`). Add a
+   new numbered file in `migrations/` for every change; never edit an applied one.
+2. **Auth trusted domains** (Neon console → Auth → Configuration): localhost is
+   allowed; `https://chekueit.olanrewajuillias.workers.dev` is added. Add any
+   custom domain before pointing users at it.
+3. **Google sign-in** uses Neon's shared Google credentials, which are for
+   development. For production, create a Google OAuth client and set it under
+   Neon Auth → OAuth providers → Google (redirect URI
+   `<NEON_AUTH_BASE_URL>/callback/google`).
+4. **Admins** are rows in `app_admins` (matched by verified email).
+5. **Email** uses Neon's shared sender; production needs custom SMTP
+   (https://neon.com/docs/auth/production-checklist).
 
 ## Runtime differences from the old Node/Express server
 
@@ -97,8 +94,8 @@ JSON with `"runtime":"cloudflare-workers"`.
   `CF-Connecting-IP`: 35 requests/min for analysis, share and `/api/v1`,
   120/min for the rest. Counters are per Cloudflare location, so treat them as
   abuse protection, not exact quotas.
-- **Data store:** Firestore only. The MySQL/Cloud SQL layer (Drizzle schema,
-  migrations, `db:*` scripts) was removed.
+- **Data store:** Neon Postgres, reached only from the Worker. Firebase/Firestore
+  was removed (Dec 2026); the browser no longer talks to a database directly.
 
 ## Limits
 
@@ -117,6 +114,6 @@ Add the domain to Cloudflare, then add to `wrangler.jsonc`:
 "routes": [{ "pattern": "app.example.com", "custom_domain": true }]
 ```
 
-and add it to Firebase authorized domains. Cloud Run, the origin secret and
+and add it to the Neon Auth trusted domains. Cloud Run, the origin secret and
 `npm run cf:setup` (`scripts/cloudflare-setup.ts`) belong to the old Cloud Run
 setup and do not apply to the Worker.
