@@ -11,6 +11,7 @@ import {
   QrCode,
   ScrollText,
   Settings,
+  Shield,
   type IconComponent,
 } from '../ui/icons';
 
@@ -34,6 +35,7 @@ export const NAV: Record<NavPage, NavItem> = {
   organization: { id: 'organization', label: 'Organization', short: 'Org', description: 'Hash registry and bulk link queue', Icon: Building2 },
   integrations: { id: 'integrations', label: 'API & integrations', short: 'API', description: 'Provider health and API keys', Icon: Plug },
   audit: { id: 'audit', label: 'Audit log', short: 'Audit', description: 'Platform-wide security events', Icon: ScrollText, adminOnly: true },
+  admin: { id: 'admin', label: 'Administration', short: 'Admin', description: 'Users, organisations, settings and roles', Icon: Shield, adminOnly: true },
   settings: { id: 'settings', label: 'Settings', short: 'Settings', description: 'Profile, theme and retention', Icon: Settings },
 };
 
@@ -42,6 +44,7 @@ export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
   { label: 'Verify', items: ['documents', 'qr', 'url'] },
   { label: 'Records', items: ['history', 'reports'] },
   { label: 'Workspace', items: ['organization', 'integrations', 'audit'] },
+  { label: 'Platform', items: ['admin'] },
 ];
 
 export const SCAN_PAGES: NavPage[] = ['documents', 'qr', 'url'];

@@ -354,6 +354,16 @@ export function ReportDetailView({
                     {payload.sha256Hash}
                   </dd>
                 </div>
+                {payload.inputBinding && (
+                  <div>
+                    <dt className="text-slate-500 dark:text-slate-400">What was analysed</dt>
+                    <dd className="text-slate-800 dark:text-slate-200 mt-0.5 leading-relaxed">
+                      {payload.inputBinding === 'exact_file'
+                        ? 'The fingerprinted file itself.'
+                        : 'Pages rendered from this PDF in the submitter’s browser. The fingerprint is of the original file.'}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </div>
 
@@ -379,6 +389,16 @@ export function ReportDetailView({
                       ? `Issued by ${payload.authoritativeMatch.organizationName || 'Registered Institution'} · Ref: ${payload.authoritativeMatch.referenceNumber || 'N/A'}`
                       : 'Document hash was not found in an authoritative issuing ledger. Visual quality alone does not establish authenticity.'}
                   </p>
+                  {payload.authoritativeMatch.matched && payload.authoritativeMatch.issuerVerified !== undefined && (
+                    <p className="mt-1 text-slate-600 dark:text-slate-400">
+                      {payload.authoritativeMatch.issuerVerified ? 'Issuer verified by ChekueIT.' : 'Issuer not verified by ChekueIT.'}
+                    </p>
+                  )}
+                  {(payload.authoritativeMatch.unverifiedIssuerClaims ?? 0) > 0 && (
+                    <p className="mt-1 text-amber-800 dark:text-amber-300">
+                      {payload.authoritativeMatch.unverifiedIssuerClaims} record(s) for this file come from organisations ChekueIT has not verified. They are not treated as proof.
+                    </p>
+                  )}
                 </div>
 
                 <div className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#11192C]">
