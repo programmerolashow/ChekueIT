@@ -158,6 +158,35 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  /* Safety net: the page itself never scrolls sideways on any device. Wide
+     content (tables, code) scrolls inside its own `relative overflow-x-auto`
+     container. `clip` (not `hidden`) keeps position: sticky working. */
+  html,
+  body {
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
+  /* Long unbroken strings (URLs, hashes, reference IDs, emails) wrap instead of
+     pushing out of their card. `break-word` only breaks a word when it would
+     otherwise overflow, so short labels never split. Flex children holding
+     URLs/payloads additionally use `min-w-0 wrap-anywhere`. */
+  body {
+    overflow-wrap: break-word;
+  }
+  table,
+  pre,
+  code {
+    overflow-wrap: normal;
+  }
+
+  img,
+  video,
+  canvas,
+  svg {
+    max-width: 100%;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: var(--canvas);

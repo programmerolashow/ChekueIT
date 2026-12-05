@@ -48,7 +48,8 @@ export interface TlsInspection {
 export interface ThreatProviderResult {
   provider: string;
   configured: boolean;
-  status: 'clean' | 'malicious' | 'suspicious' | 'unavailable' | 'unconfigured';
+  /** `unknown`: provider answered but holds no record (e.g. VirusTotal 404). Not evidence of safety. */
+  status: 'clean' | 'malicious' | 'suspicious' | 'unknown' | 'unavailable' | 'unconfigured';
   details: string;
   cached?: boolean;
   checkedAt: string;
@@ -98,6 +99,8 @@ export interface UrlAnalysisReport {
   tls: TlsInspection;
   forensics: UrlForensicSignals;
   threatIntel: ThreatProviderResult[];
+  /** How many providers returned a usable verdict (clean/suspicious/malicious). */
+  intelCoverage?: { answered: number; total: number };
   contextMismatch?: ContextMismatchResult;
   scoreFactors: ScoreFactor[];
   recommendedActions: string[];
@@ -122,6 +125,10 @@ export interface AuthoritativeMatchInfo {
   matched: boolean;
   recordId?: string;
   organizationName?: string;
+  /** True when the issuing organisation has been verified by a ChekueIT admin. */
+  issuerVerified?: boolean;
+  /** Records for this hash held by organisations that are NOT verified (never trusted). */
+  unverifiedIssuerClaims?: number;
   status?: 'active' | 'revoked';
   referenceNumber?: string;
   issuedDate?: string;
@@ -134,6 +141,11 @@ export interface DocumentAnalysisReport {
   mimeType: string;
   fileSizeBytes: number;
   sha256Hash: string;
+  /**
+   * exact_file: the analysed image is the fingerprinted file itself.
+   * client_rendered_pdf: PDF pages were rendered in the submitter's browser.
+   */
+  inputBinding?: 'exact_file' | 'client_rendered_pdf';
   pageCount: number;
   detectedCategory: string;
   claimedCategory?: string;

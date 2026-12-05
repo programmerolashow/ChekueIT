@@ -13,10 +13,12 @@ import { assertRequiredConfig, config } from '../server/config.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
 import { db, isDbConfigured } from '../server/db.ts';
 import type { AuthUser } from '../server/neonAuth.ts';
-import { data, optionalAuth } from './dataRoutes.ts';
+import { data, isAdminUser, optionalAuth } from './dataRoutes.ts';
+import { admin } from './adminRoutes.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
+import { getSettings } from '../server/settings.ts';
 import { analyzeUrl } from '../server/urlAnalyzer.ts';
 import type {
   AuthoritativeMatchInfo,
@@ -48,7 +50,8 @@ const configError: string | null = (() => {
   }
 })();
 
-const MAX_JSON_BYTES = 16 * 1024 * 1024;
+// 10 MB file (base64 ≈ 13.4 MB) + up to 3 rendered page images.
+const MAX_JSON_BYTES = 20 * 1024 * 1024;
 
 const app = new Hono<AppEnv>().basePath('/api');
 
@@ -105,6 +108,14 @@ const bodyLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
+/** Identify PDF / PNG / JPEG by magic bytes. */
+function sniffDocumentType(b: Buffer): 'application/pdf' | 'image/png' | 'image/jpeg' | null {
+  if (b.length >= 5 && b.subarray(0, 5).toString('latin1') === '%PDF-') return 'application/pdf';
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return 'image/png';
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  return null;
+}
+
 async function readJson<T>(c: Context<AppEnv>): Promise<T | null> {
   try {
     return (await c.req.json()) as T;
@@ -113,22 +124,34 @@ async function readJson<T>(c: Context<AppEnv>): Promise<T | null> {
   }
 }
 
+/**
+ * Issuer-backed confirmation. Only records from organisations ChekueIT has
+ * verified count; a revocation by a verified issuer always wins over an active
+ * record. Matches from unverified organisations are reported, never trusted.
+ */
 async function lookupAuthoritativeHash(sha256Hash: string): Promise<AuthoritativeMatchInfo> {
   if (!isDbConfigured()) return { matched: false };
   try {
     const sql = db();
-    const [r] = await sql`
-      SELECT a.id, a.reference_number, a.issued_date, a.status, o.name AS org_name
-      FROM authoritative_records a LEFT JOIN organizations o ON o.id = a.org_id
-      WHERE a.sha256_hash = ${sha256Hash} LIMIT 1`;
-    if (!r) return { matched: false };
+    const rows = await sql`
+      SELECT a.id, a.reference_number, a.issued_date, a.status, o.name AS org_name, o.verification_status
+      FROM authoritative_records a JOIN organizations o ON o.id = a.org_id
+      WHERE a.sha256_hash = ${sha256Hash}
+      ORDER BY (o.verification_status = 'verified') DESC, (a.status = 'revoked') DESC, a.created_at ASC
+      LIMIT 20`;
+    const verified = rows.filter((r) => r.verification_status === 'verified');
+    const unverifiedClaims = rows.length - verified.length;
+    const r = verified[0];
+    if (!r) return { matched: false, ...(unverifiedClaims ? { unverifiedIssuerClaims: unverifiedClaims } : {}) };
     return {
       matched: true,
       recordId: r.id,
       organizationName: r.org_name ?? undefined,
+      issuerVerified: true,
       status: r.status === 'revoked' ? 'revoked' : 'active',
       referenceNumber: r.reference_number,
       issuedDate: r.issued_date,
+      ...(unverifiedClaims ? { unverifiedIssuerClaims: unverifiedClaims } : {}),
     };
   } catch (err) {
     console.error('Authoritative hash lookup failed:', err);
@@ -175,24 +198,31 @@ app.get('/health', apiLimit, (c) =>
     service: 'ChekueIT Security Platform',
     runtime: 'cloudflare-workers',
     timestamp: new Date().toISOString(),
+    // Which variables are missing is logged server-side only (see configError).
     configured: !configError,
-    ...(configError ? { configError } : {}),
     database: { configured: isDbConfigured() },
   })
 );
 
 // Public auth config, served at runtime so one build serves every environment.
 // The Neon Auth URL is public by design; nothing secret is exposed here.
-app.get('/public-config', apiLimit, (c) => {
+app.get('/public-config', apiLimit, async (c) => {
   c.header('Cache-Control', 'public, max-age=300');
-  return c.json({ neonAuthUrl: config.neonAuth.baseUrl ?? null });
+  const settings = await getSettings();
+  return c.json({ neonAuthUrl: config.neonAuth.baseUrl ?? null, supportEmail: settings.support_email || null });
 });
 
 app.use('/data/*', apiLimit, bodyLimit);
 app.route('/data', data);
+app.use('/admin/*', apiLimit, bodyLimit);
+app.route('/admin', admin);
 
-app.get('/providers', apiLimit, async (c) => {
+app.get('/providers', apiLimit, optionalAuth, async (c) => {
   if (c.req.query('probe') !== '1') return c.json({ providers: getProviderHealthStatus() });
+  // Live probes spend paid provider quota (Gemini, VirusTotal): admins only.
+  const u = c.get('authUser');
+  const isAdmin = !!u && u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
+  if (!isAdmin) return c.json({ providers: getProviderHealthStatus(), probed: false });
   try {
     return c.json({ providers: await probeProviderHealth(c.req.query('refresh') === '1') });
   } catch (err) {
@@ -201,7 +231,18 @@ app.get('/providers', apiLimit, async (c) => {
   }
 });
 
-app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, async (c) => {
+/** Maintenance mode (DB setting): analysis is paused for everyone but admins. */
+const maintenanceGate: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const settings = await getSettings();
+  if (settings.maintenance_mode.enabled) {
+    const u = c.get('authUser');
+    const admin = !!u && u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
+    if (!admin) return c.json({ error: settings.maintenance_mode.message, code: 'maintenance' }, 503);
+  }
+  await next();
+};
+
+app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
   try {
     const body = await readJson<{ url?: string; intendedPurpose?: string; expectedDomain?: string }>(c);
     if (!body?.url || typeof body.url !== 'string' || !body.url.trim()) {
@@ -211,19 +252,22 @@ app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, async (c) => {
       return c.json({ error: 'Payload exceeds maximum allowed length (4096 characters).' }, 400);
     }
 
+    const settings = await getSettings();
     const report = await analyzeUrl({
       rawInput: body.url,
+      minProvidersForSafe: settings.intel_min_providers_for_safe,
+      disabledProviders: settings.providers_disabled,
       intendedPurpose: typeof body.intendedPurpose === 'string' ? body.intendedPurpose.slice(0, 300) : undefined,
       expectedDomain: typeof body.expectedDomain === 'string' ? body.expectedDomain.slice(0, 200) : undefined,
     });
     return c.json({ report: signReport(report) });
   } catch (err) {
     console.error('URL analysis failed:', err);
-    return c.json({ error: err instanceof Error ? err.message : 'Failed to analyze URL destination.' }, 500);
+    return c.json({ error: 'Failed to analyze URL destination. Please try again.' }, 500);
   }
 });
 
-app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, async (c) => {
+app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
   try {
     const body = await readJson<{
       fileName?: string;
@@ -239,16 +283,35 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, async (c) 
       expectedDomain?: string;
     }>(c);
 
-    if (!body?.fileName || !body.mimeType || !body.fileSizeBytes || !Array.isArray(body.pageImagesBase64)) {
-      return c.json({ error: 'Missing required document payload fields.' }, 400);
+    if (!body?.fileName || !body.mimeType || typeof body.rawBase64 !== 'string' || !Array.isArray(body.pageImagesBase64)) {
+      return c.json({ error: 'Missing required document payload fields (the original file is required).' }, 400);
     }
 
-    const hashSource = body.rawBase64
-      ? Buffer.from(body.rawBase64, 'base64')
-      : body.pageImagesBase64[0]?.data
-      ? Buffer.from(body.pageImagesBase64[0].data, 'base64')
-      : Buffer.alloc(0);
-    const sha256Hash = crypto.createHash('sha256').update(hashSource).digest('hex');
+    // Validate the ACTUAL bytes, never the client's declared size or type.
+    const settings = await getSettings();
+    const fileBytes = Buffer.from(body.rawBase64, 'base64');
+    const maxBytes = settings.upload_max_mb * 1024 * 1024;
+    if (fileBytes.length === 0) return c.json({ error: 'The uploaded file is empty.' }, 400);
+    if (fileBytes.length > maxBytes) {
+      return c.json({ error: `This file is too large to analyse. The limit is ${settings.upload_max_mb} MB.` }, 413);
+    }
+    const sniffed = sniffDocumentType(fileBytes);
+    if (!sniffed || sniffed !== body.mimeType) {
+      return c.json({ error: 'The file contents do not match a supported PDF, PNG or JPEG document.' }, 400);
+    }
+    const sha256Hash = crypto.createHash('sha256').update(fileBytes).digest('hex');
+
+    // Images: analyse the hashed file itself, so the verdict is bound to the
+    // fingerprint. PDFs cannot be rendered on Workers; their page images are
+    // client-rendered and the report says so.
+    const isImage = sniffed !== 'application/pdf';
+    const pageImages = isImage
+      ? [{ mimeType: sniffed, data: body.rawBase64 }]
+      : body.pageImagesBase64
+          .slice(0, 3)
+          .filter((p) => p && typeof p.data === 'string')
+          .map((p) => ({ mimeType: p.mimeType === 'image/png' ? 'image/png' : 'image/jpeg', data: p.data }));
+    if (!pageImages.length) return c.json({ error: 'No document pages were provided for analysis.' }, 400);
 
     const [authoritativeMatch, duplicateMatch] = await Promise.all([
       lookupAuthoritativeHash(sha256Hash),
@@ -257,13 +320,18 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, async (c) 
 
     const report = await analyzeDocument({
       fileName: String(body.fileName).slice(0, 200),
-      mimeType: String(body.mimeType),
-      fileSizeBytes: Number(body.fileSizeBytes),
-      rawBase64: typeof body.rawBase64 === 'string' ? body.rawBase64 : undefined,
-      pageImagesBase64: body.pageImagesBase64.slice(0, 3),
+      mimeType: sniffed,
+      fileSizeBytes: fileBytes.length,
+      rawBase64: body.rawBase64,
+      pageImagesBase64: pageImages,
+      inputBinding: isImage ? 'exact_file' : 'client_rendered_pdf',
+      minProvidersForSafe: settings.intel_min_providers_for_safe,
+      disabledProviders: settings.providers_disabled,
       extractedPdfText: typeof body.extractedPdfText === 'string' ? body.extractedPdfText : undefined,
       pageCount: Math.max(1, Number(body.pageCount) || 1),
-      embeddedQrPayloads: Array.isArray(body.embeddedQrPayloads) ? body.embeddedQrPayloads : [],
+      embeddedQrPayloads: Array.isArray(body.embeddedQrPayloads)
+        ? body.embeddedQrPayloads.filter((p): p is string => typeof p === 'string').map((p) => p.slice(0, 4096))
+        : [],
       claimedCategory: typeof body.claimedCategory === 'string' ? body.claimedCategory.slice(0, 100) : undefined,
       expectedIssuer: typeof body.expectedIssuer === 'string' ? body.expectedIssuer.slice(0, 140) : undefined,
       expectedDomain: typeof body.expectedDomain === 'string' ? body.expectedDomain.slice(0, 200) : undefined,
@@ -273,7 +341,7 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, async (c) 
     return c.json({ report: signReport(report) });
   } catch (err) {
     console.error('Document analysis failed:', err);
-    return c.json({ error: err instanceof Error ? err.message : 'Failed to analyze uploaded document.' }, 500);
+    return c.json({ error: 'Failed to analyze uploaded document. Please try again.' }, 500);
   }
 });
 

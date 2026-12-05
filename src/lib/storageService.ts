@@ -46,7 +46,6 @@ export interface ApiKeyDoc {
   orgId?: string;
   name: string;
   keyPrefix: string;
-  keyHash: string;
   status: 'active' | 'revoked';
   usageCount: number;
   createdAtIso: string;

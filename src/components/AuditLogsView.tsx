@@ -11,7 +11,8 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
-} from 'lucide-react';
+} from './ui/icons';
+import { Badge, Card, EmptyState, Skeleton, type Tone } from './ui/primitives';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchAuditLogs, type AuditLogDoc } from '../lib/storageService';
 import type { UserRole } from '../types/security';
@@ -72,19 +73,28 @@ function getCategoryLabel(cat: Exclude<AuditCategory, 'all'>): string {
   }
 }
 
-function getCategoryBadgeClasses(cat: Exclude<AuditCategory, 'all'>): string {
-  switch (cat) {
-    case 'security_alerts':
-      return 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border-red-200 dark:border-red-900';
-    case 'auth_account':
-      return 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-900';
-    case 'organization':
-      return 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900';
-    case 'api_keys':
-      return 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-900';
-    case 'verifications':
-      return 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
-  }
+const CATEGORY_TONE: Record<Exclude<AuditCategory, 'all'>, Tone> = {
+  security_alerts: 'critical',
+  auth_account: 'moderate',
+  organization: 'low',
+  api_keys: 'elevated',
+  verifications: 'neutral',
+};
+
+const CATEGORY_ICON = {
+  security_alerts: ShieldAlert,
+  auth_account: LogIn,
+  organization: Building2,
+  api_keys: KeyRound,
+  verifications: ShieldCheck,
+} as const;
+
+function CategoryBadge({ category }: { category: Exclude<AuditCategory, 'all'> }) {
+  return (
+    <Badge tone={CATEGORY_TONE[category]} icon={CATEGORY_ICON[category]}>
+      {getCategoryLabel(category)}
+    </Badge>
+  );
 }
 
 export function AuditLogsView({
@@ -217,12 +227,12 @@ export function AuditLogsView({
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
-      return <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />;
+      return <ArrowUpDown className="size-3.5 text-ink-faint" />;
     }
     return sortDir === 'asc' ? (
-      <ArrowUp className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+      <ArrowUp className="size-3.5 text-brand" />
     ) : (
-      <ArrowDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+      <ArrowDown className="size-3.5 text-brand" />
     );
   };
 
@@ -487,118 +497,105 @@ export function AuditLogsView({
         )}
       </div>
 
-      {/* Sortable Audit Logs Table */}
-      <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+      {/* Audit events */}
+      <Card padded={false} className="overflow-hidden">
         {loading && logs.length === 0 ? (
-          <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
-            Loading immutable platform audit logs...
+          <div className="p-4 sm:p-5 space-y-3" aria-busy="true" aria-label="Loading audit events">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
           </div>
         ) : filteredAndSorted.length === 0 ? (
-          <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
-            No audit events match your current filters.
-          </div>
+          <EmptyState
+            icon={ScrollText}
+            title={logs.length === 0 ? 'No audit events yet' : 'No matching events'}
+            description={logs.length === 0 ? 'Account, organisation and security events will be recorded here.' : 'Try a different search or clear the filters.'}
+          />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  <th className="py-2.5 px-4 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('createdAtIso')}
-                      className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
-                    >
-                      <span>Timestamp</span>
-                      {renderSortIcon('createdAtIso')}
-                    </button>
-                  </th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('category')}
-                      className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
-                    >
-                      <span>Category</span>
-                      {renderSortIcon('category')}
-                    </button>
-                  </th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('action')}
-                      className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
-                    >
-                      <span>Action</span>
-                      {renderSortIcon('action')}
-                    </button>
-                  </th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('actorEmail')}
-                      className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
-                    >
-                      <span>Actor</span>
-                      {renderSortIcon('actorEmail')}
-                    </button>
-                  </th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('targetId')}
-                      className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
-                    >
-                      <span>Target</span>
-                      {renderSortIcon('targetId')}
-                    </button>
-                  </th>
-                  <th className="py-2.5 px-4">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
-                {filteredAndSorted.map((log) => {
-                  const category = classifyAuditEvent(log);
-                  return (
-                    <tr
-                      key={log.id}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                    >
-                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        {new Date(log.createdAtIso).toLocaleString()}
+          <>
+            {/* Phones & small tablets */}
+            <ul className="md:hidden divide-y divide-line">
+              {filteredAndSorted.map((log) => {
+                const category = classifyAuditEvent(log);
+                return (
+                  <li key={log.id} className="px-4 py-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <CategoryBadge category={category} />
+                      <time dateTime={log.createdAtIso} className="text-xs text-ink-faint tabular-nums shrink-0">
+                        {new Date(log.createdAtIso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                      </time>
+                    </div>
+                    <div className="font-mono text-[13px] font-semibold text-ink wrap-anywhere">{log.action}</div>
+                    {log.details && <p className="text-[13px] text-ink-muted leading-5">{log.details}</p>}
+                    <div className="text-xs text-ink-faint wrap-anywhere">
+                      {log.actorEmail} · <span className="font-mono">{log.targetType}:{log.targetId.slice(0, 18)}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {/* Tablet landscape & desktop */}
+            <div className="hidden md:block relative overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-sunken text-xs font-medium text-ink-muted">
+                    <th scope="col" className="py-3 px-4 whitespace-nowrap" aria-sort={sortField === 'createdAtIso' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                      <button type="button" onClick={() => toggleSort('createdAtIso')} className="inline-flex items-center gap-1 hover:text-ink">
+                        Timestamp
+                        {renderSortIcon('createdAtIso')}
+                      </button>
+                    </th>
+                    <th scope="col" className="py-3 px-4 whitespace-nowrap" aria-sort={sortField === 'category' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                      <button type="button" onClick={() => toggleSort('category')} className="inline-flex items-center gap-1 hover:text-ink">
+                        Category
+                        {renderSortIcon('category')}
+                      </button>
+                    </th>
+                    <th scope="col" className="py-3 px-4 whitespace-nowrap" aria-sort={sortField === 'action' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                      <button type="button" onClick={() => toggleSort('action')} className="inline-flex items-center gap-1 hover:text-ink">
+                        Action
+                        {renderSortIcon('action')}
+                      </button>
+                    </th>
+                    <th scope="col" className="py-3 px-4 whitespace-nowrap" aria-sort={sortField === 'actorEmail' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                      <button type="button" onClick={() => toggleSort('actorEmail')} className="inline-flex items-center gap-1 hover:text-ink">
+                        Actor
+                        {renderSortIcon('actorEmail')}
+                      </button>
+                    </th>
+                    <th scope="col" className="py-3 px-4 whitespace-nowrap" aria-sort={sortField === 'targetId' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                      <button type="button" onClick={() => toggleSort('targetId')} className="inline-flex items-center gap-1 hover:text-ink">
+                        Target
+                        {renderSortIcon('targetId')}
+                      </button>
+                    </th>
+                    <th scope="col" className="py-3 px-4">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line text-[13px]">
+                  {filteredAndSorted.map((log) => (
+                    <tr key={log.id} className="hover:bg-sunken transition-colors align-top">
+                      <td className="py-3 px-4 text-ink-muted tabular-nums whitespace-nowrap">
+                        {new Date(log.createdAtIso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                       </td>
-                      <td className="py-2.5 px-4 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium border rounded ${getCategoryBadgeClasses(category)}`}
-                        >
-                          {category === 'security_alerts' && <ShieldAlert className="w-3 h-3 shrink-0" />}
-                          {category === 'auth_account' && <LogIn className="w-3 h-3 shrink-0" />}
-                          {category === 'organization' && <Building2 className="w-3 h-3 shrink-0" />}
-                          {category === 'api_keys' && <KeyRound className="w-3 h-3 shrink-0" />}
-                          {category === 'verifications' && <ShieldCheck className="w-3 h-3 shrink-0" />}
-                          <span>{getCategoryLabel(category)}</span>
-                        </span>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <CategoryBadge category={classifyAuditEvent(log)} />
                       </td>
-                      <td className="py-2.5 px-4 font-mono font-semibold text-blue-800 dark:text-blue-400 whitespace-nowrap">
-                        {log.action}
+                      <td className="py-3 px-4 font-mono text-xs font-semibold text-ink whitespace-nowrap">{log.action}</td>
+                      <td className="py-3 px-4 text-ink whitespace-nowrap">{log.actorEmail}</td>
+                      <td className="py-3 px-4 font-mono text-xs text-ink-muted whitespace-nowrap">
+                        <span className="text-ink-faint">{log.targetType}:</span> {log.targetId.slice(0, 18)}
                       </td>
-                      <td className="py-2.5 px-4 text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                        {log.actorEmail}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                        <span className="text-slate-400 dark:text-slate-500">{log.targetType}:</span>{' '}
-                        {log.targetId.slice(0, 18)}
-                      </td>
-                      <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300 min-w-[260px]">
-                        {log.details}
-                      </td>
+                      <td className="py-3 px-4 text-ink-muted min-w-[16rem]">{log.details}</td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

@@ -30,7 +30,9 @@ export function assertRequiredConfig(): void {
   if (!config.databaseUrl) missing.push('DATABASE_URL');
   if (!config.neonAuth.baseUrl) missing.push('NEON_AUTH_BASE_URL');
   if (config.env === 'production') {
-    if (!optional('REPORT_SIGNING_SECRET')) missing.push('REPORT_SIGNING_SECRET');
+    const secret = optional('REPORT_SIGNING_SECRET');
+    if (!secret) missing.push('REPORT_SIGNING_SECRET');
+    else if (secret.length < 32) missing.push('REPORT_SIGNING_SECRET (must be at least 32 characters)');
   }
   if (missing.length) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}. See .env.example.`);

@@ -131,7 +131,8 @@ export async function processDocumentFile(file: File): Promise<ProcessedDocument
 
   const buffer = await file.arrayBuffer();
   const sha256Hash = await computeSha256Hex(buffer);
-  const rawBase64 = file.size <= 5 * 1024 * 1024 ? arrayBufferToBase64(buffer) : undefined;
+  // Always sent: the server hashes and validates these exact bytes.
+  const rawBase64 = arrayBufferToBase64(buffer);
 
   if (file.type === 'application/pdf') {
     const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;

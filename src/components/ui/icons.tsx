@@ -70,6 +70,9 @@ export const UserCheck = icon('UserCheckRoundedIcon', 'UserCheck');
 
 // Actions
 export const ArrowRight = icon('ArrowRightIcon', 'ArrowRight');
+export const ArrowUp = icon('ArrowUpIcon', 'ArrowUp');
+export const ArrowDown = icon('ArrowDownIcon', 'ArrowDown');
+export const ArrowUpDown = icon('SortVerticalIcon', 'ArrowUpDown');
 export const ArrowLeft = icon('ArrowLeftIcon', 'ArrowLeft');
 export const ArrowUpRight = icon('ArrowRightUpIcon', 'ArrowUpRight');
 export const ChevronRight = icon('AltArrowRightIcon', 'ChevronRight');

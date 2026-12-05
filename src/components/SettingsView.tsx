@@ -1,4 +1,5 @@
-import { History, LogOut, Moon, Shield, Sun, Trash2, UserCheck } from 'lucide-react';
+import { History, LogOut, Moon, ScrollText, Shield, Sun, Trash2, UserCheck } from './ui/icons';
+import { Card, EmptyState } from './ui/primitives';
 import { useEffect, useState } from 'react';
 import {
   fetchAuditLogs,
@@ -246,51 +247,65 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Audit Logs */}
-      <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-slate-700 dark:text-slate-300" />
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Immutable Security Audit Trail</h3>
+      {/* Audit trail */}
+      <Card padded={false} className="overflow-hidden">
+        <div className="px-4 sm:px-5 py-4 border-b border-line flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <History className="size-4.5 text-ink-muted shrink-0" />
+            <h3 className="text-[15px] font-semibold text-ink truncate">Security audit trail</h3>
           </div>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">{auditLogs.length} event(s)</span>
+          <span className="text-xs text-ink-faint tabular-nums shrink-0">
+            {auditLogs.length} {auditLogs.length === 1 ? 'event' : 'events'}
+          </span>
         </div>
 
         {!profile ? (
-          <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-            Sign in to view your account or platform audit trail.
-          </div>
+          <EmptyState icon={ScrollText} title="Sign in to see your audit trail" description="Account and security events are recorded once you are signed in." />
         ) : auditLogs.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-            No audit events recorded yet.
-          </div>
+          <EmptyState icon={ScrollText} title="No audit events yet" description="Sign-ins, setting changes and security events will appear here." />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
-                  <th className="py-2.5 px-4">Timestamp</th>
-                  <th className="py-2.5 px-4">Actor</th>
-                  <th className="py-2.5 px-4">Action</th>
-                  <th className="py-2.5 px-4">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {auditLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {new Date(log.createdAtIso).toLocaleString()}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-800 dark:text-slate-200 whitespace-nowrap">{log.actorEmail}</td>
-                    <td className="py-2.5 px-4 font-mono text-blue-800 dark:text-blue-400 font-semibold whitespace-nowrap">{log.action}</td>
-                    <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">{log.details}</td>
+          <>
+            <ul className="md:hidden divide-y divide-line">
+              {auditLogs.map((log) => (
+                <li key={log.id} className="px-4 py-3.5 space-y-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="min-w-0 font-mono text-[13px] font-semibold text-ink wrap-anywhere">{log.action}</span>
+                    <time dateTime={log.createdAtIso} className="text-xs text-ink-faint tabular-nums shrink-0">
+                      {new Date(log.createdAtIso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                    </time>
+                  </div>
+                  {log.details && <p className="text-[13px] text-ink-muted leading-5">{log.details}</p>}
+                  <div className="text-xs text-ink-faint wrap-anywhere">{log.actorEmail}</div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden md:block relative overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-sunken text-xs font-medium text-ink-muted">
+                    <th scope="col" className="py-3 px-5">Timestamp</th>
+                    <th scope="col" className="py-3 px-4">Actor</th>
+                    <th scope="col" className="py-3 px-4">Action</th>
+                    <th scope="col" className="py-3 px-5">Details</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-line text-[13px]">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-sunken transition-colors align-top">
+                      <td className="py-3 px-5 text-ink-muted tabular-nums whitespace-nowrap">
+                        {new Date(log.createdAtIso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                      </td>
+                      <td className="py-3 px-4 text-ink whitespace-nowrap">{log.actorEmail}</td>
+                      <td className="py-3 px-4 font-mono text-xs font-semibold text-ink whitespace-nowrap">{log.action}</td>
+                      <td className="py-3 px-5 text-ink-muted min-w-[16rem]">{log.details}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

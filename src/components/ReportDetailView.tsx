@@ -323,7 +323,7 @@ export function ReportDetailView({
             {payload.recommendedActions.map((action, idx) => (
               <li key={idx} className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300">
                 <ArrowRight className="w-4 h-4 text-blue-700 dark:text-blue-400 mt-0.5 shrink-0" />
-                <span>{action}</span>
+                <span className="min-w-0 wrap-anywhere">{action}</span>
               </li>
             ))}
           </ul>
@@ -350,7 +350,7 @@ export function ReportDetailView({
                 </div>
                 <div>
                   <dt className="text-slate-500 dark:text-slate-400">SHA-256 Fingerprint</dt>
-                  <dd className="font-mono text-[11px] text-slate-800 dark:text-slate-200 break-all mt-0.5 bg-slate-50 dark:bg-[#11192C] p-2 rounded border border-slate-200 dark:border-slate-800">
+                  <dd className="font-mono text-[11px] text-slate-800 dark:text-slate-200 wrap-anywhere mt-0.5 bg-slate-50 dark:bg-[#11192C] p-2 rounded border border-slate-200 dark:border-slate-800">
                     {payload.sha256Hash}
                   </dd>
                 </div>
@@ -396,9 +396,9 @@ export function ReportDetailView({
               ) : (
                 <dl className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
                   {payload.extractedFields.slice(0, 8).map((field, idx) => (
-                    <div key={idx} className="py-2 flex items-start justify-between gap-3">
-                      <dt className="text-slate-500 dark:text-slate-400 shrink-0">{field.label}</dt>
-                      <dd className="font-medium text-slate-900 dark:text-slate-100 text-right break-words">{field.value}</dd>
+                    <div key={idx} className="py-2 flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                      <dt className="text-slate-500 dark:text-slate-400 sm:shrink-0 sm:max-w-[45%]">{field.label}</dt>
+                      <dd className="min-w-0 font-medium text-slate-900 dark:text-slate-100 sm:text-right wrap-anywhere">{field.value}</dd>
                     </div>
                   ))}
                 </dl>
@@ -417,8 +417,8 @@ export function ReportDetailView({
                   {payload.inconsistencies.map((inc, idx) => (
                     <div key={idx} className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#11192C]">
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{inc.title}</span>
-                        <span className="text-xs font-mono uppercase text-amber-800 dark:text-amber-300 font-semibold">{inc.severity}</span>
+                        <span className="min-w-0 text-sm font-semibold text-slate-900 dark:text-slate-100">{inc.title}</span>
+                        <span className="shrink-0 text-xs font-mono uppercase text-amber-800 dark:text-amber-300 font-semibold">{inc.severity}</span>
                       </div>
                       <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{inc.description}</p>
                     </div>
@@ -490,7 +490,28 @@ export function ReportDetailView({
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Evidence-Based Risk Score Breakdown</h3>
         </div>
-        <div className="overflow-x-auto">
+        {/* Phones: stacked rows so nothing is squeezed */}
+        <ul className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/70">
+          {payload.scoreFactors.length === 0 ? (
+            <li className="py-4 px-5 text-xs text-slate-500 dark:text-slate-400 text-center">No risk-increasing factors recorded.</li>
+          ) : (
+            payload.scoreFactors.map((factor, idx) => (
+              <li key={idx} className="px-5 py-3.5 space-y-1.5">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 text-sm font-medium text-slate-900 dark:text-slate-100">{factor.factor}</span>
+                  <span className="shrink-0 font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">+{factor.impact}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <span className="text-slate-600 dark:text-slate-400">{factor.category}</span>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                  <span className="font-mono uppercase text-slate-700 dark:text-slate-300">{factor.severity}</span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{factor.evidence}</p>
+              </li>
+            ))
+          )}
+        </ul>
+        <div className="hidden md:block relative overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -556,11 +577,11 @@ export function UrlReportSection({ report, compact = false }: { report: UrlAnaly
             </div>
             <div>
               <span className="text-slate-500 dark:text-slate-400">Expected Domain: </span>
-              <span className="font-mono text-slate-900 dark:text-slate-100">{report.contextMismatch.expectedDomain || 'Not specified'}</span>
+              <span className="font-mono text-slate-900 dark:text-slate-100 wrap-anywhere">{report.contextMismatch.expectedDomain || 'Not specified'}</span>
             </div>
             <div>
               <span className="text-slate-500 dark:text-slate-400">Actual Destination: </span>
-              <span className="font-mono text-slate-900 dark:text-slate-100">{report.contextMismatch.destinationDomain}</span>
+              <span className="font-mono text-slate-900 dark:text-slate-100 wrap-anywhere">{report.contextMismatch.destinationDomain}</span>
             </div>
           </div>
           <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{report.contextMismatch.explanation}</p>
@@ -578,13 +599,13 @@ export function UrlReportSection({ report, compact = false }: { report: UrlAnaly
             <dl className="space-y-2 text-xs">
               <div>
                 <dt className="text-slate-500 dark:text-slate-400">Input Payload</dt>
-                <dd className="font-mono text-slate-900 dark:text-slate-100 break-all mt-0.5">{report.inputUrl}</dd>
+                <dd className="font-mono text-slate-900 dark:text-slate-100 wrap-anywhere mt-0.5">{report.inputUrl}</dd>
               </div>
               <div>
                 <dt className="text-slate-500 dark:text-slate-400">Final Destination</dt>
-                <dd className="font-mono text-slate-900 dark:text-slate-100 break-all mt-0.5">{report.finalUrl}</dd>
+                <dd className="font-mono text-slate-900 dark:text-slate-100 wrap-anywhere mt-0.5">{report.finalUrl}</dd>
               </div>
-              <div className="flex justify-between pt-1">
+              <div className="flex justify-between gap-3 pt-1">
                 <dt className="text-slate-500 dark:text-slate-400">Domain Age (RDAP)</dt>
                 <dd className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {report.forensics.domainAgeDays !== null && report.forensics.domainAgeDays !== undefined
@@ -592,17 +613,17 @@ export function UrlReportSection({ report, compact = false }: { report: UrlAnaly
                     : 'Unavailable'}
                 </dd>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-3">
                 <dt className="text-slate-500 dark:text-slate-400">Punycode / Homograph</dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">
                   {report.forensics.hasPunycode || report.forensics.hasUnicodeHomoglyph ? 'Detected' : 'None'}
                 </dd>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-3">
                 <dt className="text-slate-500 dark:text-slate-400">URL Shortener</dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">{report.forensics.isShortener ? 'Yes' : 'No'}</dd>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-3">
                 <dt className="text-slate-500 dark:text-slate-400">Password Input Observed</dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">{report.forensics.hasPasswordField ? 'Yes' : 'No'}</dd>
               </div>
@@ -662,9 +683,9 @@ export function UrlReportSection({ report, compact = false }: { report: UrlAnaly
                 {report.threatIntel.map((ti, idx) => (
                   <div key={idx} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#11192C]">
                     <div className="flex items-center justify-between gap-2 mb-0.5">
-                      <span className="font-semibold text-slate-900 dark:text-slate-100">{ti.provider}</span>
+                      <span className="min-w-0 font-semibold text-slate-900 dark:text-slate-100">{ti.provider}</span>
                       <span
-                        className={`font-mono uppercase font-semibold ${
+                        className={`shrink-0 font-mono uppercase font-semibold ${
                           ti.status === 'malicious'
                             ? 'text-red-700 dark:text-red-400'
                             : ti.status === 'suspicious'

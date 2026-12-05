@@ -1,4 +1,5 @@
-import { Building2, CheckCircle2, Layers, Loader2, Plus, ShieldCheck } from 'lucide-react';
+import { Building2, CheckCircle2, Layers, Loader2, Plus, ShieldCheck } from './ui/icons';
+import { Badge, Button } from './ui/primitives';
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { computeSha256Hex } from '../lib/clientMedia';
 import {
@@ -358,41 +359,54 @@ export function OrganizationView({
           </form>
 
           {records.length > 0 && (
-            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md mt-3">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
-                    <th className="py-2 px-3">Ref No.</th>
-                    <th className="py-2 px-3">Recipient</th>
-                    <th className="py-2 px-3">SHA-256</th>
-                    <th className="py-2 px-3">Status</th>
-                    <th className="py-2 px-3 text-right">Control</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {records.map((rec) => (
-                    <tr key={rec.id}>
-                      <td className="py-2 px-3 font-mono text-slate-900 dark:text-slate-100 whitespace-nowrap">{rec.referenceNumber}</td>
-                      <td className="py-2 px-3 text-slate-700 dark:text-slate-300">{rec.recipientName}</td>
-                      <td className="py-2 px-3 font-mono text-slate-500 dark:text-slate-400">{rec.sha256Hash.slice(0, 12)}...</td>
-                      <td className="py-2 px-3 font-mono uppercase font-semibold">
-                        <span className={rec.status === 'active' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}>
-                          {rec.status}
-                        </span>
-                      </td>
-                      <td className="py-2 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleRecord(rec)}
-                          className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
-                        >
-                          {rec.status === 'active' ? 'Revoke' : 'Restore'}
-                        </button>
-                      </td>
+            <div className="mt-3 border border-line rounded-2xl overflow-hidden">
+              <ul className="md:hidden divide-y divide-line">
+                {records.map((rec) => (
+                  <li key={rec.id} className="px-4 py-3.5 flex items-start gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[13px] font-semibold text-ink wrap-anywhere">{rec.referenceNumber}</span>
+                        <Badge tone={rec.status === 'active' ? 'low' : 'critical'}>{rec.status === 'active' ? 'Active' : 'Revoked'}</Badge>
+                      </div>
+                      <div className="text-[13px] text-ink">{rec.recipientName}</div>
+                      <div className="font-mono text-xs text-ink-faint" title={rec.sha256Hash}>SHA-256 {rec.sha256Hash.slice(0, 16)}…</div>
+                    </div>
+                    <Button size="sm" variant={rec.status === 'active' ? 'secondary' : 'subtle'} onClick={() => void handleToggleRecord(rec)}>
+                      {rec.status === 'active' ? 'Revoke' : 'Restore'}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+              <div className="hidden md:block relative overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-sunken text-xs font-medium text-ink-muted">
+                      <th scope="col" className="py-3 px-4">Ref no.</th>
+                      <th scope="col" className="py-3 px-4">Recipient</th>
+                      <th scope="col" className="py-3 px-4">SHA-256</th>
+                      <th scope="col" className="py-3 px-4">Status</th>
+                      <th scope="col" className="py-3 px-4"><span className="sr-only">Actions</span></th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-line text-[13px]">
+                    {records.map((rec) => (
+                      <tr key={rec.id} className="hover:bg-sunken transition-colors">
+                        <td className="py-3 px-4 font-mono text-xs font-semibold text-ink whitespace-nowrap">{rec.referenceNumber}</td>
+                        <td className="py-3 px-4 text-ink">{rec.recipientName}</td>
+                        <td className="py-3 px-4 font-mono text-xs text-ink-muted whitespace-nowrap" title={rec.sha256Hash}>{rec.sha256Hash.slice(0, 12)}…</td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <Badge tone={rec.status === 'active' ? 'low' : 'critical'}>{rec.status === 'active' ? 'Active' : 'Revoked'}</Badge>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <Button size="sm" variant="ghost" onClick={() => void handleToggleRecord(rec)}>
+                            {rec.status === 'active' ? 'Revoke' : 'Restore'}
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -431,35 +445,43 @@ export function OrganizationView({
         </button>
 
         {bulkResults.length > 0 && (
-          <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
-                  <th className="py-2 px-3">Reference</th>
-                  <th className="py-2 px-3">Destination</th>
-                  <th className="py-2 px-3">Status</th>
-                  <th className="py-2 px-3 text-right">Risk Score</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {bulkResults.map((res) => (
-                  <tr
-                    key={res.id}
-                    onClick={() => onSelectReport(res)}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
-                  >
-                    <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300">{res.referenceId}</td>
-                    <td className="py-2 px-3 font-medium text-slate-900 dark:text-slate-100">{res.subjectTitle}</td>
-                    <td className="py-2 px-3">
+          <div className="border border-line rounded-2xl overflow-hidden">
+            <ul className="md:hidden divide-y divide-line">
+              {bulkResults.map((res) => (
+                <li key={res.id}>
+                  <button type="button" onClick={() => onSelectReport(res)} className="w-full px-4 py-3.5 text-left space-y-2 hover:bg-sunken active:bg-sunken transition-colors">
+                    <span className="block text-sm font-medium text-ink wrap-anywhere">{res.subjectTitle}</span>
+                    <span className="block font-mono text-[11.5px] text-ink-faint">{res.referenceId}</span>
+                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                       <VerificationStatusBadge status={res.verificationStatus} />
-                    </td>
-                    <td className="py-2 px-3 text-right">
-                      <RiskScorePill score={res.riskScore} classification={res.riskClassification} />
-                    </td>
+                      <RiskScorePill score={res.riskScore} classification={res.riskClassification} compact />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden md:block relative overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-sunken text-xs font-medium text-ink-muted">
+                    <th scope="col" className="py-3 px-4">Destination</th>
+                    <th scope="col" className="py-3 px-4">Reference</th>
+                    <th scope="col" className="py-3 px-4">Status</th>
+                    <th scope="col" className="py-3 px-4">Risk</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-line text-[13px]">
+                  {bulkResults.map((res) => (
+                    <tr key={res.id} onClick={() => onSelectReport(res)} className="hover:bg-sunken cursor-pointer transition-colors">
+                      <td className="py-3 px-4 font-medium text-ink max-w-[20rem] truncate">{res.subjectTitle}</td>
+                      <td className="py-3 px-4 font-mono text-xs text-ink-muted whitespace-nowrap">{res.referenceId}</td>
+                      <td className="py-3 px-4 whitespace-nowrap"><VerificationStatusBadge status={res.verificationStatus} /></td>
+                      <td className="py-3 px-4 whitespace-nowrap"><RiskScorePill score={res.riskScore} classification={res.riskClassification} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
