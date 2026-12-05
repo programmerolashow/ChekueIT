@@ -23,6 +23,9 @@ Legend: `[x]` done and verified · `[ ]` pending · `[~]` in progress
 - [x] `probe=1` admin-only
 - [x] Enforce signing-secret length in production
 
+**Slice 1.4: guest sign-in prompt (owner request 2026-12-05)** (done)
+- [x] Signed-out users get a sign-in prompt on every action in the main content (buttons, links, file pickers, submits, drops). "Continue as guest" runs the action once; closing cancels it. Never shown to signed-in users; navigation and form fields are not interrupted.
+
 **Slice 1.2: issuer integrity (needs migration; depends on the admin approval flow in 2.1)**
 - [ ] Organisations get `verification_status` (`pending|verified|rejected|suspended`); only `verified` orgs' records produce `VERIFIED`
 - [ ] Unique `(org_id, sha256_hash)`; lookup prefers revoked and verified issuers
@@ -52,9 +55,6 @@ Legend: `[x]` done and verified · `[ ]` pending · `[~]` in progress
 AbuseIPDB, OTX, DNS/CT) · 5 Issuer verification network · 6 Enterprise SaaS (tenancy, API v1,
 webhooks, Paystack/Flutterwave billing) · 7 Communication security · 8 Mobile + extension
 
-**Slice 1.4: guest sign-in prompt (owner request 2026-12-05)**
-- [ ] Signed-out users see a dismissible sign-in overlay on every action until they sign in
-
 ## External dependencies (owner action needed when reached)
 - Super Admin bootstrap: confirm the Neon Auth user id to provision (Slice 2.1)
 - Google Web Risk, urlscan.io, AbuseIPDB, OTX, PhishTank API keys (Phase 4)
@@ -62,5 +62,6 @@ webhooks, Paystack/Flutterwave billing) · 7 Communication security · 8 Mobile 
 - Institutional partners for issuer onboarding (Phase 5)
 
 ## Change log
-- 2026-12-05: Slice 1.1 security hardening.
+- 2026-12-05: Slice 1.4 guest sign-in prompt.
+- 2026-12-05: Slice 1.1 security hardening (968fc91).
 - 2026-12-05: Phase 0 complete. Responsive fixes 070628a, ad6d8f2; table restyle 31fec79.

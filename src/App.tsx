@@ -7,6 +7,7 @@ import { IntegrationsView } from './components/IntegrationsView';
 import { OrganizationView } from './components/OrganizationView';
 import { QrScannerView } from './components/QrScannerView';
 import { QuickFeedbackModal } from './components/QuickFeedbackModal';
+import { GuestSignInPrompt, useGuestGate } from './components/shell/GuestGate';
 import { ReportDetailView } from './components/ReportDetailView';
 import { isHighOrCriticalRisk, RiskAlertToast, type RiskAlertItem } from './components/RiskAlertToast';
 import { SettingsView, type ThemeMode } from './components/SettingsView';
@@ -51,6 +52,8 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  /** True once the stored session has been checked, so guests aren't prompted mid-restore. */
+  const [authResolved, setAuthResolved] = useState(false);
 
   const [records, setRecords] = useState<UnifiedVerificationRecord[]>(() => loadGuestVerifications());
   const [selectedReport, setSelectedReport] = useState<UnifiedVerificationRecord | null>(null);
@@ -137,6 +140,7 @@ export default function App() {
       if (cancelled) return;
       const user = session?.user ?? null;
       setAuthUser(user);
+      setAuthResolved(true);
       if (!session || !user) {
         setAuthToken(null);
         setProfile(null);
@@ -186,6 +190,8 @@ export default function App() {
       setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled or blocked.');
     }
   };
+
+  const guestGate = useGuestGate({ enabled: authResolved && !authUser, onSignIn: handleSignIn });
 
   const handleSignOut = async () => {
     if (authUser && profile) {
@@ -647,6 +653,13 @@ export default function App() {
           handleDismissRiskAlert(alertId);
         }}
         onDismiss={handleDismissRiskAlert}
+      />
+
+      <GuestSignInPrompt
+        open={guestGate.open}
+        onCancel={guestGate.cancel}
+        onContinue={guestGate.continueAsGuest}
+        onSignIn={guestGate.signIn}
       />
 
       <QuickFeedbackModal
