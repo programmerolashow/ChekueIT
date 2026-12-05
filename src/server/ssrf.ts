@@ -1,4 +1,4 @@
-import { isIP, isIPv4, isIPv6 } from './ip.ts';
+import { isIP, isIPv4, isIPv6, parseIpv6 } from './ip.ts';
 
 export interface SsrfValidationResult {
   safe: boolean;
@@ -41,22 +41,36 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   }
 
   if (isIPv6(cleaned)) {
-    // Handle IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
-    if (cleaned.startsWith('::ffff:')) {
-      const mapped = cleaned.slice(7);
-      if (isIPv4(mapped)) {
-        return isPrivateOrReservedIp(mapped);
-      }
+    const b = parseIpv6(cleaned);
+    if (!b) return true;
+    const v4At = (offset: number) => `${b[offset]}.${b[offset + 1]}.${b[offset + 2]}.${b[offset + 3]}`;
+    const zeroUpTo = (n: number) => b.slice(0, n).every((x) => x === 0);
+
+    // ::/128 unspecified, ::1/128 loopback, and ::/96 IPv4-compatible (deprecated): block all.
+    if (zeroUpTo(12)) return true;
+    // ::ffff:0:0/96 IPv4-mapped (any spelling, incl. the hex form ::ffff:7f00:1).
+    if (zeroUpTo(10) && b[10] === 0xff && b[11] === 0xff) return isPrivateOrReservedIp(v4At(12));
+    // 64:ff9b::/96 NAT64 well-known prefix: judge the embedded IPv4.
+    if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && b.slice(4, 12).every((x) => x === 0)) {
+      return isPrivateOrReservedIp(v4At(12));
     }
-    if (cleaned === '::' || cleaned === '::1') return true;
-    // fc00::/7 Unique Local Addresses (fc.. or fd..)
-    if (cleaned.startsWith('fc') || cleaned.startsWith('fd')) return true;
-    // fe80::/10 Link-local
-    if (cleaned.startsWith('fe8') || cleaned.startsWith('fe9') || cleaned.startsWith('fea') || cleaned.startsWith('feb')) {
-      return true;
-    }
-    // ff00::/8 Multicast
-    if (cleaned.startsWith('ff')) return true;
+    // 64:ff9b:1::/48 local-use NAT64: block.
+    if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && b[4] === 0x00 && b[5] === 0x01) return true;
+    // 2002::/16 6to4: judge the embedded IPv4.
+    if (b[0] === 0x20 && b[1] === 0x02) return isPrivateOrReservedIp(v4At(2));
+    // 2001::/32 Teredo (embeds an obfuscated IPv4): block.
+    if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0x00 && b[3] === 0x00) return true;
+    // 2001:db8::/32 documentation.
+    if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0x0d && b[3] === 0xb8) return true;
+    // 100::/64 discard-only.
+    if (b[0] === 0x01 && b[1] === 0x00 && b.slice(2, 8).every((x) => x === 0)) return true;
+    // fc00::/7 unique local.
+    if ((b[0] & 0xfe) === 0xfc) return true;
+    // fe80::/10 link-local and fec0::/10 site-local (deprecated).
+    if (b[0] === 0xfe && (b[1] & 0xc0) === 0x80) return true;
+    if (b[0] === 0xfe && (b[1] & 0xc0) === 0xc0) return true;
+    // ff00::/8 multicast.
+    if (b[0] === 0xff) return true;
     return false;
   }
 

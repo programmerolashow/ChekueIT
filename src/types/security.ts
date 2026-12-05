@@ -48,7 +48,8 @@ export interface TlsInspection {
 export interface ThreatProviderResult {
   provider: string;
   configured: boolean;
-  status: 'clean' | 'malicious' | 'suspicious' | 'unavailable' | 'unconfigured';
+  /** `unknown`: provider answered but holds no record (e.g. VirusTotal 404). Not evidence of safety. */
+  status: 'clean' | 'malicious' | 'suspicious' | 'unknown' | 'unavailable' | 'unconfigured';
   details: string;
   cached?: boolean;
   checkedAt: string;
@@ -98,6 +99,8 @@ export interface UrlAnalysisReport {
   tls: TlsInspection;
   forensics: UrlForensicSignals;
   threatIntel: ThreatProviderResult[];
+  /** How many providers returned a usable verdict (clean/suspicious/malicious). */
+  intelCoverage?: { answered: number; total: number };
   contextMismatch?: ContextMismatchResult;
   scoreFactors: ScoreFactor[];
   recommendedActions: string[];

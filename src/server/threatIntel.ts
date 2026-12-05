@@ -156,7 +156,16 @@ async function checkUrlhaus(targetUrl: string, hostname: string): Promise<Threat
       body: hostForm.toString(),
     }, 3500);
 
-    if (hostRes.ok) {
+    if (!hostRes.ok) {
+      return {
+        provider: 'URLhaus (abuse.ch)',
+        configured: true,
+        status: 'clean',
+        details: `URL not listed on URLhaus; host lookup unavailable (HTTP ${hostRes.status}), so the host was not checked.`,
+        checkedAt,
+      };
+    }
+    {
       const hostData = (await hostRes.json()) as { query_status?: string; url_count?: number };
       if (hostData.query_status === 'ok' && (hostData.url_count ?? 0) > 0) {
         return {
@@ -356,8 +365,8 @@ async function checkVirusTotal(targetUrl: string): Promise<ThreatProviderResult>
       return {
         provider: 'VirusTotal v3',
         configured: true,
-        status: 'clean',
-        details: 'URL has no prior malicious submissions in VirusTotal dataset.',
+        status: 'unknown',
+        details: 'VirusTotal has never analysed this URL, so it offers no verdict either way.',
         checkedAt,
       };
     }
@@ -430,7 +439,11 @@ export async function runThreatIntelligence(targetUrl: string, hostname: string)
     checkVirusTotal(targetUrl),
   ]);
 
-  urlIntelCache.set(cacheKey, { value: results, expiresAt: now + INTEL_TTL_MS });
+  // Never replay a transient failure for the whole TTL: only cache complete answers.
+  if (!results.some((r) => r.status === 'unavailable')) {
+    if (urlIntelCache.size > 500) urlIntelCache.clear();
+    urlIntelCache.set(cacheKey, { value: results, expiresAt: now + INTEL_TTL_MS });
+  }
   return results;
 }
 

@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
 import { verifyNeonAuthToken, type AuthUser } from '../server/neonAuth.ts';
+import { verifyReportSignature } from '../server/reportIntegrity.ts';
 
 type Role = 'user' | 'business' | 'admin';
 type Caller = { uid: string; email: string; name: string; isAdmin: boolean };
@@ -34,10 +35,20 @@ function len(s: string, min: number, max: number): boolean {
   return s.length >= min && s.length <= max;
 }
 
-async function isAdminEmail(email: string): Promise<boolean> {
+export async function isAdminEmail(email: string): Promise<boolean> {
   const sql = db();
   const rows = await sql`SELECT 1 FROM app_admins WHERE email = ${email.toLowerCase()}`;
   return rows.length > 0;
+}
+
+/** Returns orgId when the caller may attach data to it (member or admin), else null. */
+async function permittedOrgId(caller: Caller, raw: unknown): Promise<string | null> {
+  const orgId = str(raw, 128);
+  if (!orgId || !ID.test(orgId)) return null;
+  if (caller.isAdmin) return orgId;
+  const sql = db();
+  const rows = await sql`SELECT 1 FROM organization_members WHERE org_id = ${orgId} AND user_id = ${caller.uid}`;
+  return rows.length ? orgId : null;
 }
 
 async function audit(caller: Caller, action: string, targetType: string, targetId: string, details: string) {
@@ -156,17 +167,21 @@ data.patch('/me', requireUser, async (c) => {
 
 // ─── Audit logs ─────────────────────────────────────────────────────────────
 
+// Clients may only record session events about themselves. Everything else
+// (verifications, keys, orgs, alerts) is audited server-side by the route that
+// performs the action, so entries cannot be forged.
+const CLIENT_AUDIT_EVENTS: Record<string, string> = {
+  USER_LOGIN: 'Authenticated session established via Neon Auth.',
+  USER_LOGOUT: 'User signed out of authenticated ChekueIT session.',
+};
+
 data.post('/audit-logs', requireUser, async (c) => {
   const me = c.get('caller')!;
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const action = str(b.action, 100);
-  const targetType = str(b.targetType, 60);
-  const targetId = str(b.targetId, 128);
-  const details = str(b.details, 600);
-  if (!len(action, 2, 100) || !len(targetType, 2, 60) || !targetId || !details) {
-    return c.json({ error: 'Invalid audit entry.' }, 400);
-  }
-  await audit(me, action, targetType, targetId, details);
+  const details = CLIENT_AUDIT_EVENTS[action];
+  if (!details) return c.json({ error: 'Unsupported audit event.' }, 400);
+  await audit(me, action, 'userSession', me.uid, details);
   return c.json({ ok: true });
 });
 
@@ -232,6 +247,12 @@ data.post('/verifications', requireUser, async (c) => {
   if (!r || typeof r !== 'object' || !TYPES.includes(String(b.type))) {
     return c.json({ error: 'A verification type and report are required.' }, 400);
   }
+  // Only reports produced (and signed) by the analysis endpoints may enter
+  // history; otherwise a client could fabricate results and security alerts.
+  if (!verifyReportSignature(r)) {
+    return c.json({ error: 'Report signature is missing or invalid. Run the check again.' }, 400);
+  }
+  const orgId = await permittedOrgId(me, b.orgId);
   const referenceId = str(r.referenceId, 64);
   const subjectTitle = str(b.subjectTitle, 240) || 'Verification Report';
   const summary = str(r.summary, 2000) || '-';
@@ -249,7 +270,7 @@ data.post('/verifications', requireUser, async (c) => {
   const [row] = await sql`
     INSERT INTO verifications (id, reference_id, owner_id, org_id, type, subject_title, risk_score,
       risk_classification, verification_status, summary, report_payload)
-    VALUES (${id}, ${referenceId}, ${me.uid}, ${str(b.orgId, 128) || null}, ${b.type}, ${subjectTitle}, ${riskScore},
+    VALUES (${id}, ${referenceId}, ${me.uid}, ${orgId}, ${b.type}, ${subjectTitle}, ${riskScore},
       ${r.riskClassification}, ${r.verificationStatus}, ${summary}, ${JSON.stringify(r)}::jsonb)
     RETURNING *`;
 
@@ -413,7 +434,6 @@ function keyOut(r: Record<string, unknown>) {
     orgId: r.org_id || undefined,
     name: r.name,
     keyPrefix: r.key_prefix,
-    keyHash: r.key_hash,
     status: r.status,
     usageCount: Number(r.usage_count),
     createdAtIso: iso(r.created_at),
@@ -440,10 +460,11 @@ data.post('/api-keys', requireUser, async (c) => {
   const keyPrefix = rawSecret.slice(0, 15);
   const keyHash = crypto.createHash('sha256').update(rawSecret).digest('hex');
   const id = makeId('key');
+  const orgId = await permittedOrgId(me, b.orgId);
   const sql = db();
   const [row] = await sql`
     INSERT INTO api_keys (id, owner_id, org_id, name, key_prefix, key_hash)
-    VALUES (${id}, ${me.uid}, ${str(b.orgId, 128) || null}, ${name}, ${keyPrefix}, ${keyHash}) RETURNING *`;
+    VALUES (${id}, ${me.uid}, ${orgId}, ${name}, ${keyPrefix}, ${keyHash}) RETURNING *`;
   await audit(me, 'API_KEY_CREATED', 'apiKey', id, `Issued API key "${name}" (${keyPrefix}...).`);
   return c.json({ record: keyOut(row), rawSecret });
 });

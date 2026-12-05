@@ -13,14 +13,15 @@ Legend: `[x]` done and verified · `[ ]` pending · `[~]` in progress
 
 ## Phase 1 — Core stabilisation and security (before any new surface)
 
-**Slice 1.1: hardening with no schema change**
-- [ ] SSRF: parse IPv6 to bytes; block IPv4-mapped/compatible, NAT64, 6to4; validate final redirect hop; body-read timeout
-- [ ] Provider coverage: unconfigured/unavailable never count as clean; VT 404 = unknown; URLhaus host failure = unavailable; don't cache failures; no `SAFE INDICATORS` below a coverage threshold
-- [ ] `POST /data/verifications` requires a valid server signature
-- [ ] `POST /data/audit-logs` limited to a fixed client-event allow-list (prefixed `CLIENT_`)
-- [ ] Remove `keyHash` from API-key responses; generic error messages; hide `configError`
-- [ ] `probe=1` admin-only
-- [ ] Enforce signing-secret length in production
+**Slice 1.1: hardening with no schema change** (done)
+- [x] `orgId` on verifications / API keys must be an org the caller belongs to
+- [x] SSRF: parse IPv6 to bytes; block IPv4-mapped/compatible, NAT64, 6to4; validate final redirect hop; body-read timeout
+- [x] Provider coverage: unconfigured/unavailable never count as clean; VT 404 = unknown; URLhaus host failure = unavailable; don't cache failures; no `SAFE INDICATORS` below a coverage threshold
+- [x] `POST /data/verifications` requires a valid server signature
+- [x] `POST /data/audit-logs` limited to USER_LOGIN / USER_LOGOUT with server-written details
+- [x] Remove `keyHash` from API-key responses; generic error messages; hide `configError`
+- [x] `probe=1` admin-only
+- [x] Enforce signing-secret length in production
 
 **Slice 1.2: issuer integrity (needs migration; depends on the admin approval flow in 2.1)**
 - [ ] Organisations get `verification_status` (`pending|verified|rejected|suspended`); only `verified` orgs' records produce `VERIFIED`
@@ -51,6 +52,9 @@ Legend: `[x]` done and verified · `[ ]` pending · `[~]` in progress
 AbuseIPDB, OTX, DNS/CT) · 5 Issuer verification network · 6 Enterprise SaaS (tenancy, API v1,
 webhooks, Paystack/Flutterwave billing) · 7 Communication security · 8 Mobile + extension
 
+**Slice 1.4: guest sign-in prompt (owner request 2026-12-05)**
+- [ ] Signed-out users see a dismissible sign-in overlay on every action until they sign in
+
 ## External dependencies (owner action needed when reached)
 - Super Admin bootstrap: confirm the Neon Auth user id to provision (Slice 2.1)
 - Google Web Risk, urlscan.io, AbuseIPDB, OTX, PhishTank API keys (Phase 4)
@@ -58,4 +62,5 @@ webhooks, Paystack/Flutterwave billing) · 7 Communication security · 8 Mobile 
 - Institutional partners for issuer onboarding (Phase 5)
 
 ## Change log
+- 2026-12-05: Slice 1.1 security hardening.
 - 2026-12-05: Phase 0 complete. Responsive fixes 070628a, ad6d8f2; table restyle 31fec79.

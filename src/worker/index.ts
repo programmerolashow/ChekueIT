@@ -13,7 +13,7 @@ import { assertRequiredConfig, config } from '../server/config.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
 import { db, isDbConfigured } from '../server/db.ts';
 import type { AuthUser } from '../server/neonAuth.ts';
-import { data, optionalAuth } from './dataRoutes.ts';
+import { data, isAdminEmail, optionalAuth } from './dataRoutes.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
@@ -175,8 +175,8 @@ app.get('/health', apiLimit, (c) =>
     service: 'ChekueIT Security Platform',
     runtime: 'cloudflare-workers',
     timestamp: new Date().toISOString(),
+    // Which variables are missing is logged server-side only (see configError).
     configured: !configError,
-    ...(configError ? { configError } : {}),
     database: { configured: isDbConfigured() },
   })
 );
@@ -191,8 +191,12 @@ app.get('/public-config', apiLimit, (c) => {
 app.use('/data/*', apiLimit, bodyLimit);
 app.route('/data', data);
 
-app.get('/providers', apiLimit, async (c) => {
+app.get('/providers', apiLimit, optionalAuth, async (c) => {
   if (c.req.query('probe') !== '1') return c.json({ providers: getProviderHealthStatus() });
+  // Live probes spend paid provider quota (Gemini, VirusTotal): admins only.
+  const u = c.get('authUser');
+  const isAdmin = !!u?.email && u.emailVerified === true && (await isAdminEmail(u.email).catch(() => false));
+  if (!isAdmin) return c.json({ providers: getProviderHealthStatus(), probed: false });
   try {
     return c.json({ providers: await probeProviderHealth(c.req.query('refresh') === '1') });
   } catch (err) {
@@ -219,7 +223,7 @@ app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, async (c) => {
     return c.json({ report: signReport(report) });
   } catch (err) {
     console.error('URL analysis failed:', err);
-    return c.json({ error: err instanceof Error ? err.message : 'Failed to analyze URL destination.' }, 500);
+    return c.json({ error: 'Failed to analyze URL destination. Please try again.' }, 500);
   }
 });
 
@@ -273,7 +277,7 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, async (c) 
     return c.json({ report: signReport(report) });
   } catch (err) {
     console.error('Document analysis failed:', err);
-    return c.json({ error: err instanceof Error ? err.message : 'Failed to analyze uploaded document.' }, 500);
+    return c.json({ error: 'Failed to analyze uploaded document. Please try again.' }, 500);
   }
 });
 
