@@ -6,6 +6,7 @@ import type {
   VerificationType,
 } from '../types/security';
 import { getAuthToken, type AppUser } from './auth';
+import type { AdminRole } from './adminApi';
 
 const GUEST_STORAGE_KEY = 'chekueit_guest_verifications_v1';
 
@@ -14,6 +15,10 @@ export interface UserProfileDoc {
   email: string;
   displayName: string;
   role: 'user' | 'business' | 'admin';
+  /** Administrative role (server-derived); null for ordinary users. */
+  adminRole?: AdminRole | null;
+  /** Permissions for adminRole, used only to shape the UI; the server enforces them. */
+  permissions?: string[];
   orgId?: string;
   retentionDays: number;
 }
@@ -23,6 +28,13 @@ export interface OrganizationDoc {
   name: string;
   officialDomain: string;
   sector: string;
+  orgType?: string;
+  /** Records only confirm documents once ChekueIT has verified the organisation. */
+  verificationStatus?: 'pending' | 'info_requested' | 'verified' | 'rejected' | 'suspended';
+  website?: string;
+  contactEmail?: string;
+  reviewReason?: string;
+  reviewedAtIso?: string;
   ownerUid: string;
   createdAtIso: string;
 }
@@ -178,10 +190,20 @@ export async function createOrganization(params: {
   name: string;
   officialDomain: string;
   sector: string;
+  orgType?: string;
+  website?: string;
+  contactEmail?: string;
 }): Promise<OrganizationDoc> {
   const { organization } = await api<{ organization: OrganizationDoc }>('/organizations', {
     method: 'POST',
-    body: { name: params.name, officialDomain: params.officialDomain, sector: params.sector },
+    body: {
+      name: params.name,
+      officialDomain: params.officialDomain,
+      sector: params.sector,
+      orgType: params.orgType,
+      website: params.website || undefined,
+      contactEmail: params.contactEmail || undefined,
+    },
   });
   return organization;
 }

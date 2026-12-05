@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AuditLogsView } from './components/AuditLogsView';
+import { AdminView } from './components/AdminView';
 import { DashboardView, type NavPage } from './components/DashboardView';
 import { DocumentVerificationView } from './components/DocumentVerificationView';
 import { HistoryView } from './components/HistoryView';
@@ -597,6 +598,10 @@ export default function App() {
                 role={role}
                 onSignIn={handleSignIn}
               />
+            )}
+
+            {activePage === 'admin' && (
+              <AdminView adminRole={profile?.adminRole ?? null} permissions={profile?.permissions ?? []} currentUid={authUser?.uid ?? null} />
             )}
 
             {activePage === 'settings' && (

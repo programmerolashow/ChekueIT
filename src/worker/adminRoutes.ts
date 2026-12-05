@@ -15,6 +15,19 @@ import { ADMIN_ROLES, hasPermission, isAdminRole, permissionsFor, type Permissio
 import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, validateSetting } from '../server/settings.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
 import { ORG_TYPES, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
+import {
+  ADMIN_SESSION_MINUTES,
+  LOCKOUT_MINUTES,
+  MAX_FAILED_ATTEMPTS,
+  canonicalEntry,
+  hashPassword,
+  ipMatches,
+  newSessionToken,
+  normaliseIp,
+  passwordProblem,
+  sha256Hex,
+  verifyPassword,
+} from '../server/adminAuth.ts';
 
 export const admin = new Hono<DataEnv>();
 
@@ -32,8 +45,9 @@ function page(c: Context): { limit: number; offset: number } {
   const offset = Math.max(Number(c.req.query('offset')) || 0, 0);
   return { limit, offset };
 }
+/** Cloudflare sets CF-Connecting-IP and clients cannot override it; X-Forwarded-For is never trusted. */
 function clientIp(c: Context): string | null {
-  return c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
+  return normaliseIp(c.req.header('cf-connecting-ip'));
 }
 
 type Outcome = 'success' | 'denied' | 'failed';
@@ -86,7 +100,214 @@ function requireReason(body: Record<string, unknown>, min = 5): string | null {
   return r.length >= min ? r : null;
 }
 
-admin.use('*', requireUser, requireAdmin);
+async function loadAllowlist(): Promise<Array<{ entry: string; label: string | null; addedAtIso: string | null }>> {
+  const sql = db();
+  const rows = await sql`SELECT entry, label, added_at FROM admin_ip_allowlist ORDER BY added_at`;
+  return rows.map((r) => ({ entry: String(r.entry), label: (r.label as string | null) ?? null, addedAtIso: iso(r.added_at) }));
+}
+
+/** Network gate: when the allowlist has entries, every other address is refused. */
+const ipGate: MiddlewareHandler<DataEnv> = async (c, next) => {
+  const list = await loadAllowlist();
+  if (list.length && !ipMatches(clientIp(c), list.map((e) => e.entry))) {
+    await adminAudit(c, 'ADMIN_IP_REFUSED', 'route', c.req.path, { result: 'denied', metadata: { method: c.req.method } }).catch(() => {});
+    return c.json({ error: 'Administration is not available from this network.', code: 'ip_not_allowed' }, 403);
+  }
+  await next();
+};
+
+/** The admin panel is only for accounts that signed in with Google. */
+const googleGate: MiddlewareHandler<DataEnv> = async (c, next) => {
+  const me = c.get('caller')!;
+  const sql = db();
+  let linked = false;
+  try {
+    const rows = await sql`SELECT 1 FROM neon_auth.account WHERE "userId"::text = ${me.uid} AND "providerId" = 'google' LIMIT 1`;
+    linked = rows.length > 0;
+  } catch (err) {
+    console.error('[admin] google link check failed:', err);
+  }
+  if (!linked) {
+    await adminAudit(c, 'ADMIN_PROVIDER_REFUSED', 'route', c.req.path, { result: 'denied' }).catch(() => {});
+    return c.json({ error: 'Administration requires the Google account that holds this role.', code: 'google_required' }, 403);
+  }
+  await next();
+};
+
+admin.use('*', requireUser, requireAdmin, ipGate, googleGate);
+
+// ─── Step-up unlock (admin email + password) ────────────────────────────────
+
+async function activeSession(c: Context<DataEnv>): Promise<{ expiresAtIso: string | null } | null> {
+  const token = c.req.header('x-admin-session');
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
+  const me = c.get('caller')!;
+  const sql = db();
+  const [row] = await sql`
+    SELECT ip, expires_at FROM admin_sessions
+    WHERE token_hash = ${await sha256Hex(token)} AND user_id = ${me.uid} AND revoked_at IS NULL AND expires_at > now()`;
+  if (!row) return null;
+  // A session only works from the network that unlocked it.
+  if (row.ip && row.ip !== clientIp(c)) return null;
+  return { expiresAtIso: iso(row.expires_at) };
+}
+
+admin.get('/session', async (c) => {
+  const me = c.get('caller')!;
+  const sql = db();
+  const [cred] = await sql`SELECT locked_until FROM admin_credentials WHERE user_id = ${me.uid}`;
+  const session = await activeSession(c);
+  return c.json({
+    unlocked: !!session,
+    expiresAtIso: session?.expiresAtIso ?? null,
+    credentialsConfigured: !!cred,
+    lockedUntilIso: cred?.locked_until && new Date(String(cred.locked_until)) > new Date() ? iso(cred.locked_until) : null,
+  });
+});
+
+admin.post('/session', async (c) => {
+  const me = c.get('caller')!;
+  const body = await readBody(c);
+  const email = str(body.email, 254).toLowerCase();
+  const password = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
+  const sql = db();
+  const [cred] = await sql`SELECT login_email, password_hash, failed_attempts, locked_until FROM admin_credentials WHERE user_id = ${me.uid}`;
+  if (!cred) return c.json({ error: 'Admin sign-in is not set up for this account.', code: 'no_credentials' }, 403);
+  if (cred.locked_until && new Date(String(cred.locked_until)) > new Date()) {
+    return c.json({ error: `Too many failed attempts. Try again after ${new Date(String(cred.locked_until)).toLocaleTimeString()}.`, code: 'locked' }, 429);
+  }
+  const ok = email === cred.login_email && (await verifyPassword(password, String(cred.password_hash)));
+  if (!ok) {
+    const attempts = Number(cred.failed_attempts) + 1;
+    const lock = attempts >= MAX_FAILED_ATTEMPTS;
+    await sql`
+      UPDATE admin_credentials
+      SET failed_attempts = ${lock ? 0 : attempts},
+          locked_until = ${lock ? new Date(Date.now() + LOCKOUT_MINUTES * 60_000).toISOString() : null}
+      WHERE user_id = ${me.uid}`;
+    await adminAudit(c, 'ADMIN_UNLOCK', 'admin_session', me.uid, { result: 'failed', metadata: { attempts, locked: lock } });
+    return c.json(
+      { error: lock ? `Too many failed attempts. Admin sign-in is locked for ${LOCKOUT_MINUTES} minutes.` : 'Admin email or password is incorrect.' },
+      lock ? 429 : 401
+    );
+  }
+  const token = newSessionToken();
+  const expiresAt = new Date(Date.now() + ADMIN_SESSION_MINUTES * 60_000);
+  await sql`UPDATE admin_credentials SET failed_attempts = 0, locked_until = NULL WHERE user_id = ${me.uid}`;
+  await sql`
+    INSERT INTO admin_sessions (token_hash, user_id, ip, expires_at)
+    VALUES (${await sha256Hex(token)}, ${me.uid}, ${clientIp(c)}, ${expiresAt.toISOString()})`;
+  await sql`DELETE FROM admin_sessions WHERE user_id = ${me.uid} AND (expires_at < now() - interval '7 days')`;
+  await adminAudit(c, 'ADMIN_UNLOCK', 'admin_session', me.uid, { metadata: { expiresAt: expiresAt.toISOString() } });
+  return c.json({ token, expiresAtIso: expiresAt.toISOString() });
+});
+
+admin.delete('/session', async (c) => {
+  const token = c.req.header('x-admin-session');
+  if (token && /^[0-9a-f]{64}$/.test(token)) {
+    const sql = db();
+    await sql`UPDATE admin_sessions SET revoked_at = now() WHERE token_hash = ${await sha256Hex(token)} AND revoked_at IS NULL`;
+  }
+  return c.json({ ok: true });
+});
+
+/** Everything below requires an unlocked admin session. */
+admin.use('*', async (c, next) => {
+  if (!(await activeSession(c))) {
+    return c.json({ error: 'Unlock the admin panel to continue.', code: 'admin_session_required' }, 401);
+  }
+  await next();
+});
+
+// ─── Security: own credentials and the IP allowlist (SUPER_ADMIN) ───────────
+
+admin.get('/security', can('settings.manage'), async (c) => {
+  const me = c.get('caller')!;
+  const sql = db();
+  const [[cred], allowlist, [sessions]] = await Promise.all([
+    sql`SELECT login_email, updated_at FROM admin_credentials WHERE user_id = ${me.uid}`,
+    loadAllowlist(),
+    sql`SELECT count(*)::int AS n FROM admin_sessions WHERE user_id = ${me.uid} AND revoked_at IS NULL AND expires_at > now()`,
+  ]);
+  return c.json({
+    loginEmail: cred?.login_email ?? null,
+    passwordUpdatedAtIso: iso(cred?.updated_at),
+    activeSessions: sessions.n,
+    currentIp: clientIp(c),
+    allowlist,
+  });
+});
+
+admin.put('/security/credentials', can('settings.manage'), async (c) => {
+  const me = c.get('caller')!;
+  const body = await readBody(c);
+  const current = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+  const next = body.newPassword;
+  const newEmail = body.newEmail === undefined || body.newEmail === '' ? null : str(body.newEmail, 254).toLowerCase();
+  const sql = db();
+  const [cred] = await sql`SELECT login_email, password_hash FROM admin_credentials WHERE user_id = ${me.uid}`;
+  if (!cred) return c.json({ error: 'Admin sign-in is not set up for this account.' }, 404);
+  if (!(await verifyPassword(current, String(cred.password_hash)))) {
+    await adminAudit(c, 'ADMIN_CREDENTIALS_CHANGE', 'admin_credentials', me.uid, { result: 'failed', metadata: { why: 'wrong_current_password' } });
+    return c.json({ error: 'Current password is incorrect.' }, 401);
+  }
+  if (newEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) return c.json({ error: 'Enter a valid admin email.' }, 400);
+  let hash = String(cred.password_hash);
+  if (next !== undefined && next !== '') {
+    const problem = passwordProblem(next);
+    if (problem) return c.json({ error: problem }, 400);
+    if (await verifyPassword(String(next), hash)) return c.json({ error: 'Choose a password different from the current one.' }, 400);
+    hash = await hashPassword(String(next));
+  } else if (!newEmail) {
+    return c.json({ error: 'Nothing to change.' }, 400);
+  }
+  await sql`
+    UPDATE admin_credentials SET password_hash = ${hash}, login_email = ${newEmail ?? cred.login_email}, updated_at = now(), updated_by = ${me.uid}
+    WHERE user_id = ${me.uid}`;
+  // Every other unlocked session ends; this one stays.
+  const token = c.req.header('x-admin-session') ?? '';
+  await sql`UPDATE admin_sessions SET revoked_at = now() WHERE user_id = ${me.uid} AND revoked_at IS NULL AND token_hash <> ${await sha256Hex(token)}`;
+  await adminAudit(c, 'ADMIN_CREDENTIALS_CHANGE', 'admin_credentials', me.uid, {
+    metadata: { passwordChanged: hash !== cred.password_hash, emailChanged: !!newEmail && newEmail !== cred.login_email },
+  });
+  return c.json({ ok: true });
+});
+
+admin.post('/security/ip-allowlist', can('settings.manage'), async (c) => {
+  const me = c.get('caller')!;
+  const body = await readBody(c);
+  const entry = canonicalEntry(body.entry);
+  const label = str(body.label, 80) || null;
+  const reason = requireReason(body);
+  if (!entry) return c.json({ error: 'Enter an IPv4 or IPv6 address, or an IPv4 range such as 102.89.0.0/16.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const list = (await loadAllowlist()).map((e) => e.entry);
+  // Lock-out guard: the list may never exclude the network you are using now.
+  if (!ipMatches(clientIp(c), [...list, entry])) {
+    return c.json({ error: 'Add your current IP address first, or you would lock yourself out.' }, 409);
+  }
+  const sql = db();
+  await sql`INSERT INTO admin_ip_allowlist (entry, label, added_by) VALUES (${entry}, ${label}, ${me.uid}) ON CONFLICT (entry) DO UPDATE SET label = EXCLUDED.label`;
+  await adminAudit(c, 'ADMIN_IP_ALLOW', 'ip_allowlist', entry, { reason, metadata: { label } });
+  return c.json({ ok: true, entry });
+});
+
+admin.post('/security/ip-allowlist/remove', can('settings.manage'), async (c) => {
+  const body = await readBody(c);
+  const entry = canonicalEntry(body.entry);
+  const reason = requireReason(body);
+  if (!entry) return c.json({ error: 'Invalid entry.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const remaining = (await loadAllowlist()).map((e) => e.entry).filter((e) => e !== entry);
+  if (remaining.length && !ipMatches(clientIp(c), remaining)) {
+    return c.json({ error: 'Removing this entry would lock you out of the admin panel.' }, 409);
+  }
+  const sql = db();
+  const rows = await sql`DELETE FROM admin_ip_allowlist WHERE entry = ${entry} RETURNING entry`;
+  if (!rows.length) return c.json({ error: 'Entry not found.' }, 404);
+  await adminAudit(c, 'ADMIN_IP_REMOVE', 'ip_allowlist', entry, { reason, metadata: { remaining: remaining.length } });
+  return c.json({ ok: true });
+});
 
 // ─── Session / capabilities ─────────────────────────────────────────────────
 

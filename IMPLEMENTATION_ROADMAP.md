@@ -26,29 +26,37 @@ Legend: `[x]` done and verified · `[ ]` pending · `[~]` in progress
 **Slice 1.4: guest sign-in prompt (owner request 2026-12-05)** (done)
 - [x] Signed-out users get a sign-in prompt on every action in the main content (buttons, links, file pickers, submits, drops). "Continue as guest" runs the action once; closing cancels it. Never shown to signed-in users; navigation and form fields are not interrupted.
 
-**Slice 1.2: issuer integrity (needs migration; depends on the admin approval flow in 2.1)**
-- [ ] Organisations get `verification_status` (`pending|verified|rejected|suspended`); only `verified` orgs' records produce `VERIFIED`
-- [ ] Unique `(org_id, sha256_hash)`; lookup prefers revoked and verified issuers
-- [ ] Reports show issuer verification status
+**Slice 1.2: issuer integrity** (done, migrations 0002/0003)
+- [x] Organisations get `verification_status` (`pending|info_requested|verified|rejected|suspended`); only `verified` orgs' records produce `VERIFIED`
+- [x] Unique `(org_id, sha256_hash)`; lookup prefers verified issuers and revocations; unverified claims are reported, never trusted
+- [x] Reports show issuer verification status; organisation page explains the review
 
-**Slice 1.3: document integrity**
-- [ ] Require `rawBase64`; check real byte size and magic bytes on the server
-- [ ] Bind the analysed page images to the hashed file
-- [ ] Prompt-injection hardening (delimited untrusted data; cap Gemini's ability to lower scores)
+**Slice 1.3: document integrity** (done)
+- [x] Original bytes required; real size (DB limit `upload_max_mb`) and magic bytes checked on the server
+- [x] Images: the analysed image is the hashed file. PDFs: page images are client-rendered and the report says so (`inputBinding`)
+- [x] Untrusted text delimited in both Gemini prompts; QR payloads capped (5 × 4096 chars)
 
 ## Phase 2 — Super Admin dashboard (owner priority)
 
-**Slice 2.1: RBAC foundation (migration)**
-- [ ] `admin_roles` / permissions bound to **user id** (not email); `SUPER_ADMIN` provisioned by a bootstrap script, never via an API
-- [ ] Server-only admin audit log (append-only: no UPDATE/DELETE grants for the app role)
-- [ ] Self-lockout guards (cannot demote/suspend the last SUPER_ADMIN)
-- [ ] `/api/admin/*` route group with per-permission middleware
+**Slice 2.1: RBAC foundation** (done)
+- [x] `admin_roles` bound to user id; SUPER_ADMIN only via `npm run admin:bootstrap`
+- [x] Append-only `admin_audit_logs` (triggers block UPDATE/DELETE/TRUNCATE); refused attempts are logged too
+- [x] Last-SUPER_ADMIN trigger; no self-suspend, self-role change or approving your own organisation
+- [x] `/api/admin/*` with per-permission middleware
 
-**Slice 2.2: `#/admin` shell + overview (real counts only)**
-**Slice 2.3: users (list, search, suspend/reactivate, revoke sessions)**
-**Slice 2.4: organisations/institutions review queue (approve/reject with reason) → unblocks 1.2**
-**Slice 2.5: verification monitoring, integrations health, audit log viewer, platform settings (DB-backed)**
-**Slice 2.6: admin roles & permissions management, notifications**
+**Slice 2.1b: Super Admin hardening (owner request 2026-12-05)** (done, migration 0004)
+- [x] Panel requires the Google-linked account holding the role
+- [x] Second step: admin email + password (PBKDF2 hash only), 30-minute sessions bound to tab and IP, 5-attempt lockout
+- [x] Password and admin email changeable from the Security tab
+- [x] IP allowlist managed in the Security tab with a lock-out guard; recovery: `npm run admin:credentials -- --clear-ip-allowlist`
+
+**Slices 2.2–2.6: `#/admin` dashboard** (done)
+- [x] Overview (real counts, 30-day trend, computed notifications; billing shown as not set up)
+- [x] Users: search, suspend/reactivate (ends sessions), revoke sessions, assign roles
+- [x] Organisations/institutions review queue: approve, request info, reject, suspend, reactivate (reason required)
+- [x] Verifications (metadata; content needs a logged reason), integrations health, audit trail + user activity
+- [x] Platform settings in the DB and enforced server-side: maintenance mode, registrations, upload limit, providers required for "safe", disabled providers, support email
+- [x] Admins & role permissions; support/feedback queue
 
 ## Phase 3+ (unchanged order from the brief)
 3 Document intelligence · 4 Threat-intel expansion (Web Risk, PhishTank, OpenPhish, urlscan,
@@ -56,12 +64,12 @@ AbuseIPDB, OTX, DNS/CT) · 5 Issuer verification network · 6 Enterprise SaaS (t
 webhooks, Paystack/Flutterwave billing) · 7 Communication security · 8 Mobile + extension
 
 ## External dependencies (owner action needed when reached)
-- Super Admin bootstrap: confirm the Neon Auth user id to provision (Slice 2.1)
 - Google Web Risk, urlscan.io, AbuseIPDB, OTX, PhishTank API keys (Phase 4)
 - Paystack and/or Flutterwave merchant account (Phase 6)
 - Institutional partners for issuer onboarding (Phase 5)
 
 ## Change log
+- 2026-12-05: Slices 1.2, 1.3, 2.1–2.6 and Super Admin hardening (step-up sign-in, Google-only, IP allowlist).
 - 2026-12-05: Slice 1.4 guest sign-in prompt.
 - 2026-12-05: Slice 1.1 security hardening (968fc91).
 - 2026-12-05: Phase 0 complete. Responsive fixes 070628a, ad6d8f2; table restyle 31fec79.

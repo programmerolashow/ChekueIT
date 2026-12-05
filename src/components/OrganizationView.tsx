@@ -50,6 +50,9 @@ export function OrganizationView({
   const [orgName, setOrgName] = useState('');
   const [orgDomain, setOrgDomain] = useState('');
   const [orgSector, setOrgSector] = useState('Education');
+  const [orgType, setOrgType] = useState('educational_institution');
+  const [orgWebsite, setOrgWebsite] = useState('');
+  const [orgContact, setOrgContact] = useState('');
   const [creatingOrg, setCreatingOrg] = useState(false);
 
   // Authoritative record form
@@ -120,11 +123,16 @@ export function OrganizationView({
         name: orgName,
         officialDomain: orgDomain,
         sector: orgSector,
+        orgType,
+        website: orgWebsite.trim(),
+        contactEmail: orgContact.trim(),
       });
       setOrgs((prev) => [created, ...prev]);
       setSelectedOrgId(created.id);
       setOrgName('');
       setOrgDomain('');
+      setOrgWebsite('');
+      setOrgContact('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create organization.');
     } finally {
@@ -189,8 +197,6 @@ export function OrganizationView({
     if (!lines.length) return;
     setError(null);
     setBulkRunning(true);
-    const activeOrg = orgs.find((o) => o.id === selectedOrgId);
-
     try {
       const completed = await onStartBulkUrlJob(lines, {
         intendedPurpose: activeOrg ? `Official link for ${activeOrg.name}` : undefined,
@@ -203,6 +209,9 @@ export function OrganizationView({
       setBulkRunning(false);
     }
   };
+
+  const activeOrg = orgs.find((o) => o.id === selectedOrgId);
+  const canRegister = activeOrg?.verificationStatus === 'verified';
 
   return (
     <div className="space-y-6">
@@ -234,6 +243,7 @@ export function OrganizationView({
                   </option>
                 ))}
               </select>
+              {activeOrg && <OrgStatusNotice org={activeOrg} />}
             </div>
           ) : (
             <p className="text-xs text-slate-600 dark:text-slate-400">
@@ -271,6 +281,37 @@ export function OrganizationView({
                 <option value="Enterprise / HR">Enterprise / HR</option>
               </select>
             </div>
+            <select
+              value={orgType}
+              onChange={(e) => setOrgType(e.target.value)}
+              aria-label="Organization type"
+              className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-md"
+            >
+              {Object.entries(ORG_TYPE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="url"
+                value={orgWebsite}
+                onChange={(e) => setOrgWebsite(e.target.value)}
+                placeholder="Website (optional)"
+                className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-md"
+              />
+              <input
+                type="email"
+                value={orgContact}
+                onChange={(e) => setOrgContact(e.target.value)}
+                placeholder="Official contact email (optional)"
+                className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-md"
+              />
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              New organizations are reviewed by ChekueIT before their records can confirm documents.
+            </p>
             <button
               type="submit"
               disabled={creatingOrg}
@@ -292,7 +333,7 @@ export function OrganizationView({
             <span className="text-xs font-mono text-slate-500 dark:text-slate-400">{records.length} record(s)</span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400">
-            Register the SHA-256 fingerprint of official credentials issued by your organization. Any user uploading the file in Document Verification will receive a cryptographic VERIFIED confirmation.
+            Register the SHA-256 fingerprint of official credentials issued by your organization. Once ChekueIT has verified your organization, anyone uploading the exact file in Document Verification receives an issuer-confirmed VERIFIED result.
           </p>
 
           <form onSubmit={handleRegisterRecord} className="space-y-3 pt-2">
@@ -350,7 +391,7 @@ export function OrganizationView({
 
             <button
               type="submit"
-              disabled={!selectedOrgId || addingRecord}
+              disabled={!selectedOrgId || !canRegister || addingRecord}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -485,6 +526,56 @@ export function OrganizationView({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+const ORG_TYPE_LABELS: Record<string, string> = {
+  educational_institution: 'Educational institution',
+  business: 'Business',
+  company: 'Company',
+  financial_institution: 'Financial institution',
+  recruitment_agency: 'Recruitment agency',
+  professional_body: 'Professional body',
+  government: 'Government',
+  other: 'Other',
+};
+
+const ORG_STATUS_COPY: Record<NonNullable<OrganizationDoc['verificationStatus']>, { label: string; text: string; tone: string }> = {
+  pending: {
+    label: 'Pending review',
+    text: 'ChekueIT is reviewing this organization. Records can be registered once it is verified.',
+    tone: 'bg-risk-moderate-soft text-risk-moderate-ink',
+  },
+  info_requested: {
+    label: 'More information needed',
+    text: 'The reviewer asked for more information before verifying this organization.',
+    tone: 'bg-risk-elevated-soft text-risk-elevated-ink',
+  },
+  verified: {
+    label: 'Verified issuer',
+    text: 'Records from this organization confirm matching documents as VERIFIED.',
+    tone: 'bg-risk-low-soft text-risk-low-ink',
+  },
+  rejected: {
+    label: 'Not verified',
+    text: 'This organization was not verified, so its records cannot confirm documents.',
+    tone: 'bg-risk-critical-soft text-risk-critical-ink',
+  },
+  suspended: {
+    label: 'Suspended',
+    text: 'This organization is suspended. Its records do not confirm documents.',
+    tone: 'bg-risk-high-soft text-risk-high-ink',
+  },
+};
+
+function OrgStatusNotice({ org }: { org: OrganizationDoc }) {
+  const copy = ORG_STATUS_COPY[org.verificationStatus ?? 'pending'];
+  return (
+    <div className={`mt-3 rounded-2xl px-4 py-3 text-xs leading-5 ${copy.tone}`} role="status">
+      <p className="font-semibold">{copy.label}</p>
+      <p>{copy.text}</p>
+      {org.reviewReason && org.verificationStatus !== 'verified' && <p className="mt-1 wrap-anywhere">Reviewer note: {org.reviewReason}</p>}
     </div>
   );
 }

@@ -1,0 +1,1632 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  ADMIN_LOCKED_EVENT,
+  AdminApiError,
+  adminApi,
+  adminSession,
+  type AdminSecurity,
+  type AdminSessionStatus,
+  type AdminAuditLog,
+  type AdminEntry,
+  type AdminFeedback,
+  type AdminNotification,
+  type AdminOrg,
+  type AdminOverview,
+  type AdminRole,
+  type AdminSetting,
+  type AdminUser,
+  type AdminVerification,
+} from '../lib/adminApi';
+import type { ProviderHealthInfo } from '../types/security';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Bell,
+  Building2,
+  KeyRound,
+  Lock,
+  LogOut,
+  LayoutDashboard,
+  MessageSquarePlus,
+  Plug,
+  RefreshCw,
+  ScrollText,
+  Search,
+  Settings,
+  Shield,
+  ShieldCheck,
+  UserCheck,
+  type IconComponent,
+} from './ui/icons';
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  cx,
+  EmptyState,
+  Field,
+  Input,
+  Notice,
+  PageHeader,
+  SegmentedControl,
+  Select,
+  Sheet,
+  Skeleton,
+  Textarea,
+  riskTone,
+  type Tone,
+} from './ui/primitives';
+
+/* ------------------------------------------------------------------ Types */
+
+type TabId = 'overview' | 'users' | 'organisations' | 'verifications' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
+
+const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string }> = [
+  { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
+  { id: 'users', label: 'Users', Icon: UserCheck, permission: 'users.read' },
+  { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
+  { id: 'verifications', label: 'Verifications', Icon: ShieldCheck, permission: 'verifications.read' },
+  { id: 'integrations', label: 'Integrations', Icon: Plug, permission: 'integrations.read' },
+  { id: 'audit', label: 'Audit trail', Icon: ScrollText, permission: 'audit_logs.read' },
+  { id: 'settings', label: 'Settings', Icon: Settings, permission: 'analytics.read' },
+  { id: 'security', label: 'Security', Icon: Lock, permission: 'settings.manage' },
+  { id: 'admins', label: 'Admins & roles', Icon: KeyRound, permission: 'admins.manage' },
+  { id: 'support', label: 'Support', Icon: MessageSquarePlus, permission: 'support.read' },
+];
+
+const ROLE_LABEL: Record<AdminRole, string> = {
+  SUPER_ADMIN: 'Super admin',
+  ADMIN: 'Admin',
+  SECURITY_ADMIN: 'Security admin',
+  SUPPORT_ADMIN: 'Support admin',
+  BILLING_ADMIN: 'Billing admin',
+};
+
+const ORG_TYPE_LABEL: Record<string, string> = {
+  business: 'Business',
+  company: 'Company',
+  financial_institution: 'Financial institution',
+  recruitment_agency: 'Recruitment agency',
+  professional_body: 'Professional body',
+  government: 'Government',
+  educational_institution: 'Educational institution',
+  other: 'Other',
+};
+
+const ORG_STATUS: Record<AdminOrg['verificationStatus'], { label: string; tone: Tone }> = {
+  pending: { label: 'Pending review', tone: 'moderate' },
+  info_requested: { label: 'Info requested', tone: 'elevated' },
+  verified: { label: 'Verified', tone: 'low' },
+  rejected: { label: 'Rejected', tone: 'critical' },
+  suspended: { label: 'Suspended', tone: 'high' },
+};
+
+function when(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/* ------------------------------------------------------------ Data hook */
+
+function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    fn()
+      .then((d) => alive && setData(d))
+      .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : 'Could not load data.'))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, tick]);
+  return { data, error, loading, reload: useCallback(() => setTick((t) => t + 1), []) };
+}
+
+/* ------------------------------------------------------- Shared pieces */
+
+interface ReasonRequest {
+  title: string;
+  description?: ReactNode;
+  confirmLabel: string;
+  tone?: 'danger' | 'primary';
+  minLength?: number;
+  run: (reason: string) => Promise<void>;
+}
+
+/** Every sensitive action asks for a reason, which the server stores in the audit trail. */
+function ReasonDialog({ request, onClose }: { request: ReasonRequest | null; onClose: () => void }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setReason('');
+    setError(null);
+    setBusy(false);
+  }, [request]);
+  if (!request) return null;
+  const min = request.minLength ?? 5;
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await request.run(reason.trim());
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Action failed.');
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title={request.title}
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} block className="sm:w-auto">
+            Cancel
+          </Button>
+          <Button
+            variant={request.tone ?? 'primary'}
+            onClick={submit}
+            loading={busy}
+            disabled={reason.trim().length < min}
+            block
+            className="sm:w-auto"
+          >
+            {request.confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {request.description && <div className="text-sm text-ink-muted leading-6">{request.description}</div>}
+        <Field label="Reason" hint={`Recorded in the admin audit trail. At least ${min} characters.`}>
+          <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} autoFocus />
+        </Field>
+        {error && <Notice tone="critical" icon={AlertCircle}>{error}</Notice>}
+      </div>
+    </Sheet>
+  );
+}
+
+function Pager({ total, limit, offset, onChange }: { total: number; limit: number; offset: number; onChange: (o: number) => void }) {
+  if (total <= limit) return null;
+  return (
+    <div className="flex items-center justify-between gap-3 pt-4 text-[13px] text-ink-muted">
+      <span>
+        {offset + 1}–{Math.min(offset + limit, total)} of {total}
+      </span>
+      <div className="flex gap-2">
+        <Button size="sm" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - limit))}>
+          Previous
+        </Button>
+        <Button size="sm" disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>
+          Next
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function LoadState({ loading, error, onRetry }: { loading: boolean; error: string | null; onRetry: () => void }) {
+  if (error)
+    return (
+      <Notice tone="critical" icon={AlertCircle} action={<Button size="sm" onClick={onRetry}>Retry</Button>}>
+        {error}
+      </Notice>
+    );
+  if (loading)
+    return (
+      <div className="space-y-3" aria-busy="true">
+        <Skeleton className="h-14" />
+        <Skeleton className="h-14" />
+        <Skeleton className="h-14" />
+      </div>
+    );
+  return null;
+}
+
+function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
+  return (
+    <Card className="min-w-0">
+      <p className="text-[13px] text-ink-muted">{label}</p>
+      <p className="text-2xl font-semibold text-ink mt-1 tabular-nums">{value}</p>
+      {sub && <p className="text-xs text-ink-faint mt-1">{sub}</p>}
+    </Card>
+  );
+}
+
+function Breakdown({ title, rows }: { title: string; rows: Array<{ label: string; value: number }> }) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  return (
+    <Card>
+      <CardHeader title={title} />
+      {rows.length === 0 ? (
+        <p className="text-[13px] text-ink-muted mt-3">Nothing recorded yet.</p>
+      ) : (
+        <ul className="mt-3 space-y-2.5">
+          {rows.map((r) => (
+            <li key={r.label} className="text-[13px]">
+              <div className="flex justify-between gap-3">
+                <span className="text-ink min-w-0 truncate">{r.label}</span>
+                <span className="text-ink-muted tabular-nums shrink-0">{r.value}</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-sunken mt-1.5 overflow-hidden">
+                <div className="h-full rounded-full bg-brand" style={{ width: `${(r.value / max) * 100}%` }} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+/** Single-series daily bars with a hover readout and a screen-reader table. */
+function TrendChart({ data }: { data: AdminOverview['trend'] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const max = Math.max(1, ...data.map((d) => d.verifications));
+  const total = data.reduce((s, d) => s + d.verifications, 0);
+  const shown = hover !== null ? data[hover] : null;
+  return (
+    <Card>
+      <CardHeader
+        title="Verifications per day"
+        description="Saved checks over the last 30 days"
+        action={
+          <span className="text-[13px] text-ink-muted tabular-nums">
+            {shown ? `${shown.day}: ${shown.verifications} checks, ${shown.signups} sign-ups` : `${total} total`}
+          </span>
+        }
+      />
+      <div className="mt-4 h-36 flex items-end gap-[2px]" onMouseLeave={() => setHover(null)} aria-hidden="true">
+        {data.map((d, i) => (
+          <div key={d.day} className="flex-1 h-full flex items-end cursor-default" onMouseEnter={() => setHover(i)}>
+            <div
+              className={cx('w-full rounded-t-[4px] transition-colors', hover === i ? 'bg-brand-hover' : 'bg-brand')}
+              style={{ height: d.verifications ? `${Math.max(4, (d.verifications / max) * 100)}%` : '2px', opacity: d.verifications ? 1 : 0.25 }}
+            />
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-between text-[11px] text-ink-faint mt-2" aria-hidden="true">
+        <span>{data[0]?.day}</span>
+        <span>{data[data.length - 1]?.day}</span>
+      </div>
+      <table className="sr-only">
+        <caption>Verifications and sign-ups per day</caption>
+        <thead>
+          <tr>
+            <th>Day</th>
+            <th>Verifications</th>
+            <th>Sign-ups</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((d) => (
+            <tr key={d.day}>
+              <td>{d.day}</td>
+              <td>{d.verifications}</td>
+              <td>{d.signups}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
+  );
+}
+
+/* --------------------------------------------------------------- Overview */
+
+function NotificationsPanel({ onOpen }: { onOpen: (tab: TabId) => void }) {
+  const { data } = useLoad(() => adminApi<{ notifications: AdminNotification[] }>('/notifications'), []);
+  const items = data?.notifications ?? [];
+  if (!items.length) return null;
+  return (
+    <Card>
+      <CardHeader title={<span className="inline-flex items-center gap-2"><Bell className="size-4.5" /> Needs attention</span>} />
+      <ul className="mt-3 divide-y divide-line">
+        {items.map((n) => (
+          <li key={n.id} className="py-3 flex items-start gap-3">
+            <span
+              className={cx(
+                'size-8 rounded-full flex items-center justify-center shrink-0',
+                n.tone === 'danger' ? 'bg-risk-critical-soft text-risk-critical-ink' : n.tone === 'warning' ? 'bg-risk-elevated-soft text-risk-elevated-ink' : 'bg-sunken text-ink-muted'
+              )}
+            >
+              {n.tone === 'info' ? <Bell weight="bold" className="size-4" /> : <AlertTriangle weight="bold" className="size-4" />}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-ink">{n.title}</p>
+              <p className="text-[13px] text-ink-muted wrap-anywhere">{n.detail}</p>
+            </div>
+            {TABS.some((t) => t.id === n.tab) && (
+              <Button size="sm" variant="ghost" onClick={() => onOpen(n.tab as TabId)} className="shrink-0">
+                Open
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function OverviewTab({ onOpen }: { onOpen: (tab: TabId) => void }) {
+  const { data, error, loading, reload } = useLoad(() => adminApi<AdminOverview>('/overview'), []);
+  if (!data) return <LoadState loading={loading} error={error} onRetry={reload} />;
+  const entries = (m: Record<string, number>, labels?: Record<string, string>) =>
+    Object.entries(m)
+      .map(([k, v]) => ({ label: labels?.[k] ?? k, value: v }))
+      .sort((a, b) => b.value - a.value);
+  const verifTotal = Object.values(data.verifications.byType).reduce((a, b) => a + b, 0);
+  return (
+    <div className="space-y-4">
+      <NotificationsPanel onOpen={onOpen} />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat label="Users" value={data.users.total} sub={`${data.users.new_7d} new in 7 days`} />
+        <Stat label="Active (30 days)" value={data.users.active_30d} sub={`${data.users.suspended} suspended`} />
+        <Stat label="Verifications" value={verifTotal} sub={`${data.verifications.highRisk} high risk`} />
+        <Stat label="Awaiting review" value={data.organisations.awaitingReview} sub="Organisations" />
+      </div>
+      <TrendChart data={data.trend} />
+      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
+        <Breakdown title="Verifications by type" rows={entries(data.verifications.byType, { document: 'Documents', qr: 'QR codes', url: 'Links' })} />
+        <Breakdown title="Verifications by result" rows={entries(data.verifications.byStatus)} />
+        <Breakdown
+          title="Organisations by status"
+          rows={entries(data.organisations.byStatus, Object.fromEntries(Object.entries(ORG_STATUS).map(([k, v]) => [k, v.label])))}
+        />
+        <Breakdown title="Organisations by type" rows={entries(data.organisations.byType, ORG_TYPE_LABEL)} />
+        <Card>
+          <CardHeader title="Developer API" />
+          <dl className="mt-3 text-[13px] space-y-2">
+            <div className="flex justify-between gap-3"><dt className="text-ink-muted">Active keys</dt><dd className="tabular-nums">{data.apiKeys.active}</dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-ink-muted">Requests served</dt><dd className="tabular-nums">{data.apiKeys.usage}</dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-ink-muted">Support items (new / total)</dt><dd className="tabular-nums">{data.feedback.new} / {data.feedback.total}</dd></div>
+          </dl>
+        </Card>
+        <Card>
+          <CardHeader title="Billing" />
+          <Notice tone="neutral" icon={AlertCircle} className="mt-3">
+            Billing is not set up. Subscriptions and invoices need a payment provider account (Paystack or Flutterwave) before they can be enabled. No revenue figures are shown until real payments exist.
+          </Notice>
+        </Card>
+      </div>
+      <p className="text-xs text-ink-faint">Live data, generated {when(data.generatedAt)}.</p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Users */
+
+function UsersTab({ can, currentUid, ask }: { can: (p: string) => boolean; currentUid: string; ask: (r: ReasonRequest) => void }) {
+  const [q, setQ] = useState('');
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState<'all' | 'active' | 'suspended'>('all');
+  const [offset, setOffset] = useState(0);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const { data, error, loading, reload } = useLoad(
+    () =>
+      adminApi<{ users: AdminUser[]; total: number; limit: number; offset: number }>(
+        `/users?limit=25&offset=${offset}${query ? `&q=${encodeURIComponent(query)}` : ''}${status !== 'all' ? `&status=${status}` : ''}`
+      ),
+    [query, status, offset]
+  );
+
+  const suspend = (u: AdminUser) =>
+    ask({
+      title: `Suspend ${u.email}?`,
+      description: 'They are signed out everywhere and every request they make is refused until reactivated.',
+      confirmLabel: 'Suspend account',
+      tone: 'danger',
+      run: async (reason) => {
+        await adminApi(`/users/${u.id}/suspend`, { method: 'POST', body: { reason } });
+        reload();
+      },
+    });
+  const reactivate = (u: AdminUser) =>
+    ask({
+      title: `Reactivate ${u.email}?`,
+      confirmLabel: 'Reactivate',
+      run: async (reason) => {
+        await adminApi(`/users/${u.id}/reactivate`, { method: 'POST', body: { reason } });
+        reload();
+      },
+    });
+
+  const actions = (u: AdminUser) =>
+    can('users.suspend') && u.id !== currentUid && u.adminRole !== 'SUPER_ADMIN' ? (
+      u.status === 'suspended' ? (
+        <Button size="sm" onClick={() => reactivate(u)}>Reactivate</Button>
+      ) : (
+        <Button size="sm" variant="ghost" onClick={() => suspend(u)}>Suspend</Button>
+      )
+    ) : null;
+
+  return (
+    <Card>
+      <form
+        className="flex flex-col sm:flex-row gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setOffset(0);
+          setQuery(q.trim());
+        }}
+      >
+        <div className="flex-1 min-w-0">
+          <Input leadingIcon={Search} placeholder="Search name or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users" />
+        </div>
+        <Select
+          value={status}
+          onChange={(e) => {
+            setOffset(0);
+            setStatus(e.target.value as typeof status);
+          }}
+          aria-label="Filter by status"
+          className="sm:w-40"
+        >
+          <option value="all">All accounts</option>
+          <option value="active">Active</option>
+          <option value="suspended">Suspended</option>
+        </Select>
+        <Button type="submit" variant="primary">Search</Button>
+      </form>
+
+      <div className="mt-4">
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : data.users.length === 0 ? (
+          <EmptyState icon={UserCheck} title="No users found" description="Try a different search or filter." />
+        ) : (
+          <>
+            <ul className="md:hidden divide-y divide-line">
+              {data.users.map((u) => (
+                <li key={u.id} className="py-3 flex items-start gap-3">
+                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setDetailId(u.id)}>
+                    <p className="text-sm font-medium text-ink truncate">{u.displayName}</p>
+                    <p className="text-[13px] text-ink-muted truncate">{u.email}</p>
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                      <UserBadges u={u} />
+                    </div>
+                  </button>
+                  {actions(u)}
+                </li>
+              ))}
+            </ul>
+            <div className="hidden md:block relative overflow-x-auto">
+              <table className="w-full text-[13px]">
+                <thead>
+                  <tr className="text-left text-ink-muted border-b border-line">
+                    <th className="py-2.5 pr-3 font-medium">User</th>
+                    <th className="py-2.5 pr-3 font-medium">Status</th>
+                    <th className="py-2.5 pr-3 font-medium">Checks</th>
+                    <th className="py-2.5 pr-3 font-medium">Joined</th>
+                    <th className="py-2.5 pr-3 font-medium">Last seen</th>
+                    <th className="py-2.5 font-medium text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {data.users.map((u) => (
+                    <tr key={u.id}>
+                      <td className="py-3 pr-3 max-w-[280px]">
+                        <button type="button" className="text-left min-w-0" onClick={() => setDetailId(u.id)}>
+                          <p className="font-medium text-ink truncate hover:underline">{u.displayName}</p>
+                          <p className="text-ink-muted truncate">{u.email}</p>
+                        </button>
+                      </td>
+                      <td className="py-3 pr-3"><div className="flex flex-wrap gap-1.5"><UserBadges u={u} /></div></td>
+                      <td className="py-3 pr-3 tabular-nums">{u.verificationCount ?? 0}</td>
+                      <td className="py-3 pr-3 whitespace-nowrap text-ink-muted">{when(u.createdAtIso)}</td>
+                      <td className="py-3 pr-3 whitespace-nowrap text-ink-muted">{when(u.lastSeenAtIso)}</td>
+                      <td className="py-3 text-right">{actions(u)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager total={data.total} limit={data.limit} offset={data.offset} onChange={setOffset} />
+          </>
+        )}
+      </div>
+      <UserDetailSheet id={detailId} can={can} currentUid={currentUid} ask={ask} onClose={() => setDetailId(null)} onChanged={reload} />
+    </Card>
+  );
+}
+
+function UserBadges({ u }: { u: AdminUser }) {
+  return (
+    <>
+      {u.status === 'suspended' ? <Badge tone="critical">Suspended</Badge> : <Badge tone="low">Active</Badge>}
+      {u.adminRole && <Badge tone="brand" icon={Shield}>{ROLE_LABEL[u.adminRole]}</Badge>}
+      {u.accountType === 'business' && <Badge>Business</Badge>}
+    </>
+  );
+}
+
+interface UserDetail {
+  user: AdminUser;
+  organisations: Array<{ id: string; name: string; verificationStatus: AdminOrg['verificationStatus']; memberRole: string }>;
+  recentVerifications: Array<{ id: string; referenceId: string; type: string; verificationStatus: string; riskScore: number; createdAtIso: string | null }>;
+  activeApiKeys: number;
+  sessions: { active: number; lastLoginIso: string | null } | null;
+}
+
+function UserDetailSheet({
+  id,
+  can,
+  currentUid,
+  ask,
+  onClose,
+  onChanged,
+}: {
+  id: string | null;
+  can: (p: string) => boolean;
+  currentUid: string;
+  ask: (r: ReasonRequest) => void;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [detail, setDetail] = useState<UserDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [role, setRole] = useState<string>('');
+  const load = useCallback(() => {
+    if (!id) return;
+    setDetail(null);
+    setError(null);
+    adminApi<UserDetail>(`/users/${id}`)
+      .then((d) => {
+        setDetail(d);
+        setRole(d.user.adminRole ?? '');
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not load user.'));
+  }, [id]);
+  useEffect(load, [load]);
+  if (!id) return null;
+  const u = detail?.user;
+  const self = id === currentUid;
+  return (
+    <Sheet open onClose={onClose} title={u?.displayName ?? 'User'} description={u?.email} size="lg">
+      {error && <Notice tone="critical" icon={AlertCircle}>{error}</Notice>}
+      {!detail && !error && <Skeleton className="h-40" />}
+      {detail && u && (
+        <div className="space-y-5 text-[13px]">
+          <div className="flex flex-wrap gap-1.5"><UserBadges u={u} /></div>
+          {u.suspendedReason && <Notice tone="elevated" icon={AlertTriangle}>Suspended: {u.suspendedReason}</Notice>}
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+            <Row k="User ID" v={<code className="wrap-anywhere">{u.id}</code>} />
+            <Row k="Joined" v={when(u.createdAtIso)} />
+            <Row k="Last seen" v={when(u.lastSeenAtIso)} />
+            <Row k="Last sign-in" v={detail.sessions ? when(detail.sessions.lastLoginIso) : 'Unavailable'} />
+            <Row k="Active sessions" v={detail.sessions ? detail.sessions.active : 'Unavailable'} />
+            <Row k="Active API keys" v={detail.activeApiKeys} />
+          </dl>
+          <div>
+            <p className="font-medium text-ink mb-2">Organisations</p>
+            {detail.organisations.length === 0 ? (
+              <p className="text-ink-muted">None.</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {detail.organisations.map((o) => (
+                  <li key={o.id} className="flex justify-between gap-3">
+                    <span className="min-w-0 truncate">{o.name} <span className="text-ink-faint">({o.memberRole})</span></span>
+                    <Badge tone={ORG_STATUS[o.verificationStatus]?.tone ?? 'neutral'}>{ORG_STATUS[o.verificationStatus]?.label ?? o.verificationStatus}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div>
+            <p className="font-medium text-ink mb-2">Recent verifications</p>
+            {detail.recentVerifications.length === 0 ? (
+              <p className="text-ink-muted">None saved.</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {detail.recentVerifications.map((v) => (
+                  <li key={v.id} className="flex justify-between gap-3">
+                    <span className="min-w-0 truncate font-mono text-xs">{v.referenceId}</span>
+                    <Badge tone={riskTone(v.riskScore)}>{v.verificationStatus}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {!self && (
+            <div className="border-t border-line pt-4 space-y-3">
+              {can('users.suspend') && u.adminRole !== 'SUPER_ADMIN' && (
+                <Button
+                  size="sm"
+                  icon={RefreshCw}
+                  onClick={() =>
+                    ask({
+                      title: 'Sign this user out everywhere?',
+                      description: 'Their current sessions end. They can sign in again unless suspended.',
+                      confirmLabel: 'Revoke sessions',
+                      run: async (reason) => {
+                        await adminApi(`/users/${u.id}/sessions/revoke`, { method: 'POST', body: { reason } });
+                        load();
+                      },
+                    })
+                  }
+                >
+                  Revoke sessions
+                </Button>
+              )}
+              {can('admins.manage') && u.adminRole !== 'SUPER_ADMIN' && (
+                <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+                  <div className="flex-1">
+                    <Field label="Admin role" hint="SUPER_ADMIN can only be granted with the bootstrap script.">
+                      <Select value={role} onChange={(e) => setRole(e.target.value)}>
+                        <option value="">No admin role</option>
+                        {(['ADMIN', 'SECURITY_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'] as AdminRole[]).map((r) => (
+                          <option key={r} value={r}>{ROLE_LABEL[r]}</option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+                  <Button
+                    variant="primary"
+                    disabled={role === (u.adminRole ?? '')}
+                    onClick={() =>
+                      ask({
+                        title: role ? `Make ${u.email} ${ROLE_LABEL[role as AdminRole]}?` : `Remove ${u.email}'s admin role?`,
+                        confirmLabel: role ? 'Save role' : 'Remove role',
+                        tone: role ? 'primary' : 'danger',
+                        run: async (reason) => {
+                          if (role) await adminApi(`/admins/${u.id}`, { method: 'PUT', body: { role, reason } });
+                          else await adminApi(`/admins/${u.id}`, { method: 'DELETE', body: { reason } });
+                          load();
+                          onChanged();
+                        },
+                      })
+                    }
+                  >
+                    Save role
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+function Row({ k, v }: { k: string; v: ReactNode }) {
+  return (
+    <div className="flex justify-between gap-3 min-w-0">
+      <dt className="text-ink-muted shrink-0">{k}</dt>
+      <dd className="text-ink text-right min-w-0">{v}</dd>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------- Organisations */
+
+const ORG_FILTERS = [
+  { value: 'queue', label: 'Review queue' },
+  { value: 'verified', label: 'Verified' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'suspended', label: 'Suspended' },
+  { value: 'all', label: 'All' },
+] as const;
+
+function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const [filter, setFilter] = useState<(typeof ORG_FILTERS)[number]['value']>('queue');
+  const [offset, setOffset] = useState(0);
+  const { data, error, loading, reload } = useLoad(async () => {
+    if (filter === 'queue') {
+      const [p, i] = await Promise.all([
+        adminApi<{ organizations: AdminOrg[]; total: number }>('/organizations?status=pending&limit=100'),
+        adminApi<{ organizations: AdminOrg[]; total: number }>('/organizations?status=info_requested&limit=100'),
+      ]);
+      const all = [...p.organizations, ...i.organizations];
+      return { organizations: all, total: all.length, limit: 200, offset: 0 };
+    }
+    return adminApi<{ organizations: AdminOrg[]; total: number; limit: number; offset: number }>(
+      `/organizations?limit=25&offset=${offset}${filter !== 'all' ? `&status=${filter}` : ''}`
+    );
+  }, [filter, offset]);
+
+  const decide = (o: AdminOrg, decision: string, label: string, tone: 'primary' | 'danger' = 'primary') =>
+    ask({
+      title: `${label}: ${o.name}`,
+      description:
+        decision === 'approve'
+          ? 'Approved organisations can confirm documents against their hash registry (VERIFIED results).'
+          : decision === 'suspend'
+          ? 'Their records stop confirming documents until reactivated.'
+          : undefined,
+      confirmLabel: label,
+      tone,
+      run: async (reason) => {
+        await adminApi(`/organizations/${o.id}/review`, { method: 'POST', body: { decision, reason } });
+        reload();
+      },
+    });
+
+  const actionsFor = (o: AdminOrg) => {
+    const approveOk = can('organisations.approve') && (o.orgType !== 'educational_institution' || can('institutions.manage'));
+    const out: ReactNode[] = [];
+    if (['pending', 'info_requested', 'rejected'].includes(o.verificationStatus) && approveOk)
+      out.push(<Button key="a" size="sm" variant="primary" onClick={() => decide(o, 'approve', 'Approve')}>Approve</Button>);
+    if (o.verificationStatus === 'pending' && can('organisations.review'))
+      out.push(<Button key="i" size="sm" onClick={() => decide(o, 'request_info', 'Request info')}>Request info</Button>);
+    if (['pending', 'info_requested'].includes(o.verificationStatus) && can('organisations.review'))
+      out.push(<Button key="r" size="sm" variant="ghost" onClick={() => decide(o, 'reject', 'Reject', 'danger')}>Reject</Button>);
+    if (o.verificationStatus === 'verified' && can('organisations.approve'))
+      out.push(<Button key="s" size="sm" variant="ghost" onClick={() => decide(o, 'suspend', 'Suspend', 'danger')}>Suspend</Button>);
+    if (o.verificationStatus === 'suspended' && can('organisations.approve'))
+      out.push(<Button key="re" size="sm" onClick={() => decide(o, 'reactivate', 'Reactivate')}>Reactivate</Button>);
+    return out;
+  };
+
+  return (
+    <div className="space-y-4">
+      <SegmentedControl
+        label="Organisation filter"
+        value={filter}
+        onChange={(v) => {
+          setOffset(0);
+          setFilter(v);
+        }}
+        options={ORG_FILTERS.map((f) => ({ value: f.value, label: f.label }))}
+      />
+      {!data ? (
+        <LoadState loading={loading} error={error} onRetry={reload} />
+      ) : data.organizations.length === 0 ? (
+        <Card>
+          <EmptyState icon={Building2} title={filter === 'queue' ? 'Review queue is empty' : 'No organisations'} description="New organisations appear here for review." />
+        </Card>
+      ) : (
+        <>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {data.organizations.map((o) => (
+              <Card key={o.id}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[15px] font-semibold text-ink wrap-anywhere">{o.name}</p>
+                    <p className="text-[13px] text-ink-muted wrap-anywhere">{o.officialDomain}</p>
+                  </div>
+                  <Badge tone={ORG_STATUS[o.verificationStatus].tone}>{ORG_STATUS[o.verificationStatus].label}</Badge>
+                </div>
+                <dl className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[13px]">
+                  <Row k="Type" v={ORG_TYPE_LABEL[o.orgType] ?? o.orgType} />
+                  <Row k="Sector" v={<span className="wrap-anywhere">{o.sector}</span>} />
+                  <Row k="Owner" v={<span className="wrap-anywhere">{o.ownerEmail ?? '—'}</span>} />
+                  <Row k="Contact" v={<span className="wrap-anywhere">{o.contactEmail ?? '—'}</span>} />
+                  <Row k="Website" v={<span className="wrap-anywhere">{o.website ?? '—'}</span>} />
+                  <Row k="Members / records" v={`${o.memberCount} / ${o.recordCount}`} />
+                  <Row k="Submitted" v={when(o.createdAtIso)} />
+                  <Row k="Reviewed" v={when(o.reviewedAtIso)} />
+                </dl>
+                {o.reviewReason && <p className="mt-3 text-[13px] text-ink-muted wrap-anywhere">Last decision: {o.reviewReason}</p>}
+                {actionsFor(o).length > 0 && <div className="mt-4 flex flex-wrap gap-2">{actionsFor(o)}</div>}
+              </Card>
+            ))}
+          </div>
+          <Pager total={data.total} limit={data.limit} offset={data.offset} onChange={setOffset} />
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------- Verifications */
+
+function VerificationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const [type, setType] = useState<'all' | 'document' | 'qr' | 'url'>('all');
+  const [offset, setOffset] = useState(0);
+  const [content, setContent] = useState<{ referenceId: string; subjectTitle: string; summary: string; report: unknown } | null>(null);
+  const { data, error, loading, reload } = useLoad(
+    () =>
+      adminApi<{ verifications: AdminVerification[]; total: number; limit: number; offset: number }>(
+        `/verifications?limit=25&offset=${offset}${type !== 'all' ? `&type=${type}` : ''}`
+      ),
+    [type, offset]
+  );
+  const view = (v: AdminVerification) =>
+    ask({
+      title: `Open report ${v.referenceId}?`,
+      description: 'Report content belongs to the user. Opening it is recorded in the audit trail with your reason.',
+      confirmLabel: 'Open report',
+      minLength: 10,
+      run: async (reason) => {
+        const r = await adminApi<{ referenceId: string; subjectTitle: string; summary: string; report: unknown }>(`/verifications/${v.id}/content`, {
+          method: 'POST',
+          body: { reason },
+        });
+        setContent(r);
+      },
+    });
+  return (
+    <Card>
+      <SegmentedControl
+        label="Verification type"
+        value={type}
+        onChange={(v) => {
+          setOffset(0);
+          setType(v);
+        }}
+        options={[
+          { value: 'all', label: 'All' },
+          { value: 'document', label: 'Documents' },
+          { value: 'qr', label: 'QR codes' },
+          { value: 'url', label: 'Links' },
+        ]}
+      />
+      <p className="text-xs text-ink-faint mt-3">Metadata only. Subjects and report content are hidden unless opened with a recorded reason.</p>
+      <div className="mt-3">
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : data.verifications.length === 0 ? (
+          <EmptyState icon={ShieldCheck} title="No verifications saved yet" />
+        ) : (
+          <>
+            <ul className="divide-y divide-line">
+              {data.verifications.map((v) => (
+                <li key={v.id} className="py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 text-[13px]">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-mono text-xs text-ink">{v.referenceId}</p>
+                    <p className="text-ink-muted truncate">
+                      {v.type.toUpperCase()} · {v.ownerEmail ?? 'unknown'} · {when(v.createdAtIso)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Badge tone={riskTone(v.riskScore)}>{v.verificationStatus}</Badge>
+                    <span className="tabular-nums text-ink-muted w-12 text-right">{v.riskScore}/100</span>
+                    {can('verifications.read_content') && (
+                      <Button size="sm" variant="ghost" onClick={() => view(v)}>Open</Button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <Pager total={data.total} limit={data.limit} offset={data.offset} onChange={setOffset} />
+          </>
+        )}
+      </div>
+      <Sheet open={!!content} onClose={() => setContent(null)} title={content?.referenceId ?? ''} description={content?.subjectTitle} size="lg">
+        {content && (
+          <div className="space-y-3 text-[13px]">
+            <p className="text-ink wrap-anywhere">{content.summary}</p>
+            <pre className="bg-sunken rounded-xl p-3 text-xs overflow-auto max-h-[50dvh]">{JSON.stringify(content.report, null, 2)}</pre>
+          </div>
+        )}
+      </Sheet>
+    </Card>
+  );
+}
+
+/* ----------------------------------------------------------- Integrations */
+
+function IntegrationsTab({ can }: { can: (p: string) => boolean }) {
+  const [refresh, setRefresh] = useState(0);
+  const { data, error, loading, reload } = useLoad(
+    () => adminApi<{ providers: ProviderHealthInfo[]; disabled: string[]; checkedAt: string }>(`/integrations${refresh ? '?refresh=1' : ''}`),
+    [refresh]
+  );
+  const healthTone = (h?: string): Tone => (h === 'operational' ? 'low' : h === 'degraded' ? 'elevated' : h === 'down' ? 'critical' : 'neutral');
+  return (
+    <Card>
+      <CardHeader
+        title="Providers"
+        description="Configuration and live health of every external service."
+        action={can('integrations.manage') ? <Button size="sm" icon={RefreshCw} loading={loading && refresh > 0} onClick={() => setRefresh((n) => n + 1)}>Run live check</Button> : undefined}
+      />
+      <div className="mt-4">
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : (
+          <ul className="divide-y divide-line">
+            {data.providers.map((p) => {
+              const off = data.disabled.includes(p.id);
+              return (
+                <li key={p.id} className="py-3 flex flex-col sm:flex-row sm:items-center gap-2 text-[13px]">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-ink">{p.name}</p>
+                    <p className="text-ink-muted wrap-anywhere">{p.detail ?? p.description}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {off && <Badge tone="elevated">Disabled by admin</Badge>}
+                    {!p.configured ? (
+                      <Badge tone="neutral">Not configured</Badge>
+                    ) : p.health ? (
+                      <Badge tone={healthTone(p.health)}>{p.health}{p.latencyMs ? ` · ${p.latencyMs} ms` : ''}</Badge>
+                    ) : (
+                      <Badge tone="brand">Configured</Badge>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      {data && <p className="text-xs text-ink-faint mt-3">Checked {when(data.checkedAt)}. Secrets are never shown here.</p>}
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ Audit */
+
+type LogRow = Omit<AdminAuditLog, 'actorRole' | 'reason' | 'metadata' | 'ip' | 'result'> &
+  Partial<Pick<AdminAuditLog, 'actorRole' | 'reason' | 'metadata' | 'ip' | 'result'>> & { details?: string };
+
+function AuditTab() {
+  const [source, setSource] = useState<'admin' | 'activity'>('admin');
+  const [result, setResult] = useState<'all' | 'success' | 'denied' | 'failed'>('all');
+  const [offset, setOffset] = useState(0);
+  const { data, error, loading, reload } = useLoad<{ logs: LogRow[]; total: number; limit: number; offset: number }>(
+    () =>
+      source === 'admin'
+        ? adminApi<{ logs: AdminAuditLog[]; total: number; limit: number; offset: number }>(
+            `/audit-logs?limit=25&offset=${offset}${result !== 'all' ? `&result=${result}` : ''}`
+          )
+        : adminApi<{ logs: Array<{ id: string; actorEmail: string; action: string; targetType: string; targetId: string; details: string; createdAtIso: string | null }>; total: number; limit: number; offset: number }>(
+            `/activity?limit=25&offset=${offset}`
+          ),
+    [source, result, offset]
+  );
+  const resultTone: Record<string, Tone> = { success: 'low', denied: 'critical', failed: 'elevated' };
+  return (
+    <Card>
+      <div className="flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between">
+        <SegmentedControl
+          label="Log source"
+          value={source}
+          onChange={(v) => {
+            setOffset(0);
+            setSource(v);
+          }}
+          options={[
+            { value: 'admin', label: 'Admin actions' },
+            { value: 'activity', label: 'User activity' },
+          ]}
+        />
+        {source === 'admin' && (
+          <Select
+            value={result}
+            onChange={(e) => {
+              setOffset(0);
+              setResult(e.target.value as typeof result);
+            }}
+            aria-label="Filter by result"
+            className="sm:w-40"
+          >
+            <option value="all">All results</option>
+            <option value="success">Succeeded</option>
+            <option value="denied">Refused</option>
+            <option value="failed">Failed</option>
+          </Select>
+        )}
+      </div>
+      {source === 'admin' && <p className="text-xs text-ink-faint mt-3">Append-only: entries cannot be edited or deleted, even by a super admin.</p>}
+      <div className="mt-3">
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : data.logs.length === 0 ? (
+          <EmptyState icon={ScrollText} title="No entries yet" />
+        ) : (
+          <>
+            <ul className="divide-y divide-line">
+              {data.logs.map((l) => {
+                const a = l;
+                return (
+                  <li key={l.id} className="py-3 text-[13px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs text-ink">{l.action}</span>
+                      {source === 'admin' && <Badge tone={resultTone[a.result ?? ''] ?? 'neutral'}>{a.result}</Badge>}
+                      {source === 'admin' && <Badge>{a.actorRole}</Badge>}
+                      <span className="text-ink-faint ml-auto whitespace-nowrap">{when(l.createdAtIso)}</span>
+                    </div>
+                    <p className="text-ink-muted mt-1 wrap-anywhere">
+                      {l.actorEmail} → {l.targetType} <code className="text-xs">{l.targetId}</code>
+                      {source === 'admin' && a.ip ? ` · ${a.ip}` : ''}
+                    </p>
+                    {source === 'admin' && a.reason && <p className="text-ink mt-1 wrap-anywhere">“{a.reason}”</p>}
+                    {source === 'activity' && <p className="text-ink mt-1 wrap-anywhere">{l.details}</p>}
+                    {source === 'admin' && a.metadata && Object.keys(a.metadata).length > 0 && (
+                      <p className="text-xs text-ink-faint mt-1 font-mono wrap-anywhere">{JSON.stringify(a.metadata)}</p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <Pager total={data.total} limit={data.limit} offset={data.offset} onChange={setOffset} />
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/* --------------------------------------------------------------- Settings */
+
+const PROVIDER_NAMES: Record<string, string> = {
+  urlhaus: 'URLhaus',
+  openphish: 'OpenPhish',
+  google_safe_browsing: 'Google Safe Browsing',
+  virustotal: 'VirusTotal',
+};
+
+function SettingEditor({ s, canEdit, ask, onSaved }: { s: AdminSetting; canEdit: boolean; ask: (r: ReasonRequest) => void; onSaved: () => void }) {
+  const [value, setValue] = useState<unknown>(s.value);
+  useEffect(() => setValue(s.value), [s.value]);
+  const dirty = JSON.stringify(value) !== JSON.stringify(s.value);
+  const save = () =>
+    ask({
+      title: `Change “${s.label}”?`,
+      description: s.sensitive ? 'This affects every user immediately (within 30 seconds).' : undefined,
+      confirmLabel: 'Save setting',
+      run: async (reason) => {
+        await adminApi(`/settings/${s.key}`, { method: 'PUT', body: { value, reason } });
+        onSaved();
+      },
+    });
+
+  let control: ReactNode;
+  if (s.key === 'maintenance_mode') {
+    const v = value as { enabled: boolean; message: string };
+    control = (
+      <div className="space-y-2">
+        <Toggle checked={v.enabled} disabled={!canEdit} onChange={(enabled) => setValue({ ...v, enabled })} label={v.enabled ? 'On' : 'Off'} />
+        <Textarea rows={2} value={v.message} disabled={!canEdit} maxLength={300} onChange={(e) => setValue({ ...v, message: e.target.value })} aria-label="Maintenance message" />
+      </div>
+    );
+  } else if (typeof s.default === 'boolean') {
+    control = <Toggle checked={Boolean(value)} disabled={!canEdit} onChange={setValue} label={value ? 'Open' : 'Closed'} />;
+  } else if (typeof s.default === 'number') {
+    control = (
+      <Input type="number" className="w-28" value={String(value)} disabled={!canEdit} onChange={(e) => setValue(Number(e.target.value))} aria-label={s.label} />
+    );
+  } else if (Array.isArray(s.default)) {
+    const list = (value as string[]) ?? [];
+    control = (
+      <div className="flex flex-wrap gap-2">
+        {Object.keys(PROVIDER_NAMES).map((id) => {
+          const off = list.includes(id);
+          return (
+            <button
+              key={id}
+              type="button"
+              disabled={!canEdit}
+              onClick={() => setValue(off ? list.filter((x) => x !== id) : [...list, id])}
+              className={cx(
+                'h-9 sm:h-8 px-3.5 rounded-full text-[13px] font-medium border transition-colors disabled:opacity-60',
+                off ? 'bg-risk-elevated-soft text-risk-elevated-ink border-transparent' : 'bg-surface text-ink border-line-strong'
+              )}
+              aria-pressed={off}
+            >
+              {PROVIDER_NAMES[id]}: {off ? 'off' : 'on'}
+            </button>
+          );
+        })}
+      </div>
+    );
+  } else {
+    control = <Input value={String(value ?? '')} disabled={!canEdit} onChange={(e) => setValue(e.target.value)} aria-label={s.label} />;
+  }
+
+  return (
+    <li className="py-4 flex flex-col lg:flex-row gap-3 lg:gap-6">
+      <div className="lg:w-80 shrink-0 min-w-0">
+        <p className="text-sm font-medium text-ink">{s.label}</p>
+        <p className="text-[13px] text-ink-muted leading-5">{s.description}</p>
+        {s.updatedAtIso && <p className="text-xs text-ink-faint mt-1 wrap-anywhere">Changed {when(s.updatedAtIso)} by {s.updatedBy ?? 'unknown'}</p>}
+      </div>
+      <div className="flex-1 min-w-0 flex flex-col sm:flex-row gap-2 sm:items-start">
+        <div className="flex-1 min-w-0">{control}</div>
+        {canEdit && (
+          <Button size="sm" variant="primary" disabled={!dirty} onClick={save} className="shrink-0">
+            Save
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="inline-flex items-center gap-2 text-[13px] text-ink disabled:opacity-60"
+    >
+      <span className={cx('relative h-6 w-11 rounded-full transition-colors', checked ? 'bg-brand' : 'bg-line-strong')}>
+        <span className={cx('absolute top-0.5 size-5 rounded-full bg-white transition-transform', checked ? 'translate-x-5.5' : 'translate-x-0.5')} />
+      </span>
+      {label}
+    </button>
+  );
+}
+
+function SettingsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const { data, error, loading, reload } = useLoad(() => adminApi<{ settings: AdminSetting[] }>('/settings'), []);
+  const canEdit = can('settings.manage');
+  return (
+    <Card>
+      <CardHeader title="Platform settings" description="Stored in the database and enforced by the server." />
+      {!canEdit && <Notice tone="neutral" icon={AlertCircle} className="mt-3">Read-only: only a super admin can change settings.</Notice>}
+      <div className="mt-2">
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : (
+          <ul className="divide-y divide-line">
+            {data.settings.map((s) => (
+              <SettingEditor key={s.key} s={s} canEdit={canEdit} ask={ask} onSaved={reload} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/* --------------------------------------------------------------- Security */
+
+function SecurityTab({ ask }: { ask: (r: ReasonRequest) => void }) {
+  const { data, error, loading, reload } = useLoad(() => adminApi<AdminSecurity>('/security'), []);
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ tone: 'low' | 'critical'; text: string } | null>(null);
+  const [entry, setEntry] = useState('');
+  const [label, setLabel] = useState('');
+
+  const saveCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    if (next && next !== confirm) {
+      setMsg({ tone: 'critical', text: 'The new passwords do not match.' });
+      return;
+    }
+    setSaving(true);
+    try {
+      await adminApi('/security/credentials', {
+        method: 'PUT',
+        body: { currentPassword: current, newPassword: next || undefined, newEmail: newEmail.trim() || undefined },
+      });
+      setCurrent('');
+      setNext('');
+      setConfirm('');
+      setNewEmail('');
+      setMsg({ tone: 'low', text: 'Saved. Other unlocked admin sessions were ended.' });
+      reload();
+    } catch (err) {
+      setMsg({ tone: 'critical', text: err instanceof Error ? err.message : 'Could not save.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const addEntry = (value: string, lbl: string) =>
+    ask({
+      title: `Allow ${value}?`,
+      description: 'Once the list has entries, the admin panel refuses every other network, including for you.',
+      confirmLabel: 'Allow address',
+      run: async (reason) => {
+        await adminApi('/security/ip-allowlist', { method: 'POST', body: { entry: value, label: lbl || undefined, reason } });
+        setEntry('');
+        setLabel('');
+        reload();
+      },
+    });
+  const removeEntry = (value: string) =>
+    ask({
+      title: `Remove ${value}?`,
+      confirmLabel: 'Remove',
+      tone: 'danger',
+      run: async (reason) => {
+        await adminApi('/security/ip-allowlist/remove', { method: 'POST', body: { entry: value, reason } });
+        reload();
+      },
+    });
+
+  if (!data) return <LoadState loading={loading} error={error} onRetry={reload} />;
+  const currentListed = data.allowlist.some((a) => a.entry === data.currentIp);
+  return (
+    <div className="grid gap-4 xl:grid-cols-2">
+      <Card>
+        <CardHeader
+          title="Admin sign-in"
+          description={`Second step after Google sign-in. Signed in as ${data.loginEmail ?? 'not set'}; password changed ${when(data.passwordUpdatedAtIso)}.`}
+        />
+        <form onSubmit={saveCredentials} className="mt-4 space-y-3">
+          <Field label="Current password">
+            <Input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
+          </Field>
+          <Field label="New password" optional hint="At least 12 characters, mixing three of: lowercase, uppercase, numbers, symbols.">
+            <Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+          </Field>
+          {next && (
+            <Field label="Confirm new password">
+              <Input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+            </Field>
+          )}
+          <Field label="New admin email" optional>
+            <Input type="email" autoComplete="off" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder={data.loginEmail ?? ''} />
+          </Field>
+          {msg && <Notice tone={msg.tone} icon={msg.tone === 'low' ? ShieldCheck : AlertCircle}>{msg.text}</Notice>}
+          <Button type="submit" variant="primary" loading={saving} disabled={!current || (!next && !newEmail.trim())}>
+            Save changes
+          </Button>
+        </form>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Allowed networks"
+          description={data.allowlist.length ? 'Only these addresses can open the admin panel.' : 'No restriction yet: any network can reach the unlock screen.'}
+        />
+        <div className="mt-4 rounded-xl bg-sunken px-4 py-3 text-[13px] flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0">
+            Your current IP: <code className="wrap-anywhere">{data.currentIp ?? 'unknown (local development)'}</code>
+          </span>
+          {data.currentIp && !currentListed && (
+            <Button size="sm" variant="primary" onClick={() => addEntry(data.currentIp!, 'Current network')}>
+              Allow this IP
+            </Button>
+          )}
+        </div>
+        {data.allowlist.length > 0 && (
+          <ul className="mt-3 divide-y divide-line">
+            {data.allowlist.map((a) => (
+              <li key={a.entry} className="py-2.5 flex items-center gap-3 text-[13px]">
+                <div className="min-w-0 flex-1">
+                  <code className="text-ink wrap-anywhere">{a.entry}</code>
+                  <p className="text-ink-muted">{a.label ?? 'No label'} · added {when(a.addedAtIso)}</p>
+                </div>
+                {a.entry === data.currentIp && <Badge tone="low">You</Badge>}
+                <Button size="sm" variant="ghost" onClick={() => removeEntry(a.entry)}>Remove</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form
+          className="mt-4 flex flex-col sm:flex-row gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (entry.trim()) addEntry(entry.trim(), label.trim());
+          }}
+        >
+          <Input value={entry} onChange={(e) => setEntry(e.target.value)} placeholder="IP or IPv4 range, e.g. 102.89.4.10" aria-label="IP address" className="sm:flex-1" />
+          <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label" aria-label="Label" className="sm:w-36" />
+          <Button type="submit" disabled={!entry.trim()}>Add</Button>
+        </form>
+        <p className="text-xs text-ink-faint mt-3">
+          Home and mobile IPs can change. If you get locked out, run <code>npm run admin:credentials -- --clear-ip-allowlist</code>.
+        </p>
+      </Card>
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------------- Admins */
+
+function AdminsTab({ currentUid, ask }: { currentUid: string; ask: (r: ReasonRequest) => void }) {
+  const { data, error, loading, reload } = useLoad(
+    () => adminApi<{ admins: AdminEntry[]; roles: Array<{ role: AdminRole; permissions: string[] }> }>('/admins'),
+    []
+  );
+  const remove = (a: AdminEntry) =>
+    ask({
+      title: `Remove ${a.email}'s ${ROLE_LABEL[a.role]} role?`,
+      confirmLabel: 'Remove role',
+      tone: 'danger',
+      run: async (reason) => {
+        await adminApi(`/admins/${a.userId}`, { method: 'DELETE', body: { reason } });
+        reload();
+      },
+    });
+  if (!data) return <LoadState loading={loading} error={error} onRetry={reload} />;
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader title="Administrators" description="To give someone a role, open them from the Users tab." />
+        <ul className="mt-3 divide-y divide-line">
+          {data.admins.map((a) => (
+            <li key={a.userId} className="py-3 flex flex-col sm:flex-row sm:items-center gap-2 text-[13px]">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-ink truncate">{a.displayName} {a.userId === currentUid && <span className="text-ink-faint">(you)</span>}</p>
+                <p className="text-ink-muted truncate">{a.email} · granted {when(a.grantedAtIso)}{a.grantedBy ? ` by ${a.grantedBy}` : ''}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Badge tone="brand" icon={Shield}>{ROLE_LABEL[a.role]}</Badge>
+                {a.userId !== currentUid && a.role !== 'SUPER_ADMIN' && (
+                  <Button size="sm" variant="ghost" onClick={() => remove(a)}>Remove</Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
+      <Card>
+        <CardHeader title="Role permissions" description="Defined in code and enforced on every admin request." />
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          {data.roles.map((r) => (
+            <div key={r.role} className="rounded-xl bg-sunken p-3">
+              <p className="text-sm font-medium text-ink">{ROLE_LABEL[r.role]}</p>
+              <div className="flex flex-wrap gap-1 mt-2">
+                {r.permissions.map((p) => (
+                  <span key={p} className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-surface text-ink-muted">{p}</span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- Support */
+
+function SupportTab({ can }: { can: (p: string) => boolean }) {
+  const [status, setStatus] = useState<'all' | 'new' | 'reviewed' | 'resolved'>('new');
+  const [offset, setOffset] = useState(0);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error2, setError2] = useState<string | null>(null);
+  const { data, error, loading, reload } = useLoad(
+    () =>
+      adminApi<{ feedback: AdminFeedback[]; total: number; limit: number; offset: number }>(
+        `/feedback?limit=25&offset=${offset}${status !== 'all' ? `&status=${status}` : ''}`
+      ),
+    [status, offset]
+  );
+  const setItem = async (id: string, next: string) => {
+    setBusy(id);
+    setError2(null);
+    try {
+      await adminApi(`/feedback/${id}`, { method: 'PATCH', body: { status: next } });
+      reload();
+    } catch (e) {
+      setError2(e instanceof Error ? e.message : 'Update failed.');
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Card>
+      <SegmentedControl
+        label="Support filter"
+        value={status}
+        onChange={(v) => {
+          setOffset(0);
+          setStatus(v);
+        }}
+        options={[
+          { value: 'new', label: 'New' },
+          { value: 'reviewed', label: 'Reviewed' },
+          { value: 'resolved', label: 'Resolved' },
+          { value: 'all', label: 'All' },
+        ]}
+      />
+      {error2 && <Notice tone="critical" icon={AlertCircle} className="mt-3">{error2}</Notice>}
+      <div className="mt-3">
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : data.feedback.length === 0 ? (
+          <EmptyState icon={MessageSquarePlus} title="Nothing here" description="Feedback sent from the app appears here." />
+        ) : (
+          <>
+            <ul className="divide-y divide-line">
+              {data.feedback.map((f) => (
+                <li key={f.id} className="py-3 text-[13px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={f.category === 'bug_report' ? 'elevated' : 'brand'}>{f.category === 'bug_report' ? 'Bug' : 'Feature'}</Badge>
+                    <Badge tone={f.priority === 'high' ? 'critical' : f.priority === 'medium' ? 'moderate' : 'neutral'}>{f.priority}</Badge>
+                    <span className="text-ink-faint ml-auto whitespace-nowrap">{when(f.createdAtIso)}</span>
+                  </div>
+                  <p className="font-medium text-ink mt-1.5 wrap-anywhere">{f.subject}</p>
+                  <p className="text-ink-muted mt-1 wrap-anywhere whitespace-pre-line">{f.message}</p>
+                  <p className="text-xs text-ink-faint mt-1 wrap-anywhere">
+                    {f.contactEmail ?? 'No contact'} · from {f.pageContext}
+                  </p>
+                  {can('support.update') && (
+                    <div className="flex gap-2 mt-2">
+                      {(['new', 'reviewed', 'resolved'] as const)
+                        .filter((s) => s !== f.status)
+                        .map((s) => (
+                          <Button key={s} size="sm" variant={s === 'resolved' ? 'primary' : 'secondary'} loading={busy === f.id} onClick={() => setItem(f.id, s)}>
+                            Mark {s}
+                          </Button>
+                        ))}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <Pager total={data.total} limit={data.limit} offset={data.offset} onChange={setOffset} />
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/* ----------------------------------------------------------------- Unlock */
+
+function UnlockScreen({ status, onUnlocked }: { status: AdminSessionStatus; onUnlocked: () => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await adminApi<{ token: string; expiresAtIso: string }>('/session', { method: 'POST', body: { email, password } });
+      adminSession.set(r.token);
+      setPassword('');
+      onUnlocked();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not unlock.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="max-w-md mx-auto pt-6 sm:pt-12">
+      <Card>
+        <div className="size-12 rounded-full bg-brand-soft text-brand-soft-ink flex items-center justify-center mb-4">
+          <Lock weight="bold" className="size-6" />
+        </div>
+        <h1 className="text-xl font-semibold text-ink">Unlock administration</h1>
+        <p className="text-[13px] text-ink-muted mt-1 leading-5">
+          Enter your admin email and password. The panel stays unlocked for 30 minutes on this tab and network.
+        </p>
+        {!status.credentialsConfigured ? (
+          <Notice tone="elevated" icon={AlertTriangle} className="mt-4">
+            Admin sign-in is not set up for this account. A super admin sets it with <code>npm run admin:credentials</code>.
+          </Notice>
+        ) : (
+          <form onSubmit={submit} className="mt-5 space-y-3" data-guest-allow>
+            <Field label="Admin email">
+              <Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+            </Field>
+            <Field label="Password">
+              <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+            </Field>
+            {(error || status.lockedUntilIso) && (
+              <Notice tone="critical" icon={AlertCircle}>
+                {error ?? `Too many failed attempts. Try again after ${when(status.lockedUntilIso)}.`}
+              </Notice>
+            )}
+            <Button type="submit" variant="primary" block loading={busy} disabled={!email || !password}>
+              Unlock
+            </Button>
+          </form>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------- Root */
+
+export function AdminView({ adminRole, permissions, currentUid }: { adminRole: AdminRole | null; permissions: string[]; currentUid: string | null }) {
+  const [status, setStatus] = useState<AdminSessionStatus | null>(null);
+  const [blocked, setBlocked] = useState<string | null>(null);
+  const [checkTick, setCheckTick] = useState(0);
+  const recheck = useCallback(() => setCheckTick((n) => n + 1), []);
+
+  useEffect(() => {
+    if (!adminRole) return;
+    let alive = true;
+    adminApi<AdminSessionStatus>('/session')
+      .then((s) => {
+        if (!alive) return;
+        if (!s.unlocked) adminSession.clear();
+        setStatus(s);
+        setBlocked(null);
+      })
+      .catch((e: unknown) => alive && setBlocked(e instanceof AdminApiError || e instanceof Error ? e.message : 'Administration is unavailable.'));
+    return () => {
+      alive = false;
+    };
+  }, [adminRole, checkTick]);
+
+  useEffect(() => {
+    window.addEventListener(ADMIN_LOCKED_EVENT, recheck);
+    return () => window.removeEventListener(ADMIN_LOCKED_EVENT, recheck);
+  }, [recheck]);
+
+  if (!adminRole || !currentUid) {
+    return (
+      <Card>
+        <EmptyState icon={Shield} title="Administrators only" description="This area needs an administrator role." />
+      </Card>
+    );
+  }
+  if (blocked) {
+    return (
+      <Card>
+        <EmptyState icon={Shield} title="Administration unavailable" description={blocked} />
+      </Card>
+    );
+  }
+  if (!status) return <LoadState loading error={null} onRetry={recheck} />;
+  if (!status.unlocked) return <UnlockScreen status={status} onUnlocked={recheck} />;
+
+  const lock = async () => {
+    await adminApi('/session', { method: 'DELETE' }).catch(() => {});
+    adminSession.clear();
+    recheck();
+  };
+  return <AdminPanel adminRole={adminRole} permissions={permissions} currentUid={currentUid} expiresAtIso={status.expiresAtIso} onLock={lock} />;
+}
+
+function AdminPanel({
+  adminRole,
+  permissions,
+  currentUid,
+  expiresAtIso,
+  onLock,
+}: {
+  adminRole: AdminRole;
+  permissions: string[];
+  currentUid: string;
+  expiresAtIso: string | null;
+  onLock: () => void;
+}) {
+  const can = useCallback((p: string) => permissions.includes(p), [permissions]);
+  const tabs = useMemo(() => TABS.filter((t) => can(t.permission)), [can]);
+  const [tab, setTab] = useState<TabId>(() => tabs[0]?.id ?? 'overview');
+  const [request, setRequest] = useState<ReasonRequest | null>(null);
+  useEffect(() => {
+    if (tabs.length && !tabs.some((t) => t.id === tab)) setTab(tabs[0].id);
+  }, [tabs, tab]);
+
+  const active = TABS.find((t) => t.id === tab);
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow={<span className="inline-flex items-center gap-1.5"><Shield className="size-3.5" /> {ROLE_LABEL[adminRole]}</span>}
+        title="Administration"
+        description="Platform users, organisations, verifications and settings. Every change is recorded in the audit trail."
+        actions={
+          <>
+            {expiresAtIso && <span className="text-xs text-ink-faint">Unlocked until {new Date(expiresAtIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
+            <Button size="sm" icon={LogOut} onClick={onLock}>Lock</Button>
+          </>
+        }
+      />
+      <div className="-mx-4 px-4 sm:mx-0 sm:px-0">
+        <SegmentedControl label="Admin sections" value={tab} onChange={setTab} options={tabs.map((t) => ({ value: t.id, label: t.label, icon: t.Icon }))} />
+      </div>
+      <section aria-label={active?.label}>
+        {tab === 'overview' && <OverviewTab onOpen={setTab} />}
+        {tab === 'users' && <UsersTab can={can} currentUid={currentUid} ask={setRequest} />}
+        {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}
+        {tab === 'verifications' && <VerificationsTab can={can} ask={setRequest} />}
+        {tab === 'integrations' && <IntegrationsTab can={can} />}
+        {tab === 'audit' && <AuditTab />}
+        {tab === 'settings' && <SettingsTab can={can} ask={setRequest} />}
+        {tab === 'security' && <SecurityTab ask={setRequest} />}
+        {tab === 'admins' && <AdminsTab currentUid={currentUid} ask={setRequest} />}
+        {tab === 'support' && <SupportTab can={can} />}
+      </section>
+      <ReasonDialog request={request} onClose={() => setRequest(null)} />
+    </div>
+  );
+}

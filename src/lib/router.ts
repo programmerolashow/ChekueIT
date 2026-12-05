@@ -17,6 +17,7 @@ export const NAV_PAGES: NavPage[] = [
   'organization',
   'integrations',
   'audit',
+  'admin',
   'settings',
 ];
 
