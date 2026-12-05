@@ -1,4 +1,5 @@
 import { History, LogOut, Moon, ScrollText, Shield, Sun, Trash2, UserCheck } from './ui/icons';
+import { humanizeCode } from '../lib/labels';
 import { Card, EmptyState } from './ui/primitives';
 import { useEffect, useState } from 'react';
 import {
@@ -269,7 +270,7 @@ export function SettingsView({
               {auditLogs.map((log) => (
                 <li key={log.id} className="px-4 py-3.5 space-y-1">
                   <div className="flex items-start justify-between gap-3">
-                    <span className="min-w-0 font-mono text-[13px] font-semibold text-ink wrap-anywhere">{log.action}</span>
+                    <span className="min-w-0 text-[13px] font-semibold text-ink wrap-anywhere" title={log.action}>{humanizeCode(log.action)}</span>
                     <time dateTime={log.createdAtIso} className="text-xs text-ink-faint tabular-nums shrink-0">
                       {new Date(log.createdAtIso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                     </time>
@@ -296,7 +297,7 @@ export function SettingsView({
                         {new Date(log.createdAtIso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                       </td>
                       <td className="py-3 px-4 text-ink whitespace-nowrap">{log.actorEmail}</td>
-                      <td className="py-3 px-4 font-mono text-xs font-semibold text-ink whitespace-nowrap">{log.action}</td>
+                      <td className="py-3 px-4 text-[13px] font-semibold text-ink whitespace-nowrap" title={log.action}>{humanizeCode(log.action)}</td>
                       <td className="py-3 px-5 text-ink-muted min-w-[16rem]">{log.details}</td>
                     </tr>
                   ))}

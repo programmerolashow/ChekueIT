@@ -157,7 +157,7 @@ async function inspectTlsCertificate(hostname: string, port = 443): Promise<TlsI
     return {
       checked: true,
       valid: false,
-      error: `TLS connection failed or certificate not trusted: ${err instanceof Error ? err.message : String(err)}`,
+      error: 'A secure connection could not be made, or the security certificate is not trusted.',
     };
   } finally {
     clearTimeout(timer);
@@ -369,7 +369,7 @@ async function evaluateContextAndPhishingWithAi(params: {
               !params.destinationDomain.endsWith(params.expectedDomain.toLowerCase())
                 ? 'unverified_mismatch'
                 : 'aligned',
-            explanation: 'AI semantic inspection unavailable because GEMINI_API_KEY is not configured; evaluated deterministically.',
+            explanation: 'The AI review is not set up, so this was assessed with our standard rules only.',
             credentialHarvestingRisk: params.hasPasswordField,
           }
         : undefined,
@@ -489,7 +489,7 @@ Telemetry:
             expectedDomain: params.expectedDomain,
             destinationDomain: params.destinationDomain,
             matchAssessment: 'unverified_mismatch',
-            explanation: `AI evaluation skipped (${err instanceof Error ? err.message : 'error'}); inspect destination manually before proceeding.`,
+            explanation: 'The AI review could not run this time. Check the destination yourself before continuing.',
             credentialHarvestingRisk: params.hasPasswordField,
           }
         : undefined,

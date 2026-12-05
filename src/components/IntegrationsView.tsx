@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { copyText, relativeTime } from '../lib/clipboard';
+import { humanizeCode } from '../lib/labels';
 import {
   developerApi,
   type ApiEnvironment,
@@ -212,7 +213,7 @@ function ProviderHealthSection() {
       const data = (await res.json()) as { providers?: ProviderHealthInfo[] };
       setProviders(data.providers ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach the status endpoint.');
+      setError(err instanceof Error ? err.message : 'Unable to check the services right now.');
     } finally {
       setLoading(false);
     }
@@ -291,7 +292,7 @@ function ProviderHealthSection() {
             })}
       </div>
       <p className="text-xs text-ink-faint">
-        Provider credentials live only in server environment variables and are never sent to the browser.
+        Credentials for these services are kept on our servers and are never sent to your browser.
       </p>
     </section>
   );
@@ -570,7 +571,7 @@ function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) 
             <ul className="mt-3 space-y-1.5 text-[13px]">
               {data.errors.map((e) => (
                 <li key={e.code} className="flex items-center justify-between gap-3">
-                  <code className="font-mono text-[12.5px] text-ink">{e.code}</code>
+                  <span className="text-ink" title={e.code}>{humanizeCode(e.code)}</span>
                   <span className="tabular-nums text-ink-muted">{fmt(e.n)}</span>
                 </li>
               ))}
@@ -735,7 +736,7 @@ function KeyCard({ k, onRotate, onRevoke }: { k: DevApiKey; onRotate?: () => voi
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-semibold text-ink">{k.name}</h3>
-            <Badge tone={k.environment === 'live' ? 'brand' : 'neutral'}>{k.environment}</Badge>
+            <Badge tone={k.environment === 'live' ? 'brand' : 'neutral'}>{k.environment === 'live' ? 'Live' : 'Test'}</Badge>
             {k.status === 'revoked' ? (
               <Badge tone="critical">Revoked</Badge>
             ) : expired ? (
@@ -991,7 +992,7 @@ function RequestsTab({ env }: { env: ApiEnvironment }) {
                   <td className="px-4 py-2.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <StatusCode code={r.statusCode} />
-                      {r.errorCode && <code className="text-xs font-mono text-ink-muted">{r.errorCode}</code>}
+                      {r.errorCode && <span className="text-xs text-ink-muted" title={r.errorCode}>{humanizeCode(r.errorCode)}</span>}
                     </div>
                   </td>
                   <td className="px-4 py-2.5 text-right tabular-nums text-ink-muted">{r.durationMs !== null ? `${fmt(r.durationMs)} ms` : '–'}</td>
@@ -1573,7 +1574,7 @@ body = res.json()`;
             ]}
           />
           <CodeBlock code={snippet} copyId="snippet" />
-          <p className="text-xs text-ink-faint">Snippets read the key from the CHEKUEIT_API_KEY environment variable.</p>
+          <p className="text-xs text-ink-faint">Snippets read your key from your server’s settings instead of containing it.</p>
         </div>
       </Card>
 

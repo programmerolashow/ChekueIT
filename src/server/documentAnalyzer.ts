@@ -39,7 +39,7 @@ export async function analyzeDocument(input: DocumentAnalysisInput): Promise<Doc
   const timestamp = new Date().toISOString();
 
   if (!ALLOWED_MIME_TYPES.has(input.mimeType)) {
-    throw new Error(`Unsupported document MIME type "${input.mimeType}". Only PDF, JPEG, and PNG are allowed.`);
+    throw new Error('This file type is not supported. Please upload a PDF, JPEG or PNG.');
   }
 
   if (input.fileSizeBytes <= 0 || input.fileSizeBytes > 10 * 1024 * 1024) {
@@ -47,11 +47,11 @@ export async function analyzeDocument(input: DocumentAnalysisInput): Promise<Doc
   }
 
   if (!input.pageImagesBase64.length) {
-    throw new Error('No visual document pages provided for forensic analysis.');
+    throw new Error('The document could not be read. Please try another copy.');
   }
 
   // The fingerprint is always the SHA-256 of the original file bytes.
-  if (!input.rawBase64) throw new Error('The original file bytes are required.');
+  if (!input.rawBase64) throw new Error('The document could not be read. Please try another copy.');
   const sha256Hash = crypto.createHash('sha256').update(Buffer.from(input.rawBase64, 'base64')).digest('hex');
 
   // Analyze any QR codes extracted from the document pages in parallel

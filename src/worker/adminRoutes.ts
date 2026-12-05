@@ -397,11 +397,11 @@ admin.post('/users/:id/suspend', can('users.suspend'), async (c) => {
   if (!target) return c.json({ error: 'User not found.' }, 404);
   if (target.role === 'SUPER_ADMIN') {
     await adminAudit(c, 'USER_SUSPEND', 'user', id, { reason, result: 'denied', metadata: { why: 'target_super_admin' } });
-    return c.json({ error: 'A SUPER_ADMIN cannot be suspended. Remove the role first.' }, 403);
+    return c.json({ error: 'A Super admin cannot be suspended. Remove the role first.' }, 403);
   }
   if (target.role && me.adminRole !== 'SUPER_ADMIN') {
     await adminAudit(c, 'USER_SUSPEND', 'user', id, { reason, result: 'denied', metadata: { why: 'target_admin' } });
-    return c.json({ error: 'Only a SUPER_ADMIN can suspend another administrator.' }, 403);
+    return c.json({ error: 'Only a Super admin can suspend another administrator.' }, 403);
   }
   await sql`UPDATE app_users SET status = 'suspended', suspended_reason = ${reason}, updated_at = now() WHERE id = ${id}`;
   const revoked = await revokeSessions(id);
@@ -511,7 +511,7 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
   const decision = DECISIONS[String(body.decision)];
   const reason = requireReason(body);
   if (!ID.test(id)) return c.json({ error: 'Invalid organisation id.' }, 400);
-  if (!decision) return c.json({ error: 'Decision must be approve, reject, request_info, suspend or reactivate.' }, 400);
+  if (!decision) return c.json({ error: 'Choose a valid decision: approve, reject, request more information, suspend or reactivate.' }, 400);
   if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
   const sql = db();
   const [o] = await sql`SELECT id, name, org_type, verification_status, owner_id FROM organizations WHERE id = ${id}`;
@@ -737,7 +737,7 @@ admin.put('/admins/:userId', can('admins.manage'), async (c) => {
   }
   if (role === 'SUPER_ADMIN') {
     await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, result: 'denied', metadata: { role, why: 'super_admin_via_api' } });
-    return c.json({ error: 'SUPER_ADMIN is provisioned only with the bootstrap script, never through the dashboard.' }, 403);
+    return c.json({ error: 'The Super admin role can only be granted by the platform owner, not from the dashboard.' }, 403);
   }
   const sql = db();
   const [target] = await sql`SELECT u.id, u.email, u.status, ar.role FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id WHERE u.id = ${userId}`;
@@ -750,7 +750,7 @@ admin.put('/admins/:userId', can('admins.manage'), async (c) => {
   } catch (err) {
     // keep_one_super_admin trigger: demoting the last SUPER_ADMIN.
     await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, result: 'failed', metadata: { role, error: String((err as Error).message).slice(0, 200) } });
-    return c.json({ error: 'This change would leave the platform without a SUPER_ADMIN.' }, 409);
+    return c.json({ error: 'This change would leave the platform without a Super admin.' }, 409);
   }
   await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, metadata: { email: target.email, from: target.role ?? null, to: role } });
   return c.json({ ok: true });
@@ -774,7 +774,7 @@ admin.delete('/admins/:userId', can('admins.manage'), async (c) => {
     await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, metadata: { from: rows[0].role } });
   } catch (err) {
     await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, result: 'failed', metadata: { error: String((err as Error).message).slice(0, 200) } });
-    return c.json({ error: 'This change would leave the platform without a SUPER_ADMIN.' }, 409);
+    return c.json({ error: 'This change would leave the platform without a Super admin.' }, 409);
   }
   return c.json({ ok: true });
 });

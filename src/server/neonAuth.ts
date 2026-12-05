@@ -17,7 +17,10 @@ let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
 export async function verifyNeonAuthToken(token: string): Promise<AuthUser> {
   const base = config.neonAuth.baseUrl;
-  if (!base) throw new Error('NEON_AUTH_BASE_URL is not set.');
+  if (!base) {
+    console.error('[config] NEON_AUTH_BASE_URL is not set.');
+    throw new Error('Sign-in is not available right now.');
+  }
   jwks ??= createRemoteJWKSet(new URL(`${base}/.well-known/jwks.json`));
   const origin = new URL(base).origin;
   const { payload } = await jwtVerify(token, jwks, {

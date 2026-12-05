@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { humanizeCode } from '../lib/labels';
 import {
   ADMIN_LOCKED_EVENT,
   AdminApiError,
@@ -666,7 +667,7 @@ function UserDetailSheet({
               {can('admins.manage') && u.adminRole !== 'SUPER_ADMIN' && (
                 <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
                   <div className="flex-1">
-                    <Field label="Admin role" hint="SUPER_ADMIN can only be granted with the bootstrap script.">
+                    <Field label="Admin role" hint="The Super admin role can only be granted by the platform owner.">
                       <Select value={role} onChange={(e) => setRole(e.target.value)}>
                         <option value="">No admin role</option>
                         {(['ADMIN', 'SECURITY_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'] as AdminRole[]).map((r) => (
@@ -944,7 +945,7 @@ function IntegrationsTab({ can }: { can: (p: string) => boolean }) {
                     {!p.configured ? (
                       <Badge tone="neutral">Not configured</Badge>
                     ) : p.health ? (
-                      <Badge tone={healthTone(p.health)}>{p.health}{p.latencyMs ? ` · ${p.latencyMs} ms` : ''}</Badge>
+                      <Badge tone={healthTone(p.health)}>{humanizeCode(p.health)}{p.latencyMs ? ` · ${p.latencyMs} ms` : ''}</Badge>
                     ) : (
                       <Badge tone="brand">Configured</Badge>
                     )}
@@ -1027,9 +1028,9 @@ function AuditTab() {
                 return (
                   <li key={l.id} className="py-3 text-[13px]">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs text-ink">{l.action}</span>
-                      {source === 'admin' && <Badge tone={resultTone[a.result ?? ''] ?? 'neutral'}>{a.result}</Badge>}
-                      {source === 'admin' && <Badge>{a.actorRole}</Badge>}
+                      <span className="text-[13px] font-medium text-ink" title={l.action}>{humanizeCode(l.action)}</span>
+                      {source === 'admin' && <Badge tone={resultTone[a.result ?? ''] ?? 'neutral'}>{humanizeCode(a.result)}</Badge>}
+                      {source === 'admin' && <Badge>{humanizeCode(a.actorRole)}</Badge>}
                       <span className="text-ink-faint ml-auto whitespace-nowrap">{when(l.createdAtIso)}</span>
                     </div>
                     <p className="text-ink-muted mt-1 wrap-anywhere">
@@ -1363,7 +1364,7 @@ function SupportTab({ can }: { can: (p: string) => boolean }) {
                 <li key={f.id} className="py-3 text-[13px]">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={f.category === 'bug_report' ? 'elevated' : 'brand'}>{f.category === 'bug_report' ? 'Bug' : 'Feature'}</Badge>
-                    <Badge tone={f.priority === 'high' ? 'critical' : f.priority === 'medium' ? 'moderate' : 'neutral'}>{f.priority}</Badge>
+                    <Badge tone={f.priority === 'high' ? 'critical' : f.priority === 'medium' ? 'moderate' : 'neutral'}>{humanizeCode(f.priority)}</Badge>
                     <span className="text-ink-faint ml-auto whitespace-nowrap">{when(f.createdAtIso)}</span>
                   </div>
                   <p className="font-medium text-ink mt-1.5 wrap-anywhere">{f.subject}</p>

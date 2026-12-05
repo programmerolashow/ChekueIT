@@ -44,7 +44,10 @@ let encKey: Buffer | null = null;
 function encryptionKey(): Buffer {
   if (encKey) return encKey;
   const base = process.env.REPORT_SIGNING_SECRET?.trim();
-  if (!base || base.length < 32) throw new Error('Webhooks need REPORT_SIGNING_SECRET (32+ characters) to encrypt signing secrets.');
+  if (!base || base.length < 32) {
+    console.error('[config] REPORT_SIGNING_SECRET must be set (32+ characters) for webhooks.');
+    throw new Error('Automatic notifications are not available right now. Please try again later.');
+  }
   encKey = Buffer.from(crypto.hkdfSync('sha256', Buffer.from(base, 'utf8'), Buffer.from('chekueit'), Buffer.from('webhook-signing-secrets-v1'), 32));
   return encKey;
 }

@@ -230,7 +230,7 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
         <H2>1. Create a test key</H2>
         <P>
           Sign in, open <a className="text-brand underline" href="/#/integrations">Developers → API keys</a> and create a <strong>test</strong> key. It starts with{' '}
-          <C>chk_test_</C> and is shown once. Store it in an environment variable such as <C>CHEKUEIT_API_KEY</C>; never put it in browser or mobile code.
+          <C>chk_test_</C> and is shown once. Keep it in your server’s secret settings (the examples read it as <C>CHEKUEIT_API_KEY</C>); never put it in browser or mobile code.
         </P>
         <H2>2. Verify a URL</H2>
         <CodeTabs

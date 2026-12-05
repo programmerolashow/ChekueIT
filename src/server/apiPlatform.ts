@@ -126,7 +126,10 @@ export async function planFor(userId: string): Promise<ApiPlan> {
   const [r] = await sql`
     SELECT p.* FROM api_plans p
     WHERE p.id = COALESCE((SELECT plan_id FROM api_accounts WHERE user_id = ${userId}), (SELECT id FROM api_plans WHERE is_default LIMIT 1))`;
-  if (!r) throw new Error('No API plan configured (api_plans has no default row).');
+  if (!r) {
+    console.error('[api] api_plans has no default row.');
+    throw new Error('Developer access is not available right now.');
+  }
   return planOut(r);
 }
 

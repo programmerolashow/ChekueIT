@@ -24,6 +24,16 @@ import type {
 } from '../types/security';
 import { RiskScorePill, VerificationStatusBadge } from './StatusBadge';
 
+/** Plain words for threat-intelligence check outcomes. */
+const INTEL_STATUS_LABEL: Record<string, string> = {
+  clean: 'Nothing found',
+  malicious: 'Dangerous',
+  suspicious: 'Suspicious',
+  unconfigured: 'Not set up',
+  unavailable: 'Not checked',
+  unknown: 'No opinion',
+};
+
 function isDocumentReport(
   payload: UrlAnalysisReport | DocumentAnalysisReport
 ): payload is DocumentAnalysisReport {
@@ -705,7 +715,7 @@ export function UrlReportSection({ report, compact = false }: { report: UrlAnaly
                     <div className="flex items-center justify-between gap-2 mb-0.5">
                       <span className="min-w-0 font-semibold text-slate-900 dark:text-slate-100">{ti.provider}</span>
                       <span
-                        className={`shrink-0 font-mono uppercase font-semibold ${
+                        className={`shrink-0 font-semibold ${
                           ti.status === 'malicious'
                             ? 'text-red-700 dark:text-red-400'
                             : ti.status === 'suspicious'
@@ -715,7 +725,7 @@ export function UrlReportSection({ report, compact = false }: { report: UrlAnaly
                             : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        {ti.status}
+                        {INTEL_STATUS_LABEL[ti.status] ?? ti.status}
                       </span>
                     </div>
                     <p className="text-slate-600 dark:text-slate-400 leading-snug">{ti.details}</p>

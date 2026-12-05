@@ -13,7 +13,10 @@ export function isDbConfigured(): boolean {
 
 /** Tagged-template SQL: sql`SELECT ... WHERE id = ${id}` (values are always parameterised). */
 export function db(): NeonQueryFunction<false, false> {
-  if (!config.databaseUrl) throw new Error('DATABASE_URL is not set.');
+  if (!config.databaseUrl) {
+    console.error('[config] DATABASE_URL is not set.');
+    throw new Error('The service is temporarily unavailable.');
+  }
   client ??= neon(config.databaseUrl);
   return client;
 }
