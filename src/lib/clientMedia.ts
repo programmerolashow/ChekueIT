@@ -72,7 +72,7 @@ async function loadImageElement(dataUrl: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Failed to decode image file.'));
+    img.onerror = () => reject(new Error('This image could not be opened. Please try another file.'));
     img.src = dataUrl;
   });
 }
@@ -197,7 +197,7 @@ export async function processDocumentFile(file: File): Promise<ProcessedDocument
   canvas.width = Math.max(1, Math.round(img.width * scale));
   canvas.height = Math.max(1, Math.round(img.height * scale));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('Canvas 2D context unavailable.');
+  if (!ctx) throw new Error('Your browser could not process this file. Please try another browser.');
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
   const embeddedQrPayloads = scanCanvasForQr(canvas);

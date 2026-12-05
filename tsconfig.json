@@ -25,5 +25,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "worker-configuration.d.ts", "src/worker", "scripts/contract-test.mts", "node_modules"]
+  "exclude": ["dist", "worker-configuration.d.ts", "src/worker", "scripts/contract-test.mts", "sdks", "node_modules"]
 }

@@ -1,3 +1,4 @@
+import { humanizeCode } from '../lib/labels';
 import {
   ArrowDown,
   ArrowUp,
@@ -427,7 +428,7 @@ export function AuditLogsView({
               <option value="all">All Action Types</option>
               {distinctActions.map((act) => (
                 <option key={act} value={act}>
-                  {act}
+                  {humanizeCode(act)}
                 </option>
               ))}
             </select>
@@ -525,10 +526,10 @@ export function AuditLogsView({
                         {new Date(log.createdAtIso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                       </time>
                     </div>
-                    <div className="font-mono text-[13px] font-semibold text-ink wrap-anywhere">{log.action}</div>
+                    <div className="text-[13px] font-semibold text-ink wrap-anywhere" title={log.action}>{humanizeCode(log.action)}</div>
                     {log.details && <p className="text-[13px] text-ink-muted leading-5">{log.details}</p>}
                     <div className="text-xs text-ink-faint wrap-anywhere">
-                      {log.actorEmail} · <span className="font-mono">{log.targetType}:{log.targetId.slice(0, 18)}</span>
+                      {log.actorEmail} · <span>{humanizeCode(log.targetType)}</span> <span className="font-mono">{log.targetId.slice(0, 18)}</span>
                     </div>
                   </li>
                 );
@@ -582,10 +583,10 @@ export function AuditLogsView({
                       <td className="py-3 px-4 whitespace-nowrap">
                         <CategoryBadge category={classifyAuditEvent(log)} />
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs font-semibold text-ink whitespace-nowrap">{log.action}</td>
+                      <td className="py-3 px-4 text-[13px] font-semibold text-ink whitespace-nowrap" title={log.action}>{humanizeCode(log.action)}</td>
                       <td className="py-3 px-4 text-ink whitespace-nowrap">{log.actorEmail}</td>
                       <td className="py-3 px-4 font-mono text-xs text-ink-muted whitespace-nowrap">
-                        <span className="text-ink-faint">{log.targetType}:</span> {log.targetId.slice(0, 18)}
+                        <span className="text-ink-faint font-sans">{humanizeCode(log.targetType)}</span> {log.targetId.slice(0, 18)}
                       </td>
                       <td className="py-3 px-4 text-ink-muted min-w-[16rem]">{log.details}</td>
                     </tr>

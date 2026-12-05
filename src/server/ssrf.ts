@@ -142,7 +142,7 @@ export async function validateUrlForSsrf(rawUrl: string): Promise<SsrfValidation
     return {
       safe: false,
       resolvedIps: [],
-      blockedReason: `DNS resolution failed for "${host}": ${err instanceof Error ? err.message : 'Unknown error'}`,
+      blockedReason: `The address of "${host}" could not be looked up, so the website was not opened.`,
     };
   }
 }

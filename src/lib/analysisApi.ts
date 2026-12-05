@@ -82,7 +82,7 @@ export async function requestUrlAnalysis(
     },
     authToken
   );
-  if (!data.report) throw new Error('The server returned no report.');
+  if (!data.report) throw new Error('The check finished without a result. Please try again.');
   return data.report;
 }
 
@@ -108,7 +108,7 @@ export async function requestDocumentAnalysis(
     },
     authToken
   );
-  if (!data.report) throw new Error('The server returned no report.');
+  if (!data.report) throw new Error('The check finished without a result. Please try again.');
   return data.report;
 }
 

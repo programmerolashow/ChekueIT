@@ -15,6 +15,7 @@ import { db, isDbConfigured } from '../server/db.ts';
 import type { AuthUser } from '../server/neonAuth.ts';
 import { data, isAdminUser, optionalAuth } from './dataRoutes.ts';
 import { admin } from './adminRoutes.ts';
+import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
@@ -174,6 +175,8 @@ app.get('/public-config', apiLimit, async (c) => {
 
 app.use('/data/*', apiLimit, bodyLimit);
 app.route('/data', data);
+app.use('/status', apiLimit);
+app.route('/status', statusApp);
 app.use('/admin/*', apiLimit, bodyLimit);
 app.route('/admin', admin);
 

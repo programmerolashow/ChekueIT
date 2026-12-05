@@ -30,7 +30,7 @@ async function timed(run: () => Promise<ProbeOutcome>): Promise<ProbeOutcome & {
     const aborted = err instanceof Error && err.name === 'AbortError';
     return {
       health: 'down',
-      detail: aborted ? 'No response within 5 seconds.' : `Network error: ${err instanceof Error ? err.message : 'unknown'}.`,
+      detail: aborted ? 'No response within 5 seconds.' : 'The service could not be reached.',
       latencyMs: Date.now() - started,
     };
   }
@@ -40,23 +40,23 @@ function fromStatus(status: number, okDetail: string, authDetail: string): Probe
   if (status >= 200 && status < 300) return { health: 'operational', detail: okDetail, httpStatus: status };
   if (status === 401 || status === 403) return { health: 'down', detail: authDetail, httpStatus: status };
   if (status === 429) {
-    return { health: 'degraded', detail: 'Provider is rate limiting requests (HTTP 429); some lookups will be skipped.', httpStatus: status };
+    return { health: 'degraded', detail: 'The service is limiting how many checks we can make right now; some lookups will be skipped.', httpStatus: status };
   }
-  if (status >= 500) return { health: 'degraded', detail: `Provider returned a server error (HTTP ${status}).`, httpStatus: status };
-  return { health: 'degraded', detail: `Unexpected response (HTTP ${status}).`, httpStatus: status };
+  if (status >= 500) return { health: 'degraded', detail: 'The service is having problems on its side.', httpStatus: status };
+  return { health: 'degraded', detail: 'The service gave an unexpected answer.', httpStatus: status };
 }
 
 const PROBES: Record<string, () => Promise<ProbeOutcome>> = {
   async gemini_forensics() {
     const key = process.env.GEMINI_API_KEY;
-    if (!key) return { health: 'not_configured', detail: 'Set GEMINI_API_KEY on the server to enable document forensics.' };
+    if (!key) return { health: 'not_configured', detail: 'Document analysis has not been set up yet.' };
     const res = await fetchWithTimeout(
       `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(key)}`,
       {},
       PROBE_TIMEOUT_MS
     );
-    if (res.status === 400) return { health: 'down', detail: 'Gemini rejected GEMINI_API_KEY (HTTP 400).', httpStatus: 400 };
-    return fromStatus(res.status, 'API key accepted; model endpoint reachable.', 'Gemini rejected GEMINI_API_KEY.');
+    if (res.status === 400) return { health: 'down', detail: 'The document analysis service did not accept our access credentials.', httpStatus: 400 };
+    return fromStatus(res.status, 'Connected and responding.', 'The document analysis service did not accept our access credentials.');
   },
 
   async urlhaus() {
@@ -70,11 +70,11 @@ const PROBES: Record<string, () => Promise<ProbeOutcome>> = {
         health: 'down',
         httpStatus: res.status,
         detail: process.env.URLHAUS_AUTH_KEY
-          ? 'abuse.ch rejected URLHAUS_AUTH_KEY. Check the key at auth.abuse.ch.'
-          : 'abuse.ch requires an Auth-Key. Create a free one at auth.abuse.ch and set URLHAUS_AUTH_KEY.',
+          ? 'URLhaus did not accept our access credentials.'
+          : 'URLhaus needs access credentials that have not been set up yet.',
       };
     }
-    return fromStatus(res.status, 'Lookup API reachable.', 'Lookup rejected.');
+    return fromStatus(res.status, 'Connected and responding.', 'URLhaus refused the lookup.');
   },
 
   async openphish() {
@@ -82,17 +82,17 @@ const PROBES: Record<string, () => Promise<ProbeOutcome>> = {
     if (cached !== null) return { health: 'operational', detail: `Feed cached with ${cached.toLocaleString()} phishing URLs.` };
     let res = await fetchWithTimeout('https://openphish.com/feed.txt', { method: 'HEAD' }, PROBE_TIMEOUT_MS);
     if (res.status === 405) res = await fetchWithTimeout('https://openphish.com/feed.txt', {}, PROBE_TIMEOUT_MS);
-    return fromStatus(res.status, 'Community feed reachable.', 'Feed access denied.');
+    return fromStatus(res.status, 'Connected and responding.', 'OpenPhish refused access to its feed.');
   },
 
   async rdap() {
     const res = await fetchWithTimeout('https://rdap.org/domain/example.com', { headers: { Accept: 'application/rdap+json' } }, PROBE_TIMEOUT_MS);
-    return fromStatus(res.status, 'Registry bootstrap reachable.', 'RDAP access denied.');
+    return fromStatus(res.status, 'Connected and responding.', 'The domain registry lookup refused access.');
   },
 
   async safe_browsing() {
     const key = process.env.GOOGLE_SAFE_BROWSING_API_KEY;
-    if (!key) return { health: 'not_configured', detail: 'Optional. Set GOOGLE_SAFE_BROWSING_API_KEY to enable.' };
+    if (!key) return { health: 'not_configured', detail: 'Optional service, not set up yet.' };
     const res = await fetchWithTimeout(
       `https://safebrowsing.googleapis.com/v4/threatMatches:find?key=${encodeURIComponent(key)}`,
       {
@@ -110,21 +110,21 @@ const PROBES: Record<string, () => Promise<ProbeOutcome>> = {
       },
       PROBE_TIMEOUT_MS
     );
-    if (res.status === 400) return { health: 'down', detail: 'Safe Browsing rejected the key or request (HTTP 400).', httpStatus: 400 };
-    return fromStatus(res.status, 'API key accepted.', 'Safe Browsing rejected GOOGLE_SAFE_BROWSING_API_KEY.');
+    if (res.status === 400) return { health: 'down', detail: 'Google Safe Browsing did not accept our request or access credentials.', httpStatus: 400 };
+    return fromStatus(res.status, 'Connected and responding.', 'Google Safe Browsing did not accept our access credentials.');
   },
 
   async virustotal() {
     const key = process.env.VIRUSTOTAL_API_KEY;
-    if (!key) return { health: 'not_configured', detail: 'Optional. Set VIRUSTOTAL_API_KEY to enable.' };
+    if (!key) return { health: 'not_configured', detail: 'Optional service, not set up yet.' };
     const res = await fetchWithTimeout(
       `https://www.virustotal.com/api/v3/urls/${Buffer.from(PROBE_URL).toString('base64url')}`,
       { headers: { 'x-apikey': key } },
       PROBE_TIMEOUT_MS
     );
     // 404 = key accepted, URL simply never submitted.
-    if (res.status === 404) return { health: 'operational', detail: 'API key accepted.', httpStatus: 404 };
-    return fromStatus(res.status, 'API key accepted.', 'VirusTotal rejected VIRUSTOTAL_API_KEY.');
+    if (res.status === 404) return { health: 'operational', detail: 'Connected and responding.', httpStatus: 404 };
+    return fromStatus(res.status, 'Connected and responding.', 'VirusTotal did not accept our access credentials.');
   },
 };
 

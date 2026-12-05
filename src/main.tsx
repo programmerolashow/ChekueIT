@@ -1,7 +1,11 @@
+import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { initAuth } from './lib/auth';
 import './index.css';
+import { isPortalPath } from './portal/router';
+
+const PortalApp = lazy(() => import('./portal/PortalApp'));
 
 const root = createRoot(document.getElementById('root')!);
 
@@ -23,7 +27,19 @@ function ConfigError({ message }: { message: string }) {
   );
 }
 
-initAuth()
+// Public developer portal and status page: no sign-in, no auth bootstrap.
+if (isPortalPath(window.location.pathname)) {
+  try {
+    document.documentElement.classList.toggle('dark', localStorage.getItem('chekueit_theme_v1') === 'dark');
+  } catch {
+    // ignore storage errors
+  }
+  root.render(
+    <Suspense fallback={null}>
+      <PortalApp />
+    </Suspense>
+  );
+} else initAuth()
   .then(() => root.render(<App />))
   .catch((err: unknown) => {
     console.error('Startup failed:', err);

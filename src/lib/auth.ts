@@ -28,9 +28,9 @@ let initPromise: Promise<void> | null = null;
 export function initAuth(): Promise<void> {
   initPromise ??= (async () => {
     const res = await fetch('/api/public-config', { headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`Configuration request failed (HTTP ${res.status}).`);
+    if (!res.ok) throw new Error('ChekueIT could not load. Check your connection and try again.');
     const data = (await res.json()) as { neonAuthUrl?: string | null };
-    if (!data.neonAuthUrl) throw new Error('Sign-in is not configured on the server (NEON_AUTH_BASE_URL is missing).');
+    if (!data.neonAuthUrl) throw new Error('Sign-in is not available right now. Please try again later.');
     authClient = makeClient(data.neonAuthUrl);
   })();
   return initPromise;

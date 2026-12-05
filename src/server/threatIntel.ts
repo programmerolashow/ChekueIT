@@ -110,7 +110,7 @@ export async function lookupRdapDomainAge(hostname: string): Promise<{
   } catch (err) {
     return {
       domainAgeDays: null,
-      status: `RDAP unavailable: ${err instanceof Error ? err.message : 'Request failed'}`,
+      status: 'Domain registration details could not be retrieved this time.',
     };
   }
 }
@@ -131,7 +131,7 @@ async function checkUrlhaus(targetUrl: string, hostname: string): Promise<Threat
         provider: 'URLhaus (abuse.ch)',
         configured: true,
         status: 'unavailable',
-        details: `URLhaus API responded with HTTP ${res.status}.`,
+        details: 'URLhaus could not answer this time, so it was not checked.',
         checkedAt,
       };
     }
@@ -161,7 +161,7 @@ async function checkUrlhaus(targetUrl: string, hostname: string): Promise<Threat
         provider: 'URLhaus (abuse.ch)',
         configured: true,
         status: 'clean',
-        details: `URL not listed on URLhaus; host lookup unavailable (HTTP ${hostRes.status}), so the host was not checked.`,
+        details: 'The link is not on URLhaus. The website itself could not be looked up this time, so it was not checked.',
         checkedAt,
       };
     }
@@ -190,7 +190,7 @@ async function checkUrlhaus(targetUrl: string, hostname: string): Promise<Threat
       provider: 'URLhaus (abuse.ch)',
       configured: true,
       status: 'unavailable',
-      details: `Lookup unavailable: ${err instanceof Error ? err.message : 'Network error'}.`,
+      details: 'URLhaus could not be reached, so it was not checked.',
       checkedAt,
     };
   }
@@ -208,7 +208,7 @@ async function checkOpenPhish(targetUrl: string, hostname: string): Promise<Thre
           provider: 'OpenPhish Feed',
           configured: true,
           status: 'unavailable',
-          details: `Community feed returned HTTP ${res.status}.`,
+          details: 'The OpenPhish list could not be loaded this time, so it was not checked.',
           checkedAt,
         };
       }
@@ -264,7 +264,7 @@ async function checkOpenPhish(targetUrl: string, hostname: string): Promise<Thre
       provider: 'OpenPhish Feed',
       configured: true,
       status: 'unavailable',
-      details: `Feed unavailable: ${err instanceof Error ? err.message : 'Network error'}.`,
+      details: 'The OpenPhish list could not be reached, so it was not checked.',
       checkedAt,
     };
   }
@@ -278,7 +278,7 @@ async function checkGoogleSafeBrowsing(targetUrl: string): Promise<ThreatProvide
       provider: 'Google Safe Browsing',
       configured: false,
       status: 'unconfigured',
-      details: 'Adapter ready; GOOGLE_SAFE_BROWSING_API_KEY not configured on server.',
+      details: 'Not set up yet, so this check was skipped.',
       checkedAt,
     };
   }
@@ -307,7 +307,7 @@ async function checkGoogleSafeBrowsing(targetUrl: string): Promise<ThreatProvide
         provider: 'Google Safe Browsing',
         configured: true,
         status: 'unavailable',
-        details: `Safe Browsing API returned HTTP ${res.status}.`,
+        details: 'Google Safe Browsing could not answer this time, so it was not checked.',
         checkedAt,
       };
     }
@@ -336,7 +336,7 @@ async function checkGoogleSafeBrowsing(targetUrl: string): Promise<ThreatProvide
       provider: 'Google Safe Browsing',
       configured: true,
       status: 'unavailable',
-      details: `Safe Browsing request failed: ${err instanceof Error ? err.message : 'Network error'}.`,
+      details: 'Google Safe Browsing could not be reached, so it was not checked.',
       checkedAt,
     };
   }
@@ -350,7 +350,7 @@ async function checkVirusTotal(targetUrl: string): Promise<ThreatProviderResult>
       provider: 'VirusTotal v3',
       configured: false,
       status: 'unconfigured',
-      details: 'Adapter ready; VIRUSTOTAL_API_KEY not configured on server.',
+      details: 'Not set up yet, so this check was skipped.',
       checkedAt,
     };
   }
@@ -375,7 +375,7 @@ async function checkVirusTotal(targetUrl: string): Promise<ThreatProviderResult>
         provider: 'VirusTotal v3',
         configured: true,
         status: 'unavailable',
-        details: `VirusTotal API returned HTTP ${res.status}.`,
+        details: 'VirusTotal could not answer this time, so it was not checked.',
         checkedAt,
       };
     }
@@ -418,7 +418,7 @@ async function checkVirusTotal(targetUrl: string): Promise<ThreatProviderResult>
       provider: 'VirusTotal v3',
       configured: true,
       status: 'unavailable',
-      details: `VirusTotal request failed: ${err instanceof Error ? err.message : 'Network error'}.`,
+      details: 'VirusTotal could not be reached, so it was not checked.',
       checkedAt,
     };
   }
@@ -476,7 +476,7 @@ export function getProviderHealthStatus(): ProviderHealthInfo[] {
       name: 'Gemini Multimodal Forensic Engine',
       category: 'ai_engine',
       configured: Boolean(process.env.GEMINI_API_KEY),
-      mode: process.env.GEMINI_API_KEY ? 'Active (Server-Side)' : 'Missing API Key',
+      mode: process.env.GEMINI_API_KEY ? 'Active' : 'Not set up',
       description: 'Performs document OCR, layout/forgery analysis, and QR context-to-destination intent matching.',
       cacheEntries: 0,
     },
@@ -485,7 +485,7 @@ export function getProviderHealthStatus(): ProviderHealthInfo[] {
       name: 'URLhaus (abuse.ch)',
       category: 'threat_intel',
       configured: true,
-      mode: 'Live Public API',
+      mode: 'Live lookups',
       description: 'Checks URLs and hosts against active malware distribution intelligence.',
       cacheEntries: urlIntelCache.size,
     },
@@ -494,7 +494,7 @@ export function getProviderHealthStatus(): ProviderHealthInfo[] {
       name: 'OpenPhish Community Feed',
       category: 'threat_intel',
       configured: true,
-      mode: 'Cached Public Feed (30m TTL)',
+      mode: 'Public list, refreshed every 30 minutes',
       description: 'Cross-references decoded URLs and hostnames against active phishing signatures.',
       cacheEntries: openPhishFeedCache ? openPhishFeedCache.urls.size : 0,
     },
@@ -503,7 +503,7 @@ export function getProviderHealthStatus(): ProviderHealthInfo[] {
       name: 'RDAP Domain Age & Registrar',
       category: 'domain_intel',
       configured: true,
-      mode: 'Live Public Protocol',
+      mode: 'Live lookups',
       description: 'Queries authoritative RDAP registries to detect newly registered or ephemeral domains.',
       cacheEntries: rdapCache.size,
     },
@@ -512,7 +512,7 @@ export function getProviderHealthStatus(): ProviderHealthInfo[] {
       name: 'Google Safe Browsing v4',
       category: 'threat_intel',
       configured: Boolean(process.env.GOOGLE_SAFE_BROWSING_API_KEY),
-      mode: process.env.GOOGLE_SAFE_BROWSING_API_KEY ? 'Active (API Key)' : 'Standby (Env Key Not Set)',
+      mode: process.env.GOOGLE_SAFE_BROWSING_API_KEY ? 'Active' : 'Not set up',
       description: 'Evaluates URLs against Google social engineering, malware, and unwanted software lists.',
       cacheEntries: urlIntelCache.size,
     },
@@ -521,8 +521,8 @@ export function getProviderHealthStatus(): ProviderHealthInfo[] {
       name: 'VirusTotal URL Analysis v3',
       category: 'threat_intel',
       configured: Boolean(process.env.VIRUSTOTAL_API_KEY),
-      mode: process.env.VIRUSTOTAL_API_KEY ? 'Active (API Key)' : 'Standby (Env Key Not Set)',
-      description: 'Aggregates multi-vendor URL reputation verdicts when VIRUSTOTAL_API_KEY is configured.',
+      mode: process.env.VIRUSTOTAL_API_KEY ? 'Active' : 'Not set up',
+      description: 'Combines the opinions of many security vendors about a link, when this service is set up.',
       cacheEntries: urlIntelCache.size,
     },
   ];
