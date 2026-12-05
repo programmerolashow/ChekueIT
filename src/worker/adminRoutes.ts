@@ -14,7 +14,7 @@ import { probeProviderHealth } from '../server/providerProbe.ts';
 import { ADMIN_ROLES, hasPermission, isAdminRole, permissionsFor, type Permission } from '../server/rbac.ts';
 import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, validateSetting } from '../server/settings.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
-import { ORG_TYPES, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
+import { ORG_TYPES, optionalAuth, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
 import {
   ADMIN_SESSION_MINUTES,
   LOCKOUT_MINUTES,
@@ -116,7 +116,8 @@ const googleGate: MiddlewareHandler<DataEnv> = async (c, next) => {
   await next();
 };
 
-admin.use('*', requireUser, requireAdmin, googleGate);
+// optionalAuth verifies the Neon Auth bearer token; requireUser then insists on it.
+admin.use('*', optionalAuth, requireUser, requireAdmin, googleGate);
 
 // ─── Step-up unlock (admin email + password) ────────────────────────────────
 
