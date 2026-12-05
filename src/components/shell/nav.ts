@@ -33,7 +33,7 @@ export const NAV: Record<NavPage, NavItem> = {
   history: { id: 'history', label: 'History', short: 'History', description: 'Search, filter and export past checks', Icon: ClipboardList },
   reports: { id: 'reports', label: 'Report viewer', short: 'Report', description: 'Full forensic detail for one check', Icon: FileText },
   organization: { id: 'organization', label: 'Organization', short: 'Org', description: 'Hash registry and bulk link queue', Icon: Building2 },
-  integrations: { id: 'integrations', label: 'API & integrations', short: 'API', description: 'Provider health and API keys', Icon: Plug },
+  integrations: { id: 'integrations', label: 'Developers', short: 'API', description: 'API keys, usage, webhooks and playground', Icon: Plug },
   audit: { id: 'audit', label: 'Audit log', short: 'Audit', description: 'Platform-wide security events', Icon: ScrollText, adminOnly: true },
   admin: { id: 'admin', label: 'Administration', short: 'Admin', description: 'Users, organisations, settings and roles', Icon: Shield, adminOnly: true },
   settings: { id: 'settings', label: 'Settings', short: 'Settings', description: 'Profile, theme and retention', Icon: Settings },

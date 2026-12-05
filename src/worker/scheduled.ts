@@ -1,0 +1,32 @@
+/**
+ * Cron trigger (every minute, see wrangler.jsonc):
+ * - delivers due webhook retries;
+ * - runs queued async document jobs and fails jobs stuck past their timeout;
+ * - every 15 minutes, records service health for /status;
+ * - prunes expired idempotency keys and old health rows.
+ */
+import { db, isDbConfigured } from '../server/db.ts';
+import { recordServiceHealth } from '../server/serviceHealth.ts';
+import { processDueDeliveries } from '../server/webhooks.ts';
+import { processQueuedJobs } from './publicApi.ts';
+
+export async function runScheduledMaintenance(now = new Date()): Promise<void> {
+  if (!isDbConfigured()) return;
+  const sql = db();
+  const tasks: Promise<unknown>[] = [
+    processDueDeliveries(),
+    processQueuedJobs(),
+    sql`UPDATE api_verifications SET status = 'failed', error_code = 'VERIFICATION_TIMEOUT',
+          error_message = 'The verification did not finish in time. Retry the request.', completed_at = now()
+        WHERE status IN ('queued', 'processing')
+          AND created_at < now() - (CASE WHEN type = 'document' THEN interval '15 minutes' ELSE interval '5 minutes' END)`,
+  ];
+  // Every 15 min: probes count against provider free tiers (VirusTotal: 500/day).
+  if (now.getUTCMinutes() % 15 === 0) tasks.push(recordServiceHealth());
+  if (now.getUTCMinutes() === 0) {
+    tasks.push(sql`DELETE FROM api_idempotency WHERE created_at < now() - interval '24 hours'`);
+    tasks.push(sql`DELETE FROM service_checks WHERE checked_at < now() - interval '90 days'`);
+  }
+  const results = await Promise.allSettled(tasks);
+  for (const r of results) if (r.status === 'rejected') console.error('[cron] task failed:', r.reason);
+}

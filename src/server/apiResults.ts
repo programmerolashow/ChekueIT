@@ -1,0 +1,140 @@
+/**
+ * Public API result contract. Internal reports are mapped to a stable,
+ * snake_case shape documented in the OpenAPI spec. Unavailable or
+ * unconfigured providers are reported as such, never as clean.
+ */
+import type { DocumentAnalysisReport, RiskClassification, UrlAnalysisReport, VerificationStatus } from '../types/security.ts';
+
+export type PublicVerdict = 'verified' | 'safe_indicators' | 'suspicious' | 'high_risk' | 'inconclusive' | 'analysis_failed';
+export type PublicClassification = 'low_risk' | 'moderate_risk' | 'elevated_risk' | 'high_risk' | 'critical_risk';
+
+const VERDICT: Record<VerificationStatus, PublicVerdict> = {
+  VERIFIED: 'verified',
+  'SAFE INDICATORS': 'safe_indicators',
+  SUSPICIOUS: 'suspicious',
+  'HIGH RISK': 'high_risk',
+  UNVERIFIED: 'inconclusive',
+  'ANALYSIS FAILED': 'analysis_failed',
+};
+const CLASSIFICATION: Record<RiskClassification, PublicClassification> = {
+  'Low Risk': 'low_risk',
+  'Moderate Risk': 'moderate_risk',
+  'Elevated Risk': 'elevated_risk',
+  'High Risk': 'high_risk',
+  'Critical Risk': 'critical_risk',
+};
+
+export interface PublicFinding {
+  type: string;
+  severity: 'info' | 'low' | 'medium' | 'high' | 'critical';
+  description: string;
+  source: string;
+  impact: number;
+}
+
+export interface PublicResult {
+  verdict: PublicVerdict;
+  risk_score: number;
+  classification: PublicClassification;
+  summary: string;
+  findings: PublicFinding[];
+  recommendations: string[];
+  providers: Array<{ name: string; status: string; details: string }>;
+  provider_coverage: { answered: number; total: number } | null;
+  limitations: string[];
+  reference_id: string;
+  report_signature: string | null;
+  details: Record<string, unknown>;
+}
+
+function slug(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 60) || 'finding';
+}
+
+export function urlResult(r: UrlAnalysisReport): PublicResult {
+  const limitations: string[] = [];
+  const unavailable = r.threatIntel.filter((t) => t.status === 'unavailable' || t.status === 'unconfigured').map((t) => t.provider);
+  if (unavailable.length) limitations.push(`Not checked by: ${unavailable.join(', ')}.`);
+  if (r.verificationStatus === 'UNVERIFIED') limitations.push('Too few threat-intelligence providers answered to call this destination safe.');
+  if (r.ssrfBlocked) limitations.push('The destination resolves to a private or reserved network and was not fetched.');
+  return {
+    verdict: VERDICT[r.verificationStatus],
+    risk_score: r.riskScore,
+    classification: CLASSIFICATION[r.riskClassification],
+    summary: r.summary,
+    findings: r.scoreFactors.map((f) => ({ type: slug(f.factor), severity: f.severity, description: f.evidence || f.factor, source: f.category, impact: f.impact })),
+    recommendations: r.recommendedActions,
+    providers: r.threatIntel.map((t) => ({ name: t.provider, status: t.status, details: t.details })),
+    provider_coverage: r.intelCoverage ?? null,
+    limitations,
+    reference_id: r.referenceId,
+    report_signature: r.serverSignature ?? null,
+    details: {
+      input: r.inputUrl,
+      payload_type: r.payloadType,
+      final_url: r.finalUrl,
+      destination_domain: r.destinationDomain,
+      redirect_chain: r.redirectChain.map((h) => ({ step: h.step, url: h.url, status_code: h.statusCode, host: h.host })),
+      tls: { checked: r.tls.checked, valid: r.tls.valid, issuer: r.tls.issuer ?? null, valid_to: r.tls.validTo ?? null, days_remaining: r.tls.daysRemaining ?? null },
+      domain_age_days: r.forensics.domainAgeDays ?? null,
+      signals: {
+        shortener: r.forensics.isShortener,
+        punycode: r.forensics.hasPunycode,
+        homoglyph: r.forensics.hasUnicodeHomoglyph,
+        ip_literal: r.forensics.hasIpLiteral,
+        https: r.forensics.usesHttps,
+        password_field: r.forensics.hasPasswordField ?? null,
+        page_title: r.forensics.pageTitle ?? null,
+      },
+      context_match: r.contextMismatch
+        ? { assessment: r.contextMismatch.matchAssessment, explanation: r.contextMismatch.explanation, credential_harvesting_risk: r.contextMismatch.credentialHarvestingRisk }
+        : null,
+      blocked_private_network: r.ssrfBlocked,
+    },
+  };
+}
+
+export function documentResult(r: DocumentAnalysisReport): PublicResult {
+  const limitations: string[] = [];
+  if (!r.authoritativeMatch.matched) limitations.push('No verified issuer record matches this exact file. Visual analysis alone cannot prove authenticity.');
+  if ((r.authoritativeMatch.unverifiedIssuerClaims ?? 0) > 0) limitations.push('Records from unverified organisations exist for this file and were not trusted.');
+  const findings: PublicFinding[] = [
+    ...r.scoreFactors.map((f) => ({ type: slug(f.factor), severity: f.severity, description: f.evidence || f.factor, source: f.category, impact: f.impact })),
+  ];
+  return {
+    verdict: VERDICT[r.verificationStatus],
+    risk_score: r.riskScore,
+    classification: CLASSIFICATION[r.riskClassification],
+    summary: r.summary,
+    findings,
+    recommendations: r.recommendedActions,
+    providers: [],
+    provider_coverage: null,
+    limitations,
+    reference_id: r.referenceId,
+    report_signature: r.serverSignature ?? null,
+    details: {
+      file_name: r.fileName,
+      mime_type: r.mimeType,
+      file_size_bytes: r.fileSizeBytes,
+      sha256: r.sha256Hash,
+      page_count: r.pageCount,
+      analysed_input: r.inputBinding ?? 'exact_file',
+      detected_category: r.detectedCategory,
+      issuer_match: {
+        matched: r.authoritativeMatch.matched,
+        issuer_verified: r.authoritativeMatch.issuerVerified ?? false,
+        organization_name: r.authoritativeMatch.organizationName ?? null,
+        record_status: r.authoritativeMatch.status ?? null,
+        reference_number: r.authoritativeMatch.referenceNumber ?? null,
+        issued_date: r.authoritativeMatch.issuedDate ?? null,
+        unverified_issuer_claims: r.authoritativeMatch.unverifiedIssuerClaims ?? 0,
+      },
+      inconsistencies: r.inconsistencies,
+      editing_indicators: r.editingIndicators,
+      extracted_fields: r.extractedFields,
+      embedded_urls: r.embeddedUrls,
+      qr_codes: r.qrAnalyses.map((q) => ({ payload: q.inputUrl, verdict: VERDICT[q.verificationStatus], risk_score: q.riskScore, destination_domain: q.destinationDomain })),
+    },
+  };
+}
