@@ -1,20 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { copyText, relativeTime } from '../lib/clipboard';
-import { createDeveloperApiKey, fetchDeveloperApiKeys, revokeDeveloperApiKey, type ApiKeyDoc } from '../lib/storageService';
-import type { ProviderHealthInfo, UrlAnalysisReport, UserRole } from '../types/security';
-import { RiskScorePill, VerificationStatusBadge } from './StatusBadge';
+import {
+  developerApi,
+  type ApiEnvironment,
+  type DevApiKey,
+  type DevDelivery,
+  type DevOverview,
+  type DevRequest,
+  type DevWebhook,
+  type ScopeInfo,
+} from '../lib/developerApi';
+import { fetchUserOrganizations, type OrganizationDoc } from '../lib/storageService';
+import type { ProviderHealthInfo, UserRole } from '../types/security';
 import {
   AlertTriangle,
+  ArrowUpRight,
+  Chart,
   Check,
   Copy,
   KeyRound,
+  Link2,
   LogIn,
+  Plug,
   Plus,
   RefreshCw,
   Send,
   ShieldCheck,
   Terminal,
-  type IconComponent,
+  Trash2,
 } from './ui/icons';
 import {
   Badge,
@@ -29,7 +42,10 @@ import {
   Notice as BaseNotice,
   PageHeader,
   SegmentedControl,
+  Select,
+  Sheet,
   Skeleton,
+  Textarea,
   type Tone,
 } from './ui/primitives';
 
@@ -61,12 +77,48 @@ function useCopy() {
   return { copiedKey, failed, copy };
 }
 
-/* ------------------------------------------------------------------------ */
+/** Load-on-mount with an explicit reload; errors surface as text. */
+function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[]) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => {
+    if (!load) return;
+    let live = true;
+    setLoading(true);
+    setError(null);
+    load()
+      .then((d) => live && setData(d))
+      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : 'Something went wrong.'))
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, nonce]);
+  return { data, error, loading, reload: () => setNonce((n) => n + 1), setData };
+}
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
+
+type TabId = 'overview' | 'keys' | 'requests' | 'webhooks' | 'playground' | 'providers';
+
+const TABS: Array<{ value: TabId; label: string; icon: typeof Chart }> = [
+  { value: 'overview', label: 'Overview', icon: Chart },
+  { value: 'keys', label: 'API keys', icon: KeyRound },
+  { value: 'requests', label: 'Requests', icon: Terminal },
+  { value: 'webhooks', label: 'Webhooks', icon: Link2 },
+  { value: 'playground', label: 'Playground', icon: Send },
+  { value: 'providers', label: 'Providers', icon: Plug },
+];
+
+const SIGNED_IN_TABS: TabId[] = ['overview', 'keys', 'requests', 'webhooks'];
 
 export function IntegrationsView({
   uid,
-  email,
-  role,
+  role: _role,
   onSignIn,
 }: {
   uid: string | null;
@@ -74,19 +126,71 @@ export function IntegrationsView({
   role: UserRole;
   onSignIn: () => void;
 }) {
-  // The raw secret of a key issued in this session. Held in memory only, never persisted.
-  const [sessionSecret, setSessionSecret] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabId>('overview');
+  const [env, setEnv] = useState<ApiEnvironment>('test');
+  // A test key issued in this session, offered to the playground. Memory only, never persisted.
+  const [playgroundKey, setPlaygroundKey] = useState('');
 
   return (
     <div className="space-y-6 sm:space-y-8">
       <PageHeader
-        title="API & integrations"
-        description="Monitor the intelligence providers behind every verdict, and connect your own systems with a developer API key."
+        title="Developers"
+        description="Integrate ChekueIT verification into your own systems: keys, usage, request logs, webhooks and a sandbox playground."
+        actions={
+          <a
+            href="/developers/docs/quickstart"
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full border border-line-strong bg-surface text-sm font-medium text-ink hover:bg-sunken"
+          >
+            API documentation
+            <ArrowUpRight className="size-4" />
+          </a>
+        }
       />
-      <ProviderHealthSection />
-      <ApiKeysSection uid={uid} email={email} role={role} onSignIn={onSignIn} onSecretIssued={setSessionSecret} />
-      <ApiConsoleSection sessionSecret={sessionSecret} />
-      <ApiReferenceSection sessionSecret={sessionSecret} />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <SegmentedControl label="Developer sections" value={tab} onChange={setTab} options={TABS} />
+        {SIGNED_IN_TABS.includes(tab) && (
+          <SegmentedControl
+            label="Environment"
+            value={env}
+            onChange={setEnv}
+            options={[
+              { value: 'test', label: 'Test' },
+              { value: 'live', label: 'Live' },
+            ]}
+          />
+        )}
+      </div>
+
+      {SIGNED_IN_TABS.includes(tab) && !uid ? (
+        <EmptyState
+          icon={LogIn}
+          title="Sign in to use the developer dashboard"
+          description="API keys, usage and webhooks belong to your account."
+          action={
+            <Button variant="primary" icon={LogIn} onClick={onSignIn}>
+              Sign in
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          {tab === 'overview' && <OverviewTab env={env} onOpen={setTab} />}
+          {tab === 'keys' && (
+            <KeysTab
+              uid={uid!}
+              env={env}
+              onUseInPlayground={(secret) => {
+                setPlaygroundKey(secret);
+                setTab('playground');
+              }}
+            />
+          )}
+          {tab === 'requests' && <RequestsTab env={env} />}
+          {tab === 'webhooks' && <WebhooksTab env={env} />}
+          {tab === 'playground' && <PlaygroundTab apiKey={playgroundKey} onKeyChange={setPlaygroundKey} />}
+          {tab === 'providers' && <ProviderHealthSection />}
+        </>
+      )}
     </div>
   );
 }
@@ -201,638 +305,1314 @@ function Notice({ tone, children }: { tone: 'critical' | 'elevated' | 'low'; chi
   );
 }
 
-/* --------------------------------------------------------------- API keys */
+/* ---------------------------------------------------------------- Shared */
 
-function ApiKeysSection({
-  uid,
-  email,
-  role,
-  onSignIn,
-  onSecretIssued,
-}: {
-  uid: string | null;
-  email: string | null;
-  role: UserRole;
-  onSignIn: () => void;
-  onSecretIssued: (secret: string) => void;
-}) {
-  const [keys, setKeys] = useState<ApiKeyDoc[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [keyName, setKeyName] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [newSecret, setNewSecret] = useState<{ name: string; secret: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [revokeTarget, setRevokeTarget] = useState<ApiKeyDoc | null>(null);
-  const [revoking, setRevoking] = useState(false);
-  const [showRevoked, setShowRevoked] = useState(false);
-  const { copiedKey, failed: copyFailed, copy } = useCopy();
-
-  const load = useCallback(async () => {
-    if (!uid) return;
-    setLoading(true);
-    setError(null);
-    try {
-      setKeys(await fetchDeveloperApiKeys(uid, role));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load API keys.');
-      setKeys((k) => k ?? []);
-    } finally {
-      setLoading(false);
-    }
-  }, [uid, role]);
-
-  useEffect(() => {
-    setKeys(null);
-    void load();
-  }, [load]);
-
-  const trimmedName = keyName.trim();
-  const nameError =
-    trimmedName.length > 0 && trimmedName.length < 2
-      ? 'Use at least 2 characters.'
-      : keys?.some((k) => k.status === 'active' && k.name.toLowerCase() === trimmedName.toLowerCase())
-      ? 'An active key already uses this label.'
-      : null;
-
-  const handleCreate = async (e: { preventDefault(): void }) => {
-    e.preventDefault();
-    if (!uid || !email || trimmedName.length < 2 || nameError) return;
-    setError(null);
-    setCreating(true);
-    try {
-      const { record, rawSecret } = await createDeveloperApiKey({ ownerUid: uid, ownerEmail: email, name: trimmedName });
-      setKeys((prev) => [{ ...record, name: trimmedName }, ...(prev ?? [])]);
-      setNewSecret({ name: trimmedName, secret: rawSecret });
-      onSecretIssued(rawSecret);
-      setKeyName('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to issue API key.');
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  const handleRevoke = async () => {
-    if (!revokeTarget) return;
-    setRevoking(true);
-    setError(null);
-    try {
-      await revokeDeveloperApiKey(revokeTarget.id, uid && email ? { uid, email, keyName: revokeTarget.name } : undefined);
-      setKeys((prev) => (prev ?? []).map((k) => (k.id === revokeTarget.id ? { ...k, status: 'revoked' } : k)));
-      setRevokeTarget(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to revoke API key.');
-      setRevokeTarget(null);
-    } finally {
-      setRevoking(false);
-    }
-  };
-
-  const activeKeys = (keys ?? []).filter((k) => k.status === 'active');
-  const revokedKeys = (keys ?? []).filter((k) => k.status === 'revoked');
-  const visible = showRevoked ? keys ?? [] : activeKeys;
-
+function StatTile({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: 'critical' }) {
   return (
-    <Card padded={false}>
-      <div className="p-4 sm:p-5">
-        <CardHeader
-          title="API keys"
-          description="Keys authenticate server-to-server calls to the verification API. Only a SHA-256 hash is stored; the full key is shown once."
-          action={
-            uid ? (
-              <Button size="sm" variant="ghost" icon={RefreshCw} loading={loading} onClick={() => void load()} aria-label="Refresh usage">
-                <span className="hidden sm:inline">Refresh</span>
-              </Button>
-            ) : undefined
-          }
-        />
-      </div>
-
-      {!uid ? (
-        <EmptyState
-          icon={KeyRound}
-          title="Sign in to manage API keys"
-          description="Keys belong to an authenticated account so every request is attributable and revocable."
-          action={
-            <Button variant="primary" icon={LogIn} onClick={onSignIn}>
-              Sign in with Google
-            </Button>
-          }
-          className="border-t border-line"
-        />
-      ) : (
-        <>
-          <form onSubmit={handleCreate} className="px-4 sm:px-5 pb-4 sm:pb-5">
-            <div className="flex flex-col sm:flex-row gap-2.5 sm:items-start">
-              <div className="flex-1 min-w-0">
-                <label htmlFor="key-label" className="sr-only">
-                  Key label
-                </label>
-                <Input
-                  id="key-label"
-                  value={keyName}
-                  maxLength={100}
-                  onChange={(e) => setKeyName(e.target.value)}
-                  placeholder="Label, e.g. Admissions portal (production)"
-                  aria-invalid={Boolean(nameError)}
-                  aria-describedby={nameError ? 'key-label-error' : undefined}
-                />
-                {nameError && (
-                  <p id="key-label-error" className="text-xs text-risk-critical-ink mt-1.5">
-                    {nameError}
-                  </p>
-                )}
-              </div>
-              <Button type="submit" variant="primary" icon={Plus} loading={creating} disabled={trimmedName.length < 2 || Boolean(nameError)}>
-                Create key
-              </Button>
-            </div>
-          </form>
-
-          {error && (
-            <div className="px-4 sm:px-5 pb-4">
-              <Notice tone="critical">{error}</Notice>
-            </div>
-          )}
-
-          {newSecret && (
-            <div className="mx-4 sm:mx-5 mb-4 sm:mb-5 rounded-2xl border border-brand/40 bg-brand-soft p-4 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <ShieldCheck weight="bold" className="size-5 text-brand shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-ink">“{newSecret.name}” is ready. Copy it now.</p>
-                  <p className="text-[13px] text-ink-muted mt-0.5">
-                    For your security we can't show this key again. Store it in your server's secret manager, never in client-side code.
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <code className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-surface border border-line font-mono text-[13px] text-ink break-all select-all">
-                  {newSecret.secret}
-                </code>
-                <Button
-                  variant="primary"
-                  icon={copiedKey === 'secret' ? Check : Copy}
-                  onClick={() => void copy('secret', newSecret.secret)}
-                >
-                  {copiedKey === 'secret' ? 'Copied' : 'Copy key'}
-                </Button>
-              </div>
-              {copyFailed && <p className="text-xs text-risk-critical-ink">Clipboard blocked. Select the key above and copy it manually.</p>}
-              <button type="button" onClick={() => setNewSecret(null)} className="text-[13px] font-medium text-brand-soft-ink underline">
-                I've stored it safely. Hide the key.
-              </button>
-            </div>
-          )}
-
-          <div className="border-t border-line">
-            {keys === null ? (
-              <div className="p-4 sm:p-5 space-y-2">
-                <Skeleton className="h-14" />
-                <Skeleton className="h-14" />
-              </div>
-            ) : visible.length === 0 ? (
-              <EmptyState
-                icon={KeyRound}
-                title={activeKeys.length === 0 && revokedKeys.length > 0 ? 'No active keys' : 'No API keys yet'}
-                description="Create a key above, then test it in the console below."
-              />
-            ) : (
-              <>
-                {/* Mobile: stacked rows */}
-                <ul className="md:hidden divide-y divide-line">
-                  {visible.map((k) => (
-                    <li key={k.id} className="px-4 py-3.5 flex items-start gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-sm font-medium text-ink truncate">{k.name}</span>
-                          <KeyStatus status={k.status} />
-                        </div>
-                        <div className="font-mono text-xs text-ink-faint mt-1 truncate">{k.keyPrefix}…</div>
-                        <div className="text-xs text-ink-muted mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5">
-                          <span>
-                            <span className="font-mono tabular-nums text-ink">{k.usageCount.toLocaleString()}</span> requests
-                          </span>
-                          <span>Last used {relativeTime(k.lastUsedAtIso).toLowerCase()}</span>
-                        </div>
-                      </div>
-                      {k.status === 'active' && (
-                        <Button size="sm" variant="ghost" className="text-risk-critical-ink -mr-2" onClick={() => setRevokeTarget(k)}>
-                          Revoke
-                        </Button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-
-                {/* Desktop: table */}
-                <div className="hidden md:block relative overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <thead>
-                      <tr className="text-xs text-ink-faint border-b border-line">
-                        <th scope="col" className="font-medium py-2.5 pl-5 pr-3">Label</th>
-                        <th scope="col" className="font-medium py-2.5 px-3">Key</th>
-                        <th scope="col" className="font-medium py-2.5 px-3">Status</th>
-                        <th scope="col" className="font-medium py-2.5 px-3 text-right">Requests</th>
-                        <th scope="col" className="font-medium py-2.5 px-3">Last used</th>
-                        <th scope="col" className="font-medium py-2.5 px-3">Created</th>
-                        <th scope="col" className="py-2.5 pl-3 pr-5"><span className="sr-only">Actions</span></th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line">
-                      {visible.map((k) => (
-                        <tr key={k.id} className={cx(k.status === 'revoked' && 'opacity-60')}>
-                          <td className="py-3 pl-5 pr-3 font-medium text-ink max-w-55 truncate">{k.name}</td>
-                          <td className="py-3 px-3 font-mono text-xs text-ink-muted whitespace-nowrap">{k.keyPrefix}…</td>
-                          <td className="py-3 px-3"><KeyStatus status={k.status} /></td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-ink">{k.usageCount.toLocaleString()}</td>
-                          <td className="py-3 px-3 text-ink-muted whitespace-nowrap" title={k.lastUsedAtIso ?? undefined}>{relativeTime(k.lastUsedAtIso)}</td>
-                          <td className="py-3 px-3 text-ink-muted whitespace-nowrap" title={k.createdAtIso}>{relativeTime(k.createdAtIso)}</td>
-                          <td className="py-3 pl-3 pr-5 text-right">
-                            {k.status === 'active' && (
-                              <Button size="sm" variant="ghost" className="text-risk-critical-ink" onClick={() => setRevokeTarget(k)}>
-                                Revoke
-                              </Button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-
-            {revokedKeys.length > 0 && (
-              <div className="px-4 sm:px-5 py-3 border-t border-line">
-                <button type="button" onClick={() => setShowRevoked((s) => !s)} className="text-[13px] font-medium text-ink-muted hover:text-ink">
-                  {showRevoked ? 'Hide revoked keys' : `Show ${revokedKeys.length} revoked key${revokedKeys.length > 1 ? 's' : ''}`}
-                </button>
-              </div>
-            )}
-          </div>
-        </>
-      )}
-
-      <ConfirmDialog
-        open={Boolean(revokeTarget)}
-        title={`Revoke “${revokeTarget?.name ?? ''}”?`}
-        description={
-          <>
-            Requests using <span className="font-mono">{revokeTarget?.keyPrefix}…</span> will be rejected with HTTP 401 immediately.
-            This can't be undone. Issue a new key first if a system still depends on this one.
-          </>
-        }
-        confirmLabel="Revoke key"
-        busy={revoking}
-        onConfirm={() => void handleRevoke()}
-        onCancel={() => setRevokeTarget(null)}
-      />
+    <Card className="flex flex-col gap-1">
+      <div className="text-[13px] text-ink-muted">{label}</div>
+      <div className={cx('text-2xl font-semibold tabular-nums', tone === 'critical' ? 'text-risk-critical-ink' : 'text-ink')}>{value}</div>
+      {hint && <div className="text-xs text-ink-faint">{hint}</div>}
     </Card>
   );
 }
 
-function KeyStatus({ status }: { status: ApiKeyDoc['status'] }) {
-  return status === 'active' ? <Badge tone="low">Active</Badge> : <Badge tone="neutral">Revoked</Badge>;
+function StatusCode({ code }: { code: number }) {
+  const tone: Tone = code < 300 ? 'low' : code < 400 ? 'neutral' : code === 429 || code < 500 ? 'elevated' : 'critical';
+  return <Badge tone={tone}>{code}</Badge>;
 }
 
-/* ----------------------------------------------------------- Test console */
-
-interface ConsoleResult {
-  status: number;
-  ms: number;
-  body: unknown;
-}
-
-function ApiConsoleSection({ sessionSecret }: { sessionSecret: string | null }) {
-  const [apiKey, setApiKey] = useState('');
-  const [url, setUrl] = useState('https://example.com');
-  const [purpose, setPurpose] = useState('');
-  const [domain, setDomain] = useState('');
-  const [sending, setSending] = useState(false);
-  const [result, setResult] = useState<ConsoleResult | null>(null);
-  const [networkError, setNetworkError] = useState<string | null>(null);
-  const [revealKey, setRevealKey] = useState(false);
+function CodeBlock({ code, copyId }: { code: string; copyId: string }) {
   const { copiedKey, copy } = useCopy();
-
-  useEffect(() => {
-    if (sessionSecret) setApiKey(sessionSecret);
-  }, [sessionSecret]);
-
-  const keyLooksValid = /^chk_[A-Za-z0-9_]{8,}$/.test(apiKey.trim());
-
-  const send = async (e: { preventDefault(): void }) => {
-    e.preventDefault();
-    if (!keyLooksValid || !url.trim()) return;
-    setSending(true);
-    setNetworkError(null);
-    setResult(null);
-    const started = performance.now();
-    try {
-      const res = await fetch('/api/v1/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey.trim() },
-        body: JSON.stringify({
-          url: url.trim(),
-          ...(purpose.trim() ? { intendedPurpose: purpose.trim() } : {}),
-          ...(domain.trim() ? { expectedDomain: domain.trim() } : {}),
-        }),
-      });
-      const text = await res.text();
-      let body: unknown = text;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        // keep raw text
-      }
-      setResult({ status: res.status, ms: Math.round(performance.now() - started), body });
-    } catch (err) {
-      setNetworkError(err instanceof Error ? err.message : 'Request failed.');
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const ok = result && result.status >= 200 && result.status < 300;
-  const report = ok ? ((result.body as { report?: UrlAnalysisReport }).report ?? null) : null;
-  const errorMessage = result && !ok ? (result.body as { error?: string })?.error ?? String(result.body).slice(0, 300) : null;
-
   return (
-    <Card padded={false}>
-      <div className="p-4 sm:p-5">
-        <CardHeader
-          title="Test console"
-          description="Send a real request to POST /api/v1/verify with your key. Test calls count toward the key's usage."
-        />
-      </div>
-      <form onSubmit={send} className="px-4 sm:px-5 pb-4 sm:pb-5 grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="md:col-span-2">
-          <Field label="API key" htmlFor="console-key" hint={sessionSecret ? 'Pre-filled with the key you just created.' : 'Paste a key that starts with chk_live_.'}>
-            <div className="flex gap-2">
-              <Input
-                id="console-key"
-                type={revealKey ? 'text' : 'password'}
-                autoComplete="off"
-                spellCheck={false}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="chk_live_…"
-                className="font-mono"
-              />
-              <Button variant="secondary" onClick={() => setRevealKey((r) => !r)} className="shrink-0">
-                {revealKey ? 'Hide' : 'Show'}
-              </Button>
-            </div>
-          </Field>
-        </div>
-        <div className="md:col-span-2">
-          <Field label="URL or QR payload" htmlFor="console-url">
-            <Input id="console-url" type="text" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} maxLength={4096} />
-          </Field>
-        </div>
-        <Field label="Intended purpose" htmlFor="console-purpose" optional>
-          <Input id="console-purpose" value={purpose} onChange={(e) => setPurpose(e.target.value)} maxLength={300} placeholder="e.g. Pay school fees" />
-        </Field>
-        <Field label="Expected official domain" htmlFor="console-domain" optional>
-          <Input id="console-domain" value={domain} onChange={(e) => setDomain(e.target.value)} maxLength={200} placeholder="e.g. unilag.edu.ng" />
-        </Field>
-        <div className="md:col-span-2 flex flex-col sm:flex-row sm:items-center gap-3">
-          <Button type="submit" variant="primary" icon={Send} loading={sending} disabled={!keyLooksValid || !url.trim()}>
-            {sending ? 'Analysing… (up to ~20 s)' : 'Send request'}
+    <div className="relative">
+      <pre className="bg-sunken rounded-xl p-4 pr-12 text-[12.5px] leading-5 font-mono text-ink overflow-x-auto whitespace-pre">{code}</pre>
+      <button
+        type="button"
+        aria-label="Copy code"
+        onClick={() => copy(copyId, code)}
+        className="absolute top-2 right-2 size-8 rounded-full inline-flex items-center justify-center text-ink-muted hover:bg-surface hover:text-ink"
+      >
+        {copiedKey === copyId ? <Check weight="bold" className="size-4" /> : <Copy className="size-4" />}
+      </button>
+    </div>
+  );
+}
+
+function ErrorNotice({ error, onRetry }: { error: string; onRetry?: () => void }) {
+  return (
+    <BaseNotice
+      tone="critical"
+      icon={AlertTriangle}
+      action={
+        onRetry && (
+          <Button size="sm" variant="ghost" onClick={onRetry}>
+            Retry
           </Button>
-          {!keyLooksValid && apiKey.length > 0 && <span className="text-xs text-risk-critical-ink">Keys start with chk_ followed by letters and digits.</span>}
-        </div>
-      </form>
-
-      {(result || networkError) && (
-        <div className="border-t border-line p-4 sm:p-5 space-y-4" aria-live="polite">
-          {networkError && <Notice tone="critical">Network error: {networkError}</Notice>}
-          {result && (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={ok ? 'low' : result.status === 429 ? 'elevated' : 'critical'}>HTTP {result.status}</Badge>
-                <span className="text-xs text-ink-faint font-mono tabular-nums">{result.ms.toLocaleString()} ms</span>
-              </div>
-              {report && (
-                <div className="rounded-2xl bg-sunken p-4 space-y-2.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <VerificationStatusBadge status={report.verificationStatus} />
-                    <RiskScorePill score={report.riskScore} classification={report.riskClassification} />
-                  </div>
-                  <p className="text-[13px] text-ink leading-5">{report.summary}</p>
-                  <p className="text-xs text-ink-faint font-mono break-all">
-                    {report.referenceId} · {report.destinationDomain}
-                  </p>
-                </div>
-              )}
-              {errorMessage && <Notice tone={result.status === 429 ? 'elevated' : 'critical'}>{errorMessage}</Notice>}
-              <details className="group rounded-2xl border border-line">
-                <summary className="flex items-center justify-between gap-2 px-4 h-11 cursor-pointer text-[13px] font-medium text-ink list-none">
-                  Raw JSON response
-                  <span className="text-ink-faint group-open:rotate-180 transition-transform" aria-hidden="true">⌄</span>
-                </summary>
-                <div className="relative border-t border-line">
-                  <button
-                    type="button"
-                    onClick={() => void copy('json', JSON.stringify(result.body, null, 2))}
-                    className="absolute right-3 top-3 inline-flex items-center gap-1 h-8 px-3 rounded-full bg-surface border border-line text-xs text-ink-muted hover:text-ink"
-                  >
-                    {copiedKey === 'json' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                    {copiedKey === 'json' ? 'Copied' : 'Copy'}
-                  </button>
-                  <pre className="relative p-4 pr-24 max-h-96 overflow-auto text-xs font-mono text-ink-muted leading-5">
-                    {typeof result.body === 'string' ? result.body : JSON.stringify(result.body, null, 2)}
-                  </pre>
-                </div>
-              </details>
-            </>
-          )}
-        </div>
-      )}
-    </Card>
+        )
+      }
+    >
+      {error}
+    </BaseNotice>
   );
 }
 
-/* --------------------------------------------------------- API reference */
-
-type SampleLang = 'curl' | 'node' | 'python';
-
-function ApiReferenceSection({ sessionSecret }: { sessionSecret: string | null }) {
-  const [lang, setLang] = useState<SampleLang>('curl');
-  const { copiedKey, copy } = useCopy();
-  const origin = window.location.origin;
-  // Samples use an env var, never an inline secret, to discourage hardcoding keys.
-  const samples: Record<SampleLang, string> = {
-    curl: `curl -X POST "${origin}/api/v1/verify" \\
-  -H "Content-Type: application/json" \\
-  -H "x-api-key: $CHEKUEIT_API_KEY" \\
-  -d '{
-    "url": "https://portal.example.edu.ng/admission",
-    "intendedPurpose": "University admission letter",
-    "expectedDomain": "example.edu.ng"
-  }'`,
-    node: `const res = await fetch("${origin}/api/v1/verify", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    "x-api-key": process.env.CHEKUEIT_API_KEY,
-  },
-  body: JSON.stringify({
-    url: "https://portal.example.edu.ng/admission",
-    intendedPurpose: "University admission letter",
-    expectedDomain: "example.edu.ng",
-  }),
-});
-
-if (!res.ok) throw new Error((await res.json()).error);
-const { verificationStatus, riskScore, summary } = await res.json();`,
-    python: `import os, requests
-
-res = requests.post(
-    "${origin}/api/v1/verify",
-    headers={"x-api-key": os.environ["CHEKUEIT_API_KEY"]},
-    json={
-        "url": "https://portal.example.edu.ng/admission",
-        "intendedPurpose": "University admission letter",
-        "expectedDomain": "example.edu.ng",
-    },
-    timeout=30,
-)
-res.raise_for_status()
-data = res.json()
-print(data["verificationStatus"], data["riskScore"], data["summary"])`,
-  };
-
+/** One-time secret display (API key or webhook signing secret). */
+function SecretSheet({
+  open,
+  title,
+  secret,
+  note,
+  extra,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  secret: string;
+  note: string;
+  extra?: React.ReactNode;
+  onClose: () => void;
+}) {
+  const { copiedKey, failed, copy } = useCopy();
   return (
-    <Card padded={false}>
-      <div className="p-4 sm:p-5 space-y-1">
-        <CardHeader
-          title="API reference"
-          description="Verify a URL or decoded QR payload from your own systems. Same engine and threat intelligence as the app."
-        />
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={title}
+      size="md"
+      footer={
+        <Button variant="primary" onClick={onClose} block className="sm:w-auto">
+          I have stored it safely
+        </Button>
+      }
+    >
+      <div className="space-y-4">
+        <BaseNotice tone="elevated" icon={AlertTriangle}>
+          {note}
+        </BaseNotice>
+        <div className="flex items-center gap-2">
+          <code className="flex-1 min-w-0 bg-sunken rounded-xl px-3.5 py-2.5 text-[13px] font-mono text-ink break-all select-all">{secret}</code>
+          <Button icon={copiedKey === 'secret' ? Check : Copy} onClick={() => copy('secret', secret)}>
+            {copiedKey === 'secret' ? 'Copied' : 'Copy'}
+          </Button>
+        </div>
+        {failed && <p className="text-xs text-risk-critical-ink">Copy failed. Select the text and copy it manually.</p>}
+        {extra}
       </div>
+    </Sheet>
+  );
+}
 
-      <div className="px-4 sm:px-5 pb-5 space-y-6">
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[13px]">
-          <Badge tone="brand">POST</Badge>
-          <span className="text-ink break-all">{origin}/api/v1/verify</span>
-        </div>
+/* --------------------------------------------------------------- Overview */
 
-        <RefBlock icon={KeyRound} title="Authentication">
-          Send your key in an <Code>x-api-key</Code> header, or as <Code>Authorization: Bearer chk_live_…</Code>. Call the API only
-          from your server, never from a browser or mobile app where the key can be extracted.
-        </RefBlock>
-
-        <div>
-          <h4 className="text-[13px] font-semibold text-ink mb-2">Request body (JSON)</h4>
-          <ParamTable
-            rows={[
-              ['url', 'string', 'Required', 'URL or raw QR payload. Max 4,096 characters.'],
-              ['intendedPurpose', 'string', 'Optional', 'What the link claims to be for. Enables context-mismatch detection. Max 300 chars.'],
-              ['expectedDomain', 'string', 'Optional', 'The official domain the link should belong to. Max 200 chars.'],
-            ]}
-          />
-        </div>
-
-        <div>
-          <h4 className="text-[13px] font-semibold text-ink mb-2">Response 200</h4>
-          <ParamTable
-            rows={[
-              ['referenceId', 'string', '', 'Unique ID for this verification. Quote it in support requests.'],
-              ['verificationStatus', 'enum', '', 'SAFE INDICATORS · UNVERIFIED · SUSPICIOUS · HIGH RISK · ANALYSIS FAILED'],
-              ['riskScore', 'integer', '', '0–100. Bands: 0–19 low, 20–39 moderate, 40–59 elevated, 60–79 high, 80+ critical.'],
-              ['riskClassification', 'string', '', 'Human-readable band, e.g. "High Risk".'],
-              ['summary', 'string', '', 'One-paragraph explanation of the verdict.'],
-              ['destinationDomain', 'string', '', 'Final hostname after following redirects.'],
-              ['report', 'object', '', 'Full forensic report: redirects, TLS, domain age, provider verdicts, score factors and serverSignature.'],
-            ]}
-          />
-        </div>
-
-        <div>
-          <h4 className="text-[13px] font-semibold text-ink mb-2">Errors</h4>
-          <ParamTable
-            rows={[
-              ['400', 'Bad request', '', 'Missing or empty url, or payload over 4,096 characters.'],
-              ['401', 'Unauthorized', '', 'Key missing, malformed, unknown or revoked.'],
-              ['429', 'Rate limited', '', 'Over 35 requests per minute. Retry after the RateLimit-Reset header.'],
-              ['500', 'Server error', '', 'Analysis failed. Safe to retry with backoff.'],
-            ]}
-          />
-          <p className="text-xs text-ink-faint mt-2">
-            Error bodies are always <Code>{'{ "error": "message" }'}</Code>. Successful responses can take up to ~20 s while redirects
-            and providers are checked, so set a client timeout of at least 30 s.
-          </p>
-        </div>
-
-        <div className="space-y-2.5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <h4 className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
-              <Terminal className="size-4 text-ink-muted" /> Code samples
-            </h4>
-            <SegmentedControl
-              label="Sample language"
-              value={lang}
-              onChange={setLang}
-              options={[
-                { value: 'curl', label: 'cURL' },
-                { value: 'node', label: 'Node.js' },
-                { value: 'python', label: 'Python' },
-              ]}
+function DailyChart({ data }: { data: DevOverview['daily'] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const max = Math.max(1, ...data.map((d) => d.requests));
+  const total = data.reduce((s, d) => s + d.requests, 0);
+  const shown = hover !== null ? data[hover] : null;
+  return (
+    <Card>
+      <CardHeader
+        title="Requests per day"
+        description="Last 30 days, all endpoints"
+        action={
+          <span className="text-[13px] text-ink-muted tabular-nums">
+            {shown ? `${shown.day}: ${fmt(shown.requests)} requests, ${fmt(shown.failed)} failed` : `${fmt(total)} total`}
+          </span>
+        }
+      />
+      <div className="mt-4 h-36 flex items-end gap-[2px]" onMouseLeave={() => setHover(null)} aria-hidden="true">
+        {data.map((d, i) => (
+          <div key={d.day} className="flex-1 h-full flex items-end cursor-default" onMouseEnter={() => setHover(i)}>
+            <div
+              className={cx('w-full rounded-t-[4px] transition-colors', hover === i ? 'bg-brand-hover' : 'bg-brand')}
+              style={{ height: d.requests ? `${Math.max(4, (d.requests / max) * 100)}%` : '2px', opacity: d.requests ? 1 : 0.25 }}
             />
           </div>
-          <div className="relative rounded-2xl bg-[#0b1220] border border-line">
-            <button
-              type="button"
-              onClick={() => void copy(`sample-${lang}`, samples[lang])}
-              className="absolute right-3 top-3 inline-flex items-center gap-1 h-8 px-3 rounded-full bg-white/10 text-xs text-slate-200 hover:bg-white/15"
-            >
-              {copiedKey === `sample-${lang}` ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-              {copiedKey === `sample-${lang}` ? 'Copied' : 'Copy'}
-            </button>
-            <pre className="relative p-4 pt-14 sm:pt-4 sm:pr-24 overflow-x-auto text-[12.5px] leading-5 font-mono text-slate-100">{samples[lang]}</pre>
-          </div>
-          <p className="text-xs text-ink-faint">
-            Set <Code>CHEKUEIT_API_KEY</Code> in your server environment
-            {sessionSecret ? ' to the key you created above.' : '.'}
-          </p>
-        </div>
+        ))}
       </div>
+      <div className="flex justify-between text-[11px] text-ink-faint mt-2" aria-hidden="true">
+        <span>{data[0]?.day}</span>
+        <span>{data[data.length - 1]?.day}</span>
+      </div>
+      <table className="sr-only">
+        <caption>API requests per day</caption>
+        <thead>
+          <tr>
+            <th>Day</th>
+            <th>Requests</th>
+            <th>Failed</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((d) => (
+            <tr key={d.day}>
+              <td>{d.day}</td>
+              <td>{d.requests}</td>
+              <td>{d.failed}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </Card>
   );
 }
 
-function RefBlock({ icon: Icon, title, children }: { icon: IconComponent; title: string; children: React.ReactNode }) {
+function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) => void }) {
+  const { data, error, loading, reload } = useLoad(() => developerApi.overview(env), [env]);
+  if (error) return <ErrorNotice error={error} onRetry={reload} />;
+  if (!data || loading)
+    return (
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+        {Array.from({ length: 8 }, (_, i) => (
+          <Skeleton key={i} className="h-24 rounded-2xl" />
+        ))}
+      </div>
+    );
+  const { totals, quota, plan } = data;
+  const successRate = totals.requests ? Math.round((totals.succeeded / totals.requests) * 1000) / 10 : null;
+  const quotaPct = quota.limit ? Math.min(100, Math.round((quota.used / quota.limit) * 100)) : 0;
+  const deliveries = data.webhooks.succeeded + data.webhooks.failed + data.webhooks.pending;
+  const month = new Date(data.period.start).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
   return (
-    <div className="flex gap-3">
-      <span className="size-9 rounded-full bg-sunken flex items-center justify-center shrink-0">
-        <Icon className="size-4.5 text-ink-muted" />
-      </span>
-      <div className="min-w-0">
-        <h4 className="text-[13px] font-semibold text-ink">{title}</h4>
-        <p className="text-[13px] text-ink-muted leading-5 mt-0.5">{children}</p>
+    <div className="space-y-4 sm:space-y-6">
+      {totals.requests === 0 && (
+        <BaseNotice
+          tone="neutral"
+          icon={KeyRound}
+          action={
+            <Button size="sm" variant="secondary" onClick={() => onOpen('keys')}>
+              Create a key
+            </Button>
+          }
+        >
+          No {env} requests yet in {month}. Create a {env} key, then try it in the playground or follow the quickstart.
+        </BaseNotice>
+      )}
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+        <StatTile label="Requests this month" value={fmt(totals.requests)} hint={month} />
+        <StatTile label="Success rate" value={successRate === null ? '–' : `${successRate}%`} hint={`${fmt(totals.failed)} failed`} />
+        <StatTile label="Average latency" value={totals.requests ? `${fmt(totals.avg_ms)} ms` : '–'} hint="Server time per request" />
+        <StatTile label="Active keys" value={fmt(data.activeKeys)} hint={`${env === 'live' ? 'Live' : 'Test'} environment`} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-1 flex flex-col gap-3">
+          <CardHeader title="Monthly quota" description={`${plan.name} plan · ${env} verifications`} />
+          <div className="text-2xl font-semibold tabular-nums text-ink">
+            {fmt(quota.used)} <span className="text-base font-normal text-ink-muted">/ {fmt(quota.limit)}</span>
+          </div>
+          <div
+            className="h-2 rounded-full bg-sunken overflow-hidden"
+            role="meter"
+            aria-label="Quota used"
+            aria-valuemin={0}
+            aria-valuemax={quota.limit}
+            aria-valuenow={quota.used}
+          >
+            <div className={cx('h-full rounded-full', quotaPct >= 90 ? 'bg-risk-critical' : 'bg-brand')} style={{ width: `${quotaPct}%` }} />
+          </div>
+          <dl className="grid grid-cols-2 gap-y-1.5 text-[13px]">
+            <dt className="text-ink-muted">Remaining</dt>
+            <dd className="text-right tabular-nums text-ink">{fmt(quota.remaining)}</dd>
+            <dt className="text-ink-muted">Rate limit</dt>
+            <dd className="text-right tabular-nums text-ink">{plan.ratePerMinute}/min per key</dd>
+            <dt className="text-ink-muted">Max upload</dt>
+            <dd className="text-right tabular-nums text-ink">{plan.maxUploadMb} MB</dd>
+            <dt className="text-ink-muted">Resets</dt>
+            <dd className="text-right text-ink">{new Date(data.period.end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} (UTC)</dd>
+          </dl>
+          <p className="text-xs text-ink-faint">Only accepted verification requests count toward the quota. Reads, errors and rejected requests do not.</p>
+        </Card>
+        <div className="lg:col-span-2">
+          <DailyChart data={data.daily} />
+        </div>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader title="Requests by endpoint" description="This month" />
+          {data.byEndpoint.length ? (
+            <table className="w-full mt-3 text-[13px]">
+              <thead>
+                <tr className="text-left text-ink-faint">
+                  <th className="font-medium py-1.5">Endpoint</th>
+                  <th className="font-medium py-1.5 text-right">Requests</th>
+                  <th className="font-medium py-1.5 text-right">Avg</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.byEndpoint.map((r) => (
+                  <tr key={r.endpoint} className="border-t border-line">
+                    <td className="py-2 font-mono text-[12.5px] text-ink break-all">{r.endpoint}</td>
+                    <td className="py-2 text-right tabular-nums">{fmt(r.requests)}</td>
+                    <td className="py-2 text-right tabular-nums text-ink-muted">{fmt(r.avg_ms)} ms</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="text-[13px] text-ink-muted mt-3">No requests this month.</p>
+          )}
+        </Card>
+        <Card>
+          <CardHeader
+            title="Errors and webhooks"
+            description="This month"
+            action={
+              <Button size="sm" variant="ghost" onClick={() => onOpen('requests')}>
+                Request log
+              </Button>
+            }
+          />
+          {data.errors.length ? (
+            <ul className="mt-3 space-y-1.5 text-[13px]">
+              {data.errors.map((e) => (
+                <li key={e.code} className="flex items-center justify-between gap-3">
+                  <code className="font-mono text-[12.5px] text-ink">{e.code}</code>
+                  <span className="tabular-nums text-ink-muted">{fmt(e.n)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[13px] text-ink-muted mt-3">No errors this month.</p>
+          )}
+          <div className="border-t border-line mt-4 pt-3 text-[13px] flex flex-wrap gap-x-5 gap-y-1">
+            <span className="text-ink-muted">Webhook deliveries: {fmt(deliveries)}</span>
+            <span className="text-risk-low-ink">{fmt(data.webhooks.succeeded)} succeeded</span>
+            <span className="text-risk-elevated-ink">{fmt(data.webhooks.pending)} retrying</span>
+            <span className="text-risk-critical-ink">{fmt(data.webhooks.failed)} failed</span>
+          </div>
+        </Card>
       </div>
     </div>
   );
 }
 
-function Code({ children }: { children: React.ReactNode }) {
-  return <code className="font-mono text-[12px] px-1.5 py-0.5 rounded-md bg-sunken text-ink wrap-break-word">{children}</code>;
+/* --------------------------------------------------------------- API keys */
+
+const EXPIRY_OPTIONS = [
+  { value: '', label: 'Never' },
+  { value: '30', label: '30 days' },
+  { value: '90', label: '90 days' },
+  { value: '180', label: '180 days' },
+  { value: '365', label: '1 year' },
+];
+
+function KeysTab({ uid, env, onUseInPlayground }: { uid: string; env: ApiEnvironment; onUseInPlayground: (secret: string) => void }) {
+  const { data, error, loading, reload, setData } = useLoad(() => developerApi.keys(), []);
+  const [creating, setCreating] = useState(false);
+  const [issued, setIssued] = useState<{ secret: string; key: DevApiKey } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: 'revoke' | 'rotate'; key: DevApiKey } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [showRevoked, setShowRevoked] = useState(false);
+
+  const keys = useMemo(() => (data?.keys ?? []).filter((k) => k.environment === env), [data, env]);
+  const active = keys.filter((k) => k.status === 'active');
+  const revoked = keys.filter((k) => k.status === 'revoked');
+
+  const runConfirm = async () => {
+    if (!confirm) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      if (confirm.kind === 'revoke') {
+        await developerApi.revokeKey(confirm.key.id);
+      } else {
+        const res = await developerApi.rotateKey(confirm.key.id);
+        setIssued({ secret: res.rawSecret, key: res.record });
+      }
+      setConfirm(null);
+      reload();
+    } catch (e) {
+      setActionError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-[13px] text-ink-muted max-w-2xl">
+          {env === 'test'
+            ? 'Test keys (chk_test_) run real checks against a separate test quota. Use them for development and the playground.'
+            : 'Live keys (chk_live_) are for production traffic and count against your live quota. Keep them on your server only.'}
+        </p>
+        <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+          New {env} key
+        </Button>
+      </div>
+      {error && <ErrorNotice error={error} onRetry={reload} />}
+      {actionError && <ErrorNotice error={actionError} />}
+
+      {loading && !data ? (
+        <Skeleton className="h-40 rounded-2xl" />
+      ) : active.length === 0 ? (
+        <EmptyState icon={KeyRound} title={`No active ${env} keys`} description="Create a key to start calling the API." />
+      ) : (
+        <div className="space-y-3">
+          {active.map((k) => (
+            <KeyCard key={k.id} k={k} onRotate={() => setConfirm({ kind: 'rotate', key: k })} onRevoke={() => setConfirm({ kind: 'revoke', key: k })} />
+          ))}
+        </div>
+      )}
+
+      {revoked.length > 0 && (
+        <div>
+          <Button size="sm" variant="ghost" onClick={() => setShowRevoked((v) => !v)}>
+            {showRevoked ? 'Hide' : 'Show'} {revoked.length} revoked {revoked.length === 1 ? 'key' : 'keys'}
+          </Button>
+          {showRevoked && (
+            <div className="space-y-3 mt-3 opacity-75">
+              {revoked.map((k) => (
+                <KeyCard key={k.id} k={k} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <CreateKeySheet
+        open={creating}
+        uid={uid}
+        env={env}
+        scopes={data?.scopes ?? []}
+        onClose={() => setCreating(false)}
+        onCreated={(secret, key) => {
+          setCreating(false);
+          setIssued({ secret, key });
+          setData((d) => (d ? { ...d, keys: [key, ...d.keys] } : d));
+        }}
+      />
+      <SecretSheet
+        open={!!issued}
+        title="Your new API key"
+        secret={issued?.secret ?? ''}
+        note="This is the only time the full key is shown. ChekueIT stores only a hash and cannot show it again. Keep it on your server, never in browser or mobile code."
+        extra={
+          issued?.key.environment === 'test' && (
+            <Button
+              variant="secondary"
+              icon={Send}
+              onClick={() => {
+                const s = issued.secret;
+                setIssued(null);
+                onUseInPlayground(s);
+              }}
+            >
+              Try it in the playground
+            </Button>
+          )
+        }
+        onClose={() => setIssued(null)}
+      />
+      <ConfirmDialog
+        open={!!confirm}
+        title={confirm?.kind === 'rotate' ? `Rotate "${confirm?.key.name}"?` : `Revoke "${confirm?.key.name}"?`}
+        description={
+          confirm?.kind === 'rotate'
+            ? 'A new key with the same name, scopes and expiry is issued, and this key stops working immediately. Update your servers with the new key.'
+            : 'Requests using this key will be rejected immediately. This cannot be undone.'
+        }
+        confirmLabel={confirm?.kind === 'rotate' ? 'Rotate key' : 'Revoke key'}
+        tone={confirm?.kind === 'rotate' ? 'primary' : 'danger'}
+        busy={busy}
+        onConfirm={runConfirm}
+        onCancel={() => setConfirm(null)}
+      />
+    </div>
+  );
 }
 
-function ParamTable({ rows }: { rows: Array<[string, string, string, string]> }) {
+function KeyCard({ k, onRotate, onRevoke }: { k: DevApiKey; onRotate?: () => void; onRevoke?: () => void }) {
+  const expired = k.expiresAtIso ? new Date(k.expiresAtIso).getTime() < Date.now() : false;
   return (
-    <dl className="rounded-2xl border border-line divide-y divide-line">
-      {rows.map(([name, type, req, desc]) => (
-        <div key={name} className="px-4 py-3 sm:grid sm:grid-cols-[200px_1fr] sm:gap-4">
-          <dt className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-mono text-[13px] text-ink">{name}</span>
-            <span className="text-xs text-ink-faint">{type}</span>
-            {req === 'Required' && <span className="text-[11px] font-medium text-risk-high-ink">required</span>}
-          </dt>
-          <dd className="text-[13px] text-ink-muted leading-5 mt-1 sm:mt-0">{desc}</dd>
+    <Card as="article" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[15px] font-semibold text-ink">{k.name}</h3>
+            <Badge tone={k.environment === 'live' ? 'brand' : 'neutral'}>{k.environment}</Badge>
+            {k.status === 'revoked' ? (
+              <Badge tone="critical">Revoked</Badge>
+            ) : expired ? (
+              <Badge tone="elevated">Expired</Badge>
+            ) : (
+              <Badge tone="low">Active</Badge>
+            )}
+            {k.orgId && <Badge>Organisation key</Badge>}
+          </div>
+          <code className="block mt-1 text-[12.5px] font-mono text-ink-muted">{k.keyPrefix}••••••••</code>
         </div>
-      ))}
-    </dl>
+        {k.status === 'active' && (
+          <div className="flex gap-2">
+            <Button size="sm" icon={RefreshCw} onClick={onRotate}>
+              Rotate
+            </Button>
+            <Button size="sm" variant="ghost" icon={Trash2} onClick={onRevoke}>
+              Revoke
+            </Button>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {k.scopes.map((s) => (
+          <span key={s} className="h-6 px-2 rounded-full bg-sunken text-[12px] font-mono text-ink-muted inline-flex items-center">
+            {s}
+          </span>
+        ))}
+      </div>
+      <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[13px]">
+        <div>
+          <dt className="text-ink-faint text-xs">Requests (30 days)</dt>
+          <dd className="tabular-nums text-ink">{fmt(k.requests30d ?? 0)}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-faint text-xs">Last used</dt>
+          <dd className="text-ink">{k.lastUsedAtIso ? relativeTime(k.lastUsedAtIso) : 'Never'}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-faint text-xs">Created</dt>
+          <dd className="text-ink">{new Date(k.createdAtIso).toLocaleDateString()}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-faint text-xs">{k.status === 'revoked' ? 'Revoked' : 'Expires'}</dt>
+          <dd className="text-ink">
+            {k.status === 'revoked'
+              ? k.revokedAtIso
+                ? new Date(k.revokedAtIso).toLocaleDateString()
+                : '–'
+              : k.expiresAtIso
+                ? new Date(k.expiresAtIso).toLocaleDateString()
+                : 'Never'}
+          </dd>
+        </div>
+      </dl>
+      {(k.appName || k.ownerEmail) && (
+        <p className="text-xs text-ink-faint">
+          {k.appName && <>App: {k.appName}</>}
+          {k.appName && k.ownerEmail && ' · '}
+          {k.ownerEmail && <>Issued by {k.ownerEmail}</>}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+function CreateKeySheet({
+  open,
+  uid,
+  env,
+  scopes,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  uid: string;
+  env: ApiEnvironment;
+  scopes: ScopeInfo[];
+  onClose: () => void;
+  onCreated: (secret: string, key: DevApiKey) => void;
+}) {
+  const [name, setName] = useState('');
+  const [appName, setAppName] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [expiry, setExpiry] = useState('');
+  const [orgId, setOrgId] = useState('');
+  const [orgs, setOrgs] = useState<OrganizationDoc[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setName('');
+    setAppName('');
+    setExpiry('');
+    setOrgId('');
+    setError(null);
+    setPicked(scopes.map((s) => s.id));
+    fetchUserOrganizations(uid, 'user')
+      .then(setOrgs)
+      .catch(() => setOrgs([]));
+  }, [open, uid, scopes]);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await developerApi.createKey({
+        name: name.trim(),
+        environment: env,
+        scopes: picked,
+        expiresInDays: expiry ? Number(expiry) : null,
+        appName: appName.trim() || undefined,
+        orgId: orgId || undefined,
+      });
+      onCreated(res.rawSecret, res.record);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={`New ${env} API key`}
+      description="Grant only the scopes this integration needs."
+      size="md"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} block className="sm:w-auto">
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={submit} loading={busy} disabled={name.trim().length < 2 || !picked.length} block className="sm:w-auto">
+            Create key
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Key name" htmlFor="key-name" hint="For example: Payments backend">
+          <Input id="key-name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label="Application" htmlFor="key-app" optional>
+          <Input id="key-app" value={appName} maxLength={80} onChange={(e) => setAppName(e.target.value)} />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Expires" htmlFor="key-exp">
+            <Select id="key-exp" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+              {EXPIRY_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Issued for" htmlFor="key-org">
+            <Select id="key-org" value={orgId} onChange={(e) => setOrgId(e.target.value)}>
+              <option value="">My account</option>
+              {orgs.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <fieldset className="space-y-2">
+          <legend className="text-[13px] font-medium text-ink mb-1">Scopes</legend>
+          {scopes.map((s) => (
+            <label key={s.id} className="flex items-start gap-2.5 text-[13px] cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 accent-[var(--color-brand)]"
+                checked={picked.includes(s.id)}
+                onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.id] : p.filter((x) => x !== s.id)))}
+              />
+              <span>
+                <code className="font-mono text-ink">{s.id}</code>
+                <span className="block text-ink-muted">{s.description}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        {error && <ErrorNotice error={error} />}
+      </div>
+    </Sheet>
+  );
+}
+
+/* --------------------------------------------------------------- Requests */
+
+function RequestsTab({ env }: { env: ApiEnvironment }) {
+  const { data, error, loading, reload } = useLoad(() => developerApi.overview(env), [env]);
+  const [filter, setFilter] = useState<'all' | 'ok' | 'errors'>('all');
+  const { copiedKey, copy } = useCopy();
+  const rows: DevRequest[] = useMemo(() => {
+    const all = data?.recent ?? [];
+    if (filter === 'ok') return all.filter((r) => r.statusCode < 400);
+    if (filter === 'errors') return all.filter((r) => r.statusCode >= 400);
+    return all;
+  }, [data, filter]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <SegmentedControl
+          label="Filter requests"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'ok', label: 'Succeeded' },
+            { value: 'errors', label: 'Errors' },
+          ]}
+        />
+        <Button size="sm" icon={RefreshCw} loading={loading} onClick={reload}>
+          Refresh
+        </Button>
+      </div>
+      {error && <ErrorNotice error={error} onRetry={reload} />}
+      {!data && loading ? (
+        <Skeleton className="h-64 rounded-2xl" />
+      ) : rows.length === 0 ? (
+        <EmptyState icon={Terminal} title="No requests" description={`The 50 most recent ${env} requests appear here.`} />
+      ) : (
+        <Card padded={false} className="overflow-x-auto">
+          <table className="w-full text-[13px] min-w-[720px]">
+            <thead>
+              <tr className="text-left text-ink-faint border-b border-line">
+                <th className="font-medium px-4 py-2.5">Time</th>
+                <th className="font-medium px-4 py-2.5">Request</th>
+                <th className="font-medium px-4 py-2.5">Status</th>
+                <th className="font-medium px-4 py-2.5 text-right">Duration</th>
+                <th className="font-medium px-4 py-2.5">Key</th>
+                <th className="font-medium px-4 py-2.5">Request ID</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="border-b border-line last:border-0 align-top">
+                  <td className="px-4 py-2.5 text-ink-muted whitespace-nowrap" title={new Date(r.createdAtIso).toLocaleString()}>
+                    {relativeTime(r.createdAtIso)}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <code className="font-mono text-[12.5px] text-ink">
+                      {r.method} {r.endpoint}
+                    </code>
+                    {r.verificationId && <div className="text-xs text-ink-faint font-mono">{r.verificationId}</div>}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusCode code={r.statusCode} />
+                      {r.errorCode && <code className="text-xs font-mono text-ink-muted">{r.errorCode}</code>}
+                    </div>
+                  </td>
+                  <td className="px-4 py-2.5 text-right tabular-nums text-ink-muted">{r.durationMs !== null ? `${fmt(r.durationMs)} ms` : '–'}</td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">{r.keyPrefix ?? '–'}</td>
+                  <td className="px-4 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => copy(r.id, r.id)}
+                      className="inline-flex items-center gap-1 font-mono text-xs text-ink-muted hover:text-ink"
+                      title="Copy request ID"
+                    >
+                      {r.id.slice(0, 14)}…{copiedKey === r.id ? <Check weight="bold" className="size-3.5" /> : <Copy className="size-3.5" />}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+      <p className="text-xs text-ink-faint">Request bodies, files and API keys are never stored in the log. Quote the request ID when contacting support.</p>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------- Webhooks */
+
+const DELIVERY_TONE: Record<DevDelivery['status'], Tone> = { succeeded: 'low', pending: 'elevated', failed: 'critical' };
+
+function WebhooksTab({ env }: { env: ApiEnvironment }) {
+  const { data, error, loading, reload } = useLoad(() => developerApi.webhooks(), []);
+  const [creating, setCreating] = useState(false);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<DevWebhook | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: 'low' | 'critical'; text: string } | null>(null);
+
+  const endpoints = useMemo(() => (data?.endpoints ?? []).filter((e) => e.environment === env), [data, env]);
+  const ids = new Set(endpoints.map((e) => e.id));
+  const deliveries = (data?.deliveries ?? []).filter((d) => ids.has(d.endpointId));
+  const urlOf = (id: string) => endpoints.find((e) => e.id === id)?.url ?? id;
+
+  const act = async (id: string, fn: () => Promise<string>) => {
+    setBusyId(id);
+    setMessage(null);
+    try {
+      setMessage({ tone: 'low', text: await fn() });
+      reload();
+    } catch (e) {
+      setMessage({ tone: 'critical', text: errMsg(e) });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const outcome = (r: { status: string; responseStatus: number | null }) =>
+    r.status === 'succeeded'
+      ? `Delivered (HTTP ${r.responseStatus}).`
+      : `Not delivered${r.responseStatus ? ` (HTTP ${r.responseStatus})` : ''}. It will be retried automatically with backoff.`;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-[13px] text-ink-muted max-w-2xl">
+          ChekueIT sends signed HTTPS POST requests to your endpoints when verifications finish. Verify the <code className="font-mono">ChekueIT-Signature</code>{' '}
+          header with your endpoint secret before trusting a payload.
+        </p>
+        <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+          Add endpoint
+        </Button>
+      </div>
+      {error && <ErrorNotice error={error} onRetry={reload} />}
+      {message && (
+        <BaseNotice tone={message.tone} icon={message.tone === 'low' ? ShieldCheck : AlertTriangle}>
+          {message.text}
+        </BaseNotice>
+      )}
+      {!data && loading ? (
+        <Skeleton className="h-40 rounded-2xl" />
+      ) : endpoints.length === 0 ? (
+        <EmptyState icon={Link2} title={`No ${env} webhook endpoints`} description="Add an HTTPS endpoint to receive verification events." />
+      ) : (
+        <div className="space-y-3">
+          {endpoints.map((e) => (
+            <Card key={e.id} as="article" className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="font-mono text-[13px] text-ink break-all">{e.url}</code>
+                    <Badge tone={e.status === 'active' ? 'low' : 'elevated'}>{e.status === 'active' ? 'Active' : 'Disabled'}</Badge>
+                  </div>
+                  {e.description && <p className="text-[13px] text-ink-muted mt-0.5">{e.description}</p>}
+                  {e.disabledReason && <p className="text-xs text-risk-elevated-ink mt-0.5">{e.disabledReason}</p>}
+                  <p className="text-xs text-ink-faint mt-1 font-mono">
+                    {e.id} · secret {e.secretPrefix}…
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    icon={Send}
+                    loading={busyId === `${e.id}:test`}
+                    disabled={e.status !== 'active'}
+                    onClick={() => act(`${e.id}:test`, async () => outcome(await developerApi.testWebhook(e.id)))}
+                  >
+                    Send test
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    loading={busyId === `${e.id}:toggle`}
+                    onClick={() =>
+                      act(`${e.id}:toggle`, async () => {
+                        await developerApi.setWebhookEnabled(e.id, e.status !== 'active');
+                        return e.status === 'active' ? 'Endpoint disabled.' : 'Endpoint enabled.';
+                      })
+                    }
+                  >
+                    {e.status === 'active' ? 'Disable' : 'Enable'}
+                  </Button>
+                  <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setConfirmDelete(e)}>
+                    Delete
+                  </Button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {e.events.map((ev) => (
+                  <span key={ev} className="h-6 px-2 rounded-full bg-sunken text-[12px] font-mono text-ink-muted inline-flex items-center">
+                    {ev}
+                  </span>
+                ))}
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {deliveries.length > 0 && (
+        <Card padded={false} className="overflow-x-auto">
+          <div className="px-4 pt-4 pb-2">
+            <CardHeader title="Recent deliveries" description="Up to 50, newest first. Failed deliveries can be retried." />
+          </div>
+          <table className="w-full text-[13px] min-w-[720px]">
+            <thead>
+              <tr className="text-left text-ink-faint border-y border-line">
+                <th className="font-medium px-4 py-2.5">Time</th>
+                <th className="font-medium px-4 py-2.5">Event</th>
+                <th className="font-medium px-4 py-2.5">Endpoint</th>
+                <th className="font-medium px-4 py-2.5">Status</th>
+                <th className="font-medium px-4 py-2.5">Attempts</th>
+                <th className="font-medium px-4 py-2.5" />
+              </tr>
+            </thead>
+            <tbody>
+              {deliveries.map((d) => (
+                <tr key={d.id} className="border-b border-line last:border-0 align-top">
+                  <td className="px-4 py-2.5 text-ink-muted whitespace-nowrap">{relativeTime(d.createdAtIso)}</td>
+                  <td className="px-4 py-2.5">
+                    <code className="font-mono text-[12.5px] text-ink">{d.event}</code>
+                    <div className="text-xs text-ink-faint font-mono">{d.id}</div>
+                  </td>
+                  <td className="px-4 py-2.5 text-ink-muted max-w-[220px] truncate" title={urlOf(d.endpointId)}>
+                    {urlOf(d.endpointId)}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={DELIVERY_TONE[d.status]}>{d.status === 'pending' ? 'Retrying' : d.status === 'succeeded' ? 'Delivered' : 'Failed'}</Badge>
+                      {d.lastStatusCode !== null && <span className="text-xs text-ink-muted">HTTP {d.lastStatusCode}</span>}
+                    </div>
+                    {d.lastError && <div className="text-xs text-ink-faint mt-0.5">{d.lastError}</div>}
+                    {d.status === 'pending' && d.nextAttemptAtIso && (
+                      <div className="text-xs text-ink-faint mt-0.5">Next attempt {relativeTime(d.nextAttemptAtIso)}</div>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums text-ink-muted">{d.attempts}</td>
+                  <td className="px-4 py-2.5 text-right">
+                    {d.status === 'failed' && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={busyId === d.id}
+                        onClick={() => act(d.id, async () => outcome(await developerApi.retryDelivery(d.id)))}
+                      >
+                        Retry
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      <CreateWebhookSheet
+        open={creating}
+        env={env}
+        events={data?.events ?? []}
+        onClose={() => setCreating(false)}
+        onCreated={(s) => {
+          setCreating(false);
+          setSecret(s);
+          reload();
+        }}
+      />
+      <SecretSheet
+        open={!!secret}
+        title="Endpoint signing secret"
+        secret={secret ?? ''}
+        note="Use this secret to verify the ChekueIT-Signature header on every delivery. It is shown only once; ChekueIT stores it encrypted and cannot display it again."
+        onClose={() => setSecret(null)}
+      />
+      <ConfirmDialog
+        open={!!confirmDelete}
+        title="Delete this endpoint?"
+        description={`${confirmDelete?.url ?? ''} will stop receiving events, and its delivery history is removed.`}
+        confirmLabel="Delete endpoint"
+        busy={busyId === 'delete'}
+        onConfirm={async () => {
+          if (!confirmDelete) return;
+          await act('delete', async () => {
+            await developerApi.deleteWebhook(confirmDelete.id);
+            return 'Endpoint deleted.';
+          });
+          setConfirmDelete(null);
+        }}
+        onCancel={() => setConfirmDelete(null)}
+      />
+    </div>
+  );
+}
+
+function CreateWebhookSheet({
+  open,
+  env,
+  events,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  env: ApiEnvironment;
+  events: ScopeInfo[];
+  onClose: () => void;
+  onCreated: (secret: string) => void;
+}) {
+  const [url, setUrl] = useState('');
+  const [description, setDescription] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setUrl('');
+    setDescription('');
+    setPicked(['verification.completed', 'verification.failed']);
+    setError(null);
+  }, [open]);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await developerApi.createWebhook({ url: url.trim(), events: picked, environment: env, description: description.trim() || undefined });
+      onCreated(res.secret);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={`Add ${env} webhook endpoint`}
+      description="HTTPS only. Private and internal network addresses are refused."
+      size="md"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} block className="sm:w-auto">
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={submit} loading={busy} disabled={!url.trim().startsWith('https://') || !picked.length} block className="sm:w-auto">
+            Add endpoint
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Endpoint URL" htmlFor="wh-url">
+          <Input id="wh-url" type="url" placeholder="https://example.com/webhooks/chekueit" value={url} onChange={(e) => setUrl(e.target.value)} />
+        </Field>
+        <Field label="Description" htmlFor="wh-desc" optional>
+          <Input id="wh-desc" value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
+        <fieldset className="space-y-2">
+          <legend className="text-[13px] font-medium text-ink mb-1">Events</legend>
+          {events.map((ev) => (
+            <label key={ev.id} className="flex items-start gap-2.5 text-[13px] cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 accent-[var(--color-brand)]"
+                checked={picked.includes(ev.id)}
+                onChange={(e) => setPicked((p) => (e.target.checked ? [...p, ev.id] : p.filter((x) => x !== ev.id)))}
+              />
+              <span>
+                <code className="font-mono text-ink">{ev.id}</code>
+                <span className="block text-ink-muted">{ev.description}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        {error && <ErrorNotice error={error} />}
+      </div>
+    </Sheet>
+  );
+}
+
+/* ------------------------------------------------------------- Playground */
+
+type PlayEndpoint = {
+  id: string;
+  label: string;
+  method: 'GET' | 'POST';
+  path: string;
+  body?: string;
+  needsId?: boolean;
+  file?: boolean;
+};
+
+const PLAY_ENDPOINTS: PlayEndpoint[] = [
+  { id: 'url', label: 'Verify a URL', method: 'POST', path: '/verify/url', body: '{\n  "url": "https://example.com",\n  "intended_purpose": "Company homepage"\n}' },
+  { id: 'qr', label: 'Verify a QR payload', method: 'POST', path: '/verify/qr', body: '{\n  "payload": "https://example.com/pay"\n}' },
+  { id: 'document', label: 'Verify a document (upload)', method: 'POST', path: '/verify/document', file: true },
+  { id: 'issuer', label: 'Check issuer record by hash', method: 'POST', path: '/issuers/verify-document', body: '{\n  "sha256": "' + '0'.repeat(64) + '"\n}' },
+  { id: 'get', label: 'Get a verification', method: 'GET', path: '/verifications/{id}', needsId: true },
+  { id: 'list', label: 'List verifications', method: 'GET', path: '/verifications?limit=10' },
+  { id: 'usage', label: 'Usage this month', method: 'GET', path: '/usage' },
+  { id: 'account', label: 'Account and key', method: 'GET', path: '/account' },
+];
+
+interface PlayResult {
+  status: number;
+  ms: number;
+  headers: Array<[string, string]>;
+  body: string;
+}
+
+const SHOWN_HEADERS = ['x-request-id', 'chekueit-version', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-quota-limit', 'x-quota-remaining', 'retry-after', 'idempotent-replayed'];
+
+function PlaygroundTab({ apiKey, onKeyChange }: { apiKey: string; onKeyChange: (k: string) => void }) {
+  const [endpointId, setEndpointId] = useState('url');
+  const ep = PLAY_ENDPOINTS.find((e) => e.id === endpointId)!;
+  const [body, setBody] = useState(ep.body ?? '');
+  const [verificationId, setVerificationId] = useState('');
+  const [asyncMode, setAsyncMode] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<PlayResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [lang, setLang] = useState<'curl' | 'node' | 'python'>('curl');
+
+  const base = `${window.location.origin}/api/v1`;
+  const keyProblem = !apiKey
+    ? null
+    : /^chk_live_/.test(apiKey)
+      ? 'The playground accepts test keys only. Use a chk_test_ key so experiments never touch your live quota.'
+      : !/^chk_test_[a-f0-9]{48}$/.test(apiKey)
+        ? 'That does not look like a ChekueIT test key (chk_test_ followed by 48 characters).'
+        : null;
+
+  const path = ep.needsId ? ep.path.replace('{id}', verificationId.trim() || '{id}') : ep.path;
+  const withAsync = (b: string) => {
+    if (!asyncMode || ep.method !== 'POST' || ep.file) return b;
+    try {
+      return JSON.stringify({ ...JSON.parse(b), async: true }, null, 2);
+    } catch {
+      return b;
+    }
+  };
+
+  const pickEndpoint = (id: string) => {
+    const next = PLAY_ENDPOINTS.find((e) => e.id === id)!;
+    setEndpointId(id);
+    setBody(next.body ?? '');
+    setResult(null);
+    setError(null);
+  };
+
+  const send = async () => {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' };
+      if (idempotencyKey.trim() && ep.method === 'POST') headers['Idempotency-Key'] = idempotencyKey.trim();
+      let reqBody: BodyInit | undefined;
+      if (ep.method === 'POST') {
+        if (ep.file) {
+          if (!file) throw new Error('Choose a file to upload.');
+          const form = new FormData();
+          form.append('file', file);
+          if (asyncMode) form.append('async', 'true');
+          reqBody = form;
+        } else {
+          try {
+            JSON.parse(body);
+          } catch {
+            throw new Error('The request body is not valid JSON.');
+          }
+          headers['Content-Type'] = 'application/json';
+          reqBody = withAsync(body);
+        }
+      }
+      const started = performance.now();
+      const res = await fetch(`${base}${path}`, { method: ep.method, headers, body: reqBody });
+      const text = await res.text();
+      let pretty = text;
+      try {
+        pretty = JSON.stringify(JSON.parse(text), null, 2);
+      } catch {
+        // not JSON
+      }
+      const shown: Array<[string, string]> = [];
+      res.headers.forEach((v, k) => {
+        if (SHOWN_HEADERS.includes(k.toLowerCase())) shown.push([k, v]);
+      });
+      setResult({ status: res.status, ms: Math.round(performance.now() - started), headers: shown, body: pretty });
+      try {
+        const id = JSON.parse(text)?.data?.id;
+        if (typeof id === 'string' && id.startsWith('ver_')) setVerificationId(id);
+      } catch {
+        // ignore
+      }
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Snippets use an environment variable, never the pasted key.
+  const snippet = useMemo(() => {
+    const url = `${base}${path}`;
+    const idem = idempotencyKey.trim() && ep.method === 'POST' ? idempotencyKey.trim() : '';
+    const json = ep.method === 'POST' && !ep.file ? withAsync(body) : '';
+    if (lang === 'curl') {
+      const lines = [`curl -X ${ep.method} "${url}"`, `  -H "Authorization: Bearer $CHEKUEIT_API_KEY"`];
+      if (idem) lines.push(`  -H "Idempotency-Key: ${idem}"`);
+      if (ep.file) {
+        lines.push(`  -F "file=@${file?.name ?? 'document.pdf'}"`);
+        if (asyncMode) lines.push(`  -F "async=true"`);
+      } else if (json) {
+        lines.push(`  -H "Content-Type: application/json"`, `  -d '${json.replace(/'/g, "'\\''").replace(/\n\s*/g, ' ')}'`);
+      }
+      return lines.join(' \\\n');
+    }
+    if (lang === 'node') {
+      if (ep.file)
+        return `import { readFile } from "node:fs/promises";
+
+const form = new FormData();
+form.append("file", new Blob([await readFile("${file?.name ?? 'document.pdf'}")]), "${file?.name ?? 'document.pdf'}");${asyncMode ? '\nform.append("async", "true");' : ''}
+
+const res = await fetch("${url}", {
+  method: "POST",
+  headers: { Authorization: \`Bearer \${process.env.CHEKUEIT_API_KEY}\`${idem ? `, "Idempotency-Key": "${idem}"` : ''} },
+  body: form,
+});
+const { data, error } = await res.json();`;
+      return `const res = await fetch("${url}", {
+  method: "${ep.method}",
+  headers: {
+    Authorization: \`Bearer \${process.env.CHEKUEIT_API_KEY}\`,${json ? '\n    "Content-Type": "application/json",' : ''}${idem ? `\n    "Idempotency-Key": "${idem}",` : ''}
+  },${json ? `\n  body: JSON.stringify(${json.replace(/\n/g, '\n  ')}),` : ''}
+});
+const { data, error } = await res.json();`;
+    }
+    const pyHeaders = `{"Authorization": f"Bearer {os.environ['CHEKUEIT_API_KEY']}"${idem ? `, "Idempotency-Key": "${idem}"` : ''}}`;
+    if (ep.file)
+      return `import os, requests
+
+with open("${file?.name ?? 'document.pdf'}", "rb") as f:
+    res = requests.post(
+        "${url}",
+        headers=${pyHeaders},
+        files={"file": f},${asyncMode ? '\n        data={"async": "true"},' : ''}
+        timeout=300,
+    )
+body = res.json()`;
+    const pyJson = json ? json.replace(/\btrue\b/g, 'True').replace(/\bfalse\b/g, 'False').replace(/\bnull\b/g, 'None') : '';
+    return `import os, requests
+
+res = requests.${ep.method.toLowerCase()}(
+    "${url}",
+    headers=${pyHeaders},${pyJson ? `\n    json=${pyJson.replace(/\n/g, '\n    ')},` : ''}
+    timeout=300,
+)
+body = res.json()`;
+  }, [base, path, idempotencyKey, ep, body, lang, file, asyncMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const canSend = !!apiKey && !keyProblem && !(ep.needsId && !verificationId.trim()) && !(ep.file && !file);
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card className="flex flex-col gap-4">
+        <CardHeader title="Request" description="Calls the real API with a test key. Results are real checks and count against your test quota." />
+        <Field label="Test API key" htmlFor="pg-key" hint="Kept in this tab's memory only. It is never saved or sent anywhere except the ChekueIT API.">
+          <Input
+            id="pg-key"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="chk_test_…"
+            value={apiKey}
+            onChange={(e) => onKeyChange(e.target.value.trim())}
+          />
+        </Field>
+        {keyProblem && <BaseNotice tone="elevated" icon={AlertTriangle}>{keyProblem}</BaseNotice>}
+        <Field label="Endpoint" htmlFor="pg-ep">
+          <Select id="pg-ep" value={endpointId} onChange={(e) => pickEndpoint(e.target.value)}>
+            {PLAY_ENDPOINTS.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.label} · {e.method} {e.path.split('?')[0]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {ep.needsId && (
+          <Field label="Verification ID" htmlFor="pg-id" hint="Filled in automatically after you create a verification.">
+            <Input id="pg-id" placeholder="ver_…" value={verificationId} onChange={(e) => setVerificationId(e.target.value)} />
+          </Field>
+        )}
+        {ep.file && (
+          <Field label="Document" htmlFor="pg-file" hint="PDF, PNG, JPEG or WebP. Analysis can take a minute or more; use async mode to get a 202 and poll.">
+            <input
+              id="pg-file"
+              type="file"
+              accept="application/pdf,image/png,image/jpeg,image/webp"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="block w-full text-[13px] text-ink-muted file:mr-3 file:h-9 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium"
+            />
+          </Field>
+        )}
+        {ep.method === 'POST' && !ep.file && (
+          <Field label="JSON body" htmlFor="pg-body">
+            <Textarea id="pg-body" rows={7} spellCheck={false} className="font-mono text-[12.5px]" value={body} onChange={(e) => setBody(e.target.value)} />
+          </Field>
+        )}
+        {ep.method === 'POST' && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="flex items-center gap-2.5 text-[13px] text-ink cursor-pointer">
+              <input type="checkbox" className="size-4 accent-[var(--color-brand)]" checked={asyncMode} onChange={(e) => setAsyncMode(e.target.checked)} />
+              Async mode (202, then poll)
+            </label>
+            <Field label="Idempotency-Key" htmlFor="pg-idem" optional>
+              <Input id="pg-idem" value={idempotencyKey} maxLength={255} onChange={(e) => setIdempotencyKey(e.target.value)} />
+            </Field>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="primary" icon={Send} loading={busy} disabled={!canSend} onClick={send}>
+            Send request
+          </Button>
+          {!apiKey && <span className="text-[13px] text-ink-muted">Paste a test key, or create one under API keys.</span>}
+        </div>
+        <div className="space-y-2">
+          <SegmentedControl
+            label="Code language"
+            value={lang}
+            onChange={setLang}
+            options={[
+              { value: 'curl', label: 'cURL' },
+              { value: 'node', label: 'Node.js' },
+              { value: 'python', label: 'Python' },
+            ]}
+          />
+          <CodeBlock code={snippet} copyId="snippet" />
+          <p className="text-xs text-ink-faint">Snippets read the key from the CHEKUEIT_API_KEY environment variable.</p>
+        </div>
+      </Card>
+
+      <Card className="flex flex-col gap-4 min-h-[320px]">
+        <CardHeader
+          title="Response"
+          action={
+            result && (
+              <div className="flex items-center gap-2">
+                <StatusCode code={result.status} />
+                <span className="text-[13px] text-ink-muted tabular-nums">{fmt(result.ms)} ms</span>
+              </div>
+            )
+          }
+        />
+        {error && <ErrorNotice error={error} />}
+        {busy && (
+          <p className="text-[13px] text-ink-muted">
+            Running a real verification. URL checks usually take a few seconds; documents can take a minute or more.
+          </p>
+        )}
+        {result ? (
+          <>
+            {result.headers.length > 0 && (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12.5px] font-mono">
+                {result.headers.map(([k, v]) => (
+                  <div key={k} className="contents">
+                    <dt className="text-ink-faint">{k}</dt>
+                    <dd className="text-ink break-all">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            <CodeBlock code={result.body} copyId="response" />
+          </>
+        ) : (
+          !busy && !error && <p className="text-[13px] text-ink-muted">Send a request to see the response, headers and timing.</p>
+        )}
+      </Card>
+    </div>
   );
 }
