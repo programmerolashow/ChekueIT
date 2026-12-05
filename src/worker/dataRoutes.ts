@@ -9,6 +9,17 @@ import { db } from '../server/db.ts';
 import { verifyNeonAuthToken, type AuthUser } from '../server/neonAuth.ts';
 import { verifyReportSignature } from '../server/reportIntegrity.ts';
 import { getSettings } from '../server/settings.ts';
+import {
+  API_SCOPES,
+  SCOPE_DESCRIPTIONS,
+  generateApiKey,
+  isApiScope,
+  periodEnd,
+  periodStart,
+  planFor,
+  type ApiEnvironment,
+} from '../server/apiPlatform.ts';
+import { EVENT_DESCRIPTIONS, WEBHOOK_EVENTS, deliver, encryptSecret, enqueueEvent, newWebhookSecret, validateWebhookUrl } from '../server/webhooks.ts';
 import { hasGlobalDataAccess, isAdminRole, permissionsFor, type AdminRole } from '../server/rbac.ts';
 
 type Role = 'user' | 'business' | 'admin';
@@ -506,29 +517,68 @@ data.patch('/organizations/:orgId/records/:recordId', requireUser, async (c) => 
 });
 
 // ─── Developer API keys ─────────────────────────────────────────────────────
+// Keys belong to a user, optionally on behalf of an organisation they own.
+// Organisation owners can see and revoke every key issued for their org.
 
 function keyOut(r: Record<string, unknown>) {
   return {
     id: r.id,
     ownerUid: r.owner_id,
+    ownerEmail: (r.owner_email as string | undefined) ?? undefined,
     orgId: r.org_id || undefined,
     name: r.name,
+    appName: r.app_name ?? null,
     keyPrefix: r.key_prefix,
+    environment: r.environment,
+    scopes: r.scopes ?? [],
     status: r.status,
     usageCount: Number(r.usage_count),
+    requests30d: r.requests_30d !== undefined ? Number(r.requests_30d) : undefined,
+    expiresAtIso: r.expires_at ? iso(r.expires_at) : null,
+    revokedAtIso: r.revoked_at ? iso(r.revoked_at) : null,
+    rotatedFrom: r.rotated_from ?? null,
     createdAtIso: iso(r.created_at),
     lastUsedAtIso: r.last_used_at ? iso(r.last_used_at) : null,
   };
 }
 
+/** Keys the caller manages: their own, plus keys of organisations they own. */
+async function manageableKey(me: Caller, id: string) {
+  const sql = db();
+  const [row] = await sql`
+    SELECT k.* FROM api_keys k
+    WHERE k.id = ${id} AND (k.owner_id = ${me.uid} OR k.org_id IN (
+      SELECT org_id FROM organization_members WHERE user_id = ${me.uid} AND member_role = 'owner'))`;
+  return row ?? null;
+}
+
 data.get('/api-keys', requireUser, async (c) => {
   const me = c.get('caller')!;
   const sql = db();
-  const rows = me.isAdmin
-    ? await sql`SELECT * FROM api_keys ORDER BY created_at DESC LIMIT 200`
-    : await sql`SELECT * FROM api_keys WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 200`;
-  return c.json({ keys: rows.map(keyOut) });
+  const rows = await sql`
+    SELECT k.*, u.email AS owner_email,
+           (SELECT count(*) FROM api_requests r WHERE r.key_id = k.id AND r.created_at > now() - interval '30 days') AS requests_30d
+    FROM api_keys k JOIN app_users u ON u.id = k.owner_id
+    WHERE k.owner_id = ${me.uid} OR k.org_id IN (
+      SELECT org_id FROM organization_members WHERE user_id = ${me.uid} AND member_role = 'owner')
+    ORDER BY k.created_at DESC LIMIT 200`;
+  return c.json({ keys: rows.map(keyOut), scopes: API_SCOPES.map((s) => ({ id: s, description: SCOPE_DESCRIPTIONS[s] })) });
 });
+
+async function issueKey(
+  me: Caller,
+  opts: { name: string; appName: string | null; environment: ApiEnvironment; scopes: string[]; orgId: string | null; expiresAt: string | null; rotatedFrom: string | null }
+) {
+  const { secret, prefix, hash } = generateApiKey(opts.environment);
+  const id = makeId('key');
+  const sql = db();
+  const [row] = await sql`
+    INSERT INTO api_keys (id, owner_id, org_id, name, app_name, key_prefix, key_hash, environment, scopes, expires_at, rotated_from, created_by)
+    VALUES (${id}, ${me.uid}, ${opts.orgId}, ${opts.name}, ${opts.appName}, ${prefix}, ${hash}, ${opts.environment}, ${opts.scopes},
+            ${opts.expiresAt}, ${opts.rotatedFrom}, ${me.uid})
+    RETURNING *`;
+  return { row, secret };
+}
 
 // The raw secret is generated here and returned once; only its SHA-256 is stored.
 data.post('/api-keys', requireUser, async (c) => {
@@ -536,30 +586,238 @@ data.post('/api-keys', requireUser, async (c) => {
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const name = str(b.name, 100);
   if (!len(name, 2, 100)) return c.json({ error: 'Key name must be 2-100 characters.' }, 400);
-  const rawSecret = `chk_live_${crypto.randomBytes(24).toString('hex')}`;
-  const keyPrefix = rawSecret.slice(0, 15);
-  const keyHash = crypto.createHash('sha256').update(rawSecret).digest('hex');
-  const id = makeId('key');
+  const environment: ApiEnvironment = b.environment === 'live' ? 'live' : 'test';
+  const scopes = Array.isArray(b.scopes) ? [...new Set(b.scopes.map(String))] : [...API_SCOPES];
+  if (!scopes.length || scopes.some((s) => !isApiScope(s))) return c.json({ error: 'Choose at least one valid scope.' }, 400);
+  let expiresAt: string | null = null;
+  if (b.expiresInDays !== undefined && b.expiresInDays !== null && b.expiresInDays !== '') {
+    const days = Number(b.expiresInDays);
+    if (!Number.isInteger(days) || days < 1 || days > 730) return c.json({ error: 'Expiry must be 1-730 days.' }, 400);
+    expiresAt = new Date(Date.now() + days * 86400_000).toISOString();
+  }
+  const appName = str(b.appName, 80) || null;
   const orgId = await permittedOrgId(me, b.orgId);
+  if (b.orgId && !orgId) return c.json({ error: 'You are not a member of that organisation.' }, 403);
   const sql = db();
-  const [row] = await sql`
-    INSERT INTO api_keys (id, owner_id, org_id, name, key_prefix, key_hash)
-    VALUES (${id}, ${me.uid}, ${orgId}, ${name}, ${keyPrefix}, ${keyHash}) RETURNING *`;
-  await audit(me, 'API_KEY_CREATED', 'apiKey', id, `Issued API key "${name}" (${keyPrefix}...).`);
-  return c.json({ record: keyOut(row), rawSecret });
+  const plan = await planFor(me.uid);
+  const [{ n }] = await sql`SELECT count(*)::int AS n FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active'`;
+  if (n >= plan.maxKeys) return c.json({ error: `Your plan allows ${plan.maxKeys} active keys. Revoke one first.` }, 409);
+  const access = await sql`SELECT access FROM api_accounts WHERE user_id = ${me.uid}`;
+  if (access[0]?.access === 'suspended') return c.json({ error: 'API access is suspended for this account.' }, 403);
+  const { row, secret } = await issueKey(me, { name, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null });
+  await audit(me, 'API_KEY_CREATED', 'apiKey', String(row.id), `Issued ${environment} API key "${name}" (${row.key_prefix}...) with scopes ${scopes.join(', ')}.`);
+  return c.json({ record: keyOut(row), rawSecret: secret });
+});
+
+/** Rotation: a new key with the same settings; the old one stops working now. */
+data.post('/api-keys/:id/rotate', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
+  const old = await manageableKey(me, id);
+  if (!old || old.status !== 'active') return c.json({ error: 'Active key not found.' }, 404);
+  const sql = db();
+  const { row, secret } = await issueKey(me, {
+    name: String(old.name),
+    appName: (old.app_name as string | null) ?? null,
+    environment: old.environment as ApiEnvironment,
+    scopes: (old.scopes as string[]) ?? [],
+    orgId: (old.org_id as string | null) ?? null,
+    expiresAt: old.expires_at ? iso(old.expires_at) : null,
+    rotatedFrom: id,
+  });
+  await sql`UPDATE api_keys SET status = 'revoked', revoked_at = now() WHERE id = ${id}`;
+  await audit(me, 'API_KEY_ROTATED', 'apiKey', id, `Rotated API key "${old.name}" (${old.key_prefix}...) to ${row.key_prefix}....`);
+  return c.json({ record: keyOut(row), rawSecret: secret });
 });
 
 data.post('/api-keys/:id/revoke', requireUser, async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
+  const key = await manageableKey(me, id);
+  if (!key) return c.json({ error: 'Not found.' }, 404);
   const sql = db();
-  const rows = me.isAdmin
-    ? await sql`UPDATE api_keys SET status = 'revoked' WHERE id = ${id} RETURNING name`
-    : await sql`UPDATE api_keys SET status = 'revoked' WHERE id = ${id} AND owner_id = ${me.uid} RETURNING name`;
-  if (!rows.length) return c.json({ error: 'Not found.' }, 404);
-  await audit(me, 'API_KEY_REVOKED', 'apiKey', id, `Revoked API key "${rows[0].name}".`);
+  await sql`UPDATE api_keys SET status = 'revoked', revoked_at = COALESCE(revoked_at, now()) WHERE id = ${id}`;
+  await audit(me, 'API_KEY_REVOKED', 'apiKey', id, `Revoked API key "${key.name}" (${key.key_prefix}...).`);
   return c.json({ ok: true });
+});
+
+// ─── Developer dashboard: usage, request log, webhooks ─────────────────────
+
+data.get('/developer/overview', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const env: ApiEnvironment = c.req.query('environment') === 'live' ? 'live' : 'test';
+  const sql = db();
+  const plan = await planFor(me.uid);
+  const start = periodStart().toISOString();
+  const [[totals], byEndpoint, errors, daily, recent, [wh], [keys]] = await Promise.all([
+    sql`SELECT count(*)::int AS requests, count(*) FILTER (WHERE status_code < 400)::int AS succeeded,
+               count(*) FILTER (WHERE status_code >= 400)::int AS failed, count(*) FILTER (WHERE billable)::int AS billable,
+               COALESCE(round(avg(duration_ms)), 0)::int AS avg_ms
+        FROM api_requests WHERE owner_id = ${me.uid} AND environment = ${env} AND created_at >= ${start}`,
+    sql`SELECT endpoint, count(*)::int AS requests, COALESCE(round(avg(duration_ms)), 0)::int AS avg_ms
+        FROM api_requests WHERE owner_id = ${me.uid} AND environment = ${env} AND created_at >= ${start}
+        GROUP BY endpoint ORDER BY requests DESC LIMIT 12`,
+    sql`SELECT COALESCE(error_code, 'HTTP_' || status_code) AS code, count(*)::int AS n
+        FROM api_requests WHERE owner_id = ${me.uid} AND environment = ${env} AND status_code >= 400 AND created_at >= ${start}
+        GROUP BY 1 ORDER BY n DESC LIMIT 10`,
+    sql`SELECT to_char(d, 'YYYY-MM-DD') AS day,
+               (SELECT count(*)::int FROM api_requests r WHERE r.owner_id = ${me.uid} AND r.environment = ${env}
+                  AND r.created_at >= d AND r.created_at < d + interval '1 day') AS requests,
+               (SELECT count(*)::int FROM api_requests r WHERE r.owner_id = ${me.uid} AND r.environment = ${env}
+                  AND r.status_code >= 400 AND r.created_at >= d AND r.created_at < d + interval '1 day') AS failed
+        FROM generate_series(date_trunc('day', now()) - interval '29 days', date_trunc('day', now()), interval '1 day') AS d ORDER BY d`,
+    sql`SELECT r.id, r.method, r.endpoint, r.status_code, r.error_code, r.duration_ms, r.verification_id, r.created_at, k.key_prefix
+        FROM api_requests r LEFT JOIN api_keys k ON k.id = r.key_id
+        WHERE r.owner_id = ${me.uid} AND r.environment = ${env} ORDER BY r.created_at DESC LIMIT 50`,
+    sql`SELECT count(*) FILTER (WHERE d.status = 'succeeded')::int AS succeeded, count(*) FILTER (WHERE d.status = 'failed')::int AS failed,
+               count(*) FILTER (WHERE d.status = 'pending')::int AS pending
+        FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id
+        WHERE d.owner_id = ${me.uid} AND e.environment = ${env} AND d.created_at >= ${start}`,
+    sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM api_keys WHERE owner_id = ${me.uid} AND environment = ${env}`,
+  ]);
+  const quota = env === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota;
+  return c.json({
+    environment: env,
+    plan: { ...plan },
+    period: { start, end: periodEnd().toISOString() },
+    quota: { limit: quota, used: totals.billable, remaining: Math.max(0, quota - totals.billable) },
+    totals,
+    byEndpoint,
+    errors,
+    daily,
+    recent: recent.map((r) => ({
+      id: r.id,
+      method: r.method,
+      endpoint: r.endpoint,
+      statusCode: r.status_code,
+      errorCode: r.error_code,
+      durationMs: r.duration_ms,
+      verificationId: r.verification_id,
+      keyPrefix: r.key_prefix,
+      createdAtIso: iso(r.created_at),
+    })),
+    webhooks: wh,
+    activeKeys: keys.active,
+  });
+});
+
+function webhookOut(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    url: r.url,
+    description: r.description ?? null,
+    events: r.events,
+    environment: r.environment,
+    status: r.status,
+    disabledReason: r.disabled_reason ?? null,
+    secretPrefix: r.secret_prefix,
+    createdAtIso: iso(r.created_at),
+  };
+}
+
+data.get('/developer/webhooks', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const sql = db();
+  const [endpoints, deliveries] = await Promise.all([
+    sql`SELECT * FROM webhook_endpoints WHERE owner_id = ${me.uid} ORDER BY created_at DESC`,
+    sql`SELECT d.id, d.endpoint_id, d.event, d.status, d.attempts, d.last_status_code, d.last_error, d.last_duration_ms,
+               d.next_attempt_at, d.created_at, d.delivered_at
+        FROM webhook_deliveries d WHERE d.owner_id = ${me.uid} ORDER BY d.created_at DESC LIMIT 50`,
+  ]);
+  return c.json({
+    endpoints: endpoints.map(webhookOut),
+    deliveries: deliveries.map((d) => ({
+      id: d.id,
+      endpointId: d.endpoint_id,
+      event: d.event,
+      status: d.status,
+      attempts: d.attempts,
+      lastStatusCode: d.last_status_code,
+      lastError: d.last_error,
+      lastDurationMs: d.last_duration_ms,
+      nextAttemptAtIso: d.next_attempt_at ? iso(d.next_attempt_at) : null,
+      createdAtIso: iso(d.created_at),
+      deliveredAtIso: d.delivered_at ? iso(d.delivered_at) : null,
+    })),
+    events: WEBHOOK_EVENTS.map((e) => ({ id: e, description: EVENT_DESCRIPTIONS[e] })),
+  });
+});
+
+data.post('/developer/webhooks', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const check = await validateWebhookUrl(b.url);
+  if (check.ok === false) return c.json({ error: check.error }, 400);
+  const events = Array.isArray(b.events) ? [...new Set(b.events.map(String))] : [];
+  if (!events.length || events.some((e) => !(WEBHOOK_EVENTS as readonly string[]).includes(e))) return c.json({ error: 'Choose at least one event.' }, 400);
+  const environment: ApiEnvironment = b.environment === 'live' ? 'live' : 'test';
+  const sql = db();
+  const plan = await planFor(me.uid);
+  const [{ n }] = await sql`SELECT count(*)::int AS n FROM webhook_endpoints WHERE owner_id = ${me.uid}`;
+  if (n >= plan.maxWebhooks) return c.json({ error: `Your plan allows ${plan.maxWebhooks} webhook endpoints.` }, 409);
+  const secret = newWebhookSecret();
+  const id = `whk_${crypto.randomBytes(12).toString('hex')}`;
+  const [row] = await sql`
+    INSERT INTO webhook_endpoints (id, owner_id, environment, url, description, events, secret_encrypted, secret_prefix)
+    VALUES (${id}, ${me.uid}, ${environment}, ${check.url}, ${str(b.description, 200) || null}, ${events}, ${encryptSecret(secret)}, ${secret.slice(0, 12)})
+    RETURNING *`;
+  await audit(me, 'WEBHOOK_CREATED', 'webhook', id, `Added ${environment} webhook ${check.url.slice(0, 200)}.`);
+  return c.json({ endpoint: webhookOut(row), secret });
+});
+
+data.post('/developer/webhooks/:id/enable', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const sql = db();
+  const rows = await sql`UPDATE webhook_endpoints SET status = 'active', disabled_reason = NULL, consecutive_failures = 0, updated_at = now()
+                         WHERE id = ${id} AND owner_id = ${me.uid} RETURNING *`;
+  if (!rows.length) return c.json({ error: 'Not found.' }, 404);
+  return c.json({ endpoint: webhookOut(rows[0]) });
+});
+
+data.post('/developer/webhooks/:id/disable', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const sql = db();
+  const rows = await sql`UPDATE webhook_endpoints SET status = 'disabled', disabled_reason = 'Disabled by you.', updated_at = now()
+                         WHERE id = ${id} AND owner_id = ${me.uid} RETURNING *`;
+  if (!rows.length) return c.json({ error: 'Not found.' }, 404);
+  return c.json({ endpoint: webhookOut(rows[0]) });
+});
+
+data.delete('/developer/webhooks/:id', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const sql = db();
+  const rows = await sql`DELETE FROM webhook_endpoints WHERE id = ${id} AND owner_id = ${me.uid} RETURNING url`;
+  if (!rows.length) return c.json({ error: 'Not found.' }, 404);
+  await audit(me, 'WEBHOOK_DELETED', 'webhook', id, `Removed webhook ${String(rows[0].url).slice(0, 200)}.`);
+  return c.json({ ok: true });
+});
+
+data.post('/developer/webhooks/:id/test', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const sql = db();
+  const [ep] = await sql`SELECT id, environment FROM webhook_endpoints WHERE id = ${id} AND owner_id = ${me.uid}`;
+  if (!ep) return c.json({ error: 'Not found.' }, 404);
+  const [deliveryId] = await enqueueEvent(me.uid, ep.environment as ApiEnvironment, 'webhook.test', { message: 'Test event from the ChekueIT dashboard.' }, id);
+  const outcome = await deliver(deliveryId);
+  return c.json({ deliveryId, status: outcome.status, responseStatus: outcome.statusCode });
+});
+
+/** Manual retry of a failed delivery (resets the schedule). */
+data.post('/developer/deliveries/:id/retry', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const sql = db();
+  const rows = await sql`UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = now(), attempts = 0
+                         WHERE id = ${id} AND owner_id = ${me.uid} AND status = 'failed' RETURNING id`;
+  if (!rows.length) return c.json({ error: 'Only failed deliveries can be retried.' }, 409);
+  const outcome = await deliver(id);
+  return c.json({ status: outcome.status, responseStatus: outcome.statusCode });
 });
 
 // ─── Shared reports (public read) ───────────────────────────────────────────

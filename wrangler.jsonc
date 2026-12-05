@@ -18,6 +18,8 @@
   "vars": {
     "NODE_ENV": "production"
   },
+  // Every minute: webhook retries, stuck-job timeouts; health checks every 15 min.
+  "triggers": { "crons": ["* * * * *"] },
   "ratelimits": [
     // Per client IP (CF-Connecting-IP). Counters are per Cloudflare location.
     { "name": "ANALYSIS_LIMITER", "namespace_id": "1001", "simple": { "limit": 35, "period": 60 } },

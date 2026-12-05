@@ -1,0 +1,906 @@
+/**
+ * ChekueIT public API, version 1 (mounted at /api/v1).
+ *
+ * Independent of the web app's session auth: every call authenticates with an
+ * API key (Authorization: Bearer chk_test_… / chk_live_…). Each request is
+ * logged to api_requests, which is the only source for usage, quotas, rate
+ * limits and analytics. Responses use one envelope:
+ *   { success: true,  data, meta: { request_id, timestamp, environment } }
+ *   { success: false, error: { code, message, details? }, meta }
+ */
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import {
+  API_SCOPES,
+  ApiError,
+  claimIdempotency,
+  newRequestId,
+  newVerificationId,
+  parseApiKey,
+  periodEnd,
+  periodStart,
+  planFor,
+  releaseIdempotency,
+  requestsLastMinute,
+  resolveApiKey,
+  sha256Hex,
+  storeIdempotency,
+  usedThisPeriod,
+  type ApiEnvironment,
+  type ApiErrorCode,
+  type ApiScope,
+  type ResolvedKey,
+} from '../server/apiPlatform.ts';
+import { documentResult, urlResult, type PublicResult } from '../server/apiResults.ts';
+import { db } from '../server/db.ts';
+import { analyzeDocument } from '../server/documentAnalyzer.ts';
+import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime } from '../server/documentPipeline.ts';
+import { QrDecodeError, decodeQrImage } from '../server/qrDecode.ts';
+import { signReport } from '../server/reportIntegrity.ts';
+import { getSettings } from '../server/settings.ts';
+import { analyzeUrl } from '../server/urlAnalyzer.ts';
+import {
+  WEBHOOK_EVENTS,
+  deliver,
+  encryptSecret,
+  enqueueEvent,
+  newWebhookSecret,
+  validateWebhookUrl,
+  type WebhookEvent,
+} from '../server/webhooks.ts';
+
+type V1Env = {
+  Variables: {
+    requestId: string;
+    startedAt: number;
+    apiKey?: ResolvedKey;
+    billable?: boolean;
+    verificationId?: string;
+    errorCode?: string;
+  };
+};
+
+export const API_VERSION = '2026-12-05';
+const JOB_TIMEOUT_MINUTES = 5;
+/** Queued (cron-run) document jobs get longer before they count as stuck. */
+const QUEUED_TIMEOUT_MINUTES = 15;
+
+export const v1 = new Hono<V1Env>();
+
+/* --------------------------------------------------------------- Helpers */
+
+function meta(c: Context<V1Env>) {
+  return { request_id: c.get('requestId'), timestamp: new Date().toISOString(), environment: c.get('apiKey')?.environment ?? null };
+}
+
+function ok(c: Context<V1Env>, data: unknown, status: 200 | 201 | 202 = 200) {
+  return c.json({ success: true, data, meta: meta(c) }, status);
+}
+
+function fail(c: Context<V1Env>, err: ApiError) {
+  c.set('errorCode', err.code);
+  return c.json(
+    { success: false, error: { code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) }, meta: meta(c) },
+    err.status as 400
+  );
+}
+
+function iso(v: unknown): string | null {
+  if (!v) return null;
+  return v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString();
+}
+
+function clientIp(c: Context): string | null {
+  return c.req.header('cf-connecting-ip') ?? null;
+}
+
+/** waitUntil when running on Workers; plain fire-and-forget elsewhere (tests). */
+function background(c: Context, p: Promise<unknown>) {
+  const safe = p.catch((err) => console.error('[v1] background task failed:', err));
+  try {
+    c.executionCtx.waitUntil(safe);
+  } catch {
+    void safe;
+  }
+}
+
+/* ------------------------------------------------------ Request lifecycle */
+
+v1.use('*', async (c, next) => {
+  c.set('requestId', newRequestId());
+  c.set('startedAt', Date.now());
+  await next();
+  c.header('X-Request-Id', c.get('requestId'));
+  c.header('ChekueIT-Version', API_VERSION);
+  const key = c.get('apiKey');
+  // Requests without a resolvable key are not attributed to anyone.
+  const sql = db();
+  const path = c.req.routePath && c.req.routePath !== '/*' ? c.req.routePath : c.req.path;
+  background(
+    c,
+    sql`INSERT INTO api_requests (id, key_id, owner_id, org_id, environment, method, endpoint, status_code, error_code, duration_ms, billable, verification_id, ip)
+        VALUES (${c.get('requestId')}, ${key?.id ?? null}, ${key?.ownerId ?? null}, ${key?.orgId ?? null}, ${key?.environment ?? null},
+                ${c.req.method}, ${path.replace(/^\/api/, '').slice(0, 120)}, ${c.res.status}, ${c.get('errorCode') ?? null},
+                ${Date.now() - c.get('startedAt')}, ${c.get('billable') === true && c.res.status < 300}, ${c.get('verificationId') ?? null}, ${clientIp(c)})`
+  );
+  if (key) {
+    background(c, sql`UPDATE api_keys SET usage_count = usage_count + 1, last_used_at = now() WHERE id = ${key.id}`);
+  }
+});
+
+// Hono routes thrown errors here (not through middleware try/catch).
+v1.onError((err, c) => {
+  if (err instanceof ApiError) return fail(c, err);
+  console.error('[v1] unhandled error:', err);
+  return fail(c, new ApiError('INTERNAL_SERVER_ERROR', 'Something went wrong on our side. Retry later; if it persists, contact support with the request_id.'));
+});
+
+/* -------------------------------------------------------------- Public */
+
+v1.get('/', (c) =>
+  ok(c, {
+    name: 'ChekueIT API',
+    version: 'v1',
+    api_version: API_VERSION,
+    documentation: '/developers/docs',
+    openapi: '/api/v1/openapi.json',
+    status: '/status',
+  })
+);
+
+/* ------------------------------------------------------------------ Auth */
+
+const authenticate: MiddlewareHandler<V1Env> = async (c, next) => {
+  const authz = c.req.header('authorization') ?? '';
+  const raw = authz.startsWith('Bearer ') ? authz.slice(7) : c.req.header('x-api-key');
+  const secret = parseApiKey(raw);
+  if (!secret) throw new ApiError('INVALID_API_KEY', 'Provide a valid API key: Authorization: Bearer chk_test_… or chk_live_…');
+  const resolved = await resolveApiKey(secret);
+  if ('problem' in resolved) {
+    const messages: Record<string, string> = {
+      INVALID_API_KEY: 'This API key is not valid.',
+      API_KEY_REVOKED: 'This API key has been revoked. Create a new key in the developer dashboard.',
+      API_KEY_EXPIRED: 'This API key has expired. Create or rotate a key in the developer dashboard.',
+      ACCOUNT_SUSPENDED: 'The account that owns this key is suspended.',
+      API_ACCESS_SUSPENDED: 'API access is suspended for this account. Contact support.',
+    };
+    throw new ApiError(resolved.problem, messages[resolved.problem]);
+  }
+  c.set('apiKey', resolved.key);
+
+  // Per-key rate limit from the plan (counts every request in the last 60 s).
+  const plan = await planFor(resolved.key.ownerId);
+  const recent = await requestsLastMinute(resolved.key.id);
+  const resetAt = Math.ceil(Date.now() / 1000) + 60;
+  c.header('X-RateLimit-Limit', String(plan.ratePerMinute));
+  c.header('X-RateLimit-Remaining', String(Math.max(0, plan.ratePerMinute - recent - 1)));
+  c.header('X-RateLimit-Reset', String(resetAt));
+  if (recent >= plan.ratePerMinute) {
+    c.header('Retry-After', '60');
+    throw new ApiError('RATE_LIMIT_EXCEEDED', `Rate limit of ${plan.ratePerMinute} requests per minute exceeded for this key.`, { limit: plan.ratePerMinute, reset: resetAt });
+  }
+  await next();
+};
+
+function scope(required: ApiScope): MiddlewareHandler<V1Env> {
+  return async (c, next) => {
+    if (!c.get('apiKey')!.scopes.includes(required)) {
+      throw new ApiError('INSUFFICIENT_PERMISSIONS', `This API key lacks the "${required}" scope.`, { required_scope: required });
+    }
+    await next();
+  };
+}
+
+/** Maintenance + monthly quota, checked before any verification work is accepted. */
+const acceptVerification: MiddlewareHandler<V1Env> = async (c, next) => {
+  const settings = await getSettings();
+  if (settings.maintenance_mode.enabled) throw new ApiError('SERVICE_MAINTENANCE', settings.maintenance_mode.message);
+  const key = c.get('apiKey')!;
+  const plan = await planFor(key.ownerId);
+  const quota = key.environment === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota;
+  const used = await usedThisPeriod(key.ownerId, key.environment);
+  c.header('X-Quota-Limit', String(quota));
+  c.header('X-Quota-Remaining', String(Math.max(0, quota - used)));
+  if (used >= quota) {
+    throw new ApiError('QUOTA_EXCEEDED', `Monthly ${key.environment} quota of ${quota} verifications is used up. It resets on ${periodEnd().toISOString().slice(0, 10)}.`, {
+      quota,
+      used,
+      resets_at: periodEnd().toISOString(),
+    });
+  }
+  await next();
+};
+
+v1.use('/verify/*', authenticate);
+v1.use('/verifications', authenticate);
+v1.use('/verifications/*', authenticate);
+v1.use('/issuers/*', authenticate);
+v1.use('/account', authenticate);
+v1.use('/usage', authenticate);
+v1.use('/usage/*', authenticate);
+v1.use('/webhooks', authenticate);
+v1.use('/webhooks/*', authenticate);
+
+/* ------------------------------------------------------- Input parsing */
+
+interface ParsedFile {
+  bytes: Buffer;
+  fileName: string;
+}
+
+interface ParsedInput {
+  fields: Record<string, unknown>;
+  file: ParsedFile | null;
+  rawForHash: string;
+}
+
+/** Accepts application/json (base64 files) or multipart/form-data (field "file"). */
+async function parseInput(c: Context<V1Env>, fileFields: string[]): Promise<ParsedInput> {
+  const type = c.req.header('content-type') ?? '';
+  if (type.startsWith('multipart/form-data')) {
+    const form = await c.req.parseBody().catch(() => null);
+    if (!form) throw new ApiError('INVALID_REQUEST', 'The multipart body could not be parsed.');
+    const fields: Record<string, unknown> = {};
+    let file: ParsedFile | null = null;
+    for (const [k, v] of Object.entries(form)) {
+      if (typeof v === 'string') fields[k] = v;
+      else if (v instanceof File && k === 'file') file = { bytes: Buffer.from(await v.arrayBuffer()), fileName: v.name || 'upload' };
+    }
+    if (typeof fields.async === 'string') fields.async = fields.async === 'true';
+    return { fields, file, rawForHash: `${JSON.stringify(fields)}|${file ? sha256Hex(file.bytes) : ''}` };
+  }
+  let body: Record<string, unknown>;
+  try {
+    body = (await c.req.json()) as Record<string, unknown>;
+  } catch {
+    throw new ApiError('INVALID_REQUEST', 'Send a JSON body (Content-Type: application/json) or multipart/form-data.');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('INVALID_REQUEST', 'The request body must be a JSON object.');
+  let file: ParsedFile | null = null;
+  for (const f of fileFields) {
+    if (typeof body[f] === 'string') {
+      const b64 = String(body[f]).replace(/^data:[^;]+;base64,/, '');
+      if (!/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw new ApiError('INVALID_REQUEST', `${f} must be base64-encoded.`);
+      file = { bytes: Buffer.from(b64, 'base64'), fileName: typeof body.file_name === 'string' ? body.file_name.slice(0, 200) : 'upload' };
+      break;
+    }
+  }
+  return { fields: body, file, rawForHash: JSON.stringify(body) };
+}
+
+function optString(v: unknown, field: string, max: number): string | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  if (typeof v !== 'string') throw new ApiError('INVALID_REQUEST', `${field} must be a string.`);
+  if (v.length > max) throw new ApiError('INVALID_REQUEST', `${field} must be at most ${max} characters.`);
+  return v.trim();
+}
+
+function metadataOf(v: unknown): Record<string, string> {
+  if (v === undefined || v === null) return {};
+  if (typeof v !== 'object' || Array.isArray(v)) throw new ApiError('INVALID_REQUEST', 'metadata must be an object of string values.');
+  const entries = Object.entries(v as Record<string, unknown>);
+  if (entries.length > 20) throw new ApiError('INVALID_REQUEST', 'metadata may hold at most 20 keys.');
+  const out: Record<string, string> = {};
+  for (const [k, val] of entries) {
+    if (k.length > 40 || typeof val !== 'string' || val.length > 500) throw new ApiError('INVALID_REQUEST', 'metadata keys ≤ 40 chars, values must be strings ≤ 500 chars.');
+    out[k] = val;
+  }
+  return out;
+}
+
+async function uploadLimitBytes(ownerId: string): Promise<number> {
+  const [settings, plan] = await Promise.all([getSettings(), planFor(ownerId)]);
+  return Math.min(settings.upload_max_mb, plan.maxUploadMb) * 1024 * 1024;
+}
+
+/* ------------------------------------------------------- Verification jobs */
+
+type JobType = 'url' | 'qr' | 'document' | 'issuer_document';
+
+interface JobSpec {
+  type: JobType;
+  inputSummary: Record<string, unknown>;
+  metadata: Record<string, string>;
+  run: () => Promise<PublicResult>;
+  /** Set for jobs that must run from the cron when async (long AI work). */
+  queuedInput?: { fields: Record<string, unknown>; file: ParsedFile };
+}
+
+function verificationOut(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    object: 'verification',
+    type: r.type,
+    status: r.status,
+    environment: r.environment,
+    input: r.input_summary,
+    metadata: r.metadata ?? {},
+    result: r.status === 'completed' ? r.result : null,
+    error: r.status === 'failed' ? { code: r.error_code, message: r.error_message } : null,
+    created_at: iso(r.created_at),
+    completed_at: iso(r.completed_at),
+  };
+}
+
+function eventsFor(type: JobType, result: PublicResult): WebhookEvent[] {
+  const ev: WebhookEvent[] = ['verification.completed'];
+  if (result.verdict === 'high_risk') ev.push('verification.high_risk');
+  if (type === 'url' && result.verdict === 'high_risk') ev.push('url.high_risk');
+  if (type === 'qr' && (result.verdict === 'suspicious' || result.verdict === 'high_risk')) ev.push('qr.suspicious');
+  if ((type === 'document' || type === 'issuer_document') && result.verdict === 'verified') ev.push('document.verified');
+  if (type === 'document' && (result.verdict === 'suspicious' || result.verdict === 'high_risk')) ev.push('document.suspicious');
+  return ev;
+}
+
+async function emit(key: ResolvedKey, events: WebhookEvent[], data: Record<string, unknown>) {
+  const ids: string[] = [];
+  for (const e of events) ids.push(...(await enqueueEvent(key.ownerId, key.environment, e, data)));
+  // First attempt right away; failures are retried by the cron trigger.
+  await Promise.all(ids.map((id) => deliver(id).catch(() => undefined)));
+}
+
+async function executeJob(key: ResolvedKey, id: string, spec: JobSpec): Promise<void> {
+  const sql = db();
+  // Atomic claim: a job runs once even if the request and the cron both see it.
+  const claimed = await sql`UPDATE api_verifications SET status = 'processing', started_at = now() WHERE id = ${id} AND status = 'queued' RETURNING id`;
+  if (!claimed.length) return;
+  await sql`DELETE FROM api_job_inputs WHERE verification_id = ${id}`;
+  try {
+    const result = await spec.run();
+    const [row] = await sql`
+      UPDATE api_verifications SET status = 'completed', result = ${JSON.stringify(result)}::jsonb, completed_at = now()
+      WHERE id = ${id} AND status = 'processing' RETURNING *`;
+    if (row) await emit(key, eventsFor(spec.type, result), { verification: verificationOut(row) });
+  } catch (err) {
+    const known = err instanceof ApiError;
+    const code = known ? err.code : 'VERIFICATION_FAILED';
+    const message = known ? err.message : 'The verification could not be completed. No result was produced; retry the request.';
+    console.error(`[v1] job ${id} failed:`, err);
+    const [row] = await sql`
+      UPDATE api_verifications SET status = 'failed', error_code = ${code}, error_message = ${message}, completed_at = now()
+      WHERE id = ${id} AND status = 'processing' RETURNING *`;
+    if (row) await emit(key, ['verification.failed'], { verification: verificationOut(row) });
+  }
+}
+
+/**
+ * Creates the job and either waits for it (default) or returns 202 and
+ * finishes in the background (async: true). Idempotency-Key makes retries safe.
+ */
+async function submit(c: Context<V1Env>, input: ParsedInput, build: () => Promise<JobSpec>) {
+  const key = c.get('apiKey')!;
+  const idemKey = c.req.header('idempotency-key')?.trim();
+  if (idemKey !== undefined && (idemKey.length < 1 || idemKey.length > 255)) {
+    throw new ApiError('INVALID_REQUEST', 'Idempotency-Key must be 1–255 characters.');
+  }
+  if (idemKey) {
+    const claim = await claimIdempotency(key.id, idemKey, sha256Hex(`${c.req.method} ${c.req.path}|${input.rawForHash}`));
+    if (claim.kind === 'replay') {
+      c.header('Idempotent-Replayed', 'true');
+      return c.json(claim.body as object, claim.status as 200);
+    }
+    if (claim.kind === 'conflict') {
+      throw new ApiError(
+        'IDEMPOTENCY_CONFLICT',
+        claim.reason === 'in_progress'
+          ? 'A request with this Idempotency-Key is still being processed.'
+          : 'This Idempotency-Key was already used with a different request body.'
+      );
+    }
+  }
+  try {
+    const spec = await build();
+    const id = newVerificationId();
+    const sql = db();
+    const [row] = await sql`
+      INSERT INTO api_verifications (id, key_id, owner_id, org_id, environment, type, status, input_summary, metadata)
+      VALUES (${id}, ${key.id}, ${key.ownerId}, ${key.orgId}, ${key.environment}, ${spec.type}, 'queued',
+              ${JSON.stringify(spec.inputSummary)}::jsonb, ${JSON.stringify(spec.metadata)}::jsonb)
+      RETURNING *`;
+    c.set('billable', true);
+    c.set('verificationId', id);
+    let status: 200 | 202;
+    let body: unknown;
+    if (input.fields.async === true) {
+      if (spec.queuedInput) {
+        // Picked up by the cron within about a minute.
+        await sql`INSERT INTO api_job_inputs (verification_id, fields, file_base64, file_name)
+                  VALUES (${id}, ${JSON.stringify(spec.queuedInput.fields)}::jsonb, ${spec.queuedInput.file.bytes.toString('base64')}, ${spec.queuedInput.file.fileName})`;
+      } else {
+        background(c, executeJob(key, id, spec));
+      }
+      status = 202;
+      body = { success: true, data: { ...verificationOut(row), status: spec.queuedInput ? 'queued' : 'processing' }, meta: meta(c) };
+    } else {
+      await executeJob(key, id, spec);
+      const [done] = await sql`SELECT * FROM api_verifications WHERE id = ${id}`;
+      status = 200;
+      body = { success: true, data: verificationOut(done), meta: meta(c) };
+    }
+    if (idemKey) await storeIdempotency(key.id, idemKey, status, body);
+    return c.json(body as object, status);
+  } catch (err) {
+    if (idemKey) {
+      if (err instanceof ApiError && err.status < 500) {
+        const body = { success: false, error: { code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) }, meta: meta(c) };
+        await storeIdempotency(key.id, idemKey, err.status, body);
+      } else {
+        await releaseIdempotency(key.id, idemKey);
+      }
+    }
+    throw err;
+  }
+}
+
+/* -------------------------------------------------------------- URL / QR */
+
+async function runUrl(raw: string, intendedPurpose?: string, expectedDomain?: string): Promise<PublicResult> {
+  const settings = await getSettings();
+  const report = signReport(
+    await analyzeUrl({
+      rawInput: raw,
+      intendedPurpose,
+      expectedDomain,
+      minProvidersForSafe: settings.intel_min_providers_for_safe,
+      disabledProviders: settings.providers_disabled,
+    })
+  );
+  return urlResult(report);
+}
+
+v1.post('/verify/url', scope('urls:verify'), acceptVerification, async (c) => {
+  const input = await parseInput(c, []);
+  const url = optString(input.fields.url, 'url', 4096);
+  if (!url) throw new ApiError('INVALID_REQUEST', 'url is required.');
+  const intended = optString(input.fields.intended_purpose, 'intended_purpose', 300);
+  const expected = optString(input.fields.expected_domain, 'expected_domain', 200);
+  const metadata = metadataOf(input.fields.metadata);
+  return submit(c, input, async () => ({
+    type: 'url',
+    inputSummary: { url, intended_purpose: intended ?? null, expected_domain: expected ?? null },
+    metadata,
+    run: () => runUrl(url, intended, expected),
+  }));
+});
+
+v1.post('/verify/qr', scope('qr:verify'), acceptVerification, async (c) => {
+  const input = await parseInput(c, ['image_base64']);
+  const metadata = metadataOf(input.fields.metadata);
+  const intended = optString(input.fields.intended_purpose, 'intended_purpose', 300);
+  const expected = optString(input.fields.expected_domain, 'expected_domain', 200);
+  let payload = optString(input.fields.payload, 'payload', 4096);
+  let source: 'payload' | 'image' = 'payload';
+  if (!payload) {
+    if (!input.file) throw new ApiError('INVALID_REQUEST', 'Send either payload (the decoded QR text) or an image (file / image_base64).');
+    const key = c.get('apiKey')!;
+    if (input.file.bytes.length > (await uploadLimitBytes(key.ownerId))) throw new ApiError('FILE_TOO_LARGE', 'The image exceeds your upload limit.');
+    const mime = sniffDocumentType(input.file.bytes);
+    if (mime !== 'image/png' && mime !== 'image/jpeg') throw new ApiError('UNSUPPORTED_FILE_TYPE', 'QR images must be PNG or JPEG.');
+    try {
+      payload = decodeQrImage(input.file.bytes, mime) ?? undefined;
+    } catch (err) {
+      throw new ApiError('INVALID_REQUEST', err instanceof QrDecodeError ? err.message : 'The image could not be read.');
+    }
+    if (!payload) throw new ApiError('QR_NOT_FOUND', 'No QR code was found in the image. Use a sharper, well-lit, uncropped image.');
+    source = 'image';
+  }
+  const qrPayload = payload.slice(0, 4096);
+  return submit(c, input, async () => ({
+    type: 'qr',
+    inputSummary: { payload: qrPayload, source },
+    metadata,
+    run: async () => {
+      const r = await runUrl(qrPayload, intended, expected);
+      return { ...r, details: { ...r.details, qr_payload: qrPayload, decoded_from: source } };
+    },
+  }));
+});
+
+/* --------------------------------------------------------------- Documents */
+
+function pdfPageCount(bytes: Buffer): number {
+  const n = (bytes.toString('latin1').match(/\/Type\s*\/Page(?!s)/g) ?? []).length;
+  return Math.max(1, Math.min(n, 500));
+}
+
+async function readDocument(c: Context<V1Env>, input: ParsedInput): Promise<{ bytes: Buffer; mime: DocumentMime; fileName: string; sha256: string }> {
+  if (!input.file) throw new ApiError('INVALID_REQUEST', 'Attach the document as multipart field "file" or JSON field "file_base64".');
+  const key = c.get('apiKey')!;
+  const { bytes } = input.file;
+  if (bytes.length === 0) throw new ApiError('INVALID_REQUEST', 'The file is empty.');
+  const max = await uploadLimitBytes(key.ownerId);
+  if (bytes.length > max) throw new ApiError('FILE_TOO_LARGE', `The file exceeds the ${Math.round(max / 1048576)} MB limit.`, { max_bytes: max });
+  const mime = sniffDocumentType(bytes);
+  if (!mime) throw new ApiError('UNSUPPORTED_FILE_TYPE', 'Only PDF, PNG and JPEG files are supported (checked by file content, not extension).');
+  return { bytes, mime, fileName: input.file.fileName.slice(0, 200), sha256: sha256Hex(bytes) };
+}
+
+interface DocInput {
+  bytes: Buffer;
+  mime: DocumentMime;
+  fileName: string;
+  sha256: string;
+}
+
+function documentFields(fields: Record<string, unknown>) {
+  return {
+    claimedCategory: optString(fields.claimed_category, 'claimed_category', 100),
+    expectedIssuer: optString(fields.expected_issuer, 'expected_issuer', 140),
+    expectedDomain: optString(fields.expected_domain, 'expected_domain', 200),
+  };
+}
+
+async function runDocument(key: ResolvedKey, doc: DocInput, fields: Record<string, unknown>): Promise<PublicResult> {
+  const { claimedCategory, expectedIssuer, expectedDomain } = documentFields(fields);
+  const sql = db();
+  const settings = await getSettings();
+  const [authoritativeMatch, dupes] = await Promise.all([
+    lookupAuthoritativeHash(doc.sha256),
+    sql`SELECT id FROM api_verifications WHERE owner_id = ${key.ownerId} AND environment = ${key.environment}
+        AND type = 'document' AND input_summary->>'sha256' = ${doc.sha256} AND status = 'completed' ORDER BY created_at DESC LIMIT 3`,
+  ]);
+  let qrPayloads: string[] = [];
+  if (doc.mime !== 'application/pdf') {
+    try {
+      const p = decodeQrImage(doc.bytes, doc.mime);
+      if (p) qrPayloads = [p.slice(0, 4096)];
+    } catch {
+      qrPayloads = [];
+    }
+  }
+  const base64 = doc.bytes.toString('base64');
+  const report = signReport(
+    await analyzeDocument({
+      fileName: doc.fileName,
+      mimeType: doc.mime,
+      fileSizeBytes: doc.bytes.length,
+      rawBase64: base64,
+      // Gemini reads PDFs natively, so the analysed input is always the exact file.
+      pageImagesBase64: [{ mimeType: doc.mime, data: base64 }],
+      inputBinding: 'exact_file',
+      pageCount: doc.mime === 'application/pdf' ? pdfPageCount(doc.bytes) : 1,
+      embeddedQrPayloads: qrPayloads,
+      claimedCategory,
+      expectedIssuer,
+      expectedDomain,
+      authoritativeMatch,
+      duplicateMatch: dupes.length
+        ? { detected: true, details: `This exact file was verified before through the API (${dupes.map((d) => d.id).join(', ')}).` }
+        : { detected: false, details: 'No earlier API verification of this exact file in this environment.' },
+      minProvidersForSafe: settings.intel_min_providers_for_safe,
+      disabledProviders: settings.providers_disabled,
+    })
+  );
+  const result = documentResult(report);
+  if (doc.mime === 'application/pdf') result.limitations.push('QR codes inside PDFs are not extracted by the API yet; submit them to /v1/verify/qr.');
+  return result;
+}
+
+v1.post('/verify/document', scope('documents:verify'), acceptVerification, async (c) => {
+  const input = await parseInput(c, ['file_base64']);
+  const doc = await readDocument(c, input);
+  const key = c.get('apiKey')!;
+  documentFields(input.fields); // validate before accepting
+  const metadata = metadataOf(input.fields.metadata);
+  const fields = { claimed_category: input.fields.claimed_category, expected_issuer: input.fields.expected_issuer, expected_domain: input.fields.expected_domain };
+  return submit(c, input, async () => ({
+    type: 'document',
+    inputSummary: { file_name: doc.fileName, mime_type: doc.mime, file_size_bytes: doc.bytes.length, sha256: doc.sha256 },
+    metadata,
+    run: () => runDocument(key, doc, fields),
+    queuedInput: { fields, file: { bytes: doc.bytes, fileName: doc.fileName } },
+  }));
+});
+
+/** Cron: runs queued async document jobs (bounded per minute). */
+export async function processQueuedJobs(limit = 3): Promise<number> {
+  const sql = db();
+  const jobs = await sql`
+    SELECT v.id, v.key_id, v.owner_id, v.org_id, v.environment, i.fields, i.file_base64, i.file_name
+    FROM api_verifications v JOIN api_job_inputs i ON i.verification_id = v.id
+    WHERE v.status = 'queued' ORDER BY v.created_at LIMIT ${limit}`;
+  await Promise.all(
+    jobs.map(async (j) => {
+      const key: ResolvedKey = {
+        id: String(j.key_id),
+        ownerId: String(j.owner_id),
+        orgId: (j.org_id as string | null) ?? null,
+        environment: j.environment as ApiEnvironment,
+        scopes: [],
+        name: '',
+      };
+      const bytes = Buffer.from(String(j.file_base64), 'base64');
+      const mime = sniffDocumentType(bytes);
+      const fields = (j.fields as Record<string, unknown>) ?? {};
+      const spec: JobSpec = {
+        type: 'document',
+        inputSummary: {},
+        metadata: {},
+        run: async () => {
+          if (!mime) throw new ApiError('UNSUPPORTED_FILE_TYPE', 'Unsupported file type.');
+          return runDocument(key, { bytes, mime, fileName: String(j.file_name ?? 'upload'), sha256: sha256Hex(bytes) }, fields);
+        },
+      };
+      await executeJob(key, String(j.id), spec);
+    })
+  );
+  return jobs.length;
+}
+
+/* ----------------------------------------------------------------- Issuers */
+
+v1.post('/issuers/verify-document', scope('issuers:verify'), acceptVerification, async (c) => {
+  const input = await parseInput(c, ['file_base64']);
+  let sha256 = optString(input.fields.sha256, 'sha256', 64)?.toLowerCase();
+  let fileName: string | null = null;
+  if (sha256) {
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new ApiError('INVALID_REQUEST', 'sha256 must be 64 hexadecimal characters.');
+  } else {
+    const doc = await readDocument(c, input);
+    sha256 = doc.sha256;
+    fileName = doc.fileName;
+  }
+  const hash = sha256;
+  const metadata = metadataOf(input.fields.metadata);
+  return submit(c, input, async () => ({
+    type: 'issuer_document',
+    inputSummary: { sha256: hash, file_name: fileName },
+    metadata,
+    run: async () => {
+      const m = await lookupAuthoritativeHash(hash);
+      const verified = m.matched && m.status === 'active';
+      const revoked = m.matched && m.status === 'revoked';
+      return {
+        verdict: verified ? 'verified' : revoked ? 'high_risk' : 'inconclusive',
+        risk_score: verified ? 0 : revoked ? 95 : 50,
+        classification: verified ? 'low_risk' : revoked ? 'critical_risk' : 'elevated_risk',
+        summary: verified
+          ? `Issued by ${m.organizationName}, a verified issuer (ref ${m.referenceNumber}).`
+          : revoked
+          ? `${m.organizationName} has revoked this document (ref ${m.referenceNumber}).`
+          : 'No verified issuer has registered this exact file.',
+        findings: revoked
+          ? [{ type: 'issuer_revoked', severity: 'critical', description: 'The issuing organisation revoked this document.', source: 'issuer_registry', impact: 95 }]
+          : [],
+        recommendations: verified
+          ? ['The file matches the issuer record byte for byte. Confirm the holder’s identity separately.']
+          : revoked
+          ? ['Do not accept this document.', 'Contact the issuer for the current status.']
+          : ['Ask the issuer to confirm the document, or run a full analysis with /v1/verify/document.'],
+        providers: [],
+        provider_coverage: null,
+        limitations: verified || revoked ? [] : ['Only exact files registered by ChekueIT-verified organisations can be confirmed.'],
+        reference_id: hash.slice(0, 16),
+        report_signature: null,
+        details: {
+          sha256: hash,
+          issuer_match: {
+            matched: m.matched,
+            issuer_verified: m.issuerVerified ?? false,
+            organization_name: m.organizationName ?? null,
+            record_status: m.status ?? null,
+            reference_number: m.referenceNumber ?? null,
+            issued_date: m.issuedDate ?? null,
+            unverified_issuer_claims: m.unverifiedIssuerClaims ?? 0,
+          },
+        },
+      } satisfies PublicResult;
+    },
+  }));
+});
+
+/* ----------------------------------------------------- Verification reads */
+
+async function readOwned(c: Context<V1Env>, id: string, type?: JobType) {
+  const key = c.get('apiKey')!;
+  if (!/^ver_[a-f0-9]{24}$/.test(id)) throw new ApiError('VERIFICATION_NOT_FOUND', 'No verification with this id.');
+  const sql = db();
+  // Tenant isolation: same owner (or same organisation for org keys) and same environment.
+  const [row] = await sql`
+    SELECT * FROM api_verifications
+    WHERE id = ${id} AND environment = ${key.environment}
+      AND (owner_id = ${key.ownerId} OR (${key.orgId}::text IS NOT NULL AND org_id = ${key.orgId}))`;
+  if (!row || (type && row.type !== type)) throw new ApiError('VERIFICATION_NOT_FOUND', 'No verification with this id.');
+  // A job stuck past the timeout is reported as failed rather than "processing" forever.
+  const limitMin = row.type === 'document' ? QUEUED_TIMEOUT_MINUTES : JOB_TIMEOUT_MINUTES;
+  if ((row.status === 'queued' || row.status === 'processing') && Date.now() - new Date(String(row.created_at)).getTime() > limitMin * 60_000) {
+    const [upd] = await sql`
+      UPDATE api_verifications SET status = 'failed', error_code = 'VERIFICATION_TIMEOUT',
+        error_message = 'The verification did not finish in time. Retry the request.', completed_at = now()
+      WHERE id = ${id} AND status IN ('queued', 'processing') RETURNING *`;
+    return verificationOut(upd ?? row);
+  }
+  return verificationOut(row);
+}
+
+v1.get('/verifications/:id', scope('verifications:read'), async (c) => ok(c, await readOwned(c, c.req.param('id'))));
+v1.get('/verify/url/:id', scope('verifications:read'), async (c) => ok(c, await readOwned(c, c.req.param('id'), 'url')));
+v1.get('/verify/qr/:id', scope('verifications:read'), async (c) => ok(c, await readOwned(c, c.req.param('id'), 'qr')));
+v1.get('/verify/document/:id', scope('verifications:read'), async (c) => ok(c, await readOwned(c, c.req.param('id'), 'document')));
+
+v1.get('/verifications', scope('verifications:read'), async (c) => {
+  const key = c.get('apiKey')!;
+  const limit = Math.min(Math.max(Number(c.req.query('limit')) || 20, 1), 100);
+  const type = c.req.query('type');
+  if (type && !['url', 'qr', 'document', 'issuer_document'].includes(type)) throw new ApiError('INVALID_REQUEST', 'type must be url, qr, document or issuer_document.');
+  const status = c.req.query('status');
+  if (status && !['queued', 'processing', 'completed', 'failed'].includes(status)) throw new ApiError('INVALID_REQUEST', 'status must be queued, processing, completed or failed.');
+  const after = c.req.query('starting_after');
+  if (after && !/^ver_[a-f0-9]{24}$/.test(after)) throw new ApiError('INVALID_REQUEST', 'starting_after must be a verification id.');
+  const sql = db();
+  const rows = await sql`
+    SELECT * FROM api_verifications v
+    WHERE environment = ${key.environment}
+      AND (owner_id = ${key.ownerId} OR (${key.orgId}::text IS NOT NULL AND org_id = ${key.orgId}))
+      AND (${type ?? null}::text IS NULL OR type = ${type ?? null})
+      AND (${status ?? null}::text IS NULL OR status = ${status ?? null})
+      AND (${after ?? null}::text IS NULL OR (created_at, id) < (SELECT created_at, id FROM api_verifications WHERE id = ${after ?? null}))
+    ORDER BY created_at DESC, id DESC LIMIT ${limit + 1}`;
+  const page = rows.slice(0, limit).map(verificationOut);
+  return ok(c, { object: 'list', data: page, has_more: rows.length > limit, next_cursor: rows.length > limit ? page[page.length - 1].id : null });
+});
+
+/* --------------------------------------------------------- Account / usage */
+
+v1.get('/account', scope('usage:read'), async (c) => {
+  const key = c.get('apiKey')!;
+  const plan = await planFor(key.ownerId);
+  return ok(c, {
+    object: 'account',
+    environment: key.environment,
+    key: { id: key.id, name: key.name, scopes: key.scopes },
+    organization_id: key.orgId,
+    plan: {
+      id: plan.id,
+      name: plan.name,
+      monthly_quota: key.environment === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota,
+      rate_limit_per_minute: plan.ratePerMinute,
+      max_upload_mb: plan.maxUploadMb,
+    },
+    available_scopes: API_SCOPES,
+  });
+});
+
+v1.get('/usage', scope('usage:read'), async (c) => {
+  const key = c.get('apiKey')!;
+  const plan = await planFor(key.ownerId);
+  const sql = db();
+  const start = periodStart().toISOString();
+  const [totals] = await sql`
+    SELECT count(*)::int AS requests,
+           count(*) FILTER (WHERE status_code < 400)::int AS succeeded,
+           count(*) FILTER (WHERE status_code >= 400)::int AS failed,
+           count(*) FILTER (WHERE billable)::int AS billable,
+           COALESCE(round(avg(duration_ms)), 0)::int AS avg_ms
+    FROM api_requests WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start}`;
+  const byEndpoint = await sql`
+    SELECT endpoint, count(*)::int AS requests FROM api_requests
+    WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start}
+    GROUP BY endpoint ORDER BY requests DESC LIMIT 20`;
+  const quota = key.environment === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota;
+  return ok(c, {
+    object: 'usage',
+    environment: key.environment,
+    period: { start, end: periodEnd().toISOString() },
+    quota: { limit: quota, used: totals.billable, remaining: Math.max(0, quota - totals.billable) },
+    requests: { total: totals.requests, succeeded: totals.succeeded, failed: totals.failed, average_duration_ms: totals.avg_ms },
+    by_endpoint: byEndpoint,
+    billing_note: 'Only accepted verification requests count toward the quota. Rejected requests (auth, validation, rate limit) are free.',
+  });
+});
+
+v1.get('/usage/history', scope('usage:read'), async (c) => {
+  const key = c.get('apiKey')!;
+  const days = Math.min(Math.max(Number(c.req.query('days')) || 30, 1), 90);
+  const sql = db();
+  const rows = await sql`
+    SELECT to_char(d, 'YYYY-MM-DD') AS date,
+           (SELECT count(*)::int FROM api_requests r WHERE r.owner_id = ${key.ownerId} AND r.environment = ${key.environment}
+              AND r.created_at >= d AND r.created_at < d + interval '1 day') AS requests,
+           (SELECT count(*)::int FROM api_requests r WHERE r.owner_id = ${key.ownerId} AND r.environment = ${key.environment}
+              AND r.billable AND r.created_at >= d AND r.created_at < d + interval '1 day') AS billable,
+           (SELECT count(*)::int FROM api_requests r WHERE r.owner_id = ${key.ownerId} AND r.environment = ${key.environment}
+              AND r.status_code >= 400 AND r.created_at >= d AND r.created_at < d + interval '1 day') AS failed
+    FROM generate_series(date_trunc('day', now()) - (${days - 1} || ' days')::interval, date_trunc('day', now()), interval '1 day') AS d
+    ORDER BY d`;
+  return ok(c, { object: 'list', environment: key.environment, data: rows });
+});
+
+/* ---------------------------------------------------------------- Webhooks */
+
+function endpointOut(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    object: 'webhook_endpoint',
+    url: r.url,
+    description: r.description ?? null,
+    events: r.events,
+    environment: r.environment,
+    status: r.status,
+    disabled_reason: r.disabled_reason ?? null,
+    secret_prefix: r.secret_prefix,
+    created_at: iso(r.created_at),
+  };
+}
+
+v1.post('/webhooks', scope('webhooks:manage'), async (c) => {
+  const key = c.get('apiKey')!;
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) throw new ApiError('INVALID_REQUEST', 'Send a JSON body.');
+  const check = await validateWebhookUrl(body.url);
+  if (check.ok === false) throw new ApiError('INVALID_REQUEST', check.error);
+  const events = Array.isArray(body.events) ? [...new Set(body.events.map(String))] : [];
+  if (!events.length || events.some((e) => !(WEBHOOK_EVENTS as readonly string[]).includes(e))) {
+    throw new ApiError('INVALID_REQUEST', `events must be a non-empty list of: ${WEBHOOK_EVENTS.join(', ')}.`);
+  }
+  const description = optString(body.description, 'description', 200) ?? null;
+  const plan = await planFor(key.ownerId);
+  const sql = db();
+  const [{ n }] = await sql`SELECT count(*)::int AS n FROM webhook_endpoints WHERE owner_id = ${key.ownerId}`;
+  if (n >= plan.maxWebhooks) throw new ApiError('LIMIT_REACHED', `Your plan allows ${plan.maxWebhooks} webhook endpoints.`);
+  const secret = newWebhookSecret();
+  const id = `whk_${sha256Hex(secret + Date.now()).slice(0, 24)}`;
+  const [row] = await sql`
+    INSERT INTO webhook_endpoints (id, owner_id, org_id, environment, url, description, events, secret_encrypted, secret_prefix)
+    VALUES (${id}, ${key.ownerId}, ${key.orgId}, ${key.environment}, ${check.url}, ${description}, ${events},
+            ${encryptSecret(secret)}, ${secret.slice(0, 12)})
+    RETURNING *`;
+  // The signing secret is shown once.
+  return ok(c, { ...endpointOut(row), secret }, 201);
+});
+
+v1.get('/webhooks', scope('webhooks:manage'), async (c) => {
+  const key = c.get('apiKey')!;
+  const sql = db();
+  const rows = await sql`SELECT * FROM webhook_endpoints WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} ORDER BY created_at DESC`;
+  return ok(c, { object: 'list', data: rows.map(endpointOut), has_more: false });
+});
+
+async function ownedEndpoint(c: Context<V1Env>) {
+  const key = c.get('apiKey')!;
+  const id = c.req.param('id') ?? '';
+  if (!/^whk_[a-f0-9]{24}$/.test(id)) throw new ApiError('WEBHOOK_NOT_FOUND', 'No webhook endpoint with this id.');
+  const sql = db();
+  const [row] = await sql`SELECT * FROM webhook_endpoints WHERE id = ${id} AND owner_id = ${key.ownerId} AND environment = ${key.environment}`;
+  if (!row) throw new ApiError('WEBHOOK_NOT_FOUND', 'No webhook endpoint with this id.');
+  return row;
+}
+
+v1.get('/webhooks/:id', scope('webhooks:manage'), async (c) => ok(c, endpointOut(await ownedEndpoint(c))));
+
+v1.delete('/webhooks/:id', scope('webhooks:manage'), async (c) => {
+  const row = await ownedEndpoint(c);
+  const sql = db();
+  await sql`DELETE FROM webhook_endpoints WHERE id = ${row.id}`;
+  return ok(c, { id: row.id, object: 'webhook_endpoint', deleted: true });
+});
+
+v1.post('/webhooks/:id/test', scope('webhooks:manage'), async (c) => {
+  const key = c.get('apiKey')!;
+  const row = await ownedEndpoint(c);
+  const [id] = await enqueueEvent(key.ownerId, key.environment, 'webhook.test', { message: 'Test event from ChekueIT.' }, String(row.id));
+  const outcome = id ? await deliver(id) : { status: 'failed', statusCode: null };
+  return ok(c, { delivery_id: id ?? null, status: outcome.status, response_status: outcome.statusCode });
+});
+
+/* ------------------------------------------------------------- Legacy alias */
+
+/** Deprecated: POST /api/v1/verify (pre-2026-12 contract). Use /v1/verify/url. */
+v1.post('/verify', authenticate, scope('urls:verify'), acceptVerification, async (c) => {
+  c.header('Deprecation', 'true');
+  c.header('Link', '</api/v1/verify/url>; rel="successor-version"');
+  const input = await parseInput(c, []);
+  const url = optString(input.fields.url, 'url', 4096);
+  if (!url) throw new ApiError('INVALID_REQUEST', 'url is required.');
+  const intended = optString(input.fields.intendedPurpose ?? input.fields.intended_purpose, 'intendedPurpose', 300);
+  const expected = optString(input.fields.expectedDomain ?? input.fields.expected_domain, 'expectedDomain', 200);
+  return submit(c, input, async () => ({
+    type: 'url',
+    inputSummary: { url, intended_purpose: intended ?? null, expected_domain: expected ?? null },
+    metadata: {},
+    run: () => runUrl(url, intended, expected),
+  }));
+});
+
+v1.notFound((c) => fail(c, new ApiError('NOT_FOUND', `No endpoint ${c.req.method} ${c.req.path}. See /developers/docs/api-reference.`)));
+
+export type { ApiErrorCode, ApiEnvironment };
