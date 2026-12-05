@@ -19,9 +19,7 @@ import {
   ADMIN_SESSION_MINUTES,
   LOCKOUT_MINUTES,
   MAX_FAILED_ATTEMPTS,
-  canonicalEntry,
   hashPassword,
-  ipMatches,
   newSessionToken,
   normaliseIp,
   passwordProblem,
@@ -100,22 +98,6 @@ function requireReason(body: Record<string, unknown>, min = 5): string | null {
   return r.length >= min ? r : null;
 }
 
-async function loadAllowlist(): Promise<Array<{ entry: string; label: string | null; addedAtIso: string | null }>> {
-  const sql = db();
-  const rows = await sql`SELECT entry, label, added_at FROM admin_ip_allowlist ORDER BY added_at`;
-  return rows.map((r) => ({ entry: String(r.entry), label: (r.label as string | null) ?? null, addedAtIso: iso(r.added_at) }));
-}
-
-/** Network gate: when the allowlist has entries, every other address is refused. */
-const ipGate: MiddlewareHandler<DataEnv> = async (c, next) => {
-  const list = await loadAllowlist();
-  if (list.length && !ipMatches(clientIp(c), list.map((e) => e.entry))) {
-    await adminAudit(c, 'ADMIN_IP_REFUSED', 'route', c.req.path, { result: 'denied', metadata: { method: c.req.method } }).catch(() => {});
-    return c.json({ error: 'Administration is not available from this network.', code: 'ip_not_allowed' }, 403);
-  }
-  await next();
-};
-
 /** The admin panel is only for accounts that signed in with Google. */
 const googleGate: MiddlewareHandler<DataEnv> = async (c, next) => {
   const me = c.get('caller')!;
@@ -134,7 +116,7 @@ const googleGate: MiddlewareHandler<DataEnv> = async (c, next) => {
   await next();
 };
 
-admin.use('*', requireUser, requireAdmin, ipGate, googleGate);
+admin.use('*', requireUser, requireAdmin, googleGate);
 
 // ─── Step-up unlock (admin email + password) ────────────────────────────────
 
@@ -144,11 +126,9 @@ async function activeSession(c: Context<DataEnv>): Promise<{ expiresAtIso: strin
   const me = c.get('caller')!;
   const sql = db();
   const [row] = await sql`
-    SELECT ip, expires_at FROM admin_sessions
+    SELECT expires_at FROM admin_sessions
     WHERE token_hash = ${await sha256Hex(token)} AND user_id = ${me.uid} AND revoked_at IS NULL AND expires_at > now()`;
   if (!row) return null;
-  // A session only works from the network that unlocked it.
-  if (row.ip && row.ip !== clientIp(c)) return null;
   return { expiresAtIso: iso(row.expires_at) };
 }
 
@@ -219,22 +199,19 @@ admin.use('*', async (c, next) => {
   await next();
 });
 
-// ─── Security: own credentials and the IP allowlist (SUPER_ADMIN) ───────────
+// ─── Security: own admin credentials (SUPER_ADMIN) ──────────────────────────
 
 admin.get('/security', can('settings.manage'), async (c) => {
   const me = c.get('caller')!;
   const sql = db();
-  const [[cred], allowlist, [sessions]] = await Promise.all([
+  const [[cred], [sessions]] = await Promise.all([
     sql`SELECT login_email, updated_at FROM admin_credentials WHERE user_id = ${me.uid}`,
-    loadAllowlist(),
     sql`SELECT count(*)::int AS n FROM admin_sessions WHERE user_id = ${me.uid} AND revoked_at IS NULL AND expires_at > now()`,
   ]);
   return c.json({
     loginEmail: cred?.login_email ?? null,
     passwordUpdatedAtIso: iso(cred?.updated_at),
     activeSessions: sessions.n,
-    currentIp: clientIp(c),
-    allowlist,
   });
 });
 
@@ -270,42 +247,6 @@ admin.put('/security/credentials', can('settings.manage'), async (c) => {
   await adminAudit(c, 'ADMIN_CREDENTIALS_CHANGE', 'admin_credentials', me.uid, {
     metadata: { passwordChanged: hash !== cred.password_hash, emailChanged: !!newEmail && newEmail !== cred.login_email },
   });
-  return c.json({ ok: true });
-});
-
-admin.post('/security/ip-allowlist', can('settings.manage'), async (c) => {
-  const me = c.get('caller')!;
-  const body = await readBody(c);
-  const entry = canonicalEntry(body.entry);
-  const label = str(body.label, 80) || null;
-  const reason = requireReason(body);
-  if (!entry) return c.json({ error: 'Enter an IPv4 or IPv6 address, or an IPv4 range such as 102.89.0.0/16.' }, 400);
-  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
-  const list = (await loadAllowlist()).map((e) => e.entry);
-  // Lock-out guard: the list may never exclude the network you are using now.
-  if (!ipMatches(clientIp(c), [...list, entry])) {
-    return c.json({ error: 'Add your current IP address first, or you would lock yourself out.' }, 409);
-  }
-  const sql = db();
-  await sql`INSERT INTO admin_ip_allowlist (entry, label, added_by) VALUES (${entry}, ${label}, ${me.uid}) ON CONFLICT (entry) DO UPDATE SET label = EXCLUDED.label`;
-  await adminAudit(c, 'ADMIN_IP_ALLOW', 'ip_allowlist', entry, { reason, metadata: { label } });
-  return c.json({ ok: true, entry });
-});
-
-admin.post('/security/ip-allowlist/remove', can('settings.manage'), async (c) => {
-  const body = await readBody(c);
-  const entry = canonicalEntry(body.entry);
-  const reason = requireReason(body);
-  if (!entry) return c.json({ error: 'Invalid entry.' }, 400);
-  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
-  const remaining = (await loadAllowlist()).map((e) => e.entry).filter((e) => e !== entry);
-  if (remaining.length && !ipMatches(clientIp(c), remaining)) {
-    return c.json({ error: 'Removing this entry would lock you out of the admin panel.' }, 409);
-  }
-  const sql = db();
-  const rows = await sql`DELETE FROM admin_ip_allowlist WHERE entry = ${entry} RETURNING entry`;
-  if (!rows.length) return c.json({ error: 'Entry not found.' }, 404);
-  await adminAudit(c, 'ADMIN_IP_REMOVE', 'ip_allowlist', entry, { reason, metadata: { remaining: remaining.length } });
   return c.json({ ok: true });
 });
 

@@ -165,6 +165,4 @@ export interface AdminSecurity {
   loginEmail: string | null;
   passwordUpdatedAtIso: string | null;
   activeSessions: number;
-  currentIp: string | null;
-  allowlist: Array<{ entry: string; label: string | null; addedAtIso: string | null }>;
 }

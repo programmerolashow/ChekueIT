@@ -46,9 +46,9 @@ Legend: `[x]` done and verified · `[ ]` pending · `[~]` in progress
 
 **Slice 2.1b: Super Admin hardening (owner request 2026-12-05)** (done, migration 0004)
 - [x] Panel requires the Google-linked account holding the role
-- [x] Second step: admin email + password (PBKDF2 hash only), 30-minute sessions bound to tab and IP, 5-attempt lockout
+- [x] Second step: admin email + password (PBKDF2 hash only), 30-minute sessions bound to the tab, 5-attempt lockout
 - [x] Password and admin email changeable from the Security tab
-- [x] IP allowlist managed in the Security tab with a lock-out guard; recovery: `npm run admin:credentials -- --clear-ip-allowlist`
+- [x] ~~IP allowlist~~ removed at the owner's request (migration 0005)
 
 **Slices 2.2–2.6: `#/admin` dashboard** (done)
 - [x] Overview (real counts, 30-day trend, computed notifications; billing shown as not set up)
@@ -69,7 +69,7 @@ webhooks, Paystack/Flutterwave billing) · 7 Communication security · 8 Mobile 
 - Institutional partners for issuer onboarding (Phase 5)
 
 ## Change log
-- 2026-12-05: Slices 1.2, 1.3, 2.1–2.6 and Super Admin hardening (step-up sign-in, Google-only, IP allowlist).
+- 2026-12-05: Slices 1.2, 1.3, 2.1–2.6 and Super Admin hardening (step-up sign-in, Google-only). IP allowlist removed at the owner's request (0005).
 - 2026-12-05: Slice 1.4 guest sign-in prompt.
 - 2026-12-05: Slice 1.1 security hardening (968fc91).
 - 2026-12-05: Phase 0 complete. Responsive fixes 070628a, ad6d8f2; table restyle 31fec79.

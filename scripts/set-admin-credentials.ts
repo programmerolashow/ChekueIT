@@ -8,9 +8,6 @@
  *     Password: read from the ADMIN_PASSWORD environment variable, or asked
  *     for on the terminal with input hidden.
  *
- *   npm run admin:credentials -- --clear-ip-allowlist
- *     Recovery after an IP change locked you out: empties the allowlist.
- *
  * Reads DATABASE_URL from .env. Every change is written to admin_audit_logs.
  */
 import 'dotenv/config';
@@ -60,13 +57,6 @@ function askHidden(prompt: string): Promise<string> {
 }
 
 const args = process.argv.slice(2);
-if (args[0] === '--clear-ip-allowlist') {
-  const rows = await sql`DELETE FROM admin_ip_allowlist RETURNING entry`;
-  await audit('ADMIN_IP_ALLOWLIST_CLEARED', 'ip_allowlist', 'all', { removed: rows.length });
-  console.log(`IP allowlist cleared (${rows.length} entr${rows.length === 1 ? 'y' : 'ies'} removed).`);
-  process.exit(0);
-}
-
 const [userId, loginEmailRaw] = args;
 const loginEmail = (loginEmailRaw ?? '').trim().toLowerCase();
 if (!userId || !/^[a-zA-Z0-9_-]{1,128}$/.test(userId) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginEmail)) {
