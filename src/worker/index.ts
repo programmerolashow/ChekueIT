@@ -372,7 +372,13 @@ export default {
     ctx.waitUntil(runScheduledMaintenance());
   },
   fetch(request, env, ctx) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
+    // /api/v1/ and /api/v1 are the same API index.
+    if (pathname === '/api/v1/') {
+      url.pathname = '/api/v1';
+      return app.fetch(new Request(url, request), env, ctx);
+    }
     if (pathname === '/api' || pathname.startsWith('/api/')) return app.fetch(request, env, ctx);
     // Anything else that reaches the Worker falls back to static assets / SPA index.
     return env.ASSETS.fetch(request);

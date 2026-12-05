@@ -36,6 +36,7 @@ import { analyzeDocument } from '../server/documentAnalyzer.ts';
 import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime } from '../server/documentPipeline.ts';
 import { QrDecodeError, decodeQrImage } from '../server/qrDecode.ts';
 import { signReport } from '../server/reportIntegrity.ts';
+import { API_VERSION_DATE, openApiSpec } from '../shared/openapi.ts';
 import { getSettings } from '../server/settings.ts';
 import { analyzeUrl } from '../server/urlAnalyzer.ts';
 import {
@@ -59,7 +60,7 @@ type V1Env = {
   };
 };
 
-export const API_VERSION = '2026-12-05';
+export const API_VERSION = API_VERSION_DATE;
 const JOB_TIMEOUT_MINUTES = 5;
 /** Queued (cron-run) document jobs get longer before they count as stuck. */
 const QUEUED_TIMEOUT_MINUTES = 15;
@@ -146,6 +147,13 @@ v1.get('/', (c) =>
     status: '/status',
   })
 );
+
+// The spec is the contract; served as-is (not wrapped in the envelope).
+v1.get('/openapi.json', (c) => {
+  c.header('Cache-Control', 'public, max-age=300');
+  c.header('Access-Control-Allow-Origin', '*');
+  return c.json(openApiSpec);
+});
 
 /* ------------------------------------------------------------------ Auth */
 
@@ -901,6 +909,7 @@ v1.post('/verify', authenticate, scope('urls:verify'), acceptVerification, async
   }));
 });
 
-v1.notFound((c) => fail(c, new ApiError('NOT_FOUND', `No endpoint ${c.req.method} ${c.req.path}. See /developers/docs/api-reference.`)));
+// A catch-all route (not notFound): a mounted sub-app's notFound is not used by the parent app.
+v1.all('*', (c) => fail(c, new ApiError('NOT_FOUND', `No endpoint ${c.req.method} ${c.req.path}. See /developers/docs/api-reference.`)));
 
 export type { ApiErrorCode, ApiEnvironment };

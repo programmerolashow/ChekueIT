@@ -14,7 +14,8 @@
     "cf:types": "wrangler types --env-interface CloudflareBindings --env-file .env.example",
     "db:migrate": "tsx scripts/migrate.ts",
     "admin:bootstrap": "tsx scripts/bootstrap-super-admin.ts",
-    "admin:credentials": "tsx scripts/set-admin-credentials.ts"
+    "admin:credentials": "tsx scripts/set-admin-credentials.ts",
+    "test:contract": "tsx scripts/contract-test.mts"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",

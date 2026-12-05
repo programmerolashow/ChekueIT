@@ -1529,11 +1529,11 @@ body = res.json()`;
           </Field>
         )}
         {ep.file && (
-          <Field label="Document" htmlFor="pg-file" hint="PDF, PNG, JPEG or WebP. Analysis can take a minute or more; use async mode to get a 202 and poll.">
+          <Field label="Document" htmlFor="pg-file" hint="PDF, PNG or JPEG (detected from the file content). Analysis can take a minute or more; use async mode to get a 202 and poll.">
             <input
               id="pg-file"
               type="file"
-              accept="application/pdf,image/png,image/jpeg,image/webp"
+              accept="application/pdf,image/png,image/jpeg"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               className="block w-full text-[13px] text-ink-muted file:mr-3 file:h-9 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium"
             />
