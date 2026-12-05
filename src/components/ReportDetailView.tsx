@@ -15,6 +15,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { cleanStoredText } from '../lib/labels';
 import { exportVerificationReportToPdf } from '../lib/pdfExport';
 import { publishSharedReport } from '../lib/storageService';
 import type {
@@ -614,7 +615,7 @@ export function UrlReportSection({ report, compact = false }: { report: UrlAnaly
               <span className="font-mono text-slate-900 dark:text-slate-100 wrap-anywhere">{report.contextMismatch.destinationDomain}</span>
             </div>
           </div>
-          <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{report.contextMismatch.explanation}</p>
+          <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{cleanStoredText(report.contextMismatch.explanation)}</p>
         </div>
       )}
 
@@ -672,7 +673,7 @@ export function UrlReportSection({ report, compact = false }: { report: UrlAnaly
                   {report.tls.checked
                     ? report.tls.valid
                       ? `Valid TLS (${report.tls.protocol || 'HTTPS'})`
-                      : `TLS Warning: ${report.tls.error || 'Untrusted'}`
+                      : `Connection warning: ${report.tls.error ? (report.tls.error.startsWith('TLS connection failed') ? 'a secure connection could not be made, or the certificate is not trusted.' : cleanStoredText(report.tls.error)) : 'not trusted'}`
                     : 'TLS Not Applicable'}
                 </div>
                 {report.tls.issuer && (
@@ -728,7 +729,7 @@ export function UrlReportSection({ report, compact = false }: { report: UrlAnaly
                         {INTEL_STATUS_LABEL[ti.status] ?? ti.status}
                       </span>
                     </div>
-                    <p className="text-slate-600 dark:text-slate-400 leading-snug">{ti.details}</p>
+                    <p className="text-slate-600 dark:text-slate-400 leading-snug">{cleanStoredText(ti.details)}</p>
                   </div>
                 ))}
               </div>

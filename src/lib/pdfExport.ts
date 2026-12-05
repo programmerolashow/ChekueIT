@@ -5,6 +5,16 @@ import type {
   UnifiedVerificationRecord,
   UrlAnalysisReport,
 } from '../types/security';
+import { cleanStoredText } from './labels';
+
+const INTEL_LABEL: Record<string, string> = {
+  clean: 'Nothing found',
+  malicious: 'Dangerous',
+  suspicious: 'Suspicious',
+  unconfigured: 'Not set up',
+  unavailable: 'Not checked',
+  unknown: 'No opinion',
+};
 
 function isDocumentReport(
   payload: UrlAnalysisReport | DocumentAnalysisReport
@@ -188,7 +198,7 @@ export function buildVerificationReportPdfDoc(record: UnifiedVerificationRecord)
       payload.tls.checked
         ? payload.tls.valid
           ? `Valid (${payload.tls.protocol || 'HTTPS'}) · Issuer: ${payload.tls.issuer || 'Unknown'}`
-          : `Untrusted / Warning: ${payload.tls.error || 'Invalid chain'}`
+          : `Not trusted: ${payload.tls.error ? cleanStoredText(payload.tls.error) : 'the certificate could not be verified'}`
         : 'Not checked / Not applicable'
     );
     addKeyValue(
@@ -207,7 +217,7 @@ export function buildVerificationReportPdfDoc(record: UnifiedVerificationRecord)
       addKeyValue('Intended Purpose', payload.contextMismatch.intendedPurpose);
       addKeyValue('Expected Domain', payload.contextMismatch.expectedDomain || 'Not specified', true);
       addKeyValue('Assessment', payload.contextMismatch.matchAssessment.replace('_', ' ').toUpperCase(), true);
-      addWrappedText(payload.contextMismatch.explanation);
+      addWrappedText(cleanStoredText(payload.contextMismatch.explanation));
     }
 
     if (payload.redirectChain.length > 0) {
@@ -220,7 +230,7 @@ export function buildVerificationReportPdfDoc(record: UnifiedVerificationRecord)
     if (payload.threatIntel.length > 0) {
       addSectionHeading('Threat Intelligence Providers');
       payload.threatIntel.forEach((ti) => {
-        addWrappedText(`${ti.provider} [${ti.status.toUpperCase()}]: ${ti.details}`);
+        addWrappedText(`${ti.provider} (${INTEL_LABEL[ti.status] ?? ti.status}): ${cleanStoredText(ti.details)}`);
         y += 2;
       });
     }

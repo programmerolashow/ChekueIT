@@ -57,3 +57,18 @@ export function humanizeCode(code: string | null | undefined): string {
   const text = words.join(' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+/**
+ * Display-time cleanup for text stored before the plain-language change
+ * (older saved reports). Never alters stored data.
+ */
+export function cleanStoredText(text: string | null | undefined): string {
+  if (!text) return '';
+  if (/not configured on server/i.test(text)) return 'Not set up yet, so this check was skipped.';
+  if (/GEMINI_API_KEY is not configured/i.test(text)) return 'The AI review is not set up, so this was assessed with our standard rules only.';
+  if (/^AI evaluation skipped \(/.test(text)) return 'The AI review could not run this time. Check the destination yourself before continuing.';
+  if (/^(Lookup|Feed) unavailable:|request failed:|API (returned|responded with) HTTP|Community feed returned HTTP/i.test(text)) {
+    return 'This service could not be reached this time, so it was not checked.';
+  }
+  return text.replace(/\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b/g, 'a required setting').replace(/\s*\(HTTP \d{3}\)/g, '');
+}
