@@ -12,7 +12,8 @@
     "cf:setup": "tsx scripts/cloudflare-setup.ts",
     "deploy": "vite build && wrangler deploy",
     "cf:types": "wrangler types --env-interface CloudflareBindings --env-file .env.example",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "db:migrate": "tsx scripts/migrate.ts",
+    "admin:bootstrap": "tsx scripts/bootstrap-super-admin.ts"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",

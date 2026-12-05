@@ -125,6 +125,10 @@ export interface AuthoritativeMatchInfo {
   matched: boolean;
   recordId?: string;
   organizationName?: string;
+  /** True when the issuing organisation has been verified by a ChekueIT admin. */
+  issuerVerified?: boolean;
+  /** Records for this hash held by organisations that are NOT verified (never trusted). */
+  unverifiedIssuerClaims?: number;
   status?: 'active' | 'revoked';
   referenceNumber?: string;
   issuedDate?: string;
@@ -137,6 +141,11 @@ export interface DocumentAnalysisReport {
   mimeType: string;
   fileSizeBytes: number;
   sha256Hash: string;
+  /**
+   * exact_file: the analysed image is the fingerprinted file itself.
+   * client_rendered_pdf: PDF pages were rendered in the submitter's browser.
+   */
+  inputBinding?: 'exact_file' | 'client_rendered_pdf';
   pageCount: number;
   detectedCategory: string;
   claimedCategory?: string;

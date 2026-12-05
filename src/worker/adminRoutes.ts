@@ -1,0 +1,691 @@
+/**
+ * /api/admin: the Super Admin dashboard API.
+ *
+ * Every route requires a signed-in, verified, non-suspended user holding an
+ * admin role, and checks a specific permission server-side (the UI hiding a
+ * button is never the control). Every mutation writes an append-only row to
+ * admin_audit_logs, including refused attempts. Nothing here returns sample or
+ * placeholder data: every number comes from the database.
+ */
+import crypto from 'node:crypto';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { db } from '../server/db.ts';
+import { probeProviderHealth } from '../server/providerProbe.ts';
+import { ADMIN_ROLES, hasPermission, isAdminRole, permissionsFor, type Permission } from '../server/rbac.ts';
+import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, validateSetting } from '../server/settings.ts';
+import { getProviderHealthStatus } from '../server/threatIntel.ts';
+import { ORG_TYPES, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
+
+export const admin = new Hono<DataEnv>();
+
+const ID = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function iso(v: unknown): string | null {
+  if (!v) return null;
+  return v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString();
+}
+function str(v: unknown, max: number): string {
+  return typeof v === 'string' ? v.trim().slice(0, max) : '';
+}
+function page(c: Context): { limit: number; offset: number } {
+  const limit = Math.min(Math.max(Number(c.req.query('limit')) || 25, 1), 100);
+  const offset = Math.max(Number(c.req.query('offset')) || 0, 0);
+  return { limit, offset };
+}
+function clientIp(c: Context): string | null {
+  return c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
+}
+
+type Outcome = 'success' | 'denied' | 'failed';
+
+async function adminAudit(
+  c: Context<DataEnv>,
+  action: string,
+  targetType: string,
+  targetId: string,
+  opts: { reason?: string | null; metadata?: Record<string, unknown>; result?: Outcome } = {}
+): Promise<void> {
+  const me = c.get('caller')!;
+  const sql = db();
+  await sql`
+    INSERT INTO admin_audit_logs (id, actor_id, actor_email, actor_role, action, target_type, target_id, reason, metadata, ip, result)
+    VALUES (${`aal_${crypto.randomBytes(8).toString('hex')}`}, ${me.uid}, ${me.email.slice(0, 254)}, ${me.adminRole ?? 'NONE'},
+            ${action.slice(0, 100)}, ${targetType.slice(0, 60)}, ${targetId.slice(0, 128) || '-'},
+            ${opts.reason ? opts.reason.slice(0, 1000) : null}, ${JSON.stringify(opts.metadata ?? {})}::jsonb,
+            ${clientIp(c)}, ${opts.result ?? 'success'})`;
+}
+
+/** Any admin role; non-admins get 404 so the surface is not advertised. */
+const requireAdmin: MiddlewareHandler<DataEnv> = async (c, next) => {
+  const me = c.get('caller');
+  if (!me?.adminRole) return c.json({ error: 'Not found.' }, 404);
+  await next();
+};
+
+function can(permission: Permission): MiddlewareHandler<DataEnv> {
+  return async (c, next) => {
+    const me = c.get('caller')!;
+    if (!hasPermission(me.adminRole, permission)) {
+      // Refused mutations are evidence too.
+      if (c.req.method !== 'GET') {
+        await adminAudit(c, 'PERMISSION_DENIED', 'route', c.req.path, { metadata: { permission, method: c.req.method }, result: 'denied' }).catch(() => {});
+      }
+      return c.json({ error: 'You do not have permission to do this.', permission }, 403);
+    }
+    await next();
+  };
+}
+
+async function readBody(c: Context): Promise<Record<string, unknown>> {
+  return ((await c.req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+}
+
+/** Sensitive actions must say why (stored in the audit trail). */
+function requireReason(body: Record<string, unknown>, min = 5): string | null {
+  const r = str(body.reason, 1000);
+  return r.length >= min ? r : null;
+}
+
+admin.use('*', requireUser, requireAdmin);
+
+// ─── Session / capabilities ─────────────────────────────────────────────────
+
+admin.get('/me', (c) => {
+  const me = c.get('caller')!;
+  return c.json({ uid: me.uid, email: me.email, role: me.adminRole, permissions: permissionsFor(me.adminRole) });
+});
+
+// ─── Overview ───────────────────────────────────────────────────────────────
+
+admin.get('/overview', can('analytics.read'), async (c) => {
+  const sql = db();
+  const [users, orgsByStatus, orgsByType, verifByType, verifByStatus, trend, keys, feedback, admins, pendingOrgs] = await Promise.all([
+    sql`SELECT count(*)::int AS total,
+               count(*) FILTER (WHERE status = 'suspended')::int AS suspended,
+               count(*) FILTER (WHERE created_at > now() - interval '7 days')::int AS new_7d,
+               count(*) FILTER (WHERE last_seen_at > now() - interval '30 days')::int AS active_30d
+        FROM app_users`,
+    sql`SELECT verification_status AS key, count(*)::int AS n FROM organizations GROUP BY 1`,
+    sql`SELECT org_type AS key, count(*)::int AS n FROM organizations GROUP BY 1`,
+    sql`SELECT type AS key, count(*)::int AS n FROM verifications GROUP BY 1`,
+    sql`SELECT verification_status AS key, count(*)::int AS n FROM verifications GROUP BY 1`,
+    sql`SELECT to_char(d, 'YYYY-MM-DD') AS day,
+               (SELECT count(*)::int FROM verifications v WHERE v.created_at >= d AND v.created_at < d + interval '1 day') AS verifications,
+               (SELECT count(*)::int FROM app_users u WHERE u.created_at >= d AND u.created_at < d + interval '1 day') AS signups
+        FROM generate_series(date_trunc('day', now()) - interval '29 days', date_trunc('day', now()), interval '1 day') AS d
+        ORDER BY d`,
+    sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active, COALESCE(sum(usage_count), 0)::int AS usage FROM api_keys`,
+    sql`SELECT count(*) FILTER (WHERE status = 'new')::int AS new, count(*)::int AS total FROM feedback`,
+    sql`SELECT role AS key, count(*)::int AS n FROM admin_roles GROUP BY 1`,
+    sql`SELECT count(*)::int AS n FROM organizations WHERE verification_status IN ('pending', 'info_requested')`,
+  ]);
+  const toMap = (rows: Record<string, unknown>[]) => Object.fromEntries(rows.map((r) => [String(r.key), Number(r.n)]));
+  const highRisk = await sql`SELECT count(*)::int AS n FROM verifications WHERE verification_status = 'HIGH RISK' OR risk_score >= 70`;
+  return c.json({
+    users: users[0],
+    organisations: { byStatus: toMap(orgsByStatus), byType: toMap(orgsByType), awaitingReview: pendingOrgs[0].n },
+    verifications: { byType: toMap(verifByType), byStatus: toMap(verifByStatus), highRisk: highRisk[0].n },
+    trend,
+    apiKeys: keys[0],
+    feedback: feedback[0],
+    admins: toMap(admins),
+    providers: getProviderHealthStatus().map((p) => ({ id: p.id, name: p.name, configured: p.configured })),
+    generatedAt: new Date().toISOString(),
+  });
+});
+
+// ─── Users ──────────────────────────────────────────────────────────────────
+
+function userOut(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    email: r.email,
+    displayName: r.display_name,
+    accountType: r.role,
+    status: r.status,
+    suspendedReason: r.suspended_reason ?? null,
+    adminRole: r.admin_role ?? null,
+    orgId: r.org_id ?? null,
+    createdAtIso: iso(r.created_at),
+    lastSeenAtIso: iso(r.last_seen_at),
+    verificationCount: r.verification_count !== undefined ? Number(r.verification_count) : undefined,
+  };
+}
+
+admin.get('/users', can('users.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const q = str(c.req.query('q'), 120).toLowerCase();
+  const like = q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
+  const status = c.req.query('status');
+  const st = status === 'active' || status === 'suspended' ? status : null;
+  const sql = db();
+  const rows = await sql`
+    SELECT u.*, ar.role AS admin_role,
+           (SELECT count(*) FROM verifications v WHERE v.owner_id = u.id) AS verification_count,
+           count(*) OVER() AS total
+    FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id
+    WHERE (${like}::text IS NULL OR lower(u.email) LIKE ${like} OR lower(u.display_name) LIKE ${like})
+      AND (${st}::text IS NULL OR u.status = ${st})
+    ORDER BY u.created_at DESC LIMIT ${limit} OFFSET ${offset}`;
+  return c.json({ users: rows.map(userOut), total: rows.length ? Number(rows[0].total) : 0, limit, offset });
+});
+
+admin.get('/users/:id', can('users.read'), async (c) => {
+  const id = c.req.param('id');
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  const sql = db();
+  const [u] = await sql`
+    SELECT u.*, ar.role AS admin_role, (SELECT count(*) FROM verifications v WHERE v.owner_id = u.id) AS verification_count
+    FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id WHERE u.id = ${id}`;
+  if (!u) return c.json({ error: 'User not found.' }, 404);
+  const [orgs, recent, keys] = await Promise.all([
+    sql`SELECT o.id, o.name, o.verification_status, m.member_role FROM organization_members m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = ${id}`,
+    sql`SELECT id, reference_id, type, verification_status, risk_score, created_at FROM verifications WHERE owner_id = ${id} ORDER BY created_at DESC LIMIT 10`,
+    sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM api_keys WHERE owner_id = ${id}`,
+  ]);
+  // Session data lives in Neon Auth; tolerate its absence (e.g. schema change).
+  let sessions: { active: number; lastLoginIso: string | null } | null = null;
+  try {
+    const [s] = await sql`SELECT count(*) FILTER (WHERE "expiresAt" > now())::int AS active, max("createdAt") AS last_login FROM neon_auth.session WHERE "userId"::text = ${id}`;
+    sessions = { active: Number(s.active), lastLoginIso: iso(s.last_login) };
+  } catch {
+    sessions = null;
+  }
+  return c.json({
+    user: userOut(u),
+    organisations: orgs.map((o) => ({ id: o.id, name: o.name, verificationStatus: o.verification_status, memberRole: o.member_role })),
+    recentVerifications: recent.map((v) => ({
+      id: v.id,
+      referenceId: v.reference_id,
+      type: v.type,
+      verificationStatus: v.verification_status,
+      riskScore: Number(v.risk_score),
+      createdAtIso: iso(v.created_at),
+    })),
+    activeApiKeys: keys[0].active,
+    sessions,
+  });
+});
+
+async function revokeSessions(userId: string): Promise<number | null> {
+  try {
+    const sql = db();
+    const rows = await sql`DELETE FROM neon_auth.session WHERE "userId"::text = ${userId} RETURNING 1`;
+    return rows.length;
+  } catch (err) {
+    console.error('[admin] session revoke failed:', err);
+    return null;
+  }
+}
+
+admin.post('/users/:id/suspend', can('users.suspend'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  if (id === me.uid) {
+    await adminAudit(c, 'USER_SUSPEND', 'user', id, { reason, result: 'denied', metadata: { why: 'self' } });
+    return c.json({ error: 'You cannot suspend your own account.' }, 400);
+  }
+  const sql = db();
+  const [target] = await sql`SELECT u.id, u.email, u.status, ar.role FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id WHERE u.id = ${id}`;
+  if (!target) return c.json({ error: 'User not found.' }, 404);
+  if (target.role === 'SUPER_ADMIN') {
+    await adminAudit(c, 'USER_SUSPEND', 'user', id, { reason, result: 'denied', metadata: { why: 'target_super_admin' } });
+    return c.json({ error: 'A SUPER_ADMIN cannot be suspended. Remove the role first.' }, 403);
+  }
+  if (target.role && me.adminRole !== 'SUPER_ADMIN') {
+    await adminAudit(c, 'USER_SUSPEND', 'user', id, { reason, result: 'denied', metadata: { why: 'target_admin' } });
+    return c.json({ error: 'Only a SUPER_ADMIN can suspend another administrator.' }, 403);
+  }
+  await sql`UPDATE app_users SET status = 'suspended', suspended_reason = ${reason}, updated_at = now() WHERE id = ${id}`;
+  const revoked = await revokeSessions(id);
+  await adminAudit(c, 'USER_SUSPEND', 'user', id, { reason, metadata: { email: target.email, previousStatus: target.status, sessionsRevoked: revoked } });
+  return c.json({ ok: true, sessionsRevoked: revoked });
+});
+
+admin.post('/users/:id/reactivate', can('users.suspend'), async (c) => {
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const rows = await sql`UPDATE app_users SET status = 'active', suspended_reason = NULL, updated_at = now() WHERE id = ${id} RETURNING email`;
+  if (!rows.length) return c.json({ error: 'User not found.' }, 404);
+  await adminAudit(c, 'USER_REACTIVATE', 'user', id, { reason, metadata: { email: rows[0].email } });
+  return c.json({ ok: true });
+});
+
+admin.post('/users/:id/sessions/revoke', can('users.suspend'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  if (id === me.uid) return c.json({ error: 'Sign out from your own account menu instead.' }, 400);
+  const revoked = await revokeSessions(id);
+  if (revoked === null) {
+    await adminAudit(c, 'USER_SESSIONS_REVOKE', 'user', id, { reason, result: 'failed' });
+    return c.json({ error: 'Sessions could not be revoked.' }, 502);
+  }
+  await adminAudit(c, 'USER_SESSIONS_REVOKE', 'user', id, { reason, metadata: { sessionsRevoked: revoked } });
+  return c.json({ ok: true, sessionsRevoked: revoked });
+});
+
+// ─── Organisations & institutions ───────────────────────────────────────────
+
+const ORG_STATUSES = ['pending', 'info_requested', 'verified', 'rejected', 'suspended'] as const;
+
+admin.get('/organizations', can('organisations.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const status = c.req.query('status');
+  const st = (ORG_STATUSES as readonly string[]).includes(status ?? '') ? status! : null;
+  const type = c.req.query('type');
+  const ty = (ORG_TYPES as readonly string[]).includes(type ?? '') ? type! : null;
+  const q = str(c.req.query('q'), 120).toLowerCase();
+  const like = q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
+  const sql = db();
+  const rows = await sql`
+    SELECT o.*, u.email AS owner_email,
+           (SELECT count(*) FROM organization_members m WHERE m.org_id = o.id) AS member_count,
+           (SELECT count(*) FROM authoritative_records r WHERE r.org_id = o.id) AS record_count,
+           count(*) OVER() AS total
+    FROM organizations o LEFT JOIN app_users u ON u.id = o.owner_id
+    WHERE (${st}::text IS NULL OR o.verification_status = ${st})
+      AND (${ty}::text IS NULL OR o.org_type = ${ty})
+      AND (${like}::text IS NULL OR lower(o.name) LIKE ${like} OR lower(o.official_domain) LIKE ${like})
+    ORDER BY (o.verification_status IN ('pending', 'info_requested')) DESC, o.created_at DESC
+    LIMIT ${limit} OFFSET ${offset}`;
+  return c.json({
+    organizations: rows.map((r) => ({
+      ...orgOut(r),
+      ownerEmail: r.owner_email ?? null,
+      memberCount: Number(r.member_count),
+      recordCount: Number(r.record_count),
+    })),
+    total: rows.length ? Number(rows[0].total) : 0,
+    limit,
+    offset,
+  });
+});
+
+admin.get('/organizations/:id', can('organisations.read'), async (c) => {
+  const id = c.req.param('id');
+  if (!ID.test(id)) return c.json({ error: 'Invalid organisation id.' }, 400);
+  const sql = db();
+  const [o] = await sql`SELECT o.*, u.email AS owner_email FROM organizations o LEFT JOIN app_users u ON u.id = o.owner_id WHERE o.id = ${id}`;
+  if (!o) return c.json({ error: 'Organisation not found.' }, 404);
+  const [members, records, history] = await Promise.all([
+    sql`SELECT user_id, email, member_role, added_at FROM organization_members WHERE org_id = ${id} ORDER BY added_at`,
+    sql`SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'revoked')::int AS revoked FROM authoritative_records WHERE org_id = ${id}`,
+    sql`SELECT action, actor_email, actor_role, reason, metadata, result, created_at FROM admin_audit_logs
+        WHERE target_type = 'organization' AND target_id = ${id} ORDER BY created_at DESC LIMIT 20`,
+  ]);
+  return c.json({
+    organization: { ...orgOut(o), ownerEmail: o.owner_email ?? null },
+    members: members.map((m) => ({ userId: m.user_id, email: m.email, memberRole: m.member_role, addedAtIso: iso(m.added_at) })),
+    records: records[0],
+    reviewHistory: history.map((h) => ({ ...h, createdAtIso: iso(h.created_at), created_at: undefined })),
+  });
+});
+
+const DECISIONS: Record<string, { to: (typeof ORG_STATUSES)[number]; from: readonly string[]; permission: Permission }> = {
+  approve: { to: 'verified', from: ['pending', 'info_requested', 'rejected'], permission: 'organisations.approve' },
+  reject: { to: 'rejected', from: ['pending', 'info_requested'], permission: 'organisations.review' },
+  request_info: { to: 'info_requested', from: ['pending'], permission: 'organisations.review' },
+  suspend: { to: 'suspended', from: ['verified'], permission: 'organisations.approve' },
+  reactivate: { to: 'verified', from: ['suspended'], permission: 'organisations.approve' },
+};
+
+admin.post('/organizations/:id/review', can('organisations.review'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const decision = DECISIONS[String(body.decision)];
+  const reason = requireReason(body);
+  if (!ID.test(id)) return c.json({ error: 'Invalid organisation id.' }, 400);
+  if (!decision) return c.json({ error: 'Decision must be approve, reject, request_info, suspend or reactivate.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const [o] = await sql`SELECT id, name, org_type, verification_status, owner_id FROM organizations WHERE id = ${id}`;
+  if (!o) return c.json({ error: 'Organisation not found.' }, 404);
+  const action = `ORG_${String(body.decision).toUpperCase()}`;
+  const needed: Permission[] = [decision.permission];
+  if (o.org_type === 'educational_institution' && decision.to === 'verified') needed.push('institutions.manage');
+  const missing = needed.find((p) => !hasPermission(me.adminRole, p));
+  if (missing) {
+    await adminAudit(c, action, 'organization', id, { reason, result: 'denied', metadata: { permission: missing } });
+    return c.json({ error: 'You do not have permission to make this decision.', permission: missing }, 403);
+  }
+  if (o.owner_id === me.uid && decision.to === 'verified') {
+    await adminAudit(c, action, 'organization', id, { reason, result: 'denied', metadata: { why: 'own_organisation' } });
+    return c.json({ error: 'You cannot approve an organisation you own. Another administrator must review it.' }, 403);
+  }
+  if (!decision.from.includes(String(o.verification_status))) {
+    return c.json({ error: `Cannot ${String(body.decision).replace('_', ' ')} an organisation that is ${o.verification_status}.` }, 409);
+  }
+  // Conditional update: a concurrent review cannot be silently overwritten.
+  const updated = await sql`
+    UPDATE organizations SET verification_status = ${decision.to}, review_reason = ${reason}, reviewed_by = ${me.uid}, reviewed_at = now()
+    WHERE id = ${id} AND verification_status = ${o.verification_status} RETURNING *`;
+  if (!updated.length) return c.json({ error: 'This organisation was changed by someone else. Reload and try again.' }, 409);
+  await adminAudit(c, action, 'organization', id, {
+    reason,
+    metadata: { name: o.name, orgType: o.org_type, from: o.verification_status, to: decision.to },
+  });
+  return c.json({ organization: orgOut(updated[0]) });
+});
+
+// ─── Verifications ──────────────────────────────────────────────────────────
+
+admin.get('/verifications', can('verifications.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const type = ['document', 'qr', 'url'].includes(c.req.query('type') ?? '') ? c.req.query('type')! : null;
+  const status = str(c.req.query('status'), 40) || null;
+  const sql = db();
+  // Metadata only: subject titles and report content need verifications.read_content.
+  const rows = await sql`
+    SELECT v.id, v.reference_id, v.type, v.verification_status, v.risk_score, v.risk_classification, v.org_id, v.created_at,
+           v.owner_id, u.email AS owner_email, count(*) OVER() AS total
+    FROM verifications v LEFT JOIN app_users u ON u.id = v.owner_id
+    WHERE (${type}::text IS NULL OR v.type = ${type}) AND (${status}::text IS NULL OR v.verification_status = ${status})
+    ORDER BY v.created_at DESC LIMIT ${limit} OFFSET ${offset}`;
+  return c.json({
+    verifications: rows.map((v) => ({
+      id: v.id,
+      referenceId: v.reference_id,
+      type: v.type,
+      verificationStatus: v.verification_status,
+      riskScore: Number(v.risk_score),
+      riskClassification: v.risk_classification,
+      orgId: v.org_id ?? null,
+      ownerId: v.owner_id,
+      ownerEmail: v.owner_email ?? null,
+      createdAtIso: iso(v.created_at),
+    })),
+    total: rows.length ? Number(rows[0].total) : 0,
+    limit,
+    offset,
+  });
+});
+
+admin.post('/verifications/:id/content', can('verifications.read_content'), async (c) => {
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const reason = requireReason(body, 10);
+  if (!ID.test(id)) return c.json({ error: 'Invalid verification id.' }, 400);
+  if (!reason) return c.json({ error: 'State why you need to see this report (at least 10 characters).' }, 400);
+  const sql = db();
+  const [v] = await sql`SELECT id, reference_id, owner_id, subject_title, summary, report_payload FROM verifications WHERE id = ${id}`;
+  if (!v) return c.json({ error: 'Verification not found.' }, 404);
+  await adminAudit(c, 'VERIFICATION_CONTENT_VIEW', 'verification', id, { reason, metadata: { referenceId: v.reference_id, ownerId: v.owner_id } });
+  return c.json({ id: v.id, referenceId: v.reference_id, subjectTitle: v.subject_title, summary: v.summary, report: v.report_payload });
+});
+
+// ─── Audit & activity ───────────────────────────────────────────────────────
+
+admin.get('/audit-logs', can('audit_logs.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const result = ['success', 'denied', 'failed'].includes(c.req.query('result') ?? '') ? c.req.query('result')! : null;
+  const sql = db();
+  const rows = await sql`
+    SELECT *, count(*) OVER() AS total FROM admin_audit_logs
+    WHERE (${result}::text IS NULL OR result = ${result})
+    ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
+  return c.json({
+    logs: rows.map((r) => ({
+      id: r.id,
+      actorId: r.actor_id,
+      actorEmail: r.actor_email,
+      actorRole: r.actor_role,
+      action: r.action,
+      targetType: r.target_type,
+      targetId: r.target_id,
+      reason: r.reason,
+      metadata: r.metadata,
+      ip: r.ip,
+      result: r.result,
+      createdAtIso: iso(r.created_at),
+    })),
+    total: rows.length ? Number(rows[0].total) : 0,
+    limit,
+    offset,
+  });
+});
+
+admin.get('/activity', can('audit_logs.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const sql = db();
+  const rows = await sql`SELECT *, count(*) OVER() AS total FROM audit_logs ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
+  return c.json({
+    logs: rows.map((r) => ({
+      id: r.id,
+      actorEmail: r.actor_email,
+      action: r.action,
+      targetType: r.target_type,
+      targetId: r.target_id,
+      details: r.details,
+      createdAtIso: iso(r.created_at),
+    })),
+    total: rows.length ? Number(rows[0].total) : 0,
+    limit,
+    offset,
+  });
+});
+
+// ─── Integrations ───────────────────────────────────────────────────────────
+
+admin.get('/integrations', can('integrations.read'), async (c) => {
+  const me = c.get('caller')!;
+  const refresh = c.req.query('refresh') === '1';
+  if (refresh && !hasPermission(me.adminRole, 'integrations.manage')) {
+    return c.json({ error: 'You do not have permission to run a live check.', permission: 'integrations.manage' }, 403);
+  }
+  const settings = await getSettings();
+  let providers;
+  try {
+    providers = await probeProviderHealth(refresh);
+  } catch {
+    providers = getProviderHealthStatus();
+  }
+  if (refresh) await adminAudit(c, 'INTEGRATIONS_PROBE', 'integration', 'all', { metadata: { count: providers.length } });
+  return c.json({ providers, disabled: settings.providers_disabled, checkedAt: new Date().toISOString() });
+});
+
+// ─── Settings ───────────────────────────────────────────────────────────────
+
+admin.get('/settings', can('analytics.read'), async (c) => {
+  const sql = db();
+  const [values, rows] = await Promise.all([
+    getSettings(),
+    sql`SELECT s.key, s.updated_at, u.email AS updated_by FROM system_settings s LEFT JOIN app_users u ON u.id = s.updated_by`,
+  ]);
+  const meta = Object.fromEntries(rows.map((r) => [String(r.key), { updatedAtIso: iso(r.updated_at), updatedBy: r.updated_by ?? null }]));
+  return c.json({
+    settings: (Object.keys(DEFAULT_SETTINGS) as (keyof typeof DEFAULT_SETTINGS)[]).map((key) => ({
+      key,
+      value: values[key],
+      default: DEFAULT_SETTINGS[key],
+      ...SETTING_META[key],
+      updatedAtIso: meta[key]?.updatedAtIso ?? null,
+      updatedBy: meta[key]?.updatedBy ?? null,
+    })),
+  });
+});
+
+admin.put('/settings/:key', can('settings.manage'), async (c) => {
+  const me = c.get('caller')!;
+  const key = c.req.param('key');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!(key in DEFAULT_SETTINGS)) return c.json({ error: 'Unknown setting.' }, 404);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const checked = validateSetting(key, body.value);
+  if (checked.ok === false) return c.json({ error: checked.error }, 400);
+  const before = (await getSettings())[key as keyof typeof DEFAULT_SETTINGS];
+  const sql = db();
+  await sql`
+    INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES (${key}, ${JSON.stringify(checked.value)}::jsonb, ${me.uid}, now())
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+  invalidateSettingsCache();
+  await adminAudit(c, 'SETTING_UPDATE', 'setting', key, { reason, metadata: { before, after: checked.value } });
+  return c.json({ key, value: checked.value });
+});
+
+// ─── Administrators & roles ─────────────────────────────────────────────────
+
+admin.get('/admins', can('admins.manage'), async (c) => {
+  const sql = db();
+  const rows = await sql`
+    SELECT ar.user_id, ar.role, ar.granted_at, u.email, u.display_name, u.status, g.email AS granted_by_email
+    FROM admin_roles ar JOIN app_users u ON u.id = ar.user_id LEFT JOIN app_users g ON g.id = ar.granted_by
+    ORDER BY ar.granted_at`;
+  return c.json({
+    admins: rows.map((r) => ({
+      userId: r.user_id,
+      role: r.role,
+      email: r.email,
+      displayName: r.display_name,
+      status: r.status,
+      grantedBy: r.granted_by_email ?? null,
+      grantedAtIso: iso(r.granted_at),
+      permissions: permissionsFor(isAdminRole(r.role) ? r.role : null),
+    })),
+    roles: ADMIN_ROLES.map((role) => ({ role, permissions: permissionsFor(role) })),
+  });
+});
+
+admin.put('/admins/:userId', can('admins.manage'), async (c) => {
+  const me = c.get('caller')!;
+  const userId = c.req.param('userId');
+  const body = await readBody(c);
+  const role = body.role;
+  const reason = requireReason(body);
+  if (!ID.test(userId)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (!isAdminRole(role)) return c.json({ error: 'Unknown role.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  if (userId === me.uid) {
+    await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, result: 'denied', metadata: { role, why: 'self' } });
+    return c.json({ error: 'You cannot change your own role.' }, 400);
+  }
+  if (role === 'SUPER_ADMIN') {
+    await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, result: 'denied', metadata: { role, why: 'super_admin_via_api' } });
+    return c.json({ error: 'SUPER_ADMIN is provisioned only with the bootstrap script, never through the dashboard.' }, 403);
+  }
+  const sql = db();
+  const [target] = await sql`SELECT u.id, u.email, u.status, ar.role FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id WHERE u.id = ${userId}`;
+  if (!target) return c.json({ error: 'User not found. They must sign in once before they can be given a role.' }, 404);
+  if (target.status === 'suspended') return c.json({ error: 'Reactivate this account before giving it a role.' }, 409);
+  try {
+    await sql`
+      INSERT INTO admin_roles (user_id, role, granted_by, granted_at) VALUES (${userId}, ${role}, ${me.uid}, now())
+      ON CONFLICT (user_id) DO UPDATE SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by, granted_at = now()`;
+  } catch (err) {
+    // keep_one_super_admin trigger: demoting the last SUPER_ADMIN.
+    await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, result: 'failed', metadata: { role, error: String((err as Error).message).slice(0, 200) } });
+    return c.json({ error: 'This change would leave the platform without a SUPER_ADMIN.' }, 409);
+  }
+  await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, metadata: { email: target.email, from: target.role ?? null, to: role } });
+  return c.json({ ok: true });
+});
+
+admin.delete('/admins/:userId', can('admins.manage'), async (c) => {
+  const me = c.get('caller')!;
+  const userId = c.req.param('userId');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!ID.test(userId)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  if (userId === me.uid) {
+    await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, result: 'denied', metadata: { why: 'self' } });
+    return c.json({ error: 'You cannot remove your own role.' }, 400);
+  }
+  const sql = db();
+  try {
+    const rows = await sql`DELETE FROM admin_roles WHERE user_id = ${userId} RETURNING role`;
+    if (!rows.length) return c.json({ error: 'This user has no admin role.' }, 404);
+    await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, metadata: { from: rows[0].role } });
+  } catch (err) {
+    await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, result: 'failed', metadata: { error: String((err as Error).message).slice(0, 200) } });
+    return c.json({ error: 'This change would leave the platform without a SUPER_ADMIN.' }, 409);
+  }
+  return c.json({ ok: true });
+});
+
+// ─── Support / feedback ─────────────────────────────────────────────────────
+
+admin.get('/feedback', can('support.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const status = ['new', 'reviewed', 'resolved'].includes(c.req.query('status') ?? '') ? c.req.query('status')! : null;
+  const sql = db();
+  const rows = await sql`
+    SELECT f.*, u.email AS submitter_email, count(*) OVER() AS total
+    FROM feedback f LEFT JOIN app_users u ON u.id = f.submitter_id
+    WHERE (${status}::text IS NULL OR f.status = ${status})
+    ORDER BY (f.status = 'new') DESC, f.created_at DESC LIMIT ${limit} OFFSET ${offset}`;
+  return c.json({
+    feedback: rows.map((f) => ({
+      id: f.id,
+      category: f.category,
+      priority: f.severity_or_priority,
+      subject: f.subject,
+      message: f.message,
+      pageContext: f.page_context,
+      status: f.status,
+      contactEmail: f.contact_email ?? f.submitter_email ?? null,
+      createdAtIso: iso(f.created_at),
+    })),
+    total: rows.length ? Number(rows[0].total) : 0,
+    limit,
+    offset,
+  });
+});
+
+admin.patch('/feedback/:id', can('support.update'), async (c) => {
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
+  if (!['new', 'reviewed', 'resolved'].includes(String(body.status))) return c.json({ error: 'Invalid status.' }, 400);
+  const sql = db();
+  const [before] = await sql`SELECT status FROM feedback WHERE id = ${id}`;
+  if (!before) return c.json({ error: 'Not found.' }, 404);
+  await sql`UPDATE feedback SET status = ${String(body.status)} WHERE id = ${id}`;
+  await adminAudit(c, 'FEEDBACK_STATUS', 'feedback', id, { metadata: { from: before.status, to: body.status } });
+  return c.json({ ok: true });
+});
+
+// ─── Notifications (computed from live data, not stored) ────────────────────
+
+admin.get('/notifications', async (c) => {
+  const me = c.get('caller')!;
+  const sql = db();
+  const items: { id: string; tone: 'info' | 'warning' | 'danger'; title: string; detail: string; tab: string }[] = [];
+  if (hasPermission(me.adminRole, 'organisations.read')) {
+    const [r] = await sql`SELECT count(*)::int AS n FROM organizations WHERE verification_status IN ('pending', 'info_requested')`;
+    if (r.n) items.push({ id: 'orgs_pending', tone: 'warning', title: `${r.n} organisation${r.n === 1 ? '' : 's'} awaiting review`, detail: 'Issuer records cannot confirm documents until approved.', tab: 'organisations' });
+  }
+  if (hasPermission(me.adminRole, 'support.read')) {
+    const [r] = await sql`SELECT count(*)::int AS n FROM feedback WHERE status = 'new'`;
+    if (r.n) items.push({ id: 'feedback_new', tone: 'info', title: `${r.n} new support item${r.n === 1 ? '' : 's'}`, detail: 'Bug reports and feature requests from users.', tab: 'support' });
+  }
+  if (hasPermission(me.adminRole, 'audit_logs.read')) {
+    const [r] = await sql`SELECT count(*)::int AS n FROM admin_audit_logs WHERE result = 'denied' AND created_at > now() - interval '24 hours'`;
+    if (r.n) items.push({ id: 'denied_24h', tone: 'danger', title: `${r.n} refused admin action${r.n === 1 ? '' : 's'} in 24 h`, detail: 'Attempts blocked by role permissions or safety rules.', tab: 'audit' });
+  }
+  if (hasPermission(me.adminRole, 'verifications.read')) {
+    const [r] = await sql`SELECT count(*)::int AS n FROM verifications WHERE verification_status = 'HIGH RISK' AND created_at > now() - interval '24 hours'`;
+    if (r.n) items.push({ id: 'high_risk_24h', tone: 'danger', title: `${r.n} high-risk result${r.n === 1 ? '' : 's'} in 24 h`, detail: 'Saved verifications classified HIGH RISK.', tab: 'verifications' });
+  }
+  const settings = await getSettings();
+  if (settings.maintenance_mode.enabled) items.push({ id: 'maintenance', tone: 'warning', title: 'Maintenance mode is on', detail: 'Analysis is paused for non-admin users.', tab: 'settings' });
+  if (!settings.registrations_open) items.push({ id: 'registrations', tone: 'info', title: 'New registrations are closed', detail: 'First-time sign-ins are refused.', tab: 'settings' });
+  const unconfigured = getProviderHealthStatus().filter((p) => !p.configured);
+  if (unconfigured.length) items.push({ id: 'providers', tone: 'warning', title: `${unconfigured.length} provider${unconfigured.length === 1 ? '' : 's'} not configured`, detail: unconfigured.map((p) => p.name).join(', '), tab: 'integrations' });
+  return c.json({ notifications: items });
+});
+
+export type { Caller };

@@ -424,27 +424,49 @@ async function checkVirusTotal(targetUrl: string): Promise<ThreatProviderResult>
   }
 }
 
-export async function runThreatIntelligence(targetUrl: string, hostname: string): Promise<ThreatProviderResult[]> {
+const PROVIDER_LABELS: Record<string, string> = {
+  urlhaus: 'URLhaus (abuse.ch)',
+  openphish: 'OpenPhish Feed',
+  google_safe_browsing: 'Google Safe Browsing',
+  virustotal: 'VirusTotal v3',
+};
+
+/**
+ * Runs every enabled provider. Providers an administrator disabled are skipped
+ * and reported as switched off ('unconfigured'), never as clean.
+ */
+export async function runThreatIntelligence(
+  targetUrl: string,
+  hostname: string,
+  disabled: readonly string[] = []
+): Promise<ThreatProviderResult[]> {
+  const off = new Set(disabled);
   const cacheKey = `${targetUrl}::${hostname}`;
   const now = Date.now();
   const cached = urlIntelCache.get(cacheKey);
+  let results: ThreatProviderResult[];
   if (cached && cached.expiresAt > now) {
-    return cached.value.map((item) => ({ ...item, cached: true }));
+    results = cached.value.map((item) => ({ ...item, cached: true }));
+  } else {
+    results = await Promise.all([
+      checkUrlhaus(targetUrl, hostname),
+      checkOpenPhish(targetUrl, hostname),
+      checkGoogleSafeBrowsing(targetUrl),
+      checkVirusTotal(targetUrl),
+    ]);
+    // Never replay a transient failure for the whole TTL: only cache complete answers.
+    if (!results.some((r) => r.status === 'unavailable')) {
+      if (urlIntelCache.size > 500) urlIntelCache.clear();
+      urlIntelCache.set(cacheKey, { value: results, expiresAt: now + INTEL_TTL_MS });
+    }
   }
-
-  const results = await Promise.all([
-    checkUrlhaus(targetUrl, hostname),
-    checkOpenPhish(targetUrl, hostname),
-    checkGoogleSafeBrowsing(targetUrl),
-    checkVirusTotal(targetUrl),
-  ]);
-
-  // Never replay a transient failure for the whole TTL: only cache complete answers.
-  if (!results.some((r) => r.status === 'unavailable')) {
-    if (urlIntelCache.size > 500) urlIntelCache.clear();
-    urlIntelCache.set(cacheKey, { value: results, expiresAt: now + INTEL_TTL_MS });
-  }
-  return results;
+  if (!off.size) return results;
+  const offLabels = new Set([...off].map((id) => PROVIDER_LABELS[id]).filter(Boolean));
+  return results.map((r) =>
+    offLabels.has(r.provider)
+      ? { provider: r.provider, configured: false, status: 'unconfigured', details: 'Disabled by an administrator.', checkedAt: new Date().toISOString() }
+      : r
+  );
 }
 
 export function getProviderHealthStatus(): ProviderHealthInfo[] {

@@ -8,9 +8,12 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
 import { verifyNeonAuthToken, type AuthUser } from '../server/neonAuth.ts';
 import { verifyReportSignature } from '../server/reportIntegrity.ts';
+import { getSettings } from '../server/settings.ts';
+import { hasGlobalDataAccess, isAdminRole, permissionsFor, type AdminRole } from '../server/rbac.ts';
 
 type Role = 'user' | 'business' | 'admin';
-type Caller = { uid: string; email: string; name: string; isAdmin: boolean };
+/** isAdmin = platform-wide data access (SUPER_ADMIN / ADMIN). adminRole drives /api/admin permissions. */
+export type Caller = { uid: string; email: string; name: string; isAdmin: boolean; adminRole: AdminRole | null };
 export type DataEnv = { Variables: { authUser?: AuthUser; caller?: Caller } };
 
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -35,10 +38,26 @@ function len(s: string, min: number, max: number): boolean {
   return s.length >= min && s.length <= max;
 }
 
-export async function isAdminEmail(email: string): Promise<boolean> {
+/**
+ * Admin role for a user id (never an email: emails can change hands).
+ * Also returns account status so suspended users are refused everywhere.
+ */
+export async function loadAccess(uid: string): Promise<{ adminRole: AdminRole | null; suspended: boolean; suspendedReason: string | null }> {
   const sql = db();
-  const rows = await sql`SELECT 1 FROM app_admins WHERE email = ${email.toLowerCase()}`;
-  return rows.length > 0;
+  const [r] = await sql`
+    SELECT (SELECT role FROM admin_roles WHERE user_id = ${uid}) AS role,
+           (SELECT status FROM app_users WHERE id = ${uid}) AS status,
+           (SELECT suspended_reason FROM app_users WHERE id = ${uid}) AS reason`;
+  return {
+    adminRole: isAdminRole(r?.role) ? r.role : null,
+    suspended: r?.status === 'suspended',
+    suspendedReason: (r?.reason as string | null) ?? null,
+  };
+}
+
+/** True when the uid holds an admin role (used by non-data routes, e.g. provider probes). */
+export async function isAdminUser(uid: string): Promise<boolean> {
+  return (await loadAccess(uid)).adminRole !== null;
 }
 
 /** Returns orgId when the caller may attach data to it (member or admin), else null. */
@@ -75,14 +94,30 @@ export const optionalAuth: MiddlewareHandler<DataEnv> = async (c, next) => {
 };
 
 /** Requires a signed-in user with a verified email (same bar as firestore.rules isVerifiedUser). */
-const requireUser: MiddlewareHandler<DataEnv> = async (c, next) => {
+export const requireUser: MiddlewareHandler<DataEnv> = async (c, next) => {
   const u = c.get('authUser');
   if (!u) return c.json({ error: 'Sign in required.' }, 401);
   if (u.emailVerified !== true || !u.email) {
     return c.json({ error: 'Your email address must be verified to use this feature.' }, 403);
   }
   const email = u.email.toLowerCase();
-  c.set('caller', { uid: u.uid, email, name: u.name || email, isAdmin: await isAdminEmail(email) });
+  const access = await loadAccess(u.uid);
+  if (access.suspended) {
+    return c.json(
+      {
+        error: `This account is suspended${access.suspendedReason ? `: ${access.suspendedReason}` : '.'} Contact support if you believe this is a mistake.`,
+        code: 'account_suspended',
+      },
+      403
+    );
+  }
+  c.set('caller', {
+    uid: u.uid,
+    email,
+    name: u.name || email,
+    isAdmin: hasGlobalDataAccess(access.adminRole),
+    adminRole: access.adminRole,
+  });
   await next();
 };
 
@@ -91,12 +126,14 @@ data.use('*', optionalAuth);
 
 // ─── Profile ────────────────────────────────────────────────────────────────
 
-function profileOut(r: Record<string, unknown>, isAdmin: boolean) {
+function profileOut(r: Record<string, unknown>, me: Caller) {
   return {
     uid: r.id,
     email: r.email,
     displayName: r.display_name,
-    role: (isAdmin ? 'admin' : r.role === 'business' ? 'business' : 'user') as Role,
+    role: (me.adminRole ? 'admin' : r.role === 'business' ? 'business' : 'user') as Role,
+    adminRole: me.adminRole,
+    permissions: permissionsFor(me.adminRole),
     orgId: r.org_id || '',
     retentionDays: Number(r.retention_days),
   };
@@ -105,12 +142,21 @@ function profileOut(r: Record<string, unknown>, isAdmin: boolean) {
 data.post('/me/sync', requireUser, async (c) => {
   const me = c.get('caller')!;
   const sql = db();
+  if (!me.adminRole) {
+    const settings = await getSettings();
+    if (!settings.registrations_open) {
+      const existing = await sql`SELECT 1 FROM app_users WHERE id = ${me.uid}`;
+      if (!existing.length) {
+        return c.json({ error: 'New registrations are currently closed.', code: 'registrations_closed' }, 403);
+      }
+    }
+  }
   const [row] = await sql`
     INSERT INTO app_users (id, email, display_name, role)
-    VALUES (${me.uid}, ${me.email}, ${(me.name || 'ChekueIT User').slice(0, 120)}, ${me.isAdmin ? 'admin' : 'user'})
-    ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email
+    VALUES (${me.uid}, ${me.email}, ${(me.name || 'ChekueIT User').slice(0, 120)}, ${me.adminRole ? 'admin' : 'user'})
+    ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, last_seen_at = now()
     RETURNING *`;
-  return c.json({ profile: profileOut(row, me.isAdmin) });
+  return c.json({ profile: profileOut(row, me) });
 });
 
 data.patch('/me', requireUser, async (c) => {
@@ -298,12 +344,23 @@ data.delete('/verifications/:id', requireUser, async (c) => {
 
 // ─── Organizations & authoritative records ──────────────────────────────────
 
-function orgOut(r: Record<string, unknown>) {
+export const ORG_TYPES = [
+  'business', 'company', 'financial_institution', 'recruitment_agency',
+  'professional_body', 'government', 'educational_institution', 'other',
+];
+
+export function orgOut(r: Record<string, unknown>) {
   return {
     id: r.id,
     name: r.name,
     officialDomain: r.official_domain,
     sector: r.sector,
+    orgType: r.org_type,
+    verificationStatus: r.verification_status,
+    website: r.website || undefined,
+    contactEmail: r.contact_email || undefined,
+    reviewReason: r.review_reason || undefined,
+    reviewedAtIso: r.reviewed_at ? iso(r.reviewed_at) : undefined,
     ownerUid: r.owner_id,
     createdAtIso: iso(r.created_at),
   };
@@ -327,16 +384,27 @@ data.post('/organizations', requireUser, async (c) => {
   if (!len(name, 2, 140) || !len(domain, 3, 253) || !len(sector, 2, 80)) {
     return c.json({ error: 'Name, official domain and sector are required.' }, 400);
   }
+  if (!/^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
+    return c.json({ error: 'Official domain must be a valid domain name, e.g. unilorin.edu.ng.' }, 400);
+  }
+  const orgType = ORG_TYPES.includes(String(b.orgType)) ? String(b.orgType) : 'business';
+  const website = str(b.website, 253) || null;
+  const contactEmail = str(b.contactEmail, 254).toLowerCase() || null;
+  if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
+    return c.json({ error: 'Contact email is invalid.' }, 400);
+  }
   const id = makeId('org');
   const sql = db();
+  // New organisations are 'pending' until a platform admin verifies them; only
+  // verified issuers can register records that confirm documents.
   const [rows] = await sql.transaction([
-    sql`INSERT INTO organizations (id, name, official_domain, sector, owner_id)
-        VALUES (${id}, ${name}, ${domain}, ${sector}, ${me.uid}) RETURNING *`,
+    sql`INSERT INTO organizations (id, name, official_domain, sector, owner_id, org_type, website, contact_email)
+        VALUES (${id}, ${name}, ${domain}, ${sector}, ${me.uid}, ${orgType}, ${website}, ${contactEmail}) RETURNING *`,
     sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${id}, ${me.uid}, ${me.email}, 'owner')`,
     sql`UPDATE app_users SET org_id = ${id}, role = CASE WHEN role = 'admin' THEN role ELSE 'business' END, updated_at = now()
         WHERE id = ${me.uid}`,
   ]);
-  await audit(me, 'ORG_CREATED', 'organization', id, `Created organization "${name}" (${domain}).`);
+  await audit(me, 'ORG_CREATED', 'organization', id, `Submitted organization "${name}" (${domain}) for verification.`);
   return c.json({ organization: orgOut(rows[0]) });
 });
 
@@ -385,6 +453,16 @@ data.post('/organizations/:orgId/records', requireUser, async (c) => {
   const orgId = c.req.param('orgId');
   if (!ID.test(orgId)) return c.json({ error: 'Invalid id.' }, 400);
   if (!(await orgAccess(orgId, me)).member) return c.json({ error: 'Forbidden.' }, 403);
+  {
+    const sqlCheck = db();
+    const [org] = await sqlCheck`SELECT verification_status FROM organizations WHERE id = ${orgId}`;
+    if (org?.verification_status !== 'verified') {
+      return c.json(
+        { error: 'This organisation has not been verified by ChekueIT yet. Records can be registered once verification is approved.' },
+        403
+      );
+    }
+  }
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const ref = str(b.referenceNumber, 128);
   const hash = str(b.sha256Hash, 64).toLowerCase();
@@ -399,7 +477,9 @@ data.post('/organizations/:orgId/records', requireUser, async (c) => {
   const [row] = await sql`
     INSERT INTO authoritative_records (id, org_id, reference_number, sha256_hash, document_category,
       recipient_name, issued_date, created_by)
-    VALUES (${id}, ${orgId}, ${ref}, ${hash}, ${cat}, ${recipient}, ${issued}, ${me.uid}) RETURNING *`;
+    VALUES (${id}, ${orgId}, ${ref}, ${hash}, ${cat}, ${recipient}, ${issued}, ${me.uid})
+    ON CONFLICT (org_id, sha256_hash) DO NOTHING RETURNING *`;
+  if (!row) return c.json({ error: 'This document hash is already registered for this organisation.' }, 409);
   await audit(me, 'AUTHORITATIVE_RECORD_REGISTERED', 'authoritativeRecord', id, `Registered authoritative ${cat} (${ref}).`);
   return c.json({ record: recordOut(row) });
 });
@@ -533,7 +613,7 @@ data.post('/feedback', async (c) => {
     VALUES (${id}, ${u?.uid ?? 'guest'}, ${email}, ${category}, ${priority}, ${subject}, ${message}, ${page})`;
   if (u?.email) {
     await audit(
-      { uid: u.uid, email: u.email.toLowerCase(), name: u.name || '', isAdmin: false },
+      { uid: u.uid, email: u.email.toLowerCase(), name: u.name || '', isAdmin: false, adminRole: null },
       'FEEDBACK_SUBMITTED', 'feedback', id, `[${category}] (${priority}) ${subject}`
     ).catch(() => {});
   }

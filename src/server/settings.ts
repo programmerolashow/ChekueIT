@@ -1,0 +1,123 @@
+import { db, isDbConfigured } from './db.ts';
+
+/**
+ * Platform settings stored in `system_settings` (feature configuration lives
+ * in the DB, not env vars). Every setting listed here is enforced server-side;
+ * nothing is display-only. Values are cached per isolate for 30 s.
+ */
+
+export const PROVIDER_IDS = ['urlhaus', 'openphish', 'google_safe_browsing', 'virustotal'] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
+
+export interface PlatformSettings {
+  /** Analysis endpoints answer 503 for non-admins while enabled. */
+  maintenance_mode: { enabled: boolean; message: string };
+  /** First sign-in creates an account only while open. */
+  registrations_open: boolean;
+  /** Document upload limit in MB (platform hard cap 10). */
+  upload_max_mb: number;
+  /** A low URL score is "SAFE INDICATORS" only when at least this many providers answered. */
+  intel_min_providers_for_safe: number;
+  /** Threat-intel providers switched off by an administrator. */
+  providers_disabled: ProviderId[];
+  /** Shown to users in account and error messages. */
+  support_email: string;
+}
+
+export const DEFAULT_SETTINGS: PlatformSettings = {
+  maintenance_mode: { enabled: false, message: 'ChekueIT is undergoing scheduled maintenance. Please try again shortly.' },
+  registrations_open: true,
+  upload_max_mb: 10,
+  intel_min_providers_for_safe: 2,
+  providers_disabled: [],
+  support_email: '',
+};
+
+export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
+  maintenance_mode: {
+    label: 'Maintenance mode',
+    description: 'Pauses document, QR and link analysis for everyone except administrators.',
+    sensitive: true,
+  },
+  registrations_open: {
+    label: 'New registrations',
+    description: 'When closed, people who have never signed in before cannot create an account.',
+    sensitive: true,
+  },
+  upload_max_mb: { label: 'Upload size limit (MB)', description: 'Largest document accepted for analysis (1–10).', sensitive: false },
+  intel_min_providers_for_safe: {
+    label: 'Providers required for a "safe" result',
+    description: 'Below this many answering threat-intel providers, a low score is reported as inconclusive (1–4).',
+    sensitive: true,
+  },
+  providers_disabled: {
+    label: 'Disabled threat-intel providers',
+    description: 'Disabled providers are skipped and reported as switched off, never as clean.',
+    sensitive: true,
+  },
+  support_email: { label: 'Support email', description: 'Contact address shown to users.', sensitive: false },
+};
+
+type Key = keyof PlatformSettings;
+
+/** Validates and normalises a value for `key`; returns an error string when invalid. */
+export function validateSetting(key: string, value: unknown): { ok: true; value: unknown } | { ok: false; error: string } {
+  switch (key as Key) {
+    case 'maintenance_mode': {
+      const v = value as { enabled?: unknown; message?: unknown };
+      if (!v || typeof v !== 'object' || typeof v.enabled !== 'boolean') return { ok: false, error: 'enabled must be true or false.' };
+      const message = typeof v.message === 'string' ? v.message.trim().slice(0, 300) : DEFAULT_SETTINGS.maintenance_mode.message;
+      return { ok: true, value: { enabled: v.enabled, message: message || DEFAULT_SETTINGS.maintenance_mode.message } };
+    }
+    case 'registrations_open':
+      return typeof value === 'boolean' ? { ok: true, value } : { ok: false, error: 'Must be true or false.' };
+    case 'upload_max_mb': {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 1 && n <= 10 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 1 to 10.' };
+    }
+    case 'intel_min_providers_for_safe': {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 1 && n <= 4 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 1 to 4.' };
+    }
+    case 'providers_disabled': {
+      if (!Array.isArray(value)) return { ok: false, error: 'Must be a list of provider ids.' };
+      const ids = [...new Set(value.map(String))];
+      if (ids.some((id) => !(PROVIDER_IDS as readonly string[]).includes(id))) return { ok: false, error: 'Unknown provider id.' };
+      // Dependency check: never allow every provider to be switched off.
+      if (ids.length >= PROVIDER_IDS.length) return { ok: false, error: 'At least one threat-intel provider must stay enabled.' };
+      return { ok: true, value: ids };
+    }
+    case 'support_email': {
+      const s = typeof value === 'string' ? value.trim().toLowerCase() : '';
+      if (s && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return { ok: false, error: 'Must be a valid email address or empty.' };
+      return { ok: true, value: s.slice(0, 254) };
+    }
+    default:
+      return { ok: false, error: 'Unknown setting.' };
+  }
+}
+
+let cache: { value: PlatformSettings; expiresAt: number } | null = null;
+
+export async function getSettings(): Promise<PlatformSettings> {
+  if (cache && cache.expiresAt > Date.now()) return cache.value;
+  const merged: PlatformSettings = structuredClone(DEFAULT_SETTINGS);
+  if (isDbConfigured()) {
+    try {
+      const sql = db();
+      const rows = await sql`SELECT key, value FROM system_settings`;
+      for (const r of rows) {
+        const checked = validateSetting(String(r.key), r.value);
+        if (checked.ok) (merged as unknown as Record<string, unknown>)[String(r.key)] = checked.value;
+      }
+    } catch (err) {
+      console.error('[settings] load failed, using defaults:', err);
+    }
+  }
+  cache = { value: merged, expiresAt: Date.now() + 30_000 };
+  return merged;
+}
+
+export function invalidateSettingsCache(): void {
+  cache = null;
+}
