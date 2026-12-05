@@ -490,7 +490,28 @@ export function ReportDetailView({
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Evidence-Based Risk Score Breakdown</h3>
         </div>
-        <div className="relative overflow-x-auto">
+        {/* Phones: stacked rows so nothing is squeezed */}
+        <ul className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/70">
+          {payload.scoreFactors.length === 0 ? (
+            <li className="py-4 px-5 text-xs text-slate-500 dark:text-slate-400 text-center">No risk-increasing factors recorded.</li>
+          ) : (
+            payload.scoreFactors.map((factor, idx) => (
+              <li key={idx} className="px-5 py-3.5 space-y-1.5">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 text-sm font-medium text-slate-900 dark:text-slate-100">{factor.factor}</span>
+                  <span className="shrink-0 font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100">+{factor.impact}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <span className="text-slate-600 dark:text-slate-400">{factor.category}</span>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                  <span className="font-mono uppercase text-slate-700 dark:text-slate-300">{factor.severity}</span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{factor.evidence}</p>
+              </li>
+            ))
+          )}
+        </ul>
+        <div className="hidden md:block relative overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
