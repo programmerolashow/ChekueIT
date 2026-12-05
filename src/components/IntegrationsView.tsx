@@ -426,7 +426,7 @@ function ApiKeysSection({
                 </ul>
 
                 {/* Desktop: table */}
-                <div className="hidden md:block overflow-x-auto">
+                <div className="hidden md:block relative overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead>
                       <tr className="text-xs text-ink-faint border-b border-line">
@@ -640,7 +640,7 @@ function ApiConsoleSection({ sessionSecret }: { sessionSecret: string | null }) 
                     {copiedKey === 'json' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                     {copiedKey === 'json' ? 'Copied' : 'Copy'}
                   </button>
-                  <pre className="p-4 pr-24 max-h-96 overflow-auto text-xs font-mono text-ink-muted leading-5">
+                  <pre className="relative p-4 pr-24 max-h-96 overflow-auto text-xs font-mono text-ink-muted leading-5">
                     {typeof result.body === 'string' ? result.body : JSON.stringify(result.body, null, 2)}
                   </pre>
                 </div>
@@ -790,7 +790,7 @@ print(data["verificationStatus"], data["riskScore"], data["summary"])`,
               {copiedKey === `sample-${lang}` ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
               {copiedKey === `sample-${lang}` ? 'Copied' : 'Copy'}
             </button>
-            <pre className="p-4 pt-14 sm:pt-4 sm:pr-24 overflow-x-auto text-[12.5px] leading-5 font-mono text-slate-100">{samples[lang]}</pre>
+            <pre className="relative p-4 pt-14 sm:pt-4 sm:pr-24 overflow-x-auto text-[12.5px] leading-5 font-mono text-slate-100">{samples[lang]}</pre>
           </div>
           <p className="text-xs text-ink-faint">
             Set <Code>CHEKUEIT_API_KEY</Code> in your server environment

@@ -291,7 +291,7 @@ export function QrScanPanel({
         filledCount={[effectivePurpose, expectedDomain].filter((v) => v.trim()).length}
       >
         <div className="sm:col-span-2 -mx-1">
-          <div className="flex gap-2 overflow-x-auto scrollbar-none px-1 pb-1" role="radiogroup" aria-label="Stated purpose">
+          <div className="relative flex gap-2 overflow-x-auto scrollbar-none px-1 pb-1" role="radiogroup" aria-label="Stated purpose">
             {[...QR_PURPOSE_PRESETS, '__custom'].map((p) => {
               const active = purpose === p;
               return (

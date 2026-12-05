@@ -53,7 +53,7 @@ export function RiskScorePill({
   const tone = riskTone(score);
   const pct = Math.min(100, Math.max(0, score));
   return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap shrink-0" title={`${score}/100 · ${classification}`}>
+    <span className="relative inline-flex items-center gap-2 whitespace-nowrap shrink-0" title={`${score}/100 · ${classification}`}>
       <span className={cx('font-mono text-[13px] font-semibold tabular-nums w-6 text-right', SCORE_TEXT[tone])}>{score}</span>
       <span className="relative h-1.5 w-12 rounded-full bg-sunken overflow-hidden" aria-hidden="true">
         <span className={cx('absolute inset-y-0 left-0 rounded-full', SCORE_BAR[tone])} style={{ width: `${Math.max(4, pct)}%` }} />

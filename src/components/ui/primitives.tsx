@@ -296,7 +296,7 @@ export function SegmentedControl<T extends string>({
   label: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className={cx('flex p-1 bg-sunken rounded-full overflow-x-auto scrollbar-none', fill ? 'w-full' : 'w-full sm:w-auto')}>
+    <div role="tablist" aria-label={label} className={cx('relative flex p-1 bg-sunken rounded-full overflow-x-auto scrollbar-none', fill ? 'w-full' : 'w-full sm:w-auto')}>
       {options.map((opt) => {
         const active = opt.value === value;
         const Icon = opt.icon;

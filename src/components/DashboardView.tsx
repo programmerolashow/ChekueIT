@@ -365,7 +365,8 @@ function TrendChart({ records, isDark }: { records: UnifiedVerificationRecord[];
         </ResponsiveContainer>
       </div>
       {/* Screen-reader equivalent of the chart */}
-      <table className="sr-only">
+      <div className="sr-only">
+      <table>
         <caption>Checks per day, last 7 days</caption>
         <thead>
           <tr>
@@ -384,6 +385,7 @@ function TrendChart({ records, isDark }: { records: UnifiedVerificationRecord[];
           ))}
         </tbody>
       </table>
+      </div>
     </Card>
   );
 }

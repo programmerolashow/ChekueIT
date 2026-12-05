@@ -1,4 +1,5 @@
-import { Archive, Download, Loader2, Search, Trash2, X } from 'lucide-react';
+import { Archive, ClipboardList, Download, Search, Trash2, X } from './ui/icons';
+import { Button, Card, cx, EmptyState, IconButton, Input, SegmentedControl, Select } from './ui/primitives';
 import { useEffect, useRef, useState } from 'react';
 import { exportBulkVerificationReportsZip } from '../lib/pdfExport';
 import type {
@@ -213,251 +214,290 @@ export function HistoryView({
     }
   };
 
+  const formatDate = (iso: string) =>
+    new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  const checkbox =
+    'size-4.5 shrink-0 rounded border-line-strong accent-[var(--brand)] cursor-pointer';
+
+  const exportLabel = bulkExporting
+    ? bulkProgress
+      ? `Packing ${bulkProgress.completed}/${bulkProgress.total}`
+      : 'Preparing ZIP'
+    : `Export PDFs${selectedRecords.length > 0 ? ` (${selectedRecords.length})` : ''}`;
+
   return (
-    <div className="space-y-4">
-      <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
+    <div className="space-y-4 min-w-0">
+      {/* ------------------------------------------------------- Filters */}
+      <Card className="space-y-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="min-w-0 flex-1 lg:max-w-md">
+            <Input
+              type="search"
+              leadingIcon={Search}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by title, reference ID, date, or risk level..."
-              className="w-full pl-9 pr-3 py-2 text-sm bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              placeholder="Search title, reference, date or risk"
+              aria-label="Search verification records"
             />
           </div>
-
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-md self-start lg:self-auto">
-            {(['all', 'document', 'qr', 'url'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTypeFilter(t)}
-                className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                  typeFilter === t
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {t === 'all' ? 'All Types' : t.toUpperCase()}
-              </button>
-            ))}
+          <div className="min-w-0 lg:ml-auto">
+            <SegmentedControl
+              label="Filter by type"
+              value={typeFilter}
+              onChange={setTypeFilter}
+              fill
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'document', label: 'Documents' },
+                { value: 'qr', label: 'QR' },
+                { value: 'url', label: 'Links' },
+              ]}
+            />
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Filter by risk classification"
-              value={riskFilter}
-              onChange={(e) => setRiskFilter(e.target.value as 'all' | RiskClassification)}
-              className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              <option value="all">All Risk Classifications</option>
-              <option value="Low Risk">Low Risk (0–19)</option>
-              <option value="Moderate Risk">Moderate Risk (20–39)</option>
-              <option value="Elevated Risk">Elevated Risk (40–59)</option>
-              <option value="High Risk">High Risk (60–79)</option>
-              <option value="Critical Risk">Critical Risk (80–100)</option>
-            </select>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <Select
+            aria-label="Filter by risk classification"
+            value={riskFilter}
+            onChange={(e) => setRiskFilter(e.target.value as 'all' | RiskClassification)}
+          >
+            <option value="all">All risk levels</option>
+            <option value="Low Risk">Low (0–19)</option>
+            <option value="Moderate Risk">Moderate (20–39)</option>
+            <option value="Elevated Risk">Elevated (40–59)</option>
+            <option value="High Risk">High (60–79)</option>
+            <option value="Critical Risk">Critical (80–100)</option>
+          </Select>
+          <Select
+            aria-label="Filter by verification status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | VerificationStatus)}
+          >
+            <option value="all">All statuses</option>
+            <option value="VERIFIED">Verified</option>
+            <option value="SAFE INDICATORS">Safe indicators</option>
+            <option value="UNVERIFIED">Unverified</option>
+            <option value="SUSPICIOUS">Suspicious</option>
+            <option value="HIGH RISK">High risk</option>
+          </Select>
+          <Select
+            aria-label="Filter by date range"
+            value={dateRange}
+            onChange={(e) => setDateRange(e.target.value as DateRangeFilter)}
+          >
+            <option value="all">All dates</option>
+            <option value="today">Today</option>
+            <option value="7d">Past 7 days</option>
+            <option value="30d">Past 30 days</option>
+            <option value="custom">Specific date</option>
+          </Select>
+          {dateRange === 'custom' && (
+            <Input
+              type="date"
+              aria-label="Select exact date"
+              value={customDate}
+              onChange={(e) => setCustomDate(e.target.value)}
+              className="sm:col-span-3"
+            />
+          )}
+        </div>
 
-            <select
-              aria-label="Filter by verification status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as 'all' | VerificationStatus)}
-              className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              <option value="all">All Statuses</option>
-              <option value="VERIFIED">VERIFIED</option>
-              <option value="SAFE INDICATORS">SAFE INDICATORS</option>
-              <option value="UNVERIFIED">UNVERIFIED</option>
-              <option value="SUSPICIOUS">SUSPICIOUS</option>
-              <option value="HIGH RISK">HIGH RISK</option>
-            </select>
-
-            <select
-              aria-label="Filter by date range"
-              value={dateRange}
-              onChange={(e) => setDateRange(e.target.value as DateRangeFilter)}
-              className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              <option value="all">All Dates</option>
-              <option value="today">Today</option>
-              <option value="7d">Past 7 Days</option>
-              <option value="30d">Past 30 Days</option>
-              <option value="custom">Specific Date</option>
-            </select>
-
-            {dateRange === 'custom' && (
-              <input
-                type="date"
-                aria-label="Select exact date"
-                value={customDate}
-                onChange={(e) => setCustomDate(e.target.value)}
-                className="px-2.5 py-1 text-xs font-mono bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            <span>
-              {filtered.length} / {records.length} records
+        <div className="flex flex-col gap-3 pt-3 border-t border-line sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3 text-[13px] text-ink-muted">
+            <span className="tabular-nums">
+              {filtered.length} of {records.length} records
             </span>
             {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="font-sans font-medium text-blue-700 dark:text-blue-400 hover:text-blue-900 dark:hover:text-blue-300 whitespace-nowrap"
-              >
-                Reset
+              <button type="button" onClick={resetFilters} className="font-medium text-brand hover:underline">
+                Reset filters
               </button>
             )}
-            <button
-              type="button"
-              disabled={selectedRecords.length === 0 || bulkExporting}
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:flex">
+            <Button
+              size="sm"
+              variant="primary"
+              icon={Archive}
+              loading={bulkExporting}
+              disabled={selectedRecords.length === 0}
               onClick={() => void handleBulkExportZip()}
-              className="font-sans inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 dark:bg-blue-700 rounded-md hover:bg-slate-800 dark:hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
             >
-              {bulkExporting ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>
-                    {bulkProgress
-                      ? `Packing PDFs (${bulkProgress.completed}/${bulkProgress.total})...`
-                      : 'Generating ZIP...'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>
-                    Export PDFs (ZIP){selectedRecords.length > 0 ? ` · ${selectedRecords.length}` : ''}
-                  </span>
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              disabled={filtered.length === 0}
-              onClick={handleExportCsv}
-              className="font-sans inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#11192C] border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export to CSV</span>
-            </button>
+              {exportLabel}
+            </Button>
+            <Button size="sm" icon={Download} disabled={filtered.length === 0} onClick={handleExportCsv}>
+              Export CSV
+            </Button>
           </div>
         </div>
 
         {selectedRecords.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 dark:bg-[#11192C] border border-slate-200 dark:border-slate-800 rounded-md text-xs">
-            <span className="text-slate-700 dark:text-slate-200 font-medium tabular-nums">
-              {selectedRecords.length} verification {selectedRecords.length === 1 ? 'record' : 'records'} selected for bulk PDF export
+          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-brand-soft text-brand-soft-ink rounded-2xl text-[13px]">
+            <span className="min-w-0 font-medium tabular-nums">
+              {selectedRecords.length} {selectedRecords.length === 1 ? 'record' : 'records'} selected
             </span>
-            <button
-              type="button"
-              onClick={clearSelection}
-              className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-medium whitespace-nowrap"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>Clear Selection</span>
+            <button type="button" onClick={clearSelection} className="inline-flex items-center gap-1 font-medium shrink-0">
+              <X className="size-4" />
+              Clear
             </button>
           </div>
         )}
 
         {bulkError && (
-          <div className="px-3 py-2 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 rounded-md text-xs text-red-800 dark:text-red-300">
+          <div role="alert" className="px-3.5 py-2.5 bg-risk-critical-soft text-risk-critical-ink rounded-2xl text-[13px] wrap-break-word">
             {bulkError}
           </div>
         )}
-      </div>
+      </Card>
 
-      <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+      {/* ------------------------------------------------------- Results */}
+      <Card padded={false} className="overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
-            No verification records match your current filters.
-          </div>
+          <EmptyState
+            icon={ClipboardList}
+            title={records.length === 0 ? 'No verifications yet' : 'No matching records'}
+            description={
+              records.length === 0
+                ? 'Documents, QR codes and links you check will be listed here.'
+                : 'Try a different search or clear the filters.'
+            }
+            action={
+              hasActiveFilters ? (
+                <Button size="sm" onClick={resetFilters}>
+                  Reset filters
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  <th className="py-2.5 pl-4 pr-2 w-10">
-                    <input
-                      ref={selectAllRef}
-                      type="checkbox"
-                      aria-label="Select all filtered verification records"
-                      checked={allFilteredSelected}
-                      onChange={toggleSelectAllFiltered}
-                      className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F172A] text-blue-700 focus:ring-2 focus:ring-blue-600 cursor-pointer"
-                    />
-                  </th>
-                  <th className="py-2.5 px-4">Reference</th>
-                  <th className="py-2.5 px-4">Type</th>
-                  <th className="py-2.5 px-4">Subject</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  <th className="py-2.5 px-4">Risk Score</th>
-                  <th className="py-2.5 px-4">Date</th>
-                  <th className="py-2.5 px-4 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+          <>
+            {/* Phones & small tablets: stacked cards, nothing scrolls sideways */}
+            <div className="md:hidden">
+              <label className="flex items-center gap-3 px-4 py-3 border-b border-line text-[13px] font-medium text-ink-muted">
+                <input
+                  type="checkbox"
+                  checked={allFilteredSelected}
+                  onChange={toggleSelectAllFiltered}
+                  className={checkbox}
+                />
+                Select all
+              </label>
+              <ul className="divide-y divide-line">
                 {filtered.map((rec) => {
                   const isSelected = selectedIds.has(rec.id);
                   return (
-                    <tr
-                      key={rec.id}
-                      onClick={() => onSelectReport(rec)}
-                      className={`cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-blue-50/60 dark:bg-blue-950/30 hover:bg-blue-50 dark:hover:bg-blue-950/45'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                      }`}
-                    >
-                      <td
-                        className="py-2.5 pl-4 pr-2 w-10"
-                        onClick={(e) => e.stopPropagation()}
+                    <li key={rec.id} className={cx('flex items-start gap-3 px-4 py-3.5', isSelected && 'bg-brand-soft/50')}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${rec.referenceId}`}
+                        checked={isSelected}
+                        onChange={() => toggleSelectOne(rec.id)}
+                        className={cx(checkbox, 'mt-1')}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onSelectReport(rec)}
+                        className="min-w-0 flex-1 text-left"
                       >
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${rec.referenceId}`}
-                          checked={isSelected}
-                          onChange={() => toggleSelectOne(rec.id)}
-                          className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0F172A] text-blue-700 focus:ring-2 focus:ring-blue-600 cursor-pointer"
-                        />
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">{rec.referenceId}</td>
-                      <td className="py-2.5 px-4 font-mono uppercase text-slate-600 dark:text-slate-400 whitespace-nowrap">{rec.type}</td>
-                      <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-slate-100 max-w-xs truncate">{rec.subjectTitle}</td>
-                      <td className="py-2.5 px-4 whitespace-nowrap">
-                        <VerificationStatusBadge status={rec.verificationStatus} />
-                      </td>
-                      <td className="py-2.5 px-4 whitespace-nowrap">
-                        <RiskScorePill score={rec.riskScore} classification={rec.riskClassification} />
-                      </td>
-                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        {new Date(rec.createdAtIso).toLocaleString()}
-                      </td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          disabled={deletingId === rec.id}
-                          onClick={() => void handleDelete(rec.id)}
-                          title="Delete verification record"
-                          className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded hover:bg-red-50 dark:hover:bg-red-950/60 transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
+                        <span className="block text-sm font-medium text-ink truncate">{rec.subjectTitle}</span>
+                        <span className="block mt-0.5 font-mono text-[11.5px] text-ink-faint truncate">
+                          {rec.referenceId} · {rec.type.toUpperCase()}
+                        </span>
+                        <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-2">
+                          <VerificationStatusBadge status={rec.verificationStatus} />
+                          <RiskScorePill score={rec.riskScore} classification={rec.riskClassification} compact />
+                        </span>
+                        <span className="block mt-1.5 text-xs text-ink-faint tabular-nums">{formatDate(rec.createdAtIso)}</span>
+                      </button>
+                      <IconButton
+                        icon={Trash2}
+                        size="sm"
+                        label="Delete verification record"
+                        disabled={deletingId === rec.id}
+                        onClick={() => void handleDelete(rec.id)}
+                        className="-mr-1.5 hover:text-risk-critical-ink"
+                      />
+                    </li>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
+              </ul>
+            </div>
+
+            {/* Tablet landscape & desktop: table, scrolls inside its own box */}
+            <div className="hidden md:block relative overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-sunken text-xs font-medium text-ink-muted">
+                    <th scope="col" className="py-3 pl-5 pr-2 w-10">
+                      <input
+                        ref={selectAllRef}
+                        type="checkbox"
+                        aria-label="Select all filtered verification records"
+                        checked={allFilteredSelected}
+                        onChange={toggleSelectAllFiltered}
+                        className={checkbox}
+                      />
+                    </th>
+                    <th scope="col" className="py-3 px-3">Subject</th>
+                    <th scope="col" className="py-3 px-3">Status</th>
+                    <th scope="col" className="py-3 px-3">Risk</th>
+                    <th scope="col" className="py-3 px-3 hidden xl:table-cell">Reference</th>
+                    <th scope="col" className="py-3 px-3">Date</th>
+                    <th scope="col" className="py-3 pl-3 pr-5 w-12"><span className="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line text-[13px]">
+                  {filtered.map((rec) => {
+                    const isSelected = selectedIds.has(rec.id);
+                    return (
+                      <tr
+                        key={rec.id}
+                        onClick={() => onSelectReport(rec)}
+                        className={cx('cursor-pointer transition-colors', isSelected ? 'bg-brand-soft/50' : 'hover:bg-sunken')}
+                      >
+                        <td className="py-3 pl-5 pr-2" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${rec.referenceId}`}
+                            checked={isSelected}
+                            onChange={() => toggleSelectOne(rec.id)}
+                            className={checkbox}
+                          />
+                        </td>
+                        <td className="py-3 px-3 max-w-[18rem]">
+                          <span className="block font-medium text-ink truncate">{rec.subjectTitle}</span>
+                          <span className="block text-xs text-ink-faint uppercase">{rec.type}</span>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <VerificationStatusBadge status={rec.verificationStatus} />
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <RiskScorePill score={rec.riskScore} classification={rec.riskClassification} />
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs text-ink-muted whitespace-nowrap hidden xl:table-cell">
+                          {rec.referenceId}
+                        </td>
+                        <td className="py-3 px-3 text-ink-muted tabular-nums whitespace-nowrap">{formatDate(rec.createdAtIso)}</td>
+                        <td className="py-3 pl-3 pr-5 text-right" onClick={(e) => e.stopPropagation()}>
+                          <IconButton
+                            icon={Trash2}
+                            size="sm"
+                            label="Delete verification record"
+                            disabled={deletingId === rec.id}
+                            onClick={() => void handleDelete(rec.id)}
+                            className="hover:text-risk-critical-ink"
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
-      </div>
+      </Card>
     </div>
   );
 }
-

@@ -358,7 +358,7 @@ export function OrganizationView({
           </form>
 
           {records.length > 0 && (
-            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md mt-3">
+            <div className="relative overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md mt-3">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
@@ -431,7 +431,7 @@ export function OrganizationView({
         </button>
 
         {bulkResults.length > 0 && (
-          <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md">
+          <div className="relative overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
