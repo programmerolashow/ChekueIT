@@ -1181,7 +1181,7 @@ function SettingsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: Reaso
 
 /* --------------------------------------------------------------- Security */
 
-function SecurityTab({ ask }: { ask: (r: ReasonRequest) => void }) {
+function SecurityTab() {
   const { data, error, loading, reload } = useLoad(() => adminApi<AdminSecurity>('/security'), []);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -1189,8 +1189,6 @@ function SecurityTab({ ask }: { ask: (r: ReasonRequest) => void }) {
   const [newEmail, setNewEmail] = useState('');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'low' | 'critical'; text: string } | null>(null);
-  const [entry, setEntry] = useState('');
-  const [label, setLabel] = useState('');
 
   const saveCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1218,31 +1216,7 @@ function SecurityTab({ ask }: { ask: (r: ReasonRequest) => void }) {
     }
   };
 
-  const addEntry = (value: string, lbl: string) =>
-    ask({
-      title: `Allow ${value}?`,
-      description: 'Once the list has entries, the admin panel refuses every other network, including for you.',
-      confirmLabel: 'Allow address',
-      run: async (reason) => {
-        await adminApi('/security/ip-allowlist', { method: 'POST', body: { entry: value, label: lbl || undefined, reason } });
-        setEntry('');
-        setLabel('');
-        reload();
-      },
-    });
-  const removeEntry = (value: string) =>
-    ask({
-      title: `Remove ${value}?`,
-      confirmLabel: 'Remove',
-      tone: 'danger',
-      run: async (reason) => {
-        await adminApi('/security/ip-allowlist/remove', { method: 'POST', body: { entry: value, reason } });
-        reload();
-      },
-    });
-
   if (!data) return <LoadState loading={loading} error={error} onRetry={reload} />;
-  const currentListed = data.allowlist.some((a) => a.entry === data.currentIp);
   return (
     <div className="grid gap-4 xl:grid-cols-2">
       <Card>
@@ -1272,50 +1246,6 @@ function SecurityTab({ ask }: { ask: (r: ReasonRequest) => void }) {
         </form>
       </Card>
 
-      <Card>
-        <CardHeader
-          title="Allowed networks"
-          description={data.allowlist.length ? 'Only these addresses can open the admin panel.' : 'No restriction yet: any network can reach the unlock screen.'}
-        />
-        <div className="mt-4 rounded-xl bg-sunken px-4 py-3 text-[13px] flex flex-wrap items-center justify-between gap-2">
-          <span className="min-w-0">
-            Your current IP: <code className="wrap-anywhere">{data.currentIp ?? 'unknown (local development)'}</code>
-          </span>
-          {data.currentIp && !currentListed && (
-            <Button size="sm" variant="primary" onClick={() => addEntry(data.currentIp!, 'Current network')}>
-              Allow this IP
-            </Button>
-          )}
-        </div>
-        {data.allowlist.length > 0 && (
-          <ul className="mt-3 divide-y divide-line">
-            {data.allowlist.map((a) => (
-              <li key={a.entry} className="py-2.5 flex items-center gap-3 text-[13px]">
-                <div className="min-w-0 flex-1">
-                  <code className="text-ink wrap-anywhere">{a.entry}</code>
-                  <p className="text-ink-muted">{a.label ?? 'No label'} · added {when(a.addedAtIso)}</p>
-                </div>
-                {a.entry === data.currentIp && <Badge tone="low">You</Badge>}
-                <Button size="sm" variant="ghost" onClick={() => removeEntry(a.entry)}>Remove</Button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <form
-          className="mt-4 flex flex-col sm:flex-row gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (entry.trim()) addEntry(entry.trim(), label.trim());
-          }}
-        >
-          <Input value={entry} onChange={(e) => setEntry(e.target.value)} placeholder="IP or IPv4 range, e.g. 102.89.4.10" aria-label="IP address" className="sm:flex-1" />
-          <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label" aria-label="Label" className="sm:w-36" />
-          <Button type="submit" disabled={!entry.trim()}>Add</Button>
-        </form>
-        <p className="text-xs text-ink-faint mt-3">
-          Home and mobile IPs can change. If you get locked out, run <code>npm run admin:credentials -- --clear-ip-allowlist</code>.
-        </p>
-      </Card>
     </div>
   );
 }
@@ -1493,7 +1423,7 @@ function UnlockScreen({ status, onUnlocked }: { status: AdminSessionStatus; onUn
         </div>
         <h1 className="text-xl font-semibold text-ink">Unlock administration</h1>
         <p className="text-[13px] text-ink-muted mt-1 leading-5">
-          Enter your admin email and password. The panel stays unlocked for 30 minutes on this tab and network.
+          Enter your admin email and password. The panel stays unlocked for 30 minutes on this tab.
         </p>
         {!status.credentialsConfigured ? (
           <Notice tone="elevated" icon={AlertTriangle} className="mt-4">
@@ -1622,7 +1552,7 @@ function AdminPanel({
         {tab === 'integrations' && <IntegrationsTab can={can} />}
         {tab === 'audit' && <AuditTab />}
         {tab === 'settings' && <SettingsTab can={can} ask={setRequest} />}
-        {tab === 'security' && <SecurityTab ask={setRequest} />}
+        {tab === 'security' && <SecurityTab />}
         {tab === 'admins' && <AdminsTab currentUid={currentUid} ask={setRequest} />}
         {tab === 'support' && <SupportTab can={can} />}
       </section>

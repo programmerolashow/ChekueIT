@@ -5,8 +5,7 @@
  *   maximum), random 16-byte salt, stored as
  *   `pbkdf2-sha256$<iterations>$<salt b64>$<hash b64>`. Never logged or returned.
  * - Admin sessions: 32 random bytes handed to the browser once; only the
- *   SHA-256 is stored. Bound to the user and the IP that unlocked it.
- * - IP allowlist: exact IPv4/IPv6 addresses or IPv4 CIDR ranges.
+ *   SHA-256 is stored. Bound to the user; the IP is kept for the audit trail.
  */
 import { isIPv4, parseIpv6 } from './ip.ts';
 
@@ -74,11 +73,7 @@ export async function sha256Hex(s: string): Promise<string> {
   return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/* --------------------------------------------------------------- IPs */
-
-function ipv4ToInt(ip: string): number {
-  return ip.split('.').reduce((acc, o) => (acc << 8) + Number(o), 0) >>> 0;
-}
+/* --------------------------------------------------------------- IPs (audit only) */
 
 /** Normalises an IP for comparison (IPv6 to full lowercase hex; IPv4-mapped IPv6 to IPv4). */
 export function normaliseIp(raw: string | null | undefined): string | null {
@@ -92,33 +87,4 @@ export function normaliseIp(raw: string | null | undefined): string | null {
   const groups: string[] = [];
   for (let i = 0; i < 16; i += 2) groups.push(((v6[i] << 8) | v6[i + 1]).toString(16));
   return groups.join(':');
-}
-
-/** Validates an allowlist entry and returns its canonical form, or null. */
-export function canonicalEntry(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const s = raw.trim();
-  const cidr = /^(.+)\/(\d{1,2})$/.exec(s);
-  if (cidr) {
-    if (!isIPv4(cidr[1])) return null;
-    const bits = Number(cidr[2]);
-    if (bits < 8 || bits > 32) return null;
-    const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
-    const net = (ipv4ToInt(cidr[1]) & mask) >>> 0;
-    return `${[24, 16, 8, 0].map((sh) => (net >>> sh) & 255).join('.')}/${bits}`;
-  }
-  return normaliseIp(s);
-}
-
-export function ipMatches(ip: string | null, entries: string[]): boolean {
-  const n = normaliseIp(ip);
-  if (!n) return false;
-  return entries.some((e) => {
-    const cidr = /^(.+)\/(\d{1,2})$/.exec(e);
-    if (!cidr) return e === n;
-    if (!isIPv4(n)) return false;
-    const bits = Number(cidr[2]);
-    const mask = (~0 << (32 - bits)) >>> 0;
-    return ((ipv4ToInt(n) & mask) >>> 0) === ((ipv4ToInt(cidr[1]) & mask) >>> 0);
-  });
 }
