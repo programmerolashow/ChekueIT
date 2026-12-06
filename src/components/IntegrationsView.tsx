@@ -12,7 +12,7 @@ import {
   type ScopeInfo,
 } from '../lib/developerApi';
 import { fetchUserOrganizations, type OrganizationDoc } from '../lib/storageService';
-import type { ProviderHealthInfo, UserRole } from '../types/security';
+import type { UserRole } from '../types/security';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -22,7 +22,6 @@ import {
   KeyRound,
   Link2,
   LogIn,
-  Plug,
   Plus,
   RefreshCw,
   Send,
@@ -51,19 +50,6 @@ import {
 } from './ui/primitives';
 
 /* ------------------------------------------------------------------------ */
-
-const HEALTH: Record<NonNullable<ProviderHealthInfo['health']>, { label: string; tone: Tone }> = {
-  operational: { label: 'Operational', tone: 'low' },
-  degraded: { label: 'Degraded', tone: 'elevated' },
-  down: { label: 'Unavailable', tone: 'critical' },
-  not_configured: { label: 'Not configured', tone: 'neutral' },
-};
-
-const CATEGORY_LABEL: Record<ProviderHealthInfo['category'], string> = {
-  ai_engine: 'AI forensics',
-  threat_intel: 'Threat intelligence',
-  domain_intel: 'Domain intelligence',
-};
 
 function useCopy() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -104,7 +90,7 @@ function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[]) {
 const fmt = (n: number) => n.toLocaleString('en-US');
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
 
-type TabId = 'overview' | 'keys' | 'requests' | 'webhooks' | 'playground' | 'providers';
+type TabId = 'overview' | 'keys' | 'requests' | 'webhooks' | 'playground';
 
 const TABS: Array<{ value: TabId; label: string; icon: typeof Chart }> = [
   { value: 'overview', label: 'Overview', icon: Chart },
@@ -112,7 +98,6 @@ const TABS: Array<{ value: TabId; label: string; icon: typeof Chart }> = [
   { value: 'requests', label: 'Requests', icon: Terminal },
   { value: 'webhooks', label: 'Webhooks', icon: Link2 },
   { value: 'playground', label: 'Playground', icon: Send },
-  { value: 'providers', label: 'Providers', icon: Plug },
 ];
 
 const SIGNED_IN_TABS: TabId[] = ['overview', 'keys', 'requests', 'webhooks'];
@@ -189,112 +174,9 @@ export function IntegrationsView({
           {tab === 'requests' && <RequestsTab env={env} />}
           {tab === 'webhooks' && <WebhooksTab env={env} />}
           {tab === 'playground' && <PlaygroundTab apiKey={playgroundKey} onKeyChange={setPlaygroundKey} />}
-          {tab === 'providers' && <ProviderHealthSection />}
         </>
       )}
     </div>
-  );
-}
-
-/* --------------------------------------------------------- Provider health */
-
-function ProviderHealthSection() {
-  const [providers, setProviders] = useState<ProviderHealthInfo[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [, setTick] = useState(0);
-
-  const load = useCallback(async (refresh: boolean) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/providers?probe=1${refresh ? '&refresh=1' : ''}`);
-      if (!res.ok) throw new Error(res.status === 429 ? 'Too many refreshes. Wait a moment.' : `Status check failed (HTTP ${res.status}).`);
-      const data = (await res.json()) as { providers?: ProviderHealthInfo[] };
-      setProviders(data.providers ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to check the services right now.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load(false);
-    // Re-render every 30 s so "checked x ago" stays truthful.
-    const t = window.setInterval(() => setTick((n) => n + 1), 30_000);
-    return () => window.clearInterval(t);
-  }, [load]);
-
-  const counts = useMemo(() => {
-    const list = providers ?? [];
-    const enabled = list.filter((p) => p.health !== 'not_configured');
-    return {
-      enabled: enabled.length,
-      operational: enabled.filter((p) => p.health === 'operational').length,
-      problems: enabled.filter((p) => p.health === 'down' || p.health === 'degraded').length,
-      checkedAt: list.find((p) => p.checkedAt)?.checkedAt ?? null,
-    };
-  }, [providers]);
-
-  return (
-    <section aria-labelledby="providers-heading" className="space-y-3">
-      <div className="flex items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="providers-heading" className="text-[17px] font-semibold text-ink">
-            Provider health
-          </h2>
-          <p className="text-[13px] text-ink-muted mt-0.5">
-            {providers === null
-              ? 'Running live checks…'
-              : `${counts.operational} of ${counts.enabled} enabled providers operational · checked ${relativeTime(counts.checkedAt).toLowerCase()}`}
-          </p>
-        </div>
-        <Button size="sm" variant="secondary" icon={RefreshCw} loading={loading} onClick={() => void load(true)}>
-          <span className="hidden sm:inline">Re-check</span>
-          <span className="sm:hidden">Check</span>
-        </Button>
-      </div>
-
-      {error && <Notice tone="critical">{error}</Notice>}
-      {counts.problems > 0 && (
-        <Notice tone="elevated">
-          {counts.problems} provider{counts.problems > 1 ? 's are' : ' is'} not responding normally. Verdicts still run, but
-          those sources are skipped and reports will say so.
-        </Notice>
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-        {providers === null
-          ? Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-33 rounded-2xl" />)
-          : providers.map((p) => {
-              const health = HEALTH[p.health ?? (p.configured ? 'operational' : 'not_configured')];
-              return (
-                <Card key={p.id} as="article" className="flex flex-col gap-2.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">{CATEGORY_LABEL[p.category]}</div>
-                      <h3 className="text-[15px] font-semibold text-ink mt-0.5 leading-snug">{p.name}</h3>
-                    </div>
-                    <Badge tone={health.tone}>
-                      <span className={cx('size-1.5 rounded-full bg-current', p.health === 'operational' && 'animate-pulse')} aria-hidden="true" />
-                      {health.label}
-                    </Badge>
-                  </div>
-                  <p className="text-[13px] text-ink-muted leading-5">{p.detail ?? p.description}</p>
-                  <div className="mt-auto pt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-faint font-mono tabular-nums">
-                    {typeof p.latencyMs === 'number' && p.health !== 'not_configured' && <span>{p.latencyMs} ms</span>}
-                    {typeof p.httpStatus === 'number' && <span>HTTP {p.httpStatus}</span>}
-                    {p.cacheEntries > 0 && <span>{p.cacheEntries} cached</span>}
-                  </div>
-                </Card>
-              );
-            })}
-      </div>
-      <p className="text-xs text-ink-faint">
-        Credentials for these services are kept on our servers and are never sent to your browser.
-      </p>
-    </section>
   );
 }
 
