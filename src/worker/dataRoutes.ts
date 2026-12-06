@@ -25,7 +25,7 @@ import { featuresFor, type Feature } from '../server/entitlements.ts';
 import { validateOnboarding } from '../server/onboarding.ts';
 import { sendEmail } from '../server/email.ts';
 import { welcomeEmail } from '../server/emailTemplates.ts';
-import { config } from '../server/config.ts';
+import { publicOrigin } from '../server/config.ts';
 import { appUsageFor } from '../server/usage.ts';
 
 type Role = 'user' | 'business' | 'admin';
@@ -374,7 +374,7 @@ data.post('/me/onboarding', requireUser, async (c) => {
   const mail = welcomeEmail({
     accountType: v.accountType,
     firstName: v.person.firstName,
-    appUrl: config.appUrl ?? new URL(c.req.url).origin,
+    appUrl: publicOrigin(c.req.url),
     organizationName: v.organization?.displayName ?? null,
     supportEmail: settings.support_email || null,
   });

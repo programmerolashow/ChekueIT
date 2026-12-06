@@ -61,7 +61,7 @@ export async function appLimitFor(uid: string): Promise<{ planId: string; planNa
   const sql = db();
   const [r] = await sql`
     SELECT p.id, p.name, p.app_monthly_checks FROM api_plans p
-    WHERE p.id = COALESCE((SELECT plan_id FROM api_accounts WHERE user_id = ${uid}), (SELECT id FROM api_plans WHERE is_default LIMIT 1))`;
+    WHERE p.id = effective_plan_id(${uid})`;
   if (!r) return { planId: 'none', planName: 'No plan', limit: null };
   return { planId: String(r.id), planName: String(r.name), limit: r.app_monthly_checks === null ? null : Number(r.app_monthly_checks) };
 }

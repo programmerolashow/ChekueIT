@@ -18,6 +18,7 @@ import { admin } from './adminRoutes.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
+import { billing, billingWebhooks } from './billingRoutes.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
@@ -180,6 +181,10 @@ app.use('/status', apiLimit);
 app.route('/status', statusApp);
 app.use('/admin/*', apiLimit, bodyLimit);
 app.route('/admin', admin);
+app.use('/billing/*', apiLimit, bodyLimit);
+app.route('/billing', billing);
+// Paystack webhooks: authenticated by HMAC signature, not by session.
+app.route('/webhooks', billingWebhooks);
 
 app.get('/providers', apiLimit, optionalAuth, async (c) => {
   if (c.req.query('probe') !== '1') return c.json({ providers: getProviderHealthStatus() });

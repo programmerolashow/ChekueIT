@@ -1,8 +1,24 @@
 /**
  * Plan administration: validation for creating and editing rows in api_plans.
- * A plan sets both the in-app check limit and the developer API limits, so
- * billing can attach a price to one row later.
+ * A plan belongs to one audience (personal, organization, developer), sets the
+ * in-app check limit and the developer API limits, and carries its prices in
+ * kobo (VAT-exclusive). Each audience's default plan is its free plan.
  */
+
+export const AUDIENCES = ['personal', 'organization', 'developer'] as const;
+export type Audience = (typeof AUDIENCES)[number];
+
+/** Which plans an account type may buy (one subscription per account). */
+export function audienceFor(accountType: string | null | undefined): Audience {
+  if (accountType === 'developer') return 'developer';
+  if (accountType === 'business' || accountType === 'institution') return 'organization';
+  return 'personal';
+}
+
+/** Suggested yearly price: 12 months less 10%, in kobo. */
+export function suggestedYearlyKobo(monthlyKobo: number): number {
+  return Math.round(monthlyKobo * 12 * 0.9);
+}
 
 export interface PlanInput {
   name: string;
@@ -15,6 +31,10 @@ export interface PlanInput {
   maxKeys: number;
   maxWebhooks: number;
   active: boolean;
+  /** Prices in kobo, VAT-exclusive. 0 and 0 = free plan. */
+  priceMonthlyKobo: number;
+  priceYearlyKobo: number;
+  sortOrder: number;
 }
 
 export const PLAN_ID = /^[a-z0-9_]{2,32}$/;
@@ -53,6 +73,26 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
 
   if (typeof b.active !== 'boolean') return { ok: false, field: 'active', error: 'active must be true or false.' };
 
+  // Prices arrive in naira (whole or with kobo), stored in kobo.
+  const naira = (v: unknown) => (v === '' || v === null || v === undefined ? 0 : Number(v));
+  const monthly = naira(b.priceMonthly);
+  const yearly = naira(b.priceYearly);
+  for (const [field, n, label] of [['priceMonthly', monthly, 'Monthly price'], ['priceYearly', yearly, 'Yearly price']] as const) {
+    if (!Number.isFinite(n) || n < 0 || n > 100_000_000 || Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) {
+      return { ok: false, field, error: `${label} must be an amount in naira from 0 to 100,000,000.` };
+    }
+  }
+  const priceMonthlyKobo = Math.round(monthly * 100);
+  const priceYearlyKobo = Math.round(yearly * 100);
+  if ((priceMonthlyKobo === 0) !== (priceYearlyKobo === 0)) {
+    return { ok: false, field: 'priceYearly', error: 'Set both prices for a paid plan, or leave both at 0 for a free plan.' };
+  }
+  if (priceMonthlyKobo > 0 && priceMonthlyKobo < 10_000) {
+    return { ok: false, field: 'priceMonthly', error: 'Paid plans must cost at least ₦100 a month (Paystack minimum).' };
+  }
+  const sortOrder = b.sortOrder === undefined || b.sortOrder === '' ? 0 : Number(b.sortOrder);
+  if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 100) return { ok: false, field: 'sortOrder', error: 'Order must be a whole number from 0 to 100.' };
+
   return {
     ok: true,
     value: {
@@ -66,6 +106,9 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
       maxKeys: ints.maxKeys!,
       maxWebhooks: ints.maxWebhooks!,
       active: b.active,
+      priceMonthlyKobo,
+      priceYearlyKobo,
+      sortOrder,
     },
   };
 }
@@ -84,6 +127,10 @@ export function adminPlanOut(r: Record<string, unknown>) {
     maxWebhooks: Number(r.max_webhooks),
     active: r.active !== false,
     isDefault: r.is_default === true,
+    audience: String(r.audience ?? 'personal') as Audience,
+    priceMonthlyKobo: Number(r.price_monthly_kobo ?? 0),
+    priceYearlyKobo: Number(r.price_yearly_kobo ?? 0),
+    sortOrder: Number(r.sort_order ?? 0),
     accounts: r.accounts === undefined ? undefined : Number(r.accounts),
     updatedAtIso: r.updated_at ? new Date(String(r.updated_at)).toISOString() : null,
   };

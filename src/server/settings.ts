@@ -26,6 +26,12 @@ export interface PlatformSettings {
   email_from: string;
   /** Checks a signed-out visitor may run per day, per IP address. 0 = sign-in required. */
   guest_daily_checks: number;
+  /** VAT added on top of plan prices at checkout, in percent (Nigeria: 7.5). */
+  vat_percent: number;
+  /** Days a subscription keeps its plan after a renewal payment fails. */
+  billing_grace_days: number;
+  /** Lets people start new paid subscriptions. Off = existing ones still renew. */
+  billing_checkout_open: boolean;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -37,6 +43,9 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   support_email: '',
   email_from: '',
   guest_daily_checks: 3,
+  vat_percent: 7.5,
+  billing_grace_days: 3,
+  billing_checkout_open: true,
 };
 
 export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
@@ -70,6 +79,21 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
   guest_daily_checks: {
     label: 'Checks without an account (per day)',
     description: 'How many checks a signed-out visitor can run per day from one IP address (0–50). 0 means everyone must sign in.',
+    sensitive: true,
+  },
+  vat_percent: {
+    label: 'VAT on subscriptions (%)',
+    description: 'Added on top of plan prices at checkout and shown on invoices (0–50, e.g. 7.5).',
+    sensitive: true,
+  },
+  billing_grace_days: {
+    label: 'Grace period after a failed renewal (days)',
+    description: 'How long a subscription keeps its plan while a renewal payment is retried (0–14). After that it drops to the free plan.',
+    sensitive: true,
+  },
+  billing_checkout_open: {
+    label: 'Accept new subscriptions',
+    description: 'When off, nobody can start or upgrade a paid plan. Existing subscriptions keep renewing.',
     sensitive: true,
   },
 };
@@ -120,6 +144,18 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
       const n = Number(value);
       return Number.isInteger(n) && n >= 0 && n <= 50 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 50.' };
     }
+    case 'vat_percent': {
+      const n = Number(value);
+      return Number.isFinite(n) && n >= 0 && n <= 50 && Math.abs(n * 100 - Math.round(n * 100)) < 1e-6
+        ? { ok: true, value: n }
+        : { ok: false, error: 'Must be a percentage from 0 to 50 with at most two decimals.' };
+    }
+    case 'billing_grace_days': {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 0 && n <= 14 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 14.' };
+    }
+    case 'billing_checkout_open':
+      return typeof value === 'boolean' ? { ok: true, value } : { ok: false, error: 'Must be true or false.' };
     default:
       return { ok: false, error: 'Unknown setting.' };
   }

@@ -24,6 +24,21 @@ export const config = {
   },
 } as const;
 
+/**
+ * The public origin for links (emails, payment callbacks). APP_URL may list
+ * several origins separated by commas (e.g. local and deployed): the request's
+ * own origin is used when it is one of them, else the first https one.
+ */
+export function publicOrigin(requestUrl?: string): string {
+  const list = (config.appUrl ?? '')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter((s) => /^https?:\/\/[^/]+$/.test(s));
+  const own = requestUrl ? new URL(requestUrl).origin : null;
+  if (own && (list.includes(own) || !list.length)) return own;
+  return list.find((s) => s.startsWith('https://')) ?? list[0] ?? own ?? 'http://localhost:3000';
+}
+
 /** Fails fast at boot with a readable list instead of a cryptic runtime error later. */
 export function assertRequiredConfig(): void {
   const missing: string[] = [];

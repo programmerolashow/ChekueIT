@@ -1,0 +1,695 @@
+/**
+ * Subscription billing. The backend alone decides what someone has paid for:
+ *
+ * - Prices come from api_plans (kobo, VAT-exclusive). VAT (setting vat_percent)
+ *   is added at checkout. The browser only sends a plan id and an interval.
+ * - A payment row is created before Paystack is called. A subscription
+ *   changes only after Paystack confirms the exact amount in NGN, through the
+ *   callback or a signed webhook. Settlement is one database transaction that
+ *   runs at most once per payment (status gate + stamp), so duplicate
+ *   callbacks and webhooks are harmless.
+ * - One subscription per account. Upgrades take effect at once and are
+ *   charged the new price less credit for unused time. Downgrades and
+ *   yearly-to-monthly switches are scheduled for the next renewal.
+ * - Renewals: the cron charges the saved card (charge_authorization). If it
+ *   fails, the subscription is past due and keeps its plan for the grace
+ *   period (setting billing_grace_days), retried daily, then expires to free.
+ *   Cancelling keeps the plan until the period ends. Data is never deleted.
+ */
+import crypto from 'node:crypto';
+import { db } from '../db.ts';
+import { publicOrigin } from '../config.ts';
+import { getSettings } from '../settings.ts';
+import { sendEmail } from '../email.ts';
+import { receiptEmail, renewalFailedEmail, subscriptionEndedEmail } from '../emailTemplates.ts';
+import { audienceFor, type Audience } from '../plans.ts';
+import { decryptSecret, encryptSecret } from '../webhooks.ts';
+import { billingProvider, ProviderError, type ProviderTransaction } from './paystack.ts';
+
+export type Interval = 'monthly' | 'yearly';
+export const INTERVALS: Interval[] = ['monthly', 'yearly'];
+const MIN_CHARGE_KOBO = 10_000; // ₦100
+
+export class BillingError extends Error {
+  constructor(message: string, readonly status: 400 | 403 | 404 | 409 | 502 | 503 = 400, readonly code = 'billing_error') {
+    super(message);
+  }
+}
+
+const AUDIENCE_LABEL: Record<Audience, string> = { personal: 'Personal', organization: 'Organisation', developer: 'Developer' };
+
+export function planLabel(p: { name: string; audience: Audience }, interval?: Interval): string {
+  return `${AUDIENCE_LABEL[p.audience]} ${p.name}${interval ? ` (${interval})` : ''}`;
+}
+
+/* ─────────────────────────────── Arithmetic ─────────────────────────────── */
+
+/** Same day next month/year; clamps to the month's last day (31 Jan → 28/29 Feb). */
+export function addInterval(from: Date, interval: Interval): Date {
+  const y = from.getUTCFullYear() + (interval === 'yearly' ? 1 : 0);
+  const m = from.getUTCMonth() + (interval === 'monthly' ? 1 : 0);
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(from.getUTCDate(), lastDay), from.getUTCHours(), from.getUTCMinutes(), from.getUTCSeconds()));
+}
+
+export function vatOf(subtotalKobo: number, ratePercent: number): number {
+  return Math.round((subtotalKobo * ratePercent) / 100);
+}
+
+/** Unused share of the current period, as kobo of what was paid for it. */
+export function unusedCredit(paidPriceKobo: number, periodStart: Date, periodEnd: Date, now = new Date()): number {
+  const total = periodEnd.getTime() - periodStart.getTime();
+  if (total <= 0) return 0;
+  const left = Math.min(Math.max(periodEnd.getTime() - now.getTime(), 0), total);
+  return Math.floor((paidPriceKobo * left) / total);
+}
+
+/* ───────────────────────────────── Loading ──────────────────────────────── */
+
+export interface PlanRow {
+  id: string;
+  audience: Audience;
+  name: string;
+  description: string | null;
+  isDefault: boolean;
+  active: boolean;
+  priceMonthlyKobo: number;
+  priceYearlyKobo: number;
+  appMonthlyChecks: number | null;
+  liveMonthlyQuota: number;
+  testMonthlyQuota: number;
+  ratePerMinute: number;
+  maxKeys: number;
+  maxWebhooks: number;
+  sortOrder: number;
+}
+
+export function planRow(r: Record<string, unknown>): PlanRow {
+  return {
+    id: String(r.id),
+    audience: String(r.audience) as Audience,
+    name: String(r.name),
+    description: (r.description as string | null) ?? null,
+    isDefault: r.is_default === true,
+    active: r.active !== false,
+    priceMonthlyKobo: Number(r.price_monthly_kobo),
+    priceYearlyKobo: Number(r.price_yearly_kobo),
+    appMonthlyChecks: r.app_monthly_checks === null ? null : Number(r.app_monthly_checks),
+    liveMonthlyQuota: Number(r.live_monthly_quota),
+    testMonthlyQuota: Number(r.test_monthly_quota),
+    ratePerMinute: Number(r.rate_per_minute),
+    maxKeys: Number(r.max_keys),
+    maxWebhooks: Number(r.max_webhooks),
+    sortOrder: Number(r.sort_order),
+  };
+}
+
+export function priceFor(p: PlanRow, interval: Interval): number {
+  return interval === 'yearly' ? p.priceYearlyKobo : p.priceMonthlyKobo;
+}
+
+/** Monthly-equivalent price, used to rank plans for upgrade vs downgrade. */
+function monthlyValue(p: PlanRow, interval: Interval): number {
+  return interval === 'yearly' ? p.priceYearlyKobo / 12 : p.priceMonthlyKobo;
+}
+
+export interface SubRow {
+  id: string;
+  userId: string;
+  planId: string;
+  interval: Interval;
+  status: 'active' | 'past_due' | 'cancelled' | 'expired' | 'suspended';
+  periodStart: Date;
+  periodEnd: Date;
+  cancelAtPeriodEnd: boolean;
+  pendingPlanId: string | null;
+  pendingInterval: Interval | null;
+  graceUntil: Date | null;
+  renewalAttempts: number;
+  hasCard: boolean;
+  cardBrand: string | null;
+  cardLast4: string | null;
+  cardExp: string | null;
+  suspendedReason: string | null;
+  endedAt: Date | null;
+  authorizationEnc: string | null;
+}
+
+function subRow(r: Record<string, unknown>): SubRow {
+  const d = (v: unknown) => (v ? new Date(String(v instanceof Date ? v.toISOString() : v)) : null);
+  return {
+    id: String(r.id),
+    userId: String(r.user_id),
+    planId: String(r.plan_id),
+    interval: r.billing_interval as Interval,
+    status: r.status as SubRow['status'],
+    periodStart: d(r.current_period_start)!,
+    periodEnd: d(r.current_period_end)!,
+    cancelAtPeriodEnd: r.cancel_at_period_end === true,
+    pendingPlanId: (r.pending_plan_id as string | null) ?? null,
+    pendingInterval: (r.pending_interval as Interval | null) ?? null,
+    graceUntil: d(r.grace_until),
+    renewalAttempts: Number(r.renewal_attempts ?? 0),
+    hasCard: Boolean(r.authorization_enc),
+    cardBrand: (r.card_brand as string | null) ?? null,
+    cardLast4: (r.card_last4 as string | null) ?? null,
+    cardExp: (r.card_exp as string | null) ?? null,
+    suspendedReason: (r.suspended_reason as string | null) ?? null,
+    endedAt: d(r.ended_at),
+    authorizationEnc: (r.authorization_enc as string | null) ?? null,
+  };
+}
+
+/** A subscription that currently gives its plan (same rule as effective_plan_id). */
+export function inForce(s: SubRow | null, now = new Date()): boolean {
+  if (!s) return false;
+  if (s.status === 'active') return s.periodEnd.getTime() > now.getTime() - 86_400_000;
+  if (s.status === 'past_due') return !!s.graceUntil && s.graceUntil.getTime() > now.getTime();
+  return false;
+}
+
+async function loadAccount(uid: string): Promise<{ email: string; name: string; accountType: string | null; audience: Audience }> {
+  const sql = db();
+  const [u] = await sql`SELECT email, display_name, first_name, account_type FROM app_users WHERE id = ${uid}`;
+  if (!u) throw new BillingError('Account not found.', 404);
+  return {
+    email: String(u.email),
+    name: String(u.first_name || u.display_name || u.email),
+    accountType: (u.account_type as string | null) ?? null,
+    audience: audienceFor(u.account_type as string | null),
+  };
+}
+
+export async function loadPlan(id: string): Promise<PlanRow | null> {
+  const sql = db();
+  const [r] = await sql`SELECT * FROM api_plans WHERE id = ${id}`;
+  return r ? planRow(r) : null;
+}
+
+export async function loadSubscription(uid: string): Promise<SubRow | null> {
+  const sql = db();
+  const [r] = await sql`SELECT * FROM subscriptions WHERE user_id = ${uid}`;
+  return r ? subRow(r) : null;
+}
+
+/** What was paid (ex-VAT, before credit) for the subscription's current period. */
+async function paidForCurrentPeriod(sub: SubRow, plan: PlanRow): Promise<number> {
+  const sql = db();
+  const [r] = await sql`
+    SELECT price_kobo FROM payments
+    WHERE user_id = ${sub.userId} AND status IN ('success', 'partially_refunded') AND period_end = ${sub.periodEnd.toISOString()}
+    ORDER BY paid_at DESC LIMIT 1`;
+  return r ? Number(r.price_kobo) : priceFor(plan, sub.interval);
+}
+
+/* ──────────────────────────────── Quoting ───────────────────────────────── */
+
+export type Quote =
+  | { kind: 'new' | 'upgrade'; plan: PlanRow; interval: Interval; priceKobo: number; creditKobo: number; subtotalKobo: number; vatRate: number; vatKobo: number; totalKobo: number }
+  | { kind: 'downgrade'; plan: PlanRow; interval: Interval; effectiveIso: string }
+  | { kind: 'cancel'; effectiveIso: string };
+
+/**
+ * Works out what choosing (planId, interval) means for this account now.
+ * Throws BillingError with a plain-language reason when it isn't allowed.
+ */
+export async function quote(uid: string, planId: string, interval: Interval, now = new Date()): Promise<Quote> {
+  if (!INTERVALS.includes(interval)) throw new BillingError('Choose monthly or yearly billing.');
+  const [account, plan, sub, settings] = await Promise.all([loadAccount(uid), loadPlan(planId), loadSubscription(uid), getSettings()]);
+  if (!plan) throw new BillingError('That plan does not exist.', 404);
+  if (plan.audience !== account.audience) {
+    throw new BillingError(`That plan is for ${AUDIENCE_LABEL[plan.audience].toLowerCase()} accounts. Your account can choose from the ${AUDIENCE_LABEL[account.audience].toLowerCase()} plans.`, 403, 'wrong_audience');
+  }
+  if (sub?.status === 'suspended') throw new BillingError('Your subscription is suspended. Contact support to restore it.', 409, 'suspended');
+  if (sub?.status === 'past_due' && inForce(sub, now)) throw new BillingError('Your last renewal payment did not go through. Pay it first, then change plan.', 409, 'past_due');
+
+  const current = inForce(sub, now) ? sub : null;
+  const vatRate = settings.vat_percent;
+
+  // Choosing the free plan = cancel at the end of the paid period.
+  if (plan.isDefault) {
+    if (!current) throw new BillingError('You are already on the free plan.', 409, 'no_change');
+    return { kind: 'cancel', effectiveIso: current.periodEnd.toISOString() };
+  }
+  if (!plan.active) throw new BillingError('That plan is not available any more.', 409, 'plan_inactive');
+  const price = priceFor(plan, interval);
+  if (price <= 0) throw new BillingError('That plan has no price for this billing period.', 409);
+
+  if (!current) {
+    if (!settings.billing_checkout_open) throw new BillingError('New subscriptions are paused right now. Please try again later.', 503, 'checkout_closed');
+    const vat = vatOf(price, vatRate);
+    return { kind: 'new', plan, interval, priceKobo: price, creditKobo: 0, subtotalKobo: price, vatRate, vatKobo: vat, totalKobo: price + vat };
+  }
+
+  const curPlan = await loadPlan(current.planId);
+  if (!curPlan) throw new BillingError('Your current plan could not be loaded.', 409);
+  if (current.planId === plan.id && current.interval === interval) {
+    throw new BillingError(current.cancelAtPeriodEnd ? 'This plan is set to end. Choose "Keep my plan" to continue it.' : 'You are already on this plan.', 409, 'no_change');
+  }
+
+  const isUpgrade =
+    !(current.interval === 'yearly' && interval === 'monthly') &&
+    (monthlyValue(plan, interval) > monthlyValue(curPlan, current.interval) || (plan.id === current.planId && interval === 'yearly'));
+
+  if (!isUpgrade) {
+    return { kind: 'downgrade', plan, interval, effectiveIso: current.periodEnd.toISOString() };
+  }
+  if (!settings.billing_checkout_open) throw new BillingError('Plan changes are paused right now. Please try again later.', 503, 'checkout_closed');
+  const paid = await paidForCurrentPeriod(current, curPlan);
+  let credit = unusedCredit(paid, current.periodStart, current.periodEnd, now);
+  credit = Math.min(credit, Math.max(price - MIN_CHARGE_KOBO, 0));
+  const subtotal = price - credit;
+  const vat = vatOf(subtotal, vatRate);
+  return { kind: 'upgrade', plan, interval, priceKobo: price, creditKobo: credit, subtotalKobo: subtotal, vatRate, vatKobo: vat, totalKobo: subtotal + vat };
+}
+
+/* ─────────────────────────────── Checkout ───────────────────────────────── */
+
+function newId(prefix: string): string {
+  return `${prefix}_${crypto.randomBytes(12).toString('hex')}`;
+}
+function newReference(): string {
+  return `chk_${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+export type CheckoutResult =
+  | { action: 'redirect'; authorizationUrl: string; reference: string; totalKobo: number }
+  | { action: 'scheduled'; planId: string; interval: Interval; effectiveIso: string }
+  | { action: 'cancelling'; effectiveIso: string };
+
+async function createPaymentAndRedirect(
+  uid: string,
+  email: string,
+  origin: string,
+  p: { purpose: 'new' | 'upgrade' | 'renewal'; plan: PlanRow; interval: Interval; priceKobo: number; creditKobo: number; subtotalKobo: number; vatRate: number; vatKobo: number; totalKobo: number; periodStart?: Date; periodEnd?: Date }
+): Promise<CheckoutResult> {
+  const provider = billingProvider();
+  if (!provider.configured()) throw new BillingError('Payments are not set up yet. Please try again later.', 503, 'provider_unconfigured');
+  const sql = db();
+  const id = newId('pay');
+  const reference = newReference();
+  await sql`
+    INSERT INTO payments (id, user_id, reference, purpose, plan_id, billing_interval, price_kobo, credit_kobo, subtotal_kobo, vat_rate, vat_kobo, total_kobo, period_start, period_end)
+    VALUES (${id}, ${uid}, ${reference}, ${p.purpose}, ${p.plan.id}, ${p.interval}, ${p.priceKobo}, ${p.creditKobo}, ${p.subtotalKobo}, ${p.vatRate}, ${p.vatKobo}, ${p.totalKobo},
+            ${p.periodStart?.toISOString() ?? null}, ${p.periodEnd?.toISOString() ?? null})`;
+  try {
+    const { authorizationUrl } = await provider.initialize({
+      email,
+      amountKobo: p.totalKobo,
+      reference,
+      callbackUrl: `${origin}/api/billing/paystack/callback`,
+      metadata: { payment_id: id, user_id: uid, plan_id: p.plan.id, interval: p.interval, purpose: p.purpose },
+    });
+    return { action: 'redirect', authorizationUrl, reference, totalKobo: p.totalKobo };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await sql`UPDATE payments SET status = 'failed', failure_reason = ${msg.slice(0, 300)}, updated_at = now() WHERE id = ${id} AND status = 'pending'`;
+    console.error('[billing] initialize failed:', msg);
+    throw new BillingError('We could not reach the payment provider. Please try again in a moment.', 502, 'provider_error');
+  }
+}
+
+export async function startCheckout(uid: string, planId: string, interval: Interval, origin: string): Promise<CheckoutResult> {
+  const q = await quote(uid, planId, interval);
+  const sql = db();
+  if (q.kind === 'cancel') {
+    await sql`UPDATE subscriptions SET cancel_at_period_end = true, pending_plan_id = NULL, pending_interval = NULL, updated_at = now() WHERE user_id = ${uid}`;
+    return { action: 'cancelling', effectiveIso: q.effectiveIso };
+  }
+  if (q.kind === 'downgrade') {
+    await sql`UPDATE subscriptions SET pending_plan_id = ${q.plan.id}, pending_interval = ${q.interval}, cancel_at_period_end = false, updated_at = now() WHERE user_id = ${uid}`;
+    return { action: 'scheduled', planId: q.plan.id, interval: q.interval, effectiveIso: q.effectiveIso };
+  }
+  const account = await loadAccount(uid);
+  return createPaymentAndRedirect(uid, account.email, origin, { purpose: q.kind, ...q });
+}
+
+/** Pays an overdue renewal by hand (new card, bank transfer, USSD...). */
+export async function payOverdue(uid: string, origin: string): Promise<CheckoutResult> {
+  const sub = await loadSubscription(uid);
+  if (!sub || sub.status !== 'past_due' || !inForce(sub)) throw new BillingError('There is no overdue payment on your account.', 409, 'no_overdue');
+  const plan = await loadPlan(sub.pendingPlanId ?? sub.planId);
+  if (!plan) throw new BillingError('Your plan could not be loaded.', 409);
+  const interval = sub.pendingInterval ?? sub.interval;
+  const { vat_percent } = await getSettings();
+  const price = priceFor(plan, interval);
+  const vat = vatOf(price, vat_percent);
+  const account = await loadAccount(uid);
+  return createPaymentAndRedirect(uid, account.email, origin, {
+    purpose: 'renewal',
+    plan,
+    interval,
+    priceKobo: price,
+    creditKobo: 0,
+    subtotalKobo: price,
+    vatRate: vat_percent,
+    vatKobo: vat,
+    totalKobo: price + vat,
+    periodStart: sub.periodEnd,
+    periodEnd: addInterval(sub.periodEnd, interval),
+  });
+}
+
+export async function cancelAtPeriodEnd(uid: string): Promise<SubRow> {
+  const sql = db();
+  const [r] = await sql`
+    UPDATE subscriptions SET cancel_at_period_end = true, pending_plan_id = NULL, pending_interval = NULL, updated_at = now()
+    WHERE user_id = ${uid} AND status IN ('active', 'past_due') RETURNING *`;
+  if (!r) throw new BillingError('You have no paid plan to cancel.', 409, 'no_subscription');
+  return subRow(r);
+}
+
+export async function resume(uid: string): Promise<SubRow> {
+  const sql = db();
+  const [r] = await sql`
+    UPDATE subscriptions SET cancel_at_period_end = false, updated_at = now()
+    WHERE user_id = ${uid} AND status = 'active' AND cancel_at_period_end AND current_period_end > now() RETURNING *`;
+  if (!r) throw new BillingError('There is no ending plan to keep.', 409, 'no_change');
+  return subRow(r);
+}
+
+export async function undoScheduledChange(uid: string): Promise<SubRow> {
+  const sql = db();
+  const [r] = await sql`
+    UPDATE subscriptions SET pending_plan_id = NULL, pending_interval = NULL, updated_at = now()
+    WHERE user_id = ${uid} AND pending_plan_id IS NOT NULL RETURNING *`;
+  if (!r) throw new BillingError('There is no scheduled change.', 409, 'no_change');
+  return subRow(r);
+}
+
+/* ────────────────────────────── Settlement ──────────────────────────────── */
+
+export type SettleOutcome = 'settled' | 'already_settled' | 'failed' | 'pending' | 'unknown_reference' | 'mismatch';
+
+/**
+ * Confirms a payment with Paystack and, the first time it succeeds, applies it
+ * (subscription + invoice) in one transaction. Safe to call any number of
+ * times, from the callback, the webhook or the renewal job.
+ */
+export async function settleByReference(reference: string, known?: ProviderTransaction, origin?: string): Promise<SettleOutcome> {
+  const sql = db();
+  const [pay] = await sql`SELECT * FROM payments WHERE reference = ${reference}`;
+  if (!pay) return 'unknown_reference';
+  if (pay.status === 'success' || pay.status === 'refunded' || pay.status === 'partially_refunded') return 'already_settled';
+
+  // Always confirm with Paystack: a webhook body or redirect alone is never proof.
+  const tx = known && known.status !== 'success' ? known : await billingProvider().verify(reference);
+  if (!tx) return 'unknown_reference';
+  if (tx.status === 'pending') return 'pending';
+  if (tx.status !== 'success') {
+    await sql`
+      UPDATE payments SET status = ${tx.status === 'abandoned' ? 'abandoned' : 'failed'}, gateway_response = ${tx.gatewayResponse},
+        failure_reason = ${tx.gatewayResponse}, channel = ${tx.channel}, updated_at = now()
+      WHERE id = ${pay.id} AND status IN ('pending', 'abandoned')`;
+    return 'failed';
+  }
+  if (tx.amountKobo !== Number(pay.total_kobo) || tx.currency !== 'NGN') {
+    console.error(`[billing] amount mismatch on ${reference}: expected ${pay.total_kobo} NGN, got ${tx.amountKobo} ${tx.currency}`);
+    await sql`
+      UPDATE payments SET status = 'failed', failure_reason = ${`Amount mismatch: received ${tx.amountKobo} ${tx.currency}. Flagged for review.`}, updated_at = now()
+      WHERE id = ${pay.id} AND status IN ('pending', 'abandoned', 'failed')`;
+    return 'mismatch';
+  }
+
+  const interval = pay.billing_interval as Interval;
+  const now = new Date();
+  let periodStart = pay.period_start ? new Date(String(pay.period_start instanceof Date ? pay.period_start.toISOString() : pay.period_start)) : now;
+  let periodEnd = pay.period_end ? new Date(String(pay.period_end instanceof Date ? pay.period_end.toISOString() : pay.period_end)) : addInterval(periodStart, interval);
+  if (pay.purpose !== 'renewal' || periodEnd.getTime() <= now.getTime()) {
+    // New plans, upgrades and very late renewals start now.
+    periodStart = now;
+    periodEnd = addInterval(now, interval);
+  }
+  const auth = tx.authorization?.reusable ? tx.authorization : null;
+  const authEnc = auth ? encryptSecret(auth.code) : null;
+  const plan = await loadPlan(String(pay.plan_id));
+  const description = plan ? `ChekueIT ${planLabel(plan, interval)}` : `ChekueIT plan ${pay.plan_id} (${interval})`;
+  // Unique per call: only the call whose stamp landed applies the effects.
+  const stamp = `${now.toISOString().slice(0, 23)}${crypto.randomInt(100, 999)}Z`;
+  const paidAt = tx.paidAtIso ?? now.toISOString();
+
+  const results = await sql.transaction([
+    sql`UPDATE payments SET status = 'success', paid_at = ${paidAt}, channel = ${tx.channel}, gateway_response = ${tx.gatewayResponse},
+          failure_reason = NULL, period_start = ${periodStart.toISOString()}, period_end = ${periodEnd.toISOString()}, updated_at = ${stamp}
+        WHERE id = ${pay.id} AND status IN ('pending', 'abandoned', 'failed')`,
+    sql`INSERT INTO subscriptions (id, user_id, plan_id, billing_interval, status, current_period_start, current_period_end,
+          authorization_enc, card_brand, card_last4, card_exp, customer_code)
+        SELECT ${newId('sub')}, p.user_id, p.plan_id, p.billing_interval, 'active', ${periodStart.toISOString()}, ${periodEnd.toISOString()},
+          ${authEnc}, ${auth?.brand ?? null}, ${auth?.last4 ?? null}, ${auth?.exp ?? null}, ${tx.customerCode}
+        FROM payments p WHERE p.id = ${pay.id} AND p.updated_at = ${stamp}
+        ON CONFLICT (user_id) DO UPDATE SET
+          plan_id = EXCLUDED.plan_id, billing_interval = EXCLUDED.billing_interval, status = 'active',
+          current_period_start = EXCLUDED.current_period_start, current_period_end = EXCLUDED.current_period_end,
+          cancel_at_period_end = false, pending_plan_id = NULL, pending_interval = NULL, grace_until = NULL,
+          renewal_attempts = 0, renewal_attempt_at = NULL, ended_at = NULL, suspended_reason = NULL,
+          authorization_enc = COALESCE(EXCLUDED.authorization_enc, subscriptions.authorization_enc),
+          card_brand = CASE WHEN EXCLUDED.authorization_enc IS NULL THEN subscriptions.card_brand ELSE EXCLUDED.card_brand END,
+          card_last4 = CASE WHEN EXCLUDED.authorization_enc IS NULL THEN subscriptions.card_last4 ELSE EXCLUDED.card_last4 END,
+          card_exp = CASE WHEN EXCLUDED.authorization_enc IS NULL THEN subscriptions.card_exp ELSE EXCLUDED.card_exp END,
+          customer_code = COALESCE(EXCLUDED.customer_code, subscriptions.customer_code),
+          updated_at = now()`,
+    sql`INSERT INTO invoices (id, number, payment_id, user_id, bill_to_name, bill_to_email, description, price_kobo, credit_kobo,
+          subtotal_kobo, vat_rate, vat_kobo, total_kobo, period_start, period_end)
+        SELECT ${newId('inv')}, 'CHK-' || to_char(now() AT TIME ZONE 'Africa/Lagos', 'YYYY') || '-' || nextval('invoice_number_seq'),
+          p.id, p.user_id, COALESCE(NULLIF(trim(concat_ws(' ', u.first_name, u.last_name)), ''), u.display_name), u.email, ${description},
+          p.price_kobo, p.credit_kobo, p.subtotal_kobo, p.vat_rate, p.vat_kobo, p.total_kobo, p.period_start, p.period_end
+        FROM payments p JOIN app_users u ON u.id = p.user_id
+        WHERE p.id = ${pay.id} AND p.updated_at = ${stamp}
+        ON CONFLICT (payment_id) DO NOTHING`,
+    sql`SELECT i.number, (p.updated_at = ${stamp}) AS mine FROM payments p LEFT JOIN invoices i ON i.payment_id = p.id WHERE p.id = ${pay.id}`,
+  ]);
+  const check = (results[3] as Array<Record<string, unknown>>)[0];
+  if (!check?.mine) return 'already_settled';
+
+  // Receipt (best effort, deduplicated by payment id).
+  try {
+    const account = await loadAccount(String(pay.user_id));
+    if (plan) {
+      const r = receiptEmail({
+        name: account.name,
+        appUrl: origin ?? publicOrigin(),
+        invoiceNumber: String(check.number ?? ''),
+        planLabel: planLabel(plan, interval),
+        subtotalKobo: Number(pay.subtotal_kobo),
+        creditKobo: Number(pay.credit_kobo),
+        vatRate: Number(pay.vat_rate),
+        vatKobo: Number(pay.vat_kobo),
+        totalKobo: Number(pay.total_kobo),
+        periodEndIso: periodEnd.toISOString(),
+        renews: Boolean(auth),
+      });
+      await sendEmail({ dedupeKey: `receipt:${pay.id}`, kind: 'billing_receipt', userId: String(pay.user_id), to: account.email, ...r });
+    }
+  } catch (err) {
+    console.error('[billing] receipt email failed:', err);
+  }
+  return 'settled';
+}
+
+/* ─────────────────────────────── Renewals ───────────────────────────────── */
+
+async function notify(uid: string, key: string, kind: string, build: (a: { name: string; appUrl: string }) => { subject: string; html: string; text: string }) {
+  try {
+    const account = await loadAccount(uid);
+    await sendEmail({ dedupeKey: key, kind, userId: uid, to: account.email, ...build({ name: account.name, appUrl: publicOrigin() }) });
+  } catch (err) {
+    console.error(`[billing] ${kind} email failed:`, err);
+  }
+}
+
+async function renewOne(sub: SubRow, graceDays: number, vatRate: number): Promise<string> {
+  const sql = db();
+  const plan = await loadPlan(sub.pendingPlanId ?? sub.planId);
+  const interval = sub.pendingInterval ?? sub.interval;
+  if (!plan || plan.isDefault || priceFor(plan, interval) <= 0) {
+    // Nothing to charge (plan made free or removed): end the paid period.
+    await sql`UPDATE subscriptions SET status = 'cancelled', ended_at = now(), updated_at = now() WHERE id = ${sub.id} AND status IN ('active', 'past_due')`;
+    return 'ended_no_price';
+  }
+  const price = priceFor(plan, interval);
+  const vat = vatOf(price, vatRate);
+  const graceUntil = sub.graceUntil ?? new Date(sub.periodEnd.getTime() + graceDays * 86_400_000);
+  const account = await loadAccount(sub.userId);
+
+  const markPastDue = async (reason: string, amount: number) => {
+    await sql`
+      UPDATE subscriptions SET status = 'past_due', grace_until = ${graceUntil.toISOString()}, renewal_attempts = renewal_attempts + 1, updated_at = now()
+      WHERE id = ${sub.id} AND status IN ('active', 'past_due')`;
+    if (sub.renewalAttempts === 0) {
+      await notify(sub.userId, `renewal_failed:${sub.id}:${sub.periodEnd.toISOString()}`, 'billing_renewal_failed', (a) =>
+        renewalFailedEmail({ ...a, planLabel: planLabel(plan, interval), amountKobo: amount, graceUntilIso: graceUntil.toISOString(), reason })
+      );
+    }
+  };
+
+  // Never charge twice for one period: finish an earlier renewal charge whose
+  // outcome is still unknown, and leave alone a checkout the person started.
+  const periodStart = sub.periodEnd;
+  const [open] = await sql`
+    SELECT reference, initiated_by FROM payments
+    WHERE user_id = ${sub.userId} AND status = 'pending'
+      AND ((initiated_by = 'system' AND purpose = 'renewal' AND period_start = ${periodStart.toISOString()})
+        OR (initiated_by = 'user' AND created_at > now() - interval '2 hours'))
+    ORDER BY created_at DESC LIMIT 1`;
+  if (open) {
+    if (open.initiated_by === 'user') return 'skipped_user_checkout';
+    const outcome = await settleByReference(String(open.reference));
+    if (outcome === 'settled' || outcome === 'already_settled') return 'renewed';
+    if (outcome === 'pending') return 'charge_pending';
+  }
+
+  if (!sub.authorizationEnc) {
+    await markPastDue('no saved card', price + vat);
+    return 'past_due_no_card';
+  }
+
+  const id = newId('pay');
+  const reference = newReference();
+  const periodEnd = addInterval(periodStart, interval);
+  await sql`
+    INSERT INTO payments (id, user_id, reference, purpose, plan_id, billing_interval, price_kobo, credit_kobo, subtotal_kobo, vat_rate, vat_kobo, total_kobo, period_start, period_end, initiated_by)
+    VALUES (${id}, ${sub.userId}, ${reference}, 'renewal', ${plan.id}, ${interval}, ${price}, 0, ${price}, ${vatRate}, ${vat}, ${price + vat},
+            ${periodStart.toISOString()}, ${periodEnd.toISOString()}, 'system')`;
+  let tx: ProviderTransaction;
+  try {
+    tx = await billingProvider().chargeAuthorization({
+      email: account.email,
+      amountKobo: price + vat,
+      reference,
+      authorizationCode: decryptSecret(sub.authorizationEnc),
+      metadata: { payment_id: id, user_id: sub.userId, plan_id: plan.id, interval, purpose: 'renewal' },
+    });
+  } catch (err) {
+    const msg = err instanceof ProviderError || err instanceof Error ? err.message : String(err);
+    // Unknown outcome: leave the payment pending, the webhook or next run settles it.
+    console.error('[billing] charge_authorization error:', msg);
+    return 'charge_error';
+  }
+  if (tx.status === 'success') {
+    const outcome = await settleByReference(reference);
+    return outcome === 'settled' || outcome === 'already_settled' ? 'renewed' : `settle_${outcome}`;
+  }
+  if (tx.status === 'pending') return 'charge_pending';
+  await sql`
+    UPDATE payments SET status = 'failed', failure_reason = ${tx.gatewayResponse}, gateway_response = ${tx.gatewayResponse}, updated_at = now()
+    WHERE id = ${id} AND status = 'pending'`;
+  await markPastDue(tx.gatewayResponse ?? 'card declined', price + vat);
+  return 'past_due_declined';
+}
+
+/**
+ * Runs from the cron (every 5 minutes). Each step is a guarded UPDATE, so
+ * overlapping runs cannot double-charge: a renewal is claimed by setting
+ * renewal_attempt_at, at most once every 23 hours per subscription.
+ */
+export async function runBillingCycle(): Promise<Record<string, number>> {
+  const sql = db();
+  const settings = await getSettings();
+  const counts: Record<string, number> = {};
+  const bump = (k: string) => (counts[k] = (counts[k] ?? 0) + 1);
+
+  // 1. Cancellations that reached their period end.
+  const ended = await sql`
+    UPDATE subscriptions s SET status = 'cancelled', ended_at = now(), updated_at = now()
+    FROM api_plans p
+    WHERE p.id = s.plan_id AND s.status IN ('active', 'past_due') AND s.cancel_at_period_end AND s.current_period_end <= now()
+    RETURNING s.user_id, s.id, s.current_period_end, p.name, p.audience`;
+  for (const r of ended) {
+    bump('cancelled');
+    await notify(String(r.user_id), `sub_ended:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', (a) =>
+      subscriptionEndedEmail({ ...a, planLabel: planLabel({ name: String(r.name), audience: r.audience as Audience }), why: 'cancelled' })
+    );
+  }
+
+  // 2. Past-due subscriptions whose grace period is over.
+  const expired = await sql`
+    UPDATE subscriptions s SET status = 'expired', ended_at = now(), updated_at = now()
+    FROM api_plans p
+    WHERE p.id = s.plan_id AND s.status = 'past_due' AND s.grace_until <= now()
+    RETURNING s.user_id, s.id, s.current_period_end, p.name, p.audience`;
+  for (const r of expired) {
+    bump('expired');
+    await notify(String(r.user_id), `sub_expired:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', (a) =>
+      subscriptionEndedEmail({ ...a, planLabel: planLabel({ name: String(r.name), audience: r.audience as Audience }), why: 'expired' })
+    );
+  }
+
+  // 3. Renewals due (claimed atomically).
+  const due = await sql`
+    UPDATE subscriptions SET renewal_attempt_at = now(), updated_at = now()
+    WHERE id IN (
+      SELECT id FROM subscriptions
+      WHERE status IN ('active', 'past_due') AND NOT cancel_at_period_end AND current_period_end <= now()
+        AND (renewal_attempt_at IS NULL OR renewal_attempt_at < now() - interval '23 hours')
+      ORDER BY current_period_end LIMIT 20
+      FOR UPDATE SKIP LOCKED)
+    RETURNING *`;
+  for (const r of due) {
+    try {
+      bump(await renewOne(subRow(r), settings.billing_grace_days, settings.vat_percent));
+    } catch (err) {
+      bump('error');
+      console.error('[billing] renewal failed:', err);
+    }
+  }
+
+  // 4. Checkouts nobody finished. A late success still settles (abandoned is not final).
+  const stale = await sql`
+    UPDATE payments SET status = 'abandoned', updated_at = now()
+    WHERE status = 'pending' AND initiated_by = 'user' AND created_at < now() - interval '2 hours' RETURNING id`;
+  if (stale.length) counts.abandoned = stale.length;
+  return counts;
+}
+
+/* ─────────────────────────────── Summaries ──────────────────────────────── */
+
+export function subscriptionOut(s: SubRow | null, plan: PlanRow | null, pendingPlan: PlanRow | null) {
+  if (!s) return null;
+  return {
+    id: s.id,
+    planId: s.planId,
+    planName: plan ? planLabel(plan) : s.planId,
+    interval: s.interval,
+    status: s.status,
+    inForce: inForce(s),
+    currentPeriodStartIso: s.periodStart.toISOString(),
+    currentPeriodEndIso: s.periodEnd.toISOString(),
+    cancelAtPeriodEnd: s.cancelAtPeriodEnd,
+    pendingPlanId: s.pendingPlanId,
+    pendingPlanName: pendingPlan ? planLabel(pendingPlan) : null,
+    pendingInterval: s.pendingInterval,
+    graceUntilIso: s.graceUntil?.toISOString() ?? null,
+    card: s.hasCard ? { brand: s.cardBrand, last4: s.cardLast4, exp: s.cardExp } : null,
+    suspendedReason: s.suspendedReason,
+    endedAtIso: s.endedAt?.toISOString() ?? null,
+  };
+}
+
+export function paymentOut(r: Record<string, unknown>) {
+  const iso = (v: unknown) => (v ? new Date(v instanceof Date ? v.toISOString() : String(v)).toISOString() : null);
+  return {
+    id: String(r.id),
+    reference: String(r.reference),
+    purpose: String(r.purpose),
+    planId: String(r.plan_id),
+    planName: r.plan_name ? String(r.plan_name) : String(r.plan_id),
+    interval: String(r.billing_interval),
+    priceKobo: Number(r.price_kobo),
+    creditKobo: Number(r.credit_kobo),
+    subtotalKobo: Number(r.subtotal_kobo),
+    vatRate: Number(r.vat_rate),
+    vatKobo: Number(r.vat_kobo),
+    totalKobo: Number(r.total_kobo),
+    refundedKobo: Number(r.refunded_kobo ?? 0),
+    status: String(r.status),
+    channel: (r.channel as string | null) ?? null,
+    failureReason: (r.failure_reason as string | null) ?? null,
+    initiatedBy: String(r.initiated_by),
+    invoiceId: (r.invoice_id as string | null) ?? null,
+    invoiceNumber: (r.invoice_number as string | null) ?? null,
+    periodStartIso: iso(r.period_start),
+    periodEndIso: iso(r.period_end),
+    paidAtIso: iso(r.paid_at),
+    createdAtIso: iso(r.created_at)!,
+  };
+}
