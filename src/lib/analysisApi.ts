@@ -17,6 +17,8 @@ export interface DocumentContext {
 export interface UrlContext {
   intendedPurpose?: string;
   expectedDomain?: string;
+  /** 'qr' when the link came from a scanned QR code (usage records only). */
+  source?: 'qr' | 'link';
 }
 
 export const AUTO_CATEGORY = 'Auto-detect';
@@ -79,6 +81,7 @@ export async function requestUrlAnalysis(
       url: url.trim(),
       intendedPurpose: clean(context.intendedPurpose, 300),
       expectedDomain: clean(context.expectedDomain, 200),
+      source: context.source,
     },
     authToken
   );

@@ -14,6 +14,8 @@ import { probeProviderHealth } from '../server/providerProbe.ts';
 import { ADMIN_ROLES, hasPermission, isAdminRole, permissionsFor, type Permission } from '../server/rbac.ts';
 import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, validateSetting } from '../server/settings.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
+import { PLAN_ID, adminPlanOut, validatePlan } from '../server/plans.ts';
+import { appUsageFor } from '../server/usage.ts';
 import { ORG_TYPES, optionalAuth, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
 import {
   ADMIN_SESSION_MINUTES,
@@ -354,12 +356,13 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     SELECT u.*, ar.role AS admin_role, (SELECT count(*) FROM verifications v WHERE v.owner_id = u.id) AS verification_count
     FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id WHERE u.id = ${id}`;
   if (!u) return c.json({ error: 'User not found.' }, 404);
-  const [orgs, recent, keys, devProfile, emails] = await Promise.all([
+  const [orgs, recent, keys, devProfile, emails, usage] = await Promise.all([
     sql`SELECT o.id, o.name, o.verification_status, m.member_role FROM organization_members m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = ${id}`,
     sql`SELECT id, reference_id, type, verification_status, risk_score, created_at FROM verifications WHERE owner_id = ${id} ORDER BY created_at DESC LIMIT 10`,
     sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM api_keys WHERE owner_id = ${id}`,
     sql`SELECT developer_type, primary_role, primary_technology, intents, project_name, website_url, repository_url, expected_usage FROM developer_profiles WHERE user_id = ${id}`,
     sql`SELECT kind, subject, status, error, attempts, updated_at FROM email_log WHERE user_id = ${id} ORDER BY created_at DESC LIMIT 10`,
+    appUsageFor(id),
   ]);
   // Session data lives in Neon Auth; tolerate its absence (e.g. schema change).
   let sessions: { active: number; lastLoginIso: string | null } | null = null;
@@ -381,6 +384,7 @@ admin.get('/users/:id', can('users.read'), async (c) => {
       createdAtIso: iso(v.created_at),
     })),
     activeApiKeys: keys[0].active,
+    usage,
     emails: emails.map((e) => ({ kind: e.kind, subject: e.subject, status: e.status, error: e.error ?? null, attempts: Number(e.attempts), updatedAtIso: iso(e.updated_at) })),
     developerProfile: devProfile[0]
       ? {
@@ -763,6 +767,89 @@ admin.put('/settings/:key', can('settings.manage'), async (c) => {
   invalidateSettingsCache();
   await adminAudit(c, 'SETTING_UPDATE', 'setting', key, { reason, metadata: { before, after: checked.value } });
   return c.json({ key, value: checked.value });
+});
+
+// ─── Plans ──────────────────────────────────────────────────────────────────
+// One row per plan: in-app check limit plus developer API limits. Changes are
+// audited with before/after values and apply on the next request.
+
+const PLAN_SELECT = (sql: ReturnType<typeof db>) => sql`
+  SELECT p.*, (
+    SELECT count(*) FROM app_users u LEFT JOIN api_accounts a ON a.user_id = u.id
+    WHERE COALESCE(a.plan_id, (SELECT id FROM api_plans WHERE is_default LIMIT 1)) = p.id
+  )::int AS accounts
+  FROM api_plans p ORDER BY p.is_default DESC, p.app_monthly_checks NULLS LAST, p.live_monthly_quota`;
+
+admin.get('/plans', can('billing.read'), async (c) => {
+  const sql = db();
+  const rows = await PLAN_SELECT(sql);
+  return c.json({ plans: rows.map(adminPlanOut) });
+});
+
+admin.post('/plans', can('billing.manage'), async (c) => {
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const id = typeof body.id === 'string' ? body.id.trim().toLowerCase() : '';
+  if (!PLAN_ID.test(id)) return c.json({ error: 'Plan id must be 2 to 32 lowercase letters, numbers or underscores.', field: 'id' }, 400);
+  const v = validatePlan(body);
+  if (v.ok === false) return c.json({ error: v.error, field: v.field }, 400);
+  const p = v.value;
+  const sql = db();
+  const rows = await sql`
+    INSERT INTO api_plans (id, name, description, app_monthly_checks, live_monthly_quota, test_monthly_quota, rate_per_minute, max_upload_mb, max_keys, max_webhooks, active)
+    VALUES (${id}, ${p.name}, ${p.description}, ${p.appMonthlyChecks}, ${p.liveMonthlyQuota}, ${p.testMonthlyQuota}, ${p.ratePerMinute}, ${p.maxUploadMb}, ${p.maxKeys}, ${p.maxWebhooks}, ${p.active})
+    ON CONFLICT (id) DO NOTHING RETURNING *`;
+  if (!rows.length) return c.json({ error: 'A plan with this id already exists.', field: 'id' }, 409);
+  await adminAudit(c, 'PLAN_CREATE', 'plan', id, { reason, metadata: { after: p } });
+  return c.json({ plan: adminPlanOut(rows[0]) }, 201);
+});
+
+admin.put('/plans/:id', can('billing.manage'), async (c) => {
+  const id = c.req.param('id');
+  if (!PLAN_ID.test(id)) return c.json({ error: 'Invalid plan id.' }, 400);
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const v = validatePlan(body);
+  if (v.ok === false) return c.json({ error: v.error, field: v.field }, 400);
+  const p = v.value;
+  const sql = db();
+  const [before] = await sql`SELECT * FROM api_plans WHERE id = ${id}`;
+  if (!before) return c.json({ error: 'Plan not found.' }, 404);
+  if (before.is_default && !p.active) return c.json({ error: 'The default plan cannot be switched off.', field: 'active' }, 409);
+  const [after] = await sql`
+    UPDATE api_plans SET name = ${p.name}, description = ${p.description}, app_monthly_checks = ${p.appMonthlyChecks},
+      live_monthly_quota = ${p.liveMonthlyQuota}, test_monthly_quota = ${p.testMonthlyQuota}, rate_per_minute = ${p.ratePerMinute},
+      max_upload_mb = ${p.maxUploadMb}, max_keys = ${p.maxKeys}, max_webhooks = ${p.maxWebhooks}, active = ${p.active}, updated_at = now()
+    WHERE id = ${id} RETURNING *`;
+  await adminAudit(c, 'PLAN_UPDATE', 'plan', id, { reason, metadata: { before: adminPlanOut(before), after: adminPlanOut(after) } });
+  return c.json({ plan: adminPlanOut(after) });
+});
+
+/** Puts a user on a plan by hand (support, pilots). Paid plans will come from billing. */
+admin.post('/users/:id/plan', can('billing.manage'), async (c) => {
+  const id = c.req.param('id');
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const planId = typeof body.planId === 'string' ? body.planId : '';
+  if (!PLAN_ID.test(planId)) return c.json({ error: 'Choose a plan.' }, 400);
+  const sql = db();
+  const [[user], [plan], [current]] = await Promise.all([
+    sql`SELECT email FROM app_users WHERE id = ${id}`,
+    sql`SELECT id, active FROM api_plans WHERE id = ${planId}`,
+    sql`SELECT COALESCE((SELECT plan_id FROM api_accounts WHERE user_id = ${id}), (SELECT id FROM api_plans WHERE is_default LIMIT 1)) AS plan_id`,
+  ]);
+  if (!user) return c.json({ error: 'User not found.' }, 404);
+  if (!plan) return c.json({ error: 'Plan not found.' }, 404);
+  if (!plan.active) return c.json({ error: 'That plan is switched off. Switch it on first.' }, 409);
+  await sql`
+    INSERT INTO api_accounts (user_id, plan_id) VALUES (${id}, ${planId})
+    ON CONFLICT (user_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, updated_at = now()`;
+  await adminAudit(c, 'USER_PLAN_CHANGE', 'user', id, { reason, metadata: { email: user.email, before: current?.plan_id ?? null, after: planId } });
+  return c.json({ ok: true, usage: await appUsageFor(id) });
 });
 
 // ─── Administrators & roles ─────────────────────────────────────────────────

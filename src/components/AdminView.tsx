@@ -27,6 +27,8 @@ import {
   type AdminNotification,
   type AdminOrg,
   type AdminOverview,
+  type AdminPlan,
+  type AdminUsage,
   type AdminRole,
   type AdminSetting,
   type AdminUser,
@@ -53,6 +55,7 @@ import {
   Shield,
   ShieldCheck,
   UserCheck,
+  Wallet,
   type IconComponent,
 } from './ui/icons';
 import {
@@ -77,13 +80,14 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'users' | 'organisations' | 'verifications' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
+type TabId = 'overview' | 'users' | 'organisations' | 'verifications' | 'plans' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
   { id: 'users', label: 'Users', Icon: UserCheck, permission: 'users.read' },
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
   { id: 'verifications', label: 'Verifications', Icon: ShieldCheck, permission: 'verifications.read' },
+  { id: 'plans', label: 'Plans & limits', Icon: Wallet, permission: 'billing.read' },
   { id: 'integrations', label: 'Integrations', Icon: Plug, permission: 'integrations.read' },
   { id: 'audit', label: 'Audit trail', Icon: ScrollText, permission: 'audit_logs.read' },
   { id: 'settings', label: 'Settings', Icon: Settings, permission: 'analytics.read' },
@@ -617,6 +621,7 @@ interface UserDetail {
   organisations: Array<{ id: string; name: string; verificationStatus: AdminOrg['verificationStatus']; memberRole: string }>;
   recentVerifications: Array<{ id: string; referenceId: string; type: string; verificationStatus: string; riskScore: number; createdAtIso: string | null }>;
   activeApiKeys: number;
+  usage: AdminUsage;
   emails: Array<{ kind: string; subject: string; status: 'sending' | 'sent' | 'failed' | 'skipped'; error: string | null; attempts: number; updatedAtIso: string | null }>;
   developerProfile: {
     developerType: string;
@@ -678,6 +683,8 @@ function UserDetailSheet({
             <Row k="Last seen" v={when(u.lastSeenAtIso)} />
             <Row k="Last sign-in" v={detail.sessions ? when(detail.sessions.lastLoginIso) : 'Unavailable'} />
             <Row k="Active sessions" v={detail.sessions ? detail.sessions.active : 'Unavailable'} />
+            <Row k="Plan" v={detail.usage.planName} />
+            <Row k="Checks this month" v={usageLabel(detail.usage, u.adminRole !== null)} />
             <Row k="Active API keys" v={detail.activeApiKeys} />
             <Row k="Developer tools" v={u.developerEnabled ? 'On' : 'Off'} />
             <Row k="Name" v={[u.firstName, u.lastName].filter(Boolean).join(' ') || '—'} />
@@ -794,6 +801,7 @@ function UserDetailSheet({
                   {u.developerEnabled ? 'Turn off developer tools' : 'Turn on developer tools'}
                 </Button>
               )}
+              {can('billing.manage') && <UserPlanControl userId={u.id} email={u.email} current={detail.usage.planId} ask={ask} onSaved={load} />}
               {can('admins.manage') && u.adminRole !== 'SUPER_ADMIN' && (
                 <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
                   <div className="flex-1">
@@ -1382,6 +1390,229 @@ function SettingsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: Reaso
   );
 }
 
+/* ------------------------------------------------------------------ Plans */
+
+function usageLabel(u: AdminUsage, staff: boolean): string {
+  if (staff) return `${u.used.toLocaleString()} (staff: no limit)`;
+  return u.limit === null ? `${u.used.toLocaleString()} (no limit)` : `${u.used.toLocaleString()} of ${u.limit.toLocaleString()}`;
+}
+
+function UserPlanControl({ userId, email, current, ask, onSaved }: { userId: string; email: string; current: string; ask: (r: ReasonRequest) => void; onSaved: () => void }) {
+  const { data } = useLoad(() => adminApi<{ plans: AdminPlan[] }>('/plans'), []);
+  const [planId, setPlanId] = useState(current);
+  useEffect(() => setPlanId(current), [current]);
+  const plans = data?.plans.filter((p) => p.active || p.id === current) ?? [];
+  const chosen = plans.find((p) => p.id === planId);
+  return (
+    <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+      <div className="flex-1">
+        <Field label="Plan" hint="Sets their monthly check limit and API limits. Takes effect on their next check.">
+          <Select value={planId} onChange={(e) => setPlanId(e.target.value)} disabled={!data}>
+            {plans.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.appMonthlyChecks === null ? 'unlimited checks' : `${p.appMonthlyChecks.toLocaleString()} checks a month`})
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+      <Button
+        variant="primary"
+        disabled={!data || planId === current}
+        onClick={() =>
+          ask({
+            title: `Move ${email} to the ${chosen?.name ?? planId} plan?`,
+            description: 'Checks already used this month still count toward the new limit.',
+            confirmLabel: 'Change plan',
+            run: async (reason) => {
+              await adminApi(`/users/${userId}/plan`, { method: 'POST', body: { planId, reason } });
+              onSaved();
+            },
+          })
+        }
+      >
+        Change plan
+      </Button>
+    </div>
+  );
+}
+
+type PlanDraft = {
+  id: string;
+  name: string;
+  description: string;
+  appMonthlyChecks: string;
+  liveMonthlyQuota: string;
+  testMonthlyQuota: string;
+  ratePerMinute: string;
+  maxUploadMb: string;
+  maxKeys: string;
+  maxWebhooks: string;
+  active: boolean;
+};
+
+const NEW_PLAN: PlanDraft = {
+  id: '',
+  name: '',
+  description: '',
+  appMonthlyChecks: '100',
+  liveMonthlyQuota: '500',
+  testMonthlyQuota: '1000',
+  ratePerMinute: '30',
+  maxUploadMb: '10',
+  maxKeys: '10',
+  maxWebhooks: '5',
+  active: true,
+};
+
+function draftOf(p: AdminPlan): PlanDraft {
+  return {
+    id: p.id,
+    name: p.name,
+    description: p.description ?? '',
+    appMonthlyChecks: p.appMonthlyChecks === null ? '' : String(p.appMonthlyChecks),
+    liveMonthlyQuota: String(p.liveMonthlyQuota),
+    testMonthlyQuota: String(p.testMonthlyQuota),
+    ratePerMinute: String(p.ratePerMinute),
+    maxUploadMb: String(p.maxUploadMb),
+    maxKeys: String(p.maxKeys),
+    maxWebhooks: String(p.maxWebhooks),
+    active: p.active,
+  };
+}
+
+const PLAN_NUMBERS: Array<{ key: keyof PlanDraft; label: string; hint?: string }> = [
+  { key: 'appMonthlyChecks', label: 'Checks per month in the app', hint: 'Leave empty for no limit.' },
+  { key: 'liveMonthlyQuota', label: 'Live API requests per month' },
+  { key: 'testMonthlyQuota', label: 'Sandbox API requests per month' },
+  { key: 'ratePerMinute', label: 'API requests per minute' },
+  { key: 'maxUploadMb', label: 'Upload limit (MB)', hint: '1 to 10.' },
+  { key: 'maxKeys', label: 'API keys' },
+  { key: 'maxWebhooks', label: 'Webhooks' },
+];
+
+function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; onClose: () => void; ask: (r: ReasonRequest) => void; onSaved: () => void }) {
+  const isNew = plan === 'new';
+  const [d, setD] = useState<PlanDraft>(isNew ? NEW_PLAN : draftOf(plan));
+  const [fieldError, setFieldError] = useState<{ field: string; error: string } | null>(null);
+  const set = (k: keyof PlanDraft, v: string | boolean) => setD((x) => ({ ...x, [k]: v }));
+  const err = (k: string) => (fieldError?.field === k ? fieldError.error : undefined);
+  const body = () => ({
+    id: d.id.trim().toLowerCase(),
+    name: d.name,
+    description: d.description,
+    appMonthlyChecks: d.appMonthlyChecks.trim() === '' ? null : Number(d.appMonthlyChecks),
+    liveMonthlyQuota: Number(d.liveMonthlyQuota),
+    testMonthlyQuota: Number(d.testMonthlyQuota),
+    ratePerMinute: Number(d.ratePerMinute),
+    maxUploadMb: Number(d.maxUploadMb),
+    maxKeys: Number(d.maxKeys),
+    maxWebhooks: Number(d.maxWebhooks),
+    active: d.active,
+  });
+  const save = () =>
+    ask({
+      title: isNew ? `Create the ${d.name || 'new'} plan?` : `Save changes to ${plan.name}?`,
+      description: isNew ? 'Nobody is on a new plan until you move them onto it.' : 'New limits apply to everyone on this plan from their next check or request.',
+      confirmLabel: isNew ? 'Create plan' : 'Save plan',
+      run: async (reason) => {
+        setFieldError(null);
+        try {
+          if (isNew) await adminApi('/plans', { method: 'POST', body: { ...body(), reason } });
+          else await adminApi(`/plans/${plan.id}`, { method: 'PUT', body: { ...body(), reason } });
+        } catch (e) {
+          if (e instanceof AdminApiError) {
+            const field = e.field;
+            if (field) setFieldError({ field, error: e.message });
+          }
+          throw e;
+        }
+        onSaved();
+        onClose();
+      },
+    });
+  return (
+    <Sheet open onClose={onClose} title={isNew ? 'New plan' : `Edit ${plan.name}`} description={isNew ? undefined : `Plan id: ${plan.id}`} size="lg">
+      <div className="space-y-4">
+        {fieldError && <Notice tone="critical" icon={AlertCircle}>{fieldError.error}</Notice>}
+        {isNew && (
+          <Field label="Plan id" hint="Lowercase letters, numbers and underscores, e.g. pro_monthly. Can't be changed later." error={err('id')}>
+            <Input value={d.id} onChange={(e) => set('id', e.target.value)} maxLength={32} />
+          </Field>
+        )}
+        <Field label="Name" error={err('name')}>
+          <Input value={d.name} onChange={(e) => set('name', e.target.value)} maxLength={60} />
+        </Field>
+        <Field label="Description" optional error={err('description')}>
+          <Textarea value={d.description} onChange={(e) => set('description', e.target.value)} maxLength={300} rows={2} />
+        </Field>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {PLAN_NUMBERS.map((f) => (
+            <Field key={f.key} label={f.label} hint={f.hint} error={err(f.key)}>
+              <Input inputMode="numeric" value={d[f.key] as string} onChange={(e) => set(f.key, e.target.value.replace(/[^\d]/g, ''))} />
+            </Field>
+          ))}
+        </div>
+        {!(plan !== 'new' && plan.isDefault) && (
+          <Toggle checked={d.active} onChange={(v) => set('active', v)} label="Available (switched-off plans can't be given to new accounts)" />
+        )}
+        <div className="flex justify-end gap-2 pt-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" onClick={save}>{isNew ? 'Create plan' : 'Save plan'}</Button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+function PlansTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const { data, error, loading, reload } = useLoad(() => adminApi<{ plans: AdminPlan[] }>('/plans'), []);
+  const [editing, setEditing] = useState<AdminPlan | 'new' | null>(null);
+  const canEdit = can('billing.manage');
+  const n = (v: number | null) => (v === null ? 'No limit' : v.toLocaleString());
+  return (
+    <Card>
+      <div className="flex flex-col sm:flex-row sm:items-start gap-3 justify-between">
+        <CardHeader title="Plans & limits" description="Each plan sets how many checks people can run in the app each month and their developer API limits. Prices come with billing." />
+        {canEdit && <Button variant="primary" size="sm" onClick={() => setEditing('new')}>New plan</Button>}
+      </div>
+      {!canEdit && <Notice tone="neutral" icon={AlertCircle} className="mt-3">Read-only: changing plans needs the billing manage permission.</Notice>}
+      <div className="mt-4">
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : (
+          <ul className="divide-y divide-line">
+            {data.plans.map((p) => (
+              <li key={p.id} className="py-4 flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-ink">{p.name}</span>
+                    <code className="text-xs text-ink-faint">{p.id}</code>
+                    {p.isDefault && <Badge tone="brand">Default</Badge>}
+                    {!p.active && <Badge tone="neutral">Switched off</Badge>}
+                  </div>
+                  {p.description && <p className="text-[13px] text-ink-muted mt-1">{p.description}</p>}
+                  <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-muted">
+                    <div>App checks/month: <span className="text-ink">{n(p.appMonthlyChecks)}</span></div>
+                    <div>Live API/month: <span className="text-ink">{n(p.liveMonthlyQuota)}</span></div>
+                    <div>Sandbox/month: <span className="text-ink">{n(p.testMonthlyQuota)}</span></div>
+                    <div>Per minute: <span className="text-ink">{n(p.ratePerMinute)}</span></div>
+                    <div>Keys: <span className="text-ink">{p.maxKeys}</span></div>
+                    <div>Webhooks: <span className="text-ink">{p.maxWebhooks}</span></div>
+                    <div>Accounts: <span className="text-ink">{(p.accounts ?? 0).toLocaleString()}</span></div>
+                  </dl>
+                </div>
+                {canEdit && <Button size="sm" onClick={() => setEditing(p)}>Edit</Button>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {editing && <PlanEditor plan={editing} onClose={() => setEditing(null)} ask={ask} onSaved={reload} />}
+    </Card>
+  );
+}
+
 /* --------------------------------------------------------------- Security */
 
 function SecurityTab() {
@@ -1752,6 +1983,7 @@ function AdminPanel({
         {tab === 'users' && <UsersTab can={can} currentUid={currentUid} ask={setRequest} />}
         {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}
         {tab === 'verifications' && <VerificationsTab can={can} ask={setRequest} />}
+        {tab === 'plans' && <PlansTab can={can} ask={setRequest} />}
         {tab === 'integrations' && <IntegrationsTab can={can} />}
         {tab === 'audit' && <AuditTab />}
         {tab === 'settings' && <SettingsTab can={can} ask={setRequest} />}

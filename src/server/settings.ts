@@ -24,6 +24,8 @@ export interface PlatformSettings {
   support_email: string;
   /** Sender for account emails, on a domain verified in Resend. Empty = emails off. */
   email_from: string;
+  /** Checks a signed-out visitor may run per day, per IP address. 0 = sign-in required. */
+  guest_daily_checks: number;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -34,6 +36,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   providers_disabled: [],
   support_email: '',
   email_from: '',
+  guest_daily_checks: 3,
 };
 
 export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
@@ -62,6 +65,11 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
   email_from: {
     label: 'Email sender',
     description: 'From address for account emails, e.g. ChekueIT <hello@chekueit.com>. Its domain must be verified in Resend. Empty turns emails off.',
+    sensitive: true,
+  },
+  guest_daily_checks: {
+    label: 'Checks without an account (per day)',
+    description: 'How many checks a signed-out visitor can run per day from one IP address (0–50). 0 means everyone must sign in.',
     sensitive: true,
   },
 };
@@ -107,6 +115,10 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
       const m = /^(?:([^<>\r\n"]{1,60}) <([^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)>|([^\s@<>]+@[^\s@<>]+\.[^\s@<>]+))$/.exec(s);
       if (!m) return { ok: false, error: 'Use "Name <address@your-domain>" or just the address.' };
       return { ok: true, value: s.slice(0, 200) };
+    }
+    case 'guest_daily_checks': {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 0 && n <= 50 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 50.' };
     }
     default:
       return { ok: false, error: 'Unknown setting.' };
