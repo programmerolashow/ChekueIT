@@ -473,7 +473,7 @@ export function MoreSheet({
   onOpenFeedback: () => void;
   children?: ReactNode;
 }) {
-  const pages: NavPage[] = ['reports', 'organization', 'integrations', 'audit', 'settings'];
+  const pages: NavPage[] = ['reports', 'organization', 'integrations', 'audit', 'billing', 'settings'];
   return (
     <Sheet open={open} onClose={onClose} title="More">
       {children}

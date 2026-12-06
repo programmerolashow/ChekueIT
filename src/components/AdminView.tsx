@@ -56,8 +56,11 @@ import {
   ShieldCheck,
   UserCheck,
   Wallet,
+  Chart,
+  FileText,
   type IconComponent,
 } from './ui/icons';
+import { printInvoice, type BillingPayment, type InvoiceResponse } from '../lib/billingApi';
 import {
   Badge,
   Button,
@@ -80,7 +83,7 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'users' | 'organisations' | 'verifications' | 'plans' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
+type TabId = 'overview' | 'users' | 'organisations' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
@@ -88,6 +91,7 @@ const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: s
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
   { id: 'verifications', label: 'Verifications', Icon: ShieldCheck, permission: 'verifications.read' },
   { id: 'plans', label: 'Plans & limits', Icon: Wallet, permission: 'billing.read' },
+  { id: 'billing', label: 'Billing', Icon: Chart, permission: 'billing.read' },
   { id: 'integrations', label: 'Integrations', Icon: Plug, permission: 'integrations.read' },
   { id: 'audit', label: 'Audit trail', Icon: ScrollText, permission: 'audit_logs.read' },
   { id: 'settings', label: 'Settings', Icon: Settings, permission: 'analytics.read' },
@@ -418,12 +422,7 @@ function OverviewTab({ onOpen }: { onOpen: (tab: TabId) => void }) {
             <div className="flex justify-between gap-3"><dt className="text-ink-muted">Support items (new / total)</dt><dd className="tabular-nums">{data.feedback.new} / {data.feedback.total}</dd></div>
           </dl>
         </Card>
-        <Card>
-          <CardHeader title="Billing" />
-          <Notice tone="neutral" icon={AlertCircle} className="mt-3">
-            Billing is not set up. Subscriptions and invoices need a payment provider account (Paystack or Flutterwave) before they can be enabled. No revenue figures are shown until real payments exist.
-          </Notice>
-        </Card>
+        <BillingSummaryCard />
       </div>
       <p className="text-xs text-ink-faint">Live data, generated {when(data.generatedAt)}.</p>
     </div>
@@ -1449,9 +1448,17 @@ type PlanDraft = {
   maxKeys: string;
   maxWebhooks: string;
   active: boolean;
+  audience: AdminPlan['audience'];
+  priceMonthly: string;
+  priceYearly: string;
+  sortOrder: string;
 };
 
 const NEW_PLAN: PlanDraft = {
+  audience: 'personal',
+  priceMonthly: '',
+  priceYearly: '',
+  sortOrder: '5',
   id: '',
   name: '',
   description: '',
@@ -1478,8 +1485,15 @@ function draftOf(p: AdminPlan): PlanDraft {
     maxKeys: String(p.maxKeys),
     maxWebhooks: String(p.maxWebhooks),
     active: p.active,
+    audience: p.audience,
+    priceMonthly: p.priceMonthlyKobo ? String(p.priceMonthlyKobo / 100) : '0',
+    priceYearly: p.priceYearlyKobo ? String(p.priceYearlyKobo / 100) : '0',
+    sortOrder: String(p.sortOrder),
   };
 }
+
+const AUDIENCE_LABEL: Record<AdminPlan['audience'], string> = { personal: 'Personal', organization: 'Organisations', developer: 'Developers' };
+const ngn = (kobo: number) => `₦${(kobo / 100).toLocaleString('en-NG', { minimumFractionDigits: kobo % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
 const PLAN_NUMBERS: Array<{ key: keyof PlanDraft; label: string; hint?: string }> = [
   { key: 'appMonthlyChecks', label: 'Checks per month in the app', hint: 'Leave empty for no limit.' },
@@ -1509,11 +1523,23 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
     maxKeys: Number(d.maxKeys),
     maxWebhooks: Number(d.maxWebhooks),
     active: d.active,
+    audience: d.audience,
+    priceMonthly: d.priceMonthly.trim() === '' ? 0 : Number(d.priceMonthly),
+    priceYearly: d.priceYearly.trim() === '' ? 0 : Number(d.priceYearly),
+    sortOrder: Number(d.sortOrder || 0),
   });
+  const free = !isNew && plan.isDefault;
+  const setMonthly = (v: string) =>
+    setD((x) => {
+      const clean = v.replace(/[^\d.]/g, '');
+      const n = Number(clean);
+      // Suggest yearly = 12 months less 10% (owner's pricing rule); still editable.
+      return { ...x, priceMonthly: clean, priceYearly: clean && Number.isFinite(n) ? String(Math.round(n * 12 * 0.9 * 100) / 100) : x.priceYearly };
+    });
   const save = () =>
     ask({
       title: isNew ? `Create the ${d.name || 'new'} plan?` : `Save changes to ${plan.name}?`,
-      description: isNew ? 'Nobody is on a new plan until you move them onto it.' : 'New limits apply to everyone on this plan from their next check or request.',
+      description: isNew ? 'People of this audience can subscribe to it straight away (if it is available).' : 'New limits apply to everyone on this plan from their next check or request. New prices apply from their next renewal.',
       confirmLabel: isNew ? 'Create plan' : 'Save plan',
       run: async (reason) => {
         setFieldError(null);
@@ -1540,9 +1566,34 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
             <Input value={d.id} onChange={(e) => set('id', e.target.value)} maxLength={32} />
           </Field>
         )}
+        {isNew && (
+          <Field label="Who it's for" hint="Personal accounts, business and institution accounts, or developer accounts. Can't be changed later." error={err('audience')}>
+            <Select value={d.audience} onChange={(e) => set('audience', e.target.value)}>
+              <option value="personal">Personal</option>
+              <option value="organization">Organisations (business and institution)</option>
+              <option value="developer">Developers</option>
+            </Select>
+          </Field>
+        )}
         <Field label="Name" error={err('name')}>
           <Input value={d.name} onChange={(e) => set('name', e.target.value)} maxLength={60} />
         </Field>
+        {free ? (
+          <Notice tone="neutral" icon={AlertCircle}>This is the free plan for {AUDIENCE_LABEL[d.audience].toLowerCase()}. It has no price.</Notice>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Field label="Monthly price (₦)" hint="Before VAT." error={err('priceMonthly')}>
+              <Input inputMode="decimal" value={d.priceMonthly} onChange={(e) => setMonthly(e.target.value)} />
+            </Field>
+            <Field label="Yearly price (₦)" hint="Filled in as 12 months less 10%." error={err('priceYearly')}>
+              <Input inputMode="decimal" value={d.priceYearly} onChange={(e) => set('priceYearly', e.target.value.replace(/[^\d.]/g, ''))} />
+            </Field>
+            <Field label="Order" hint="Lower shows first." error={err('sortOrder')}>
+              <Input inputMode="numeric" value={d.sortOrder} onChange={(e) => set('sortOrder', e.target.value.replace(/[^\d]/g, ''))} />
+            </Field>
+          </div>
+        )}
+        {!isNew && !free && <p className="text-xs text-ink-faint -mt-2">Price changes apply to new subscriptions and to each subscriber's next renewal.</p>}
         <Field label="Description" optional error={err('description')}>
           <Textarea value={d.description} onChange={(e) => set('description', e.target.value)} maxLength={300} rows={2} />
         </Field>
@@ -1573,7 +1624,7 @@ function PlansTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRe
   return (
     <Card>
       <div className="flex flex-col sm:flex-row sm:items-start gap-3 justify-between">
-        <CardHeader title="Plans & limits" description="Each plan sets how many checks people can run in the app each month and their developer API limits. Prices come with billing." />
+        <CardHeader title="Plans & limits" description="Each plan sets its price, how many checks people can run in the app each month, and developer API limits. Prices are in naira, before VAT." />
         {canEdit && <Button variant="primary" size="sm" onClick={() => setEditing('new')}>New plan</Button>}
       </div>
       {!canEdit && <Notice tone="neutral" icon={AlertCircle} className="mt-3">Read-only: changing plans needs the billing manage permission.</Notice>}
@@ -1588,11 +1639,13 @@ function PlansTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRe
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-ink">{p.name}</span>
                     <code className="text-xs text-ink-faint">{p.id}</code>
-                    {p.isDefault && <Badge tone="brand">Default</Badge>}
+                    <Badge tone="neutral">{AUDIENCE_LABEL[p.audience]}</Badge>
+                    {p.isDefault && <Badge tone="brand">Free plan</Badge>}
                     {!p.active && <Badge tone="neutral">Switched off</Badge>}
                   </div>
                   {p.description && <p className="text-[13px] text-ink-muted mt-1">{p.description}</p>}
                   <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-muted">
+                    {!p.isDefault && <div>Price: <span className="text-ink">{ngn(p.priceMonthlyKobo)}/month · {ngn(p.priceYearlyKobo)}/year</span></div>}
                     <div>App checks/month: <span className="text-ink">{n(p.appMonthlyChecks)}</span></div>
                     <div>Live API/month: <span className="text-ink">{n(p.liveMonthlyQuota)}</span></div>
                     <div>Sandbox/month: <span className="text-ink">{n(p.testMonthlyQuota)}</span></div>
@@ -1610,6 +1663,352 @@ function PlansTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRe
       </div>
       {editing && <PlanEditor plan={editing} onClose={() => setEditing(null)} ask={ask} onSaved={reload} />}
     </Card>
+  );
+}
+
+/* ---------------------------------------------------------------- Billing */
+
+interface AdminBillingOverview {
+  provider: { id: string; configured: boolean; mode: 'test' | 'live' | 'unset' };
+  revenue: {
+    grossAllKobo: number;
+    netOfVatAllKobo: number;
+    vatAllKobo: number;
+    grossThisMonthKobo: number;
+    gross30dKobo: number;
+    refundedAllKobo: number;
+    mrrKobo: number;
+    byMonth: Array<{ month: string; grossKobo: number; payments: number }>;
+  };
+  payments: { paid30d: number; failed30d: number; abandoned30d: number };
+  subscriptions: {
+    active: number;
+    pastDue: number;
+    cancelling: number;
+    suspended: number;
+    ended30d: number;
+    byAudience: { personal: number; organization: number; developer: number };
+    byPlan: Array<{ id: string; name: string; audience: AdminPlan['audience']; subscribers: number }>;
+  };
+  accounts: number;
+  payingAccounts: number;
+  conversionPercent: number;
+  churn30dPercent: number;
+}
+
+interface AdminSubscription {
+  id: string;
+  userId: string;
+  email: string;
+  displayName: string;
+  planName: string;
+  audience: AdminPlan['audience'];
+  interval: 'monthly' | 'yearly';
+  priceKobo: number;
+  status: 'active' | 'past_due' | 'cancelled' | 'expired' | 'suspended';
+  currentPeriodEndIso: string;
+  cancelAtPeriodEnd: boolean;
+  pendingPlanName: string | null;
+  graceUntilIso: string | null;
+  card: string | null;
+  renewalAttempts: number;
+  suspendedReason: string | null;
+}
+
+const SUB_STATUS: Record<AdminSubscription['status'], { label: string; tone: 'low' | 'elevated' | 'neutral' | 'critical' }> = {
+  active: { label: 'Active', tone: 'low' },
+  past_due: { label: 'Past due', tone: 'elevated' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+  expired: { label: 'Expired', tone: 'neutral' },
+  suspended: { label: 'Suspended', tone: 'critical' },
+};
+
+const PAY_STATUS: Record<BillingPayment['status'], { label: string; tone: 'low' | 'elevated' | 'neutral' | 'critical' }> = {
+  pending: { label: 'Pending', tone: 'neutral' },
+  success: { label: 'Paid', tone: 'low' },
+  failed: { label: 'Failed', tone: 'critical' },
+  abandoned: { label: 'Abandoned', tone: 'neutral' },
+  refunded: { label: 'Refunded', tone: 'neutral' },
+  partially_refunded: { label: 'Part refunded', tone: 'elevated' },
+};
+
+/** Small card on the Overview tab. Hidden for admins without billing access. */
+function BillingSummaryCard() {
+  const { data, error } = useLoad(() => adminApi<AdminBillingOverview>('/billing/overview'), []);
+  if (error) return null;
+  return (
+    <Card>
+      <CardHeader title="Billing" />
+      {!data ? (
+        <Skeleton className="h-16 mt-3" />
+      ) : (
+        <dl className="mt-3 text-[13px] space-y-2">
+          <div className="flex justify-between gap-3"><dt className="text-ink-muted">Monthly recurring revenue</dt><dd className="tabular-nums">{ngn(data.revenue.mrrKobo)}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-ink-muted">Collected this month</dt><dd className="tabular-nums">{ngn(data.revenue.grossThisMonthKobo)}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-ink-muted">Paying accounts</dt><dd className="tabular-nums">{data.payingAccounts}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-ink-muted">Past due</dt><dd className="tabular-nums">{data.subscriptions.pastDue}</dd></div>
+          {data.provider.mode === 'test' && <p className="text-xs text-ink-faint pt-1">Paystack is in test mode: figures are test payments.</p>}
+        </dl>
+      )}
+    </Card>
+  );
+}
+
+function BillingOverviewPanel() {
+  const { data, error, loading, reload } = useLoad(() => adminApi<AdminBillingOverview>('/billing/overview'), []);
+  if (!data) return <LoadState loading={loading} error={error} onRetry={reload} />;
+  const r = data.revenue;
+  const maxMonth = Math.max(1, ...r.byMonth.map((m) => m.grossKobo));
+  return (
+    <div className="space-y-4">
+      {!data.provider.configured ? (
+        <Notice tone="elevated" icon={AlertCircle}>Paystack is not configured: set the PAYSTACK_SECRET_KEY Worker secret. Nobody can pay until then.</Notice>
+      ) : data.provider.mode === 'test' ? (
+        <Notice tone="neutral" icon={AlertCircle}>Paystack is in test mode. These figures come from test payments; no real money has moved.</Notice>
+      ) : null}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat label="Monthly recurring revenue" value={ngn(r.mrrKobo)} sub="Active plans not set to cancel, before VAT" />
+        <Stat label="Collected this month" value={ngn(r.grossThisMonthKobo)} sub={`${ngn(r.gross30dKobo)} in the last 30 days`} />
+        <Stat label="Collected all time" value={ngn(r.grossAllKobo)} sub={`${ngn(r.vatAllKobo)} VAT · ${ngn(r.refundedAllKobo)} refunded`} />
+        <Stat label="Paying accounts" value={data.payingAccounts} sub={`${data.conversionPercent}% of ${data.accounts} accounts`} />
+        <Stat label="Past due" value={data.subscriptions.pastDue} sub="In their grace period" />
+        <Stat label="Ending" value={data.subscriptions.cancelling} sub="Cancelled, active until period end" />
+        <Stat label="Churn (30 days)" value={`${data.churn30dPercent}%`} sub={`${data.subscriptions.ended30d} plans ended`} />
+        <Stat label="Failed payments (30 days)" value={data.payments.failed30d} sub={`${data.payments.abandoned30d} checkouts not completed`} />
+      </div>
+      <div className="grid md:grid-cols-2 gap-3">
+        <Card>
+          <CardHeader title="Collected by month" description="Successful payments less refunds, incl. VAT." />
+          {r.byMonth.length === 0 ? (
+            <p className="text-[13px] text-ink-muted mt-3">No payments yet.</p>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {r.byMonth.map((m) => (
+                <li key={m.month} className="text-[13px]">
+                  <div className="flex justify-between"><span>{m.month}</span><span className="tabular-nums">{ngn(m.grossKobo)} · {m.payments} payments</span></div>
+                  <div className="mt-1 h-1.5 rounded-full bg-sunken overflow-hidden"><div className="h-full bg-brand rounded-full" style={{ width: `${Math.round((m.grossKobo / maxMonth) * 100)}%` }} /></div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card>
+          <CardHeader title="Subscribers by plan" description={`Personal ${data.subscriptions.byAudience.personal} · Organisations ${data.subscriptions.byAudience.organization} · Developers ${data.subscriptions.byAudience.developer}`} />
+          <ul className="mt-3 divide-y divide-line text-[13px]">
+            {data.subscriptions.byPlan.map((p) => (
+              <li key={p.id} className="py-1.5 flex justify-between gap-3">
+                <span>{AUDIENCE_LABEL[p.audience]} · {p.name}</span>
+                <span className="tabular-nums">{p.subscribers}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function SubscriptionsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const [status, setStatus] = useState<'all' | AdminSubscription['status']>('all');
+  const [audience, setAudience] = useState<'all' | AdminPlan['audience']>('all');
+  const [q, setQ] = useState('');
+  const [query, setQuery] = useState('');
+  const [offset, setOffset] = useState(0);
+  const { data, error, loading, reload } = useLoad(
+    () =>
+      adminApi<{ subscriptions: AdminSubscription[]; total: number; limit: number; offset: number }>(
+        `/billing/subscriptions?limit=25&offset=${offset}${status !== 'all' ? `&status=${status}` : ''}${audience !== 'all' ? `&audience=${audience}` : ''}${query ? `&q=${encodeURIComponent(query)}` : ''}`
+      ),
+    [status, audience, query, offset]
+  );
+  const suspend = (s: AdminSubscription) =>
+    ask({
+      title: `Suspend ${s.email}'s ${s.planName} plan?`,
+      description: 'They lose the paid plan straight away and it will not renew until you restore it. No money is refunded by this action.',
+      confirmLabel: 'Suspend plan',
+      tone: 'danger',
+      run: async (reason) => {
+        await adminApi(`/billing/subscriptions/${s.id}/suspend`, { method: 'POST', body: { reason } });
+        reload();
+      },
+    });
+  const unsuspend = (s: AdminSubscription) =>
+    ask({
+      title: `Restore ${s.email}'s ${s.planName} plan?`,
+      description: 'If their paid period is still running, the plan becomes active again. Otherwise it ends.',
+      confirmLabel: 'Restore plan',
+      run: async (reason) => {
+        await adminApi(`/billing/subscriptions/${s.id}/unsuspend`, { method: 'POST', body: { reason } });
+        reload();
+      },
+    });
+  return (
+    <Card>
+      <CardHeader title="Subscriptions" description="One per account. Suspending removes the paid plan at once; refunds are on the Payments list." />
+      <div className="mt-3 flex flex-col lg:flex-row gap-2">
+        <form className="flex-1 flex gap-2" onSubmit={(e) => { e.preventDefault(); setOffset(0); setQuery(q.trim()); }}>
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by email or name" leadingIcon={Search} />
+          <Button type="submit">Search</Button>
+        </form>
+        <Select value={status} onChange={(e) => { setOffset(0); setStatus(e.target.value as typeof status); }} aria-label="Status">
+          <option value="all">All statuses</option>
+          {Object.entries(SUB_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+        </Select>
+        <Select value={audience} onChange={(e) => { setOffset(0); setAudience(e.target.value as typeof audience); }} aria-label="Audience">
+          <option value="all">All audiences</option>
+          {Object.entries(AUDIENCE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </Select>
+      </div>
+      <div className="mt-3">
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : data.subscriptions.length === 0 ? (
+          <p className="text-[13px] text-ink-muted py-4">No subscriptions match.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {data.subscriptions.map((s) => (
+              <li key={s.id} className="py-3 flex flex-col lg:flex-row lg:items-center gap-2 justify-between">
+                <div className="min-w-0 text-[13px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-ink truncate">{s.email}</span>
+                    <Badge tone={SUB_STATUS[s.status].tone}>{SUB_STATUS[s.status].label}</Badge>
+                    {s.cancelAtPeriodEnd && s.status === 'active' && <Badge tone="neutral">Ending</Badge>}
+                  </div>
+                  <div className="text-ink-muted mt-0.5">
+                    {AUDIENCE_LABEL[s.audience]} {s.planName} · {ngn(s.priceKobo)} {s.interval} · {s.status === 'past_due' ? `grace until ${when(s.graceUntilIso)}` : `period ends ${when(s.currentPeriodEndIso)}`}
+                    {s.pendingPlanName ? ` · switching to ${s.pendingPlanName}` : ''} · {s.card ?? 'no saved card'}
+                    {s.suspendedReason ? ` · ${s.suspendedReason}` : ''}
+                  </div>
+                </div>
+                {can('billing.manage') && (s.status === 'active' || s.status === 'past_due') && <Button size="sm" variant="danger" onClick={() => suspend(s)}>Suspend</Button>}
+                {can('billing.manage') && s.status === 'suspended' && <Button size="sm" onClick={() => unsuspend(s)}>Restore</Button>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {data && <Pager total={data.total} limit={data.limit} offset={data.offset} onChange={setOffset} />}
+      </div>
+    </Card>
+  );
+}
+
+function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const [status, setStatus] = useState<'all' | BillingPayment['status']>('all');
+  const [q, setQ] = useState('');
+  const [query, setQuery] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [note, setNote] = useState<string | null>(null);
+  const { data, error, loading, reload } = useLoad(
+    () =>
+      adminApi<{ payments: BillingPayment[]; total: number; limit: number; offset: number }>(
+        `/billing/payments?limit=25&offset=${offset}${status !== 'all' ? `&status=${status}` : ''}${query ? `&q=${encodeURIComponent(query)}` : ''}`
+      ),
+    [status, query, offset]
+  );
+  const refund = (p: BillingPayment, endSubscription: boolean) =>
+    ask({
+      title: `Refund ${ngn(p.totalKobo)} to ${p.email}?`,
+      description: endSubscription
+        ? 'Paystack refunds the full amount to the payer, and the plan this payment paid for ends now. This cannot be undone.'
+        : 'Paystack refunds the full amount to the payer. Their plan stays as it is. This cannot be undone.',
+      confirmLabel: endSubscription ? 'Refund and end plan' : 'Refund',
+      tone: 'danger',
+      run: async (reason) => {
+        const r = await adminApi<{ providerStatus: string; subscriptionEnded: boolean }>(`/billing/payments/${p.id}/refund`, { method: 'POST', body: { reason, endSubscription } });
+        setNote(`Refund sent to Paystack (${r.providerStatus}).${r.subscriptionEnded ? ' The plan has ended.' : ''}`);
+        reload();
+      },
+    });
+  const reconcile = async (p: BillingPayment) => {
+    setNote(null);
+    try {
+      const r = await adminApi<{ outcome: string }>(`/billing/payments/${p.id}/verify`, { method: 'POST', body: {} });
+      setNote(`Checked with Paystack: ${r.outcome.replace(/_/g, ' ')}.`);
+      reload();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : 'Could not check with Paystack.');
+    }
+  };
+  const invoice = async (id: string) => {
+    try {
+      printInvoice(await adminApi<InvoiceResponse>(`/billing/invoices/${id}`));
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : 'Could not open the invoice.');
+    }
+  };
+  return (
+    <Card>
+      <CardHeader title="Payments" description="Every checkout, renewal and refund, straight from the payments ledger." />
+      {note && <Notice tone="neutral" icon={AlertCircle} className="mt-3">{note}</Notice>}
+      <div className="mt-3 flex flex-col lg:flex-row gap-2">
+        <form className="flex-1 flex gap-2" onSubmit={(e) => { e.preventDefault(); setOffset(0); setQuery(q.trim()); }}>
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Email, Paystack reference or invoice number" leadingIcon={Search} />
+          <Button type="submit">Search</Button>
+        </form>
+        <Select value={status} onChange={(e) => { setOffset(0); setStatus(e.target.value as typeof status); }} aria-label="Status">
+          <option value="all">All payments</option>
+          {Object.entries(PAY_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+        </Select>
+      </div>
+      <div className="mt-3">
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : data.payments.length === 0 ? (
+          <p className="text-[13px] text-ink-muted py-4">No payments match.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {data.payments.map((p) => (
+              <li key={p.id} className="py-3 flex flex-col lg:flex-row lg:items-center gap-2 justify-between">
+                <div className="min-w-0 text-[13px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-ink tabular-nums">{ngn(p.totalKobo)}</span>
+                    <Badge tone={PAY_STATUS[p.status].tone}>{PAY_STATUS[p.status].label}</Badge>
+                    <span className="text-ink-muted truncate">{p.email}</span>
+                  </div>
+                  <div className="text-ink-muted mt-0.5">
+                    {p.planName} {p.interval} · {p.purpose}{p.initiatedBy === 'system' ? ' (automatic)' : ''} · {when(p.paidAtIso ?? p.createdAtIso)} · {ngn(p.subtotalKobo)} + {ngn(p.vatKobo)} VAT
+                    {p.creditKobo > 0 ? ` · ${ngn(p.creditKobo)} credit` : ''} · <code className="text-ink-faint">{p.reference}</code>
+                    {p.failureReason ? ` · ${p.failureReason}` : ''}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  {p.invoiceId && <Button size="sm" icon={FileText} onClick={() => void invoice(p.invoiceId!)}>{p.invoiceNumber}</Button>}
+                  {can('billing.manage') && ['pending', 'abandoned', 'failed'].includes(p.status) && <Button size="sm" onClick={() => void reconcile(p)}>Check with Paystack</Button>}
+                  {can('billing.manage') && p.status === 'success' && (
+                    <>
+                      <Button size="sm" onClick={() => refund(p, false)}>Refund</Button>
+                      <Button size="sm" variant="danger" onClick={() => refund(p, true)}>Refund and end plan</Button>
+                    </>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {data && <Pager total={data.total} limit={data.limit} offset={data.offset} onChange={setOffset} />}
+      </div>
+    </Card>
+  );
+}
+
+function BillingTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const [view, setView] = useState<'overview' | 'subscriptions' | 'payments'>('overview');
+  return (
+    <div className="space-y-4">
+      <SegmentedControl
+        label="Billing view"
+        value={view}
+        onChange={setView}
+        options={[
+          { value: 'overview', label: 'Overview' },
+          { value: 'subscriptions', label: 'Subscriptions' },
+          { value: 'payments', label: 'Payments' },
+        ]}
+      />
+      {view === 'overview' && <BillingOverviewPanel />}
+      {view === 'subscriptions' && <SubscriptionsPanel can={can} ask={ask} />}
+      {view === 'payments' && <PaymentsPanel can={can} ask={ask} />}
+    </div>
   );
 }
 
@@ -1984,6 +2383,7 @@ function AdminPanel({
         {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}
         {tab === 'verifications' && <VerificationsTab can={can} ask={setRequest} />}
         {tab === 'plans' && <PlansTab can={can} ask={setRequest} />}
+        {tab === 'billing' && <BillingTab can={can} ask={setRequest} />}
         {tab === 'integrations' && <IntegrationsTab can={can} />}
         {tab === 'audit' && <AuditTab />}
         {tab === 'settings' && <SettingsTab can={can} ask={setRequest} />}

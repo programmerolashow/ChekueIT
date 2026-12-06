@@ -1,0 +1,597 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  billingApi,
+  longDate,
+  naira,
+  printInvoice,
+  type BillingOverview,
+  type BillingPayment,
+  type BillingPlan,
+  type BillingQuote,
+  type Interval,
+} from '../lib/billingApi';
+import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Lock, RefreshCw, Wallet } from './ui/icons';
+import { Badge, Button, Card, CardHeader, ConfirmDialog, cx, EmptyState, Notice, PageHeader, SegmentedControl, Sheet, Skeleton, type Tone } from './ui/primitives';
+
+const AUDIENCE_TITLE: Record<BillingOverview['audience'], string> = {
+  personal: 'Personal plans',
+  organization: 'Organisation plans',
+  developer: 'Developer plans',
+};
+
+const STATUS: Record<string, { label: string; tone: Tone }> = {
+  active: { label: 'Active', tone: 'low' },
+  past_due: { label: 'Payment overdue', tone: 'elevated' },
+  cancelled: { label: 'Ended', tone: 'neutral' },
+  expired: { label: 'Ended', tone: 'neutral' },
+  suspended: { label: 'Suspended', tone: 'critical' },
+};
+
+const PAYMENT_STATUS: Record<BillingPayment['status'], { label: string; tone: Tone }> = {
+  pending: { label: 'Pending', tone: 'neutral' },
+  success: { label: 'Paid', tone: 'low' },
+  failed: { label: 'Failed', tone: 'critical' },
+  abandoned: { label: 'Not completed', tone: 'neutral' },
+  refunded: { label: 'Refunded', tone: 'neutral' },
+  partially_refunded: { label: 'Part refunded', tone: 'neutral' },
+};
+
+/** ?payment=… set by the Paystack callback redirect. */
+function readPaymentFlag(): string | null {
+  const q = window.location.hash.split('?')[1];
+  return q ? new URLSearchParams(q).get('payment') : null;
+}
+function clearPaymentFlag() {
+  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/billing`);
+}
+
+function count(n: number | null | undefined, unit: string): string {
+  if (n === null || n === undefined) return `Unlimited ${unit}`;
+  return `${n.toLocaleString('en-NG')} ${unit}`;
+}
+
+/* ------------------------------------------------------------- Usage bar */
+
+function Meter({ label, used, limit, note }: { label: string; used: number; limit: number | null; note?: string }) {
+  const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  const tone = limit && pct >= 100 ? 'bg-risk-critical' : limit && pct >= 80 ? 'bg-risk-elevated' : 'bg-brand';
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="text-ink">{label}</span>
+        <span className="text-ink-muted tabular-nums">
+          {used.toLocaleString('en-NG')} {limit === null ? 'used · no limit' : `of ${limit.toLocaleString('en-NG')}`}
+        </span>
+      </div>
+      {limit !== null && (
+        <div className="mt-2 h-2 rounded-full bg-sunken overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used} aria-label={label}>
+          <div className={cx('h-full rounded-full', tone)} style={{ width: `${pct}%` }} />
+        </div>
+      )}
+      {note && <p className="text-xs text-ink-faint mt-1.5">{note}</p>}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ Plan cards */
+
+function PlanCard({
+  plan,
+  interval,
+  current,
+  scheduled,
+  action,
+  onChoose,
+  busy,
+}: {
+  plan: BillingPlan;
+  interval: Interval;
+  current: boolean;
+  scheduled: boolean;
+  action: string | null;
+  onChoose: () => void;
+  busy: boolean;
+}) {
+  const price = interval === 'yearly' ? plan.priceYearlyKobo : plan.priceMonthlyKobo;
+  const perMonth = interval === 'yearly' && price > 0 ? Math.round(price / 12) : null;
+  const features = [
+    count(plan.appMonthlyChecks, 'checks a month'),
+    ...(plan.liveMonthlyQuota !== undefined ? [`${plan.liveMonthlyQuota.toLocaleString('en-NG')} live API requests a month`] : []),
+    ...(plan.ratePerMinute !== undefined ? [`${plan.ratePerMinute} API requests a minute`] : []),
+    ...(plan.maxKeys !== undefined ? [`${plan.maxKeys} API keys, ${plan.maxWebhooks} webhooks`] : []),
+  ];
+  return (
+    <div className={cx('flex flex-col rounded-2xl border p-4 sm:p-5', current ? 'border-brand bg-brand-soft/40' : 'border-line bg-surface')}>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-[15px] font-semibold text-ink">{plan.name}</h3>
+        {current && <Badge tone="brand">Your plan</Badge>}
+        {scheduled && <Badge tone="neutral">From next renewal</Badge>}
+      </div>
+      <div className="mt-3">
+        {plan.isFree ? (
+          <div className="text-2xl font-semibold text-ink">Free</div>
+        ) : (
+          <>
+            <div className="text-2xl font-semibold text-ink tabular-nums">
+              {naira(price)}
+              <span className="text-sm font-normal text-ink-muted"> / {interval === 'yearly' ? 'year' : 'month'}</span>
+            </div>
+            <div className="text-xs text-ink-faint mt-0.5">
+              + VAT{perMonth ? ` · ${naira(perMonth)} a month, 10% off` : ''}
+            </div>
+          </>
+        )}
+      </div>
+      {plan.description && <p className="text-[13px] text-ink-muted mt-3 leading-5">{plan.description}</p>}
+      <ul className="mt-3 space-y-1.5 text-[13px] text-ink flex-1">
+        {features.map((f) => (
+          <li key={f} className="flex gap-2">
+            <CheckCircle2 weight="bold" className="size-4 text-brand shrink-0 mt-0.5" />
+            <span>{f}</span>
+          </li>
+        ))}
+      </ul>
+      {action && (
+        <Button className="mt-4" variant={current ? 'secondary' : 'primary'} block onClick={onChoose} loading={busy} disabled={current}>
+          {action}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/* --------------------------------------------------------- Confirm sheet */
+
+function QuoteSheet({
+  plan,
+  interval,
+  quote,
+  testMode,
+  onClose,
+  onConfirm,
+  busy,
+  error,
+}: {
+  plan: BillingPlan | null;
+  interval: Interval;
+  quote: BillingQuote;
+  testMode: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  busy: boolean;
+  error: string | null;
+}) {
+  const paid = quote.kind === 'new' || quote.kind === 'upgrade' ? quote : null;
+  const title =
+    quote.kind === 'cancel'
+      ? 'Move to the free plan?'
+      : quote.kind === 'downgrade'
+        ? `Switch to ${plan?.name} at your next renewal?`
+        : quote.kind === 'upgrade'
+          ? `Upgrade to ${plan?.name}`
+          : `Subscribe to ${plan?.name}`;
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title={title}
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} block className="sm:w-auto">
+            Not now
+          </Button>
+          <Button variant="primary" onClick={onConfirm} loading={busy} block className="sm:w-auto" icon={paid ? Lock : undefined}>
+            {paid ? `Pay ${naira(paid.totalKobo)}` : quote.kind === 'cancel' ? 'Cancel my plan' : 'Schedule the change'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        {error && <Notice tone="critical" icon={AlertCircle}>{error}</Notice>}
+        {paid ? (
+          <>
+            <dl className="divide-y divide-line">
+              <div className="flex justify-between py-2">
+                <dt className="text-ink-muted">{plan?.name} ({interval})</dt>
+                <dd className="tabular-nums">{naira(paid.priceKobo)}</dd>
+              </div>
+              {paid.creditKobo > 0 && (
+                <div className="flex justify-between py-2">
+                  <dt className="text-ink-muted">Credit for unused time</dt>
+                  <dd className="tabular-nums">-{naira(paid.creditKobo)}</dd>
+                </div>
+              )}
+              <div className="flex justify-between py-2">
+                <dt className="text-ink-muted">VAT ({paid.vatRate}%)</dt>
+                <dd className="tabular-nums">{naira(paid.vatKobo)}</dd>
+              </div>
+              <div className="flex justify-between py-2 font-semibold">
+                <dt>Total today</dt>
+                <dd className="tabular-nums">{naira(paid.totalKobo)}</dd>
+              </div>
+            </dl>
+            <p className="text-[13px] text-ink-muted leading-5">
+              {paid.kind === 'upgrade' ? 'Your new plan starts as soon as the payment is confirmed. ' : 'Your plan starts as soon as the payment is confirmed. '}
+              If you pay by card, it renews automatically every {interval === 'yearly' ? 'year' : 'month'} until you cancel. You pay on Paystack's secure page.
+            </p>
+            {testMode && (
+              <Notice tone="neutral" icon={AlertTriangle}>
+                Test mode: no real money moves. Use Paystack's test card 4084 0840 8408 4081, any future expiry date, CVV 408.
+              </Notice>
+            )}
+          </>
+        ) : quote.kind === 'downgrade' ? (
+          <p className="text-ink-muted leading-6">
+            You keep your current plan until {longDate(quote.effectiveIso)}. From then on you move to {plan?.name} ({interval}) and are charged its price. Nothing is charged today.
+          </p>
+        ) : quote.kind === 'cancel' ? (
+          <p className="text-ink-muted leading-6">
+            Your paid plan stays active until {longDate(quote.effectiveIso)}, then your account moves to the free plan. You won't be charged again. Your history and data are kept.
+          </p>
+        ) : null}
+      </div>
+    </Sheet>
+  );
+}
+
+/* ------------------------------------------------------------------ View */
+
+export function BillingView({ uid }: { uid: string | null }) {
+  const [data, setData] = useState<BillingOverview | null>(null);
+  const [payments, setPayments] = useState<BillingPayment[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [interval, setBillingInterval] = useState<Interval>('monthly');
+  const [choosing, setChoosing] = useState<{ plan: BillingPlan | null; quote: BillingQuote } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<'cancel' | null>(null);
+  const [flag, setFlag] = useState<string | null>(() => readPaymentFlag());
+  const [message, setMessage] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const [o, p] = await Promise.all([billingApi.overview(), billingApi.payments()]);
+      setData(o);
+      setPayments(p.payments);
+      if (o.subscription?.inForce) setBillingInterval((cur) => (o.subscription ? o.subscription.interval : cur));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load billing.');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (uid) void load();
+  }, [uid, load]);
+
+  useEffect(() => {
+    if (flag) clearPaymentFlag();
+  }, [flag]);
+
+  const sub = data?.subscription ?? null;
+  const active = sub && sub.inForce ? sub : null;
+  const current = data?.plans.find((p) => p.id === data.currentPlanId) ?? null;
+
+  const actionFor = useMemo(
+    () =>
+      (p: BillingPlan): string | null => {
+        if (!data) return null;
+        if (p.isFree) return active && !active.cancelAtPeriodEnd ? 'Move to free' : null;
+        if (active && active.planId === p.id && active.interval === interval) return 'Current plan';
+        if (!active) return data.complimentary && data.currentPlanId === p.id ? 'Subscribe' : `Choose ${p.name}`;
+        const price = (x: BillingPlan, i: Interval) => (i === 'yearly' ? x.priceYearlyKobo / 12 : x.priceMonthlyKobo);
+        const curPlan = data.plans.find((x) => x.id === active.planId);
+        const up = !(active.interval === 'yearly' && interval === 'monthly') && (!curPlan || price(p, interval) > price(curPlan, active.interval) || (p.id === active.planId && interval === 'yearly'));
+        return up ? `Upgrade to ${p.name}` : `Switch to ${p.name}`;
+      },
+    [data, active, interval]
+  );
+
+  const choose = async (plan: BillingPlan) => {
+    setActionError(null);
+    setBusy(plan.id);
+    try {
+      const quote = await billingApi.quote(plan.id, interval);
+      setChoosing({ plan, quote });
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Could not prepare that change.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const confirmChoice = async () => {
+    if (!choosing) return;
+    setActionError(null);
+    setBusy('confirm');
+    try {
+      const r =
+        choosing.quote.kind === 'cancel'
+          ? await billingApi.cancel().then((x) => ({ action: 'cancelling' as const, effectiveIso: x.endsAtIso }))
+          : await billingApi.checkout(choosing.plan!.id, interval);
+      if (r.action === 'redirect') {
+        window.location.assign(r.authorizationUrl);
+        return;
+      }
+      setChoosing(null);
+      setMessage(r.action === 'scheduled' ? `Done. Your plan changes on ${longDate(r.effectiveIso)}.` : `Done. Your plan ends on ${longDate(r.effectiveIso)}.`);
+      await load();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Something went wrong.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const run = async (key: string, fn: () => Promise<unknown>, done: string) => {
+    setActionError(null);
+    setBusy(key);
+    try {
+      const r = (await fn()) as { action?: string; authorizationUrl?: string };
+      if (r?.action === 'redirect' && r.authorizationUrl) {
+        window.location.assign(r.authorizationUrl);
+        return;
+      }
+      setMessage(done);
+      setConfirm(null);
+      await load();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Something went wrong.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openInvoice = async (id: string) => {
+    setActionError(null);
+    try {
+      printInvoice(await billingApi.invoice(id));
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Could not open the invoice.');
+    }
+  };
+
+  if (!uid) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Subscription & billing" />
+        <EmptyState icon={Wallet} title="Sign in to see your plan" description="Your plan, usage and invoices appear here once you sign in." />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Subscription & billing"
+        description="Your plan, what you've used this month, and your payments. Prices are in naira; VAT is added at checkout."
+        actions={<Button size="sm" icon={RefreshCw} onClick={() => void load()}>Refresh</Button>}
+      />
+
+      {flag === 'success' && (
+        <Notice tone="low" icon={CheckCircle2} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
+          Payment confirmed. Your plan is active and a receipt is on its way to your email.
+        </Notice>
+      )}
+      {flag === 'failed' && (
+        <Notice tone="critical" icon={AlertCircle} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
+          The payment did not go through and you have not been charged. Your plan has not changed. You can try again.
+        </Notice>
+      )}
+      {(flag === 'pending' || flag === 'unknown') && (
+        <Notice tone="neutral" icon={AlertTriangle} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
+          We haven't had confirmation from Paystack yet. If you completed the payment, your plan updates within a few minutes. Refresh to check.
+        </Notice>
+      )}
+      {message && (
+        <Notice tone="low" icon={CheckCircle2} action={<Button size="sm" variant="ghost" onClick={() => setMessage(null)}>Dismiss</Button>}>
+          {message}
+        </Notice>
+      )}
+      {actionError && !choosing && <Notice tone="critical" icon={AlertCircle}>{actionError}</Notice>}
+      {error && (
+        <Notice tone="critical" icon={AlertCircle} action={<Button size="sm" onClick={() => void load()}>Retry</Button>}>
+          {error}
+        </Notice>
+      )}
+
+      {!data && !error && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Skeleton className="h-44" />
+          <Skeleton className="h-44" />
+        </div>
+      )}
+
+      {data && (
+        <>
+          {data.testMode && (
+            <Notice tone="neutral" icon={AlertTriangle}>
+              Payments are in test mode. No real money is charged.
+            </Notice>
+          )}
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader
+                title="Your plan"
+                action={sub ? <Badge tone={STATUS[sub.status]?.tone ?? 'neutral'}>{STATUS[sub.status]?.label ?? sub.status}</Badge> : <Badge tone="neutral">Free</Badge>}
+              />
+              <div className="mt-3">
+                <div className="text-xl font-semibold text-ink">{current?.name ?? 'Free'}</div>
+                {active ? (
+                  <div className="text-sm text-ink-muted mt-1 space-y-1">
+                    <p>
+                      {naira(active.interval === 'yearly' ? current?.priceYearlyKobo ?? 0 : current?.priceMonthlyKobo ?? 0)} + VAT, billed {active.interval}.
+                    </p>
+                    {active.status === 'past_due' ? (
+                      <p className="text-risk-elevated-ink">
+                        Your renewal payment didn't go through. You keep this plan until {longDate(active.graceUntilIso)}; pay before then to keep it.
+                      </p>
+                    ) : active.cancelAtPeriodEnd ? (
+                      <p>Ends on {longDate(active.currentPeriodEndIso)}. You won't be charged again.</p>
+                    ) : (
+                      <p>
+                        {active.card ? 'Renews' : 'Due for renewal'} on {longDate(active.currentPeriodEndIso)}
+                        {active.card ? ` with ${active.card.brand ?? 'card'} •••• ${active.card.last4}` : '. You paid without a saved card, so we will email you to pay when it is due'}.
+                      </p>
+                    )}
+                    {active.pendingPlanName && (
+                      <p>
+                        Changes to {active.pendingPlanName} ({active.pendingInterval}) on {longDate(active.currentPeriodEndIso)}.
+                      </p>
+                    )}
+                  </div>
+                ) : sub?.status === 'suspended' ? (
+                  <p className="text-sm text-ink-muted mt-1">Your subscription is suspended{sub.suspendedReason ? `: ${sub.suspendedReason}` : '.'} Contact support to restore it.</p>
+                ) : data.complimentary ? (
+                  <p className="text-sm text-ink-muted mt-1">This plan was given to your account by ChekueIT. There's nothing to pay.</p>
+                ) : (
+                  <p className="text-sm text-ink-muted mt-1">
+                    {sub?.endedAtIso ? `Your paid plan ended on ${longDate(sub.endedAtIso)}. ` : ''}Upgrade any time for more checks.
+                  </p>
+                )}
+              </div>
+              {active && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {active.status === 'past_due' && (
+                    <Button variant="primary" size="sm" icon={Lock} loading={busy === 'overdue'} onClick={() => run('overdue', billingApi.payOverdue, 'Payment started.')}>
+                      Pay now
+                    </Button>
+                  )}
+                  {active.cancelAtPeriodEnd ? (
+                    <Button variant="primary" size="sm" loading={busy === 'resume'} onClick={() => run('resume', billingApi.resume, 'Your plan will continue and renew as normal.')}>
+                      Keep my plan
+                    </Button>
+                  ) : (
+                    <Button size="sm" onClick={() => setConfirm('cancel')}>
+                      Cancel plan
+                    </Button>
+                  )}
+                  {active.pendingPlanId && (
+                    <Button size="sm" variant="ghost" loading={busy === 'undo'} onClick={() => run('undo', billingApi.undoChange, 'Scheduled change removed.')}>
+                      Keep my current plan
+                    </Button>
+                  )}
+                </div>
+              )}
+            </Card>
+
+            <Card>
+              <CardHeader title="This month's usage" description={`Resets on ${longDate(data.usage.resetsAtIso)}.`} />
+              <div className="mt-4 space-y-5">
+                <Meter
+                  label="Checks"
+                  used={data.usage.checksUsed}
+                  limit={data.usage.checksLimit}
+                  note={data.usage.checksLimit !== null && data.usage.checksUsed >= data.usage.checksLimit ? "You've used all your checks this month. Upgrade to keep checking now, or wait for the reset." : undefined}
+                />
+                {data.usage.apiLiveLimit !== undefined && <Meter label="Live API requests" used={data.usage.apiLiveUsed ?? 0} limit={data.usage.apiLiveLimit} />}
+              </div>
+            </Card>
+          </div>
+
+          <section className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div>
+                <h2 className="text-[17px] font-semibold text-ink">{AUDIENCE_TITLE[data.audience]}</h2>
+                <p className="text-[13px] text-ink-muted mt-0.5">
+                  Prices exclude VAT ({data.vatPercent}%). Pay yearly and save 10%.
+                </p>
+              </div>
+              <SegmentedControl
+                label="Billing period"
+                value={interval}
+                onChange={setBillingInterval}
+                options={[
+                  { value: 'monthly', label: 'Monthly' },
+                  { value: 'yearly', label: 'Yearly · save 10%' },
+                ]}
+              />
+            </div>
+            {!data.paymentsReady && <Notice tone="neutral" icon={AlertTriangle}>Payments aren't switched on yet. You can see the plans, but can't subscribe right now.</Notice>}
+            {data.paymentsReady && !data.checkoutOpen && <Notice tone="neutral" icon={AlertTriangle}>New subscriptions are paused for a moment. Please check back soon.</Notice>}
+            <div className={cx('grid gap-4 sm:grid-cols-2', data.plans.length >= 4 ? 'xl:grid-cols-4' : 'lg:grid-cols-3')}>
+              {data.plans.map((p) => {
+                const isCurrent = active ? active.planId === p.id && active.interval === interval : data.currentPlanId === p.id && (p.isFree || data.complimentary);
+                return (
+                  <PlanCard
+                    key={p.id}
+                    plan={p}
+                    interval={interval}
+                    current={isCurrent}
+                    scheduled={!!active?.pendingPlanId && active.pendingPlanId === p.id && active.pendingInterval === interval}
+                    action={isCurrent ? (p.isFree ? null : 'Current plan') : data.paymentsReady && (data.checkoutOpen || p.isFree) && sub?.status !== 'suspended' ? actionFor(p) : null}
+                    onChoose={() => void choose(p)}
+                    busy={busy === p.id}
+                  />
+                );
+              })}
+            </div>
+          </section>
+
+          <Card>
+            <CardHeader title="Payments and invoices" description="Every payment attempt on your account. Paid ones have an invoice you can print or save as PDF." />
+            <div className="mt-3">
+              {!payments ? (
+                <Skeleton className="h-20" />
+              ) : payments.length === 0 ? (
+                <p className="text-sm text-ink-muted py-4">No payments yet.</p>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {payments.map((p) => (
+                    <li key={p.id} className="py-3 flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                          <span className="font-medium text-ink">{p.planName} ({p.interval})</span>
+                          <Badge tone={PAYMENT_STATUS[p.status].tone}>{PAYMENT_STATUS[p.status].label}</Badge>
+                          {p.purpose === 'renewal' && <span className="text-xs text-ink-faint">Renewal</span>}
+                          {p.purpose === 'upgrade' && <span className="text-xs text-ink-faint">Upgrade</span>}
+                        </div>
+                        <div className="text-xs text-ink-muted mt-0.5">
+                          {longDate(p.paidAtIso ?? p.createdAtIso)} · {naira(p.totalKobo)} incl. VAT
+                          {p.failureReason && p.status === 'failed' ? ` · ${p.failureReason}` : ''}
+                        </div>
+                      </div>
+                      {p.invoiceId && (
+                        <Button size="sm" icon={FileText} onClick={() => void openInvoice(p.invoiceId!)}>
+                          Invoice {p.invoiceNumber}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </Card>
+        </>
+      )}
+
+      {choosing && data && (
+        <QuoteSheet
+          plan={choosing.plan}
+          interval={interval}
+          quote={choosing.quote}
+          testMode={data.testMode}
+          busy={busy === 'confirm'}
+          error={actionError}
+          onClose={() => {
+            setChoosing(null);
+            setActionError(null);
+          }}
+          onConfirm={() => void confirmChoice()}
+        />
+      )}
+
+      <ConfirmDialog
+        open={confirm === 'cancel'}
+        title="Cancel your plan?"
+        description={active ? `You keep ${current?.name ?? 'your plan'} until ${longDate(active.currentPeriodEndIso)}, then move to the free plan. You won't be charged again, and your history is kept.` : undefined}
+        confirmLabel="Cancel plan"
+        busy={busy === 'cancel'}
+        onConfirm={() => void run('cancel', billingApi.cancel, 'Your plan will end at the close of this billing period.')}
+        onCancel={() => setConfirm(null)}
+      />
+    </div>
+  );
+}

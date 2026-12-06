@@ -198,6 +198,11 @@ export interface AdminPlan {
   maxWebhooks: number;
   active: boolean;
   isDefault: boolean;
+  audience: 'personal' | 'organization' | 'developer';
+  /** Prices in kobo, VAT-exclusive. */
+  priceMonthlyKobo: number;
+  priceYearlyKobo: number;
+  sortOrder: number;
   /** Accounts on this plan (the default plan includes everyone without one). */
   accounts?: number;
   updatedAtIso: string | null;
