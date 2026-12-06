@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { getCurrentSession, initAuth } from './lib/auth';
 import './index.css';
@@ -7,21 +7,6 @@ import { isPortalPath } from './portal/router';
 const App = lazy(() => import('./App.tsx'));
 const PortalApp = lazy(() => import('./portal/PortalApp'));
 const Landing = lazy(() => import('./landing/Landing'));
-
-const isBareRoot = () => window.location.pathname === '/' && !window.location.hash && !window.location.search;
-
-/** Landing until the visitor follows a link into the app (any #/route), then the app. */
-function LandingRoot() {
-  const [inApp, setInApp] = useState(false);
-  useEffect(() => {
-    const on = () => {
-      if (window.location.hash) setInApp(true);
-    };
-    window.addEventListener('hashchange', on);
-    return () => window.removeEventListener('hashchange', on);
-  }, []);
-  return <Suspense fallback={null}>{inApp ? <App /> : <Landing />}</Suspense>;
-}
 
 const root = createRoot(document.getElementById('root')!);
 
@@ -57,13 +42,19 @@ if (isPortalPath(window.location.pathname)) {
   );
 } else initAuth()
   .then(async () => {
-    // Public landing page: only at a bare "/" (no #/route, no query string such
-    // as an auth callback or ?share= link) and only when nobody is signed in.
-    // Anything else renders the app exactly as before.
-    if (isBareRoot()) {
+    // Signed-out visitors always get the public landing page. The one exception
+    // is a shared report link (?share=), which the app shows without an account.
+    // Signed-in users get the app exactly as before.
+    const isShareLink = new URLSearchParams(window.location.search).has('share');
+    if (!isShareLink) {
       const session = await getCurrentSession().catch(() => null);
-      if (!session && isBareRoot()) {
-        root.render(<LandingRoot />);
+      if (!session) {
+        if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        root.render(
+          <Suspense fallback={null}>
+            <Landing />
+          </Suspense>
+        );
         return;
       }
     }

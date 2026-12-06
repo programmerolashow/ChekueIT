@@ -1,10 +1,14 @@
 /**
- * Public landing page, shown at "/" to signed-out visitors who did not ask for
- * an app screen (no #/route). Everything here describes what the product does
- * today: demos are simulated and labelled, the risk bands are the ones the
- * analyzers use, and the API example is the documented OpenAPI example.
+ * Public landing page. Every signed-out visitor sees this; the app itself needs
+ * an account (only shared report links stay public).
  *
- * Sign-in calls the existing signInWithGoogle(); there is no other sign-in path.
+ * Written for everyday people first. Developer language stays inside the
+ * Developers section. Everything advertised exists today: demos are simulated
+ * and labelled, result labels follow the analyzers' score bands, pricing is read
+ * from the live plan table, and the API example is the documented one.
+ *
+ * Sign-in and sign-up both call the existing signInWithGoogle(); Google creates
+ * the account on first sign-in and the app's onboarding takes over from there.
  */
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -15,42 +19,43 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowUpRight,
-  Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Copy,
   Diploma,
   FileCheck2,
   Globe,
-  Lock,
+  HelpCircle,
+  Layers,
   Loader2,
+  Menu,
   Moon,
   Plug,
   QrCode,
-  Shield,
-  ShieldAlert,
-  ShieldCheck,
   Share2,
   Sun,
-  Terminal,
   UserCheck,
+  X,
   type IconComponent,
 } from '../components/ui/icons';
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
 
-/* ------------------------------------------------------------------ Risk bands
- * Mirror of classifyRiskScore() in src/server/urlAnalyzer.ts and riskTone() in
- * primitives: 0–19 low, 20–39 moderate, 40–59 elevated, 60–79 high, 80–100 critical.
+/* ------------------------------------------------------------------ Results
+ * Score bands mirror classifyRiskScore() in src/server/urlAnalyzer.ts:
+ * 0–19 low, 20–39 moderate, 40–59 elevated, 60–79 high, 80–100 critical.
+ * The plain-language verdicts group them for people who are not specialists.
  */
 type Band = 'low' | 'moderate' | 'elevated' | 'high' | 'critical';
 const BANDS: Array<{ key: Band; label: string; min: number; max: number; meaning: string }> = [
-  { key: 'low', label: 'Low Risk', min: 0, max: 19, meaning: 'No provider flagged it and nothing suspicious was found. Still read the limitations.' },
-  { key: 'moderate', label: 'Moderate Risk', min: 20, max: 39, meaning: 'Minor signals worth noticing, such as a young domain or an unusual redirect.' },
-  { key: 'elevated', label: 'Elevated Risk', min: 40, max: 59, meaning: 'Several warning signs. Confirm through a channel you already trust before acting.' },
-  { key: 'high', label: 'High Risk', min: 60, max: 79, meaning: 'Strong indicators of fraud or impersonation. Do not pay, sign in or share details.' },
-  { key: 'critical', label: 'Critical Risk', min: 80, max: 100, meaning: 'Known malicious or clearly forged. Stop and report it.' },
+  { key: 'low', label: 'Low', min: 0, max: 19, meaning: 'Nothing suspicious was found. Still use common sense, and read anything ChekueIT says it could not check.' },
+  { key: 'moderate', label: 'Moderate', min: 20, max: 39, meaning: 'A few small things to notice, such as a very new website. Probably fine, but take a second look.' },
+  { key: 'elevated', label: 'Elevated', min: 40, max: 59, meaning: 'Several warning signs. Confirm it with the person or company directly, through a contact you already trust.' },
+  { key: 'high', label: 'High', min: 60, max: 79, meaning: 'Strong signs of a scam or a fake. Do not pay, sign in or share personal details.' },
+  { key: 'critical', label: 'Critical', min: 80, max: 100, meaning: 'Known to be harmful or clearly forged. Stop, and warn whoever sent it to you.' },
 ];
 const bandOf = (score: number) => BANDS.find((b) => score >= b.min && score <= b.max) ?? BANDS[4];
 const BAND_STYLE: Record<Band, { mark: string; soft: string; ink: string }> = {
@@ -60,10 +65,17 @@ const BAND_STYLE: Record<Band, { mark: string; soft: string; ink: string }> = {
   high: { mark: 'bg-risk-high', soft: 'bg-risk-high-soft', ink: 'text-risk-high-ink' },
   critical: { mark: 'bg-risk-critical', soft: 'bg-risk-critical-soft', ink: 'text-risk-critical-ink' },
 };
+function verdictOf(score: number): { label: string; Icon: IconComponent } {
+  if (score < 20) return { label: 'Safe indicators found', Icon: CheckCircle2 };
+  if (score < 60) return { label: 'Further verification recommended', Icon: HelpCircle };
+  return { label: 'Suspicious activity detected', Icon: AlertTriangle };
+}
 
-/* -------------------------------------------------------------------- Helpers */
+/* ------------------------------------------------------------------ Helpers */
 
-function useSignIn() {
+type SignIn = { busy: boolean; error: string | null; signIn: () => Promise<void> };
+
+function useSignIn(): SignIn {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const signIn = async () => {
@@ -72,7 +84,7 @@ function useSignIn() {
     try {
       await signInWithGoogle();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Google sign-in failed.');
+      setError(e instanceof Error ? e.message : 'Google sign-in failed. Please try again.');
       setBusy(false);
     }
   };
@@ -102,10 +114,10 @@ function Reveal({ children, className, delay = 0 }: { children: ReactNode; class
   return (
     <motion.div
       className={className}
-      initial={{ opacity: 0, y: 18 }}
+      initial={{ opacity: 0, y: 16 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: '-60px' }}
-      transition={{ duration: 0.55, delay, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.5, delay, ease: [0.22, 1, 0.36, 1] }}
     >
       {children}
     </motion.div>
@@ -120,91 +132,133 @@ function SectionHead({ eyebrow, title, intro, center }: { eyebrow: string; title
   return (
     <Reveal className={cx('max-w-2xl', center && 'mx-auto text-center')}>
       <Eyebrow>{eyebrow}</Eyebrow>
-      <h2 className="mt-3 text-3xl sm:text-4xl font-semibold tracking-tight text-ink text-balance">{title}</h2>
+      <h2 className="mt-3 text-[28px] leading-tight sm:text-4xl font-semibold tracking-tight text-ink text-balance">{title}</h2>
       {intro && <p className="mt-4 text-[15px] sm:text-base leading-relaxed text-ink-muted text-pretty">{intro}</p>}
     </Reveal>
   );
 }
 
-function PillLink({ href, children, primary, className }: { href: string; children: ReactNode; primary?: boolean; className?: string }) {
+const BTN = 'rounded-full inline-flex items-center justify-center gap-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:opacity-60';
+const BTN_SIZE = 'h-12 min-[480px]:h-11 px-5';
+const BTN_PRIMARY = 'bg-brand text-brand-ink hover:bg-brand-hover';
+const BTN_SECONDARY = 'border border-line-strong bg-surface text-ink hover:bg-sunken';
+
+function LinkButton({ href, children, primary, className }: { href: string; children: ReactNode; primary?: boolean; className?: string }) {
   return (
-    <a
-      href={href}
-      className={cx(
-        'h-11 px-5 rounded-full inline-flex items-center justify-center gap-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-        primary ? 'bg-brand text-brand-ink hover:bg-brand-hover' : 'border border-line-strong text-ink hover:bg-sunken',
-        className
-      )}
-    >
+    <a href={href} className={cx(BTN, BTN_SIZE, primary ? BTN_PRIMARY : BTN_SECONDARY, className)}>
       {children}
     </a>
   );
 }
 
-function GoogleButton({ signIn, label = 'Sign in with Google', className }: { signIn: ReturnType<typeof useSignIn>; label?: string; className?: string }) {
+function StartButton({ signIn, label = 'Start verifying', className, tone = 'primary' }: { signIn: SignIn; label?: string; className?: string; tone?: 'primary' | 'secondary' }) {
   return (
-    <button
-      type="button"
-      onClick={signIn.signIn}
-      disabled={signIn.busy}
-      className={cx(
-        'h-11 px-5 rounded-full inline-flex items-center justify-center gap-2.5 text-sm font-medium border border-line-strong bg-surface text-ink hover:bg-sunken transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-        className
-      )}
-    >
-      {signIn.busy ? (
-        <Loader2 className="size-4 animate-spin" />
-      ) : (
-        <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true">
-          <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z" />
-          <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z" />
-          <path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6h-4a12 12 0 0 0 0 10.8l4-3.1z" />
-          <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9z" />
-        </svg>
-      )}
-      {label}
+    <button type="button" onClick={signIn.signIn} disabled={signIn.busy} className={cx(BTN, BTN_SIZE, tone === 'primary' ? BTN_PRIMARY : BTN_SECONDARY, className)}>
+      {signIn.busy ? <Loader2 className="size-4 animate-spin" /> : null}
+      {signIn.busy ? 'Opening Google…' : label}
+      {!signIn.busy && tone === 'primary' && <ArrowRight className="size-4" />}
     </button>
   );
 }
 
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4 shrink-0" aria-hidden="true">
+      <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z" />
+      <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z" />
+      <path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6h-4a12 12 0 0 0 0 10.8l4-3.1z" />
+      <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9z" />
+    </svg>
+  );
+}
+
+function SignInError({ signIn, className }: { signIn: SignIn; className?: string }) {
+  if (!signIn.error) return null;
+  return (
+    <p role="alert" className={cx('text-sm text-risk-critical-ink', className)}>
+      {signIn.error}
+    </p>
+  );
+}
+
+function ExampleTag({ children = 'Example' }: { children?: ReactNode }) {
+  return <span className="text-[11px] font-medium px-2.5 h-6 inline-flex items-center rounded-full bg-sunken text-ink-muted shrink-0">{children}</span>;
+}
+
+function Chip({ tone, children }: { tone: Band; children: ReactNode }) {
+  const s = BAND_STYLE[tone];
+  return <span className={cx('inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[12px] font-semibold whitespace-nowrap', s.soft, s.ink)}>{children}</span>;
+}
+
 /* ------------------------------------------------------------------- Header */
 
-function Header({ signIn }: { signIn: ReturnType<typeof useSignIn> }) {
+const NAV: Array<{ label: string; target: string; external?: boolean }> = [
+  { label: 'How it works', target: 'how' },
+  { label: 'Features', target: 'features' },
+  { label: 'For businesses', target: 'business' },
+  { label: 'Pricing', target: 'pricing' },
+  { label: 'Developers', target: '/developers', external: true },
+  { label: 'Docs', target: '/developers/docs/quickstart', external: true },
+];
+
+function Header({ signIn }: { signIn: SignIn }) {
   const [dark, toggleTheme] = useTheme();
   const [scrolled, setScrolled] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 8);
     on();
     window.addEventListener('scroll', on, { passive: true });
     return () => window.removeEventListener('scroll', on);
   }, []);
-  const navBtn = (id: string, label: string) => (
-    <button type="button" onClick={() => scrollToId(id)} className="h-9 px-3 rounded-full text-[13px] font-medium text-ink-muted hover:text-ink hover:bg-sunken transition-colors">
-      {label}
-    </button>
-  );
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    const onResize = () => window.innerWidth >= 1024 && setMenuOpen(false);
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [menuOpen]);
+  const go = (id: string) => {
+    setMenuOpen(false);
+    window.setTimeout(() => scrollToId(id), 60);
+  };
   return (
-    <header className={cx('sticky top-0 z-30 transition-colors', scrolled ? 'bg-canvas/85 backdrop-blur border-b border-line' : 'border-b border-transparent')}>
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-2">
-        <a href="/" className="flex items-center gap-2 shrink-0 mr-2" aria-label="ChekueIT home">
+    <header
+      className={cx(
+        'sticky top-0 z-30 transition-colors pt-[env(safe-area-inset-top)]',
+        scrolled || menuOpen ? 'bg-canvas/90 backdrop-blur border-b border-line' : 'border-b border-transparent'
+      )}
+    >
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center gap-2">
+        <a href="/" className="flex items-center gap-2 shrink-0 mr-1 sm:mr-3" aria-label="ChekueIT home">
           <LogoMark className="size-7" />
           <span className="font-semibold text-ink tracking-tight">ChekueIT</span>
         </a>
-        <nav className="hidden md:flex items-center gap-0.5" aria-label="Sections">
-          {navBtn('demo', 'Demo')}
-          {navBtn('features', 'Features')}
-          {navBtn('how', 'How it works')}
-          {navBtn('risk', 'Risk scale')}
-          <a href="/developers" className="h-9 px-3 rounded-full text-[13px] font-medium text-ink-muted hover:text-ink hover:bg-sunken inline-flex items-center transition-colors">
-            Developers
-          </a>
+        <nav className="hidden lg:flex items-center gap-0.5" aria-label="Main">
+          {NAV.map((n) =>
+            n.external ? (
+              <a key={n.label} href={n.target} className="h-9 px-3 rounded-full text-[13px] font-medium text-ink-muted hover:text-ink hover:bg-sunken inline-flex items-center transition-colors">
+                {n.label}
+              </a>
+            ) : (
+              <button key={n.label} type="button" onClick={() => scrollToId(n.target)} className="h-9 px-3 rounded-full text-[13px] font-medium text-ink-muted hover:text-ink hover:bg-sunken transition-colors">
+                {n.label}
+              </button>
+            )
+          )}
         </nav>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="size-9 rounded-full inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-sunken"
+            className="hidden min-[400px]:inline-flex size-10 sm:size-9 rounded-full items-center justify-center text-ink-muted hover:text-ink hover:bg-sunken"
           >
             {dark ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
           </button>
@@ -214,140 +268,340 @@ function Header({ signIn }: { signIn: ReturnType<typeof useSignIn> }) {
             disabled={signIn.busy}
             className="hidden sm:inline-flex h-9 px-4 rounded-full items-center text-[13px] font-medium text-ink hover:bg-sunken disabled:opacity-60"
           >
-            {signIn.busy ? 'Opening Google…' : 'Sign in'}
+            Sign in
           </button>
-          <a href="/#/dashboard" className="h-9 px-4 rounded-full bg-brand text-brand-ink text-[13px] font-medium inline-flex items-center gap-1.5 hover:bg-brand-hover">
-            Open app <ArrowRight className="size-3.5" />
-          </a>
+          <button
+            type="button"
+            onClick={signIn.signIn}
+            disabled={signIn.busy}
+            className="h-10 sm:h-9 px-4 rounded-full bg-brand text-brand-ink text-[13px] font-medium inline-flex items-center gap-1.5 hover:bg-brand-hover whitespace-nowrap disabled:opacity-60"
+          >
+            {signIn.busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            Get started
+          </button>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-expanded={menuOpen}
+            aria-controls="landing-menu"
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            className="lg:hidden size-10 rounded-full inline-flex items-center justify-center text-ink hover:bg-sunken"
+          >
+            {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+          </button>
         </div>
       </div>
+      {menuOpen && (
+        <div
+          id="landing-menu"
+          className="lg:hidden border-t border-line bg-canvas h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] sm:h-[calc(100dvh-4rem-env(safe-area-inset-top))] overflow-y-auto overscroll-contain"
+        >
+          <nav className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-col" aria-label="Menu">
+            {NAV.map((n) =>
+              n.external ? (
+                <a key={n.label} href={n.target} className="h-14 px-1 text-[17px] font-medium text-ink border-b border-line flex items-center justify-between">
+                  {n.label}
+                  <ArrowUpRight className="size-4 text-ink-faint" />
+                </a>
+              ) : (
+                <button key={n.label} type="button" onClick={() => go(n.target)} className="h-14 px-1 text-left text-[17px] font-medium text-ink border-b border-line flex items-center justify-between">
+                  {n.label}
+                  <ChevronRight className="size-4 text-ink-faint" />
+                </button>
+              )
+            )}
+            <button type="button" onClick={toggleTheme} className="min-[400px]:hidden h-14 px-1 text-left text-[17px] font-medium text-ink border-b border-line flex items-center justify-between">
+              {dark ? 'Light theme' : 'Dark theme'}
+              {dark ? <Sun className="size-4 text-ink-faint" /> : <Moon className="size-4 text-ink-faint" />}
+            </button>
+          </nav>
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))] flex flex-col gap-3">
+            <StartButton signIn={signIn} label="Get started, it’s free" className="w-full h-12" />
+            <button type="button" onClick={signIn.signIn} disabled={signIn.busy} className={cx(BTN, 'h-12 px-5 w-full', BTN_SECONDARY)}>
+              <GoogleMark /> Sign in with Google
+            </button>
+            <SignInError signIn={signIn} />
+          </div>
+        </div>
+      )}
     </header>
   );
 }
 
 /* --------------------------------------------------------------------- Hero */
 
-const HERO_STEPS = [
-  { label: 'Followed 3 redirects safely', Icon: ArrowUpRight },
-  { label: 'TLS certificate issued 2 days ago', Icon: Lock },
-  { label: 'Domain registered this week', Icon: Globe },
-  { label: 'Listed by a phishing feed', Icon: ShieldAlert },
-];
-const HERO_SCORE = 86;
-
 function HeroVisual() {
   const reduce = useReducedMotion();
-  const [step, setStep] = useState(reduce ? HERO_STEPS.length + 1 : 0);
+  // 0 message arrives, 1 brought to ChekueIT, 2 checking, 3 result
+  const [stage, setStage] = useState(reduce ? 3 : 0);
   useEffect(() => {
     if (reduce) return;
-    const t = window.setTimeout(() => setStep((s) => (s > HERO_STEPS.length + 4 ? 0 : s + 1)), step === 0 ? 900 : 750);
+    const wait = [1100, 900, 1500, 5200][stage];
+    const t = window.setTimeout(() => setStage((s) => (s + 1) % 4), wait);
     return () => window.clearTimeout(t);
-  }, [step, reduce]);
-  const done = step > HERO_STEPS.length;
-  const band = bandOf(HERO_SCORE);
-  const style = BAND_STYLE[band.key];
+  }, [stage, reduce]);
+  const v = verdictOf(84);
   return (
-    <div className="relative" aria-label="Illustration of a link check using sample data" role="img">
-      <div aria-hidden="true" className="absolute -inset-6 rounded-[36px] bg-gradient-to-br from-brand/15 via-transparent to-risk-critical/10 blur-2xl" />
-      <div aria-hidden="true" className="relative rounded-[28px] border border-line bg-surface p-5 sm:p-6">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">Link check</span>
-          <span className="text-[11px] font-medium px-2.5 h-6 inline-flex items-center rounded-full bg-sunken text-ink-muted">Sample data</span>
-        </div>
-        <div className="mt-3 h-11 px-4 rounded-full bg-sunken border border-line flex items-center gap-2 font-mono text-[13px] text-ink overflow-hidden">
-          <Globe className="size-4 text-ink-faint shrink-0" />
-          <span className="truncate">https://refund-claim.example/verify-account</span>
-        </div>
-        <ul className="mt-4 space-y-2">
-          {HERO_STEPS.map((s, i) => {
-            const shown = step > i;
-            const last = i === HERO_STEPS.length - 1;
-            return (
-              <li key={s.label} className={cx('flex items-center gap-3 h-9 px-3 rounded-full transition-all duration-500', shown ? 'opacity-100 bg-sunken/70' : 'opacity-30')}>
-                <span className={cx('size-5 rounded-full inline-flex items-center justify-center shrink-0', shown ? (last ? 'bg-risk-critical text-white' : 'bg-brand text-brand-ink') : 'bg-line')}>
-                  {shown ? last ? <AlertTriangle className="size-3" weight="bold" /> : <Check className="size-3" weight="bold" /> : null}
-                </span>
-                <span className="text-[13px] text-ink truncate">{s.label}</span>
-              </li>
-            );
-          })}
-        </ul>
-        <div className={cx('mt-4 rounded-2xl p-4 flex items-center gap-4 transition-all duration-500', done ? style.soft : 'bg-sunken')}>
-          <ScoreRing score={done ? HERO_SCORE : 0} band={done ? band.key : null} />
-          <div className="min-w-0">
-            <div className={cx('text-sm font-semibold', done ? style.ink : 'text-ink-faint')}>{done ? band.label : 'Analysing…'}</div>
-            <div className="text-[12px] text-ink-muted mt-0.5 leading-snug">{done ? 'Do not sign in or pay through this link.' : 'Checking the destination, not just the text.'}</div>
+    <div className="relative mx-auto w-full max-w-[420px]" role="img" aria-label="Example: a prize message with a link is checked by ChekueIT and flagged as suspicious.">
+      <div aria-hidden="true" className="relative rounded-[32px] border border-line bg-surface p-3 sm:p-4">
+        <div className="flex items-center justify-between px-2 pt-1 pb-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="size-8 rounded-full bg-sunken inline-flex items-center justify-center text-[10px] font-semibold text-ink-muted shrink-0">+234</span>
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-ink truncate">Unknown number</div>
+              <div className="text-[11px] text-ink-faint">Text message</div>
+            </div>
           </div>
+          <ExampleTag />
+        </div>
+        <div className="rounded-[24px] bg-sunken p-3 sm:p-4 min-h-[300px] flex flex-col gap-3">
+          <div className="max-w-[88%] rounded-[20px] rounded-bl-md bg-surface border border-line px-3.5 py-2.5 text-[13px] leading-relaxed text-ink">
+            Congratulations! Your number won <b>₦250,000</b> in our anniversary promo. Claim before midnight:
+            <span className="block mt-1 font-mono text-[12px] text-brand break-all">claim-reward.example/ng</span>
+          </div>
+          <AnimatePresence>
+            {stage >= 1 && (
+              <motion.div
+                key="ask"
+                initial={reduce ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="self-end max-w-[80%] rounded-[20px] rounded-br-md bg-brand text-brand-ink px-3.5 py-2.5 text-[13px]"
+              >
+                Checking this with ChekueIT first.
+              </motion.div>
+            )}
+            {stage === 2 && (
+              <motion.div key="checking" initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2 text-[12px] text-ink-muted px-1">
+                <Loader2 className="size-3.5 animate-spin" /> Looking at where the link really goes…
+              </motion.div>
+            )}
+            {stage === 3 && (
+              <motion.div
+                key="result"
+                initial={reduce ? false : { opacity: 0, y: 10, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.35 }}
+                className="rounded-[20px] bg-surface border border-line p-3.5"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="size-8 rounded-full bg-risk-critical-soft text-risk-critical-ink inline-flex items-center justify-center shrink-0">
+                    <v.Icon className="size-4" weight="bold" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-risk-critical-ink">{v.label}</div>
+                    <div className="text-[11px] text-ink-faint">ChekueIT result</div>
+                  </div>
+                </div>
+                <ul className="mt-3 space-y-1.5 text-[12px] text-ink-muted">
+                  <li className="flex gap-2">
+                    <span className="mt-1.5 size-1.5 rounded-full bg-risk-high shrink-0" />
+                    The website was created two days ago.
+                  </li>
+                  <li className="flex gap-2">
+                    <span className="mt-1.5 size-1.5 rounded-full bg-risk-high shrink-0" />
+                    It asks for your bank card details.
+                  </li>
+                </ul>
+                <div className="mt-3 rounded-xl bg-sunken px-3 py-2 text-[12px] text-ink">
+                  <b>Next step:</b> don’t open it or share details.
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     </div>
   );
 }
 
-function ScoreRing({ score, band, size = 64 }: { score: number; band: Band | null; size?: number }) {
-  const r = (size - 8) / 2;
-  const c = 2 * Math.PI * r;
-  const color = band ? `var(--risk-${band})` : 'var(--line-strong)';
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--line)" strokeWidth="6" />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke={color}
-          strokeWidth="6"
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - score / 100)}
-          style={{ transition: 'stroke-dashoffset 900ms cubic-bezier(.22,1,.36,1), stroke 300ms' }}
-        />
-      </svg>
-      <span className="absolute inset-0 flex items-center justify-center text-[15px] font-semibold tabular-nums text-ink">{score}</span>
-    </div>
-  );
-}
-
-function Hero({ signIn }: { signIn: ReturnType<typeof useSignIn> }) {
+function Hero({ signIn }: { signIn: SignIn }) {
   return (
     <section className="relative overflow-hidden">
       <div
         aria-hidden="true"
-        className="absolute inset-0 opacity-[0.5] dark:opacity-[0.35] [mask-image:radial-gradient(ellipse_at_top,black,transparent_70%)]"
-        style={{ backgroundImage: 'linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px)', backgroundSize: '44px 44px' }}
+        className="absolute inset-0 opacity-60 dark:opacity-40 [mask-image:radial-gradient(ellipse_at_top,black,transparent_70%)]"
+        style={{ backgroundImage: 'radial-gradient(var(--line-strong) 1px, transparent 1px)', backgroundSize: '22px 22px' }}
       />
-      <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-14 sm:pt-20 pb-16 sm:pb-24 grid lg:grid-cols-[1.1fr_1fr] gap-12 lg:gap-16 items-center">
-        <Reveal>
+      <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-16 lg:pt-20 pb-14 sm:pb-24 grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] gap-12 lg:gap-14 items-center">
+        <Reveal className="min-w-0">
           <span className="inline-flex items-center gap-2 h-7 px-3 rounded-full border border-line bg-surface text-[12px] font-medium text-ink-muted">
-            <ShieldCheck className="size-3.5 text-brand" weight="bold" /> Links · QR codes · Documents
+            <span className="size-1.5 rounded-full bg-brand" /> Links · QR codes · Documents
           </span>
-          <h1 className="mt-5 text-[44px] leading-[1.02] sm:text-6xl lg:text-[68px] font-semibold tracking-[-0.035em] text-ink text-balance">
-            Verify Before
-            <br />
-            You Trust.
+          <h1 className="mt-5 text-[40px] min-[380px]:text-[46px] leading-[1.02] sm:text-6xl lg:text-[70px] font-semibold tracking-[-0.035em] text-ink text-balance">
+            Verify Before You Trust.
           </h1>
-          <p className="mt-6 text-base sm:text-lg leading-relaxed text-ink-muted max-w-xl text-pretty">
-            ChekueIT checks suspicious links, QR codes and documents before you act on them, then explains the risk in plain language: what it found, what it
-            could not check, and what to do next.
+          <p className="mt-5 sm:mt-6 text-[16px] sm:text-lg leading-relaxed text-ink-muted max-w-xl text-pretty">
+            Received a suspicious link? Scanned an unfamiliar QR code? Someone sent you a document you’re not sure about?
           </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <PillLink href="/#/url" primary>
-              Check a link now <ArrowRight className="size-4" />
-            </PillLink>
-            <GoogleButton signIn={signIn} />
+          <p className="mt-3 text-[16px] sm:text-lg leading-relaxed text-ink max-w-xl text-pretty">Check it with ChekueIT before you click, scan, share, pay or trust it.</p>
+          <div className="mt-8 flex flex-col min-[480px]:flex-row gap-3">
+            <StartButton signIn={signIn} />
+            <button type="button" onClick={() => scrollToId('how')} className={cx(BTN, BTN_SIZE, BTN_SECONDARY)}>
+              Learn how it works
+            </button>
           </div>
-          {signIn.error && (
-            <p role="alert" className="mt-3 text-sm text-risk-critical-ink">
-              {signIn.error}
-            </p>
-          )}
-          <p className="mt-4 text-[13px] text-ink-faint">Try it without an account. Sign in to keep your history and share signed reports.</p>
+          <SignInError signIn={signIn} className="mt-3" />
+          <p className="mt-4 text-[13px] text-ink-faint flex items-center gap-2">
+            <GoogleMark /> Free to start. Sign in with your Google account.
+          </p>
         </Reveal>
-        <Reveal delay={0.1}>
+        <Reveal delay={0.1} className="min-w-0">
           <HeroVisual />
         </Reveal>
+      </div>
+    </section>
+  );
+}
+
+/* --------------------------------------------------------------- Situations */
+
+function QrArt({ className }: { className?: string }) {
+  // Decorative, deterministic QR-like pattern (not a scannable code).
+  const cells = useMemo(() => {
+    const out: Array<[number, number]> = [];
+    let seed = 7;
+    const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    for (let y = 0; y < 21; y++)
+      for (let x = 0; x < 21; x++) {
+        const finder = (x < 8 && y < 8) || (x > 12 && y < 8) || (x < 8 && y > 12);
+        if (!finder && rnd() > 0.52) out.push([x, y]);
+      }
+    return out;
+  }, []);
+  const finder = (x: number, y: number) => (
+    <g key={`${x}-${y}`}>
+      <rect x={x} y={y} width="7" height="7" rx="1.6" fill="currentColor" />
+      <rect x={x + 1} y={y + 1} width="5" height="5" rx="1.1" fill="var(--surface)" />
+      <rect x={x + 2} y={y + 2} width="3" height="3" rx="0.7" fill="currentColor" />
+    </g>
+  );
+  return (
+    <svg viewBox="0 0 21 21" className={className} aria-hidden="true">
+      {cells.map(([x, y]) => (
+        <rect key={`${x}.${y}`} x={x + 0.08} y={y + 0.08} width="0.84" height="0.84" rx="0.25" fill="currentColor" />
+      ))}
+      {finder(0, 0)}
+      {finder(14, 0)}
+      {finder(0, 14)}
+    </svg>
+  );
+}
+
+function SituationCard({ tag, title, body, art, delay }: { tag: string; title: string; body: string; art: ReactNode; delay: number }) {
+  return (
+    <Reveal delay={delay} className="group h-full">
+      <article className="h-full rounded-[24px] sm:rounded-[28px] border border-line bg-surface overflow-hidden flex flex-col transition-colors hover:border-line-strong">
+        <div aria-hidden="true" className="relative h-[200px] sm:h-[220px] bg-sunken border-b border-line overflow-hidden flex items-center justify-center p-5">
+          {art}
+        </div>
+        <div className="p-5 sm:p-6 flex-1">
+          <div className="text-[12px] font-semibold text-brand">{tag}</div>
+          <h3 className="mt-1.5 text-lg font-semibold text-ink">{title}</h3>
+          <p className="mt-2 text-[14px] leading-relaxed text-ink-muted">{body}</p>
+        </div>
+      </article>
+    </Reveal>
+  );
+}
+
+function Situations() {
+  return (
+    <section id="situations" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6">
+        <SectionHead
+          eyebrow="Sound familiar?"
+          title="Made for the moments you’re not sure."
+          intro="Most links, QR codes and documents are fine. ChekueIT helps you spot the ones that aren’t, before they cost you money or personal details."
+        />
+        <div className="mt-10 sm:mt-12 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <SituationCard
+            delay={0}
+            tag="Someone sends you a payment link"
+            title="“You’ve won. Claim it now.”"
+            body="A message says you’ve won money, qualified for a giveaway or must claim an urgent payment. Before you enter any details or pay anything, check the link."
+            art={
+              <div className="w-full max-w-[300px] space-y-2.5 transition-transform duration-500 group-hover:-translate-y-1">
+                <div className="rounded-[18px] rounded-bl-md bg-surface border border-line px-3.5 py-2.5 text-[12.5px] text-ink leading-relaxed">
+                  Final notice: your ₦75,000 refund is waiting. Verify now: <span className="font-mono text-brand">refund-ng.example</span>
+                </div>
+                <div className="flex justify-end">
+                  <Chip tone="high">
+                    <AlertTriangle className="size-3.5" weight="bold" /> Suspicious activity detected
+                  </Chip>
+                </div>
+              </div>
+            }
+          />
+          <SituationCard
+            delay={0.06}
+            tag="Someone sends you a QR code"
+            title="Where does it really lead?"
+            body="A QR code on a poster, parking meter or flyer looks harmless, but you can’t see where it goes. Check its destination before you open it."
+            art={
+              <div className="flex items-center gap-4 transition-transform duration-500 group-hover:-translate-y-1">
+                <div className="rounded-2xl bg-surface border border-line p-3 shrink-0">
+                  <QrArt className="size-24 sm:size-28 text-ink" />
+                </div>
+                <div className="space-y-2 min-w-0">
+                  <div className="text-[11px] text-ink-faint">Leads to</div>
+                  <div className="font-mono text-[12px] text-ink bg-surface border border-line rounded-full px-3 h-7 inline-flex items-center max-w-[150px] truncate">pay-park.example</div>
+                  <div>
+                    <Chip tone="elevated">Check further</Chip>
+                  </div>
+                </div>
+              </div>
+            }
+          />
+          <SituationCard
+            delay={0}
+            tag="Someone sends you a document"
+            title="An offer letter that seems too good"
+            body="Offer letters, receipts, certificates and invoices can be edited or faked. ChekueIT looks for suspicious signs so you can make a more informed decision."
+            art={
+              <div className="relative w-[180px] sm:w-[200px] transition-transform duration-500 group-hover:-translate-y-1 group-hover:-rotate-1">
+                <div className="rounded-xl bg-surface border border-line p-4 space-y-2">
+                  <div className="h-2.5 w-20 rounded-full bg-ink/80" />
+                  <div className="h-2 w-28 rounded-full bg-line-strong" />
+                  <div className="h-2 w-full rounded-full bg-line" />
+                  <div className="h-2 w-full rounded-full bg-line" />
+                  <div className="h-2 w-3/4 rounded-full bg-risk-elevated/60" />
+                  <div className="h-2 w-full rounded-full bg-line" />
+                  <div className="pt-2 flex items-end justify-between">
+                    <div className="h-5 w-14 rounded border border-dashed border-line-strong" />
+                    <Diploma className="size-6 text-ink-faint" />
+                  </div>
+                </div>
+                <div className="absolute -right-2 sm:-right-6 -bottom-3">
+                  <Chip tone="elevated">2 things to double-check</Chip>
+                </div>
+              </div>
+            }
+          />
+          <SituationCard
+            delay={0.06}
+            tag="You want to protect your business"
+            title="Keep customers and staff safe"
+            body="Check payment receipts before releasing goods, screen supplier links in bulk, and publish the documents you issue so others can confirm they’re real."
+            art={
+              <div className="w-full max-w-[300px] rounded-2xl bg-surface border border-line divide-y divide-line text-[12px] transition-transform duration-500 group-hover:-translate-y-1">
+                {(
+                  [
+                    ['supplier-portal.example', 'low', 'Safe indicators'],
+                    ['invoice-pay.example', 'high', 'Suspicious'],
+                    ['partner-docs.example', 'moderate', 'Looks fine'],
+                  ] as const
+                ).map(([d, t, l]) => (
+                  <div key={d} className="flex items-center justify-between gap-2 px-3.5 h-11">
+                    <span className="font-mono text-ink truncate">{d}</span>
+                    <span className={cx('h-6 px-2.5 rounded-full inline-flex items-center font-semibold shrink-0', BAND_STYLE[t].soft, BAND_STYLE[t].ink)}>{l}</span>
+                  </div>
+                ))}
+              </div>
+            }
+          />
+        </div>
       </div>
     </section>
   );
@@ -358,210 +612,212 @@ function Hero({ signIn }: { signIn: ReturnType<typeof useSignIn> }) {
 type DemoKind = 'url' | 'qr' | 'document';
 interface Sample {
   id: string;
-  input: string;
+  received: string;
+  from: string;
   score: number;
-  checks: Array<{ ok: boolean; text: string }>;
-  advice: string;
+  findings: Array<{ ok: boolean; text: string }>;
+  next: string;
 }
-const DEMOS: Record<DemoKind, { label: string; Icon: IconComponent; route: string; cta: string; inputLabel: string; samples: Sample[] }> = {
+const DEMOS: Record<DemoKind, { label: string; Icon: IconComponent; samples: Sample[] }> = {
   url: {
     label: 'Link',
     Icon: Globe,
-    route: '/#/url',
-    cta: 'Check a real link',
-    inputLabel: 'Link received by SMS',
     samples: [
       {
         id: 'u1',
-        input: 'https://bank-alert.example/unlock?acct=…',
+        received: 'bank-alert.example/unlock-account',
+        from: 'SMS from “Your Bank”',
         score: 91,
-        checks: [
-          { ok: false, text: 'Listed by a phishing threat-intelligence feed' },
-          { ok: false, text: 'Page asks for a card PIN and one-time code' },
-          { ok: false, text: 'Domain registered 3 days ago' },
-          { ok: true, text: 'Redirects followed without leaving the public internet' },
+        findings: [
+          { ok: false, text: 'This website is already known for stealing bank details.' },
+          { ok: false, text: 'It asks for your card PIN and one-time code. Real banks never do.' },
+          { ok: false, text: 'The website was created three days ago.' },
         ],
-        advice: 'Do not enter any details. Contact your bank using the number on your card.',
+        next: 'Don’t open it. Call your bank using the number on the back of your card.',
       },
       {
         id: 'u2',
-        input: 'https://promo-giveaway.example/claim',
+        received: 'promo-giveaway.example/claim',
+        from: 'WhatsApp forward',
         score: 47,
-        checks: [
-          { ok: true, text: 'No threat-intelligence provider flagged it' },
-          { ok: false, text: 'Domain is less than a month old' },
-          { ok: false, text: 'Link text names a brand the domain does not belong to' },
-          { ok: true, text: 'Valid TLS certificate' },
+        findings: [
+          { ok: true, text: 'No one has reported this website yet.' },
+          { ok: false, text: 'The website is less than a month old.' },
+          { ok: false, text: 'It uses a brand name that doesn’t belong to it.' },
         ],
-        advice: 'Confirm the offer on the brand’s official website or app before going further.',
+        next: 'Check the offer on the brand’s official website or app before going further.',
       },
       {
         id: 'u3',
-        input: 'https://www.example.com/',
+        received: 'www.example.com',
+        from: 'Email from a colleague',
         score: 6,
-        checks: [
-          { ok: true, text: 'No threat-intelligence provider flagged it' },
-          { ok: true, text: 'Long-established domain' },
-          { ok: true, text: 'No credential capture on the page' },
-          { ok: true, text: 'Valid TLS certificate' },
+        findings: [
+          { ok: true, text: 'No one has reported this website.' },
+          { ok: true, text: 'The website has been around for many years.' },
+          { ok: true, text: 'It doesn’t ask for passwords or card details.' },
         ],
-        advice: 'No warning signs found. Stay careful with unexpected payment or login requests.',
+        next: 'No warning signs found. Stay careful with unexpected payment requests.',
       },
     ],
   },
   qr: {
     label: 'QR code',
     Icon: QrCode,
-    route: '/#/qr',
-    cta: 'Scan a real QR code',
-    inputLabel: 'Decoded from a sticker on a parking meter',
     samples: [
       {
         id: 'q1',
-        input: 'https://pay-parking.example/p?id=4471',
+        received: 'Sticker on a parking meter',
+        from: 'Scanned with your camera',
         score: 72,
-        checks: [
-          { ok: false, text: 'QR payload opens a payment page on an unrelated domain' },
-          { ok: false, text: 'Domain registered last week' },
-          { ok: true, text: 'Not yet listed by threat-intelligence providers' },
-          { ok: true, text: 'Valid TLS certificate' },
+        findings: [
+          { ok: false, text: 'It opens a payment page on a website unrelated to the car park.' },
+          { ok: false, text: 'The website was created last week.' },
+          { ok: true, text: 'The connection is encrypted.' },
         ],
-        advice: 'Pay through the operator’s official app or at the counter instead.',
+        next: 'Pay through the operator’s official app or at the counter instead.',
       },
       {
         id: 'q2',
-        input: 'WIFI:T:WPA;S:Cafe-Guest;P:••••••;;',
+        received: 'Card on a café table',
+        from: 'Scanned with your camera',
         score: 12,
-        checks: [
-          { ok: true, text: 'Payload is a Wi-Fi network, not a link' },
-          { ok: true, text: 'No web destination to visit' },
-          { ok: true, text: 'Nothing malicious detected in the payload' },
+        findings: [
+          { ok: true, text: 'It’s a Wi-Fi network login, not a website.' },
+          { ok: true, text: 'Nothing harmful was found in it.' },
         ],
-        advice: 'Only join networks you expect to find at this location.',
+        next: 'Only join networks you expect to find at this place.',
       },
     ],
   },
   document: {
     label: 'Document',
     Icon: FileCheck2,
-    route: '/#/documents',
-    cta: 'Check a real document',
-    inputLabel: 'Uploaded certificate (PDF)',
     samples: [
       {
         id: 'd1',
-        input: 'degree-certificate.pdf',
+        received: 'job-offer-letter.pdf',
+        from: 'Email from a recruiter',
         score: 64,
-        checks: [
-          { ok: false, text: 'Issue date does not match the dates stated elsewhere on the page' },
-          { ok: false, text: 'Font in the name field differs from the rest of the page' },
-          { ok: false, text: 'Issuer has not published this document on ChekueIT' },
-          { ok: true, text: 'Embedded QR code points to the issuer’s real domain' },
+        findings: [
+          { ok: false, text: 'Dates on the letter don’t match each other.' },
+          { ok: false, text: 'The salary line uses a different font from the rest of the page.' },
+          { ok: true, text: 'The company named in it is real.' },
         ],
-        advice: 'Ask the issuing institution to confirm the certificate before relying on it.',
+        next: 'Contact the company through its official website to confirm the offer.',
       },
       {
         id: 'd2',
-        input: 'payment-receipt.png',
+        received: 'payment-receipt.png',
+        from: 'Sent by a customer',
         score: 28,
-        checks: [
-          { ok: true, text: 'Layout and fields are internally consistent' },
-          { ok: false, text: 'Image was re-saved by an editing app' },
-          { ok: true, text: 'Amounts and totals add up' },
+        findings: [
+          { ok: true, text: 'Amounts and totals add up.' },
+          { ok: false, text: 'The image was saved again by an editing app.' },
+          { ok: true, text: 'Layout looks consistent.' },
         ],
-        advice: 'Confirm the payment arrived in your account before releasing goods.',
+        next: 'Confirm the money is in your account before releasing goods.',
       },
     ],
   },
 };
+const DEMO_STEPS = ['You receive it', 'You bring it to ChekueIT', 'ChekueIT examines it', 'You get a clear result'];
 
-function Demo() {
+function Demo({ signIn }: { signIn: SignIn }) {
   const reduce = useReducedMotion();
   const [kind, setKind] = useState<DemoKind>('url');
   const [sampleIdx, setSampleIdx] = useState(0);
-  const [phase, setPhase] = useState<'idle' | 'running' | 'done'>('idle');
-  const [shown, setShown] = useState(0);
+  const [step, setStep] = useState(0); // 0 idle … 4 result
+  const timers = useRef<number[]>([]);
   const demo = DEMOS[kind];
   const sample = demo.samples[Math.min(sampleIdx, demo.samples.length - 1)];
-  const timers = useRef<number[]>([]);
+  const v = verdictOf(sample.score);
+  const band = bandOf(sample.score);
+  const style = BAND_STYLE[band.key];
 
   const clear = () => {
     timers.current.forEach((t) => window.clearTimeout(t));
     timers.current = [];
   };
   useEffect(() => clear, []);
-
   const reset = () => {
     clear();
-    setPhase('idle');
-    setShown(0);
+    setStep(0);
   };
-
   const run = () => {
     clear();
     if (reduce) {
-      setShown(sample.checks.length);
-      setPhase('done');
+      setStep(4);
       return;
     }
-    setPhase('running');
-    setShown(0);
-    sample.checks.forEach((_, i) => timers.current.push(window.setTimeout(() => setShown(i + 1), 450 * (i + 1))));
-    timers.current.push(window.setTimeout(() => setPhase('done'), 450 * (sample.checks.length + 1)));
+    setStep(1);
+    [2, 3, 4].forEach((s, i) => timers.current.push(window.setTimeout(() => setStep(s), 700 * (i + 1))));
   };
 
-  const band = bandOf(sample.score);
-  const style = BAND_STYLE[band.key];
-  const tabs: DemoKind[] = ['url', 'qr', 'document'];
-
   return (
-    <section id="demo" className="scroll-mt-20 py-20 sm:py-28 border-t border-line">
+    <section id="demo" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <SectionHead
-          eyebrow="Interactive demo"
-          title="See how a check reads."
-          intro="Pick a sample and run it. These demos are simulated in your browser with sample data and send nothing to our servers. Real checks run on the live analyzers."
+          eyebrow="See it in action"
+          title="From “is this real?” to a clear answer."
+          intro="Pick an example and press Check it. This is an illustrated walkthrough with made-up examples, and nothing is sent anywhere. Sign in to check your own."
         />
-        <Reveal className="mt-10 rounded-[28px] border border-line bg-surface overflow-hidden">
-          <div role="tablist" aria-label="Demo type" className="flex gap-1 p-2 border-b border-line overflow-x-auto">
-            {tabs.map((k) => {
-              const d = DEMOS[k];
-              const active = k === kind;
-              return (
-                <button
-                  key={k}
-                  role="tab"
-                  aria-selected={active}
-                  aria-controls="demo-panel"
-                  id={`demo-tab-${k}`}
-                  onClick={() => {
-                    setKind(k);
-                    setSampleIdx(0);
-                    reset();
-                  }}
-                  className={cx(
-                    'h-10 px-4 rounded-full inline-flex items-center gap-2 text-sm font-medium whitespace-nowrap transition-colors',
-                    active ? 'bg-sunken text-ink' : 'text-ink-muted hover:text-ink'
-                  )}
-                >
-                  <d.Icon className="size-4" weight={active ? 'bold' : 'outline'} />
-                  {d.label}
-                </button>
-              );
-            })}
-            <span className="ml-auto self-center shrink-0 text-[11px] font-medium px-2.5 h-6 inline-flex items-center rounded-full bg-risk-elevated-soft text-risk-elevated-ink">
-              Simulated · sample data
+        <Reveal className="mt-8 sm:mt-10 rounded-[24px] sm:rounded-[28px] border border-line bg-surface overflow-hidden">
+          <div className="flex items-center gap-2 p-1.5 sm:p-2 border-b border-line">
+            <div role="tablist" aria-label="What do you want to check?" className="flex gap-1 flex-1 sm:flex-none">
+              {(Object.keys(DEMOS) as DemoKind[]).map((k) => {
+                const d = DEMOS[k];
+                const active = k === kind;
+                return (
+                  <button
+                    key={k}
+                    role="tab"
+                    aria-selected={active}
+                    aria-controls="demo-panel"
+                    id={`demo-tab-${k}`}
+                    onClick={() => {
+                      setKind(k);
+                      setSampleIdx(0);
+                      reset();
+                    }}
+                    className={cx(
+                      'h-10 px-3 sm:px-4 flex-1 sm:flex-none justify-center rounded-full inline-flex items-center gap-1.5 sm:gap-2 text-[13px] sm:text-sm font-medium whitespace-nowrap transition-colors',
+                      active ? 'bg-sunken text-ink' : 'text-ink-muted hover:text-ink'
+                    )}
+                  >
+                    <d.Icon className="size-4 hidden min-[380px]:block" weight={active ? 'bold' : 'outline'} />
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="hidden sm:inline-flex ml-auto mr-1">
+              <ExampleTag>Illustration · made-up examples</ExampleTag>
             </span>
           </div>
-          <div id="demo-panel" role="tabpanel" aria-labelledby={`demo-tab-${kind}`} className="grid lg:grid-cols-2">
-            <div className="p-5 sm:p-8 border-b lg:border-b-0 lg:border-r border-line">
-              <div className="text-[12px] font-medium text-ink-faint">{demo.inputLabel}</div>
-              <div className="mt-2 h-12 px-4 rounded-full bg-sunken border border-line flex items-center gap-2 font-mono text-[13px] text-ink overflow-hidden">
+
+          <div id="demo-panel" role="tabpanel" aria-labelledby={`demo-tab-${kind}`} className="grid grid-cols-1 lg:grid-cols-[1fr_1.1fr]">
+            <div className="p-4 sm:p-8 border-b lg:border-b-0 lg:border-r border-line min-w-0">
+              <span className="sm:hidden mb-4 inline-flex">
+                <ExampleTag>Illustration · made-up examples</ExampleTag>
+              </span>
+              <ol className="grid grid-cols-4 gap-1.5 mb-6" aria-label="Progress">
+                {DEMO_STEPS.map((s, i) => (
+                  <li key={s} className="min-w-0">
+                    <div className={cx('h-1.5 rounded-full transition-colors duration-500', step > i ? 'bg-brand' : 'bg-line')} />
+                    <div className={cx('mt-2 text-[10.5px] sm:text-[11px] leading-tight transition-colors', step > i ? 'text-ink' : 'text-ink-faint')}>{s}</div>
+                  </li>
+                ))}
+              </ol>
+              <div className="text-[12px] font-medium text-ink-faint">{sample.from}</div>
+              <div className="mt-2 min-h-12 px-4 py-3 rounded-2xl bg-sunken border border-line flex items-center gap-2.5 text-[13px] text-ink">
                 <demo.Icon className="size-4 text-ink-faint shrink-0" />
-                <span className="truncate">{sample.input}</span>
+                <span className={cx('min-w-0 break-all', kind === 'url' && 'font-mono')}>{sample.received}</span>
               </div>
-              <div className="mt-4 text-[12px] font-medium text-ink-faint">Samples</div>
-              <div className="mt-2 flex flex-wrap gap-2">
+              <div className="mt-5 text-[12px] font-medium text-ink-faint" id="demo-examples">
+                Examples
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2" role="group" aria-labelledby="demo-examples">
                 {demo.samples.map((s, i) => (
                   <button
                     key={s.id}
@@ -572,68 +828,76 @@ function Demo() {
                     }}
                     aria-pressed={i === sampleIdx}
                     className={cx(
-                      'h-8 px-3 rounded-full text-[12px] font-medium border transition-colors',
-                      i === sampleIdx ? 'border-brand text-brand bg-brand-soft' : 'border-line text-ink-muted hover:text-ink'
+                      'h-9 px-3.5 rounded-full text-[12.5px] font-medium border transition-colors',
+                      i === sampleIdx ? 'border-brand text-brand bg-brand-soft' : 'border-line text-ink-muted hover:text-ink hover:border-line-strong'
                     )}
                   >
-                    Sample {i + 1}
+                    Example {i + 1}
                   </button>
                 ))}
               </div>
-              <div className="mt-6 flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={run}
-                  disabled={phase === 'running'}
-                  className="h-11 px-5 rounded-full bg-brand text-brand-ink text-sm font-medium inline-flex items-center gap-2 hover:bg-brand-hover disabled:opacity-60"
-                >
-                  {phase === 'running' ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" weight="bold" />}
-                  {phase === 'done' ? 'Run again' : 'Run sample check'}
+              <div className="mt-6 flex flex-col min-[480px]:flex-row gap-3">
+                <button type="button" onClick={run} disabled={step > 0 && step < 4} className={cx(BTN, BTN_SIZE, BTN_PRIMARY)}>
+                  {step > 0 && step < 4 ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" weight="bold" />}
+                  {step === 4 ? 'Check again' : 'Check it'}
                 </button>
-                <PillLink href={demo.route}>
-                  {demo.cta} <ArrowRight className="size-4" />
-                </PillLink>
+                <StartButton signIn={signIn} label="Check something real" tone="secondary" />
               </div>
             </div>
-            <div className="p-5 sm:p-8 bg-raised min-h-[340px]" aria-live="polite">
-              {phase === 'idle' ? (
-                <div className="h-full min-h-[280px] flex flex-col items-center justify-center text-center text-ink-faint">
-                  <Shield className="size-8" />
-                  <p className="mt-3 text-sm">Run the sample to see the result.</p>
+
+            <div className="p-4 sm:p-8 bg-raised min-h-[320px] min-w-0" aria-live="polite">
+              {step === 0 && (
+                <div className="h-full min-h-[280px] flex flex-col items-center justify-center text-center text-ink-faint px-6">
+                  <demo.Icon className="size-8" />
+                  <p className="mt-3 text-sm">Press “Check it” to see what ChekueIT would tell you.</p>
                 </div>
-              ) : (
-                <div>
-                  <ul className="space-y-2">
-                    <AnimatePresence initial={false}>
-                      {sample.checks.slice(0, shown).map((c) => (
-                        <motion.li
-                          key={c.text}
-                          initial={reduce ? false : { opacity: 0, x: -8 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          className="flex items-start gap-3 py-2 px-3 rounded-2xl bg-surface border border-line"
-                        >
-                          {c.ok ? (
-                            <CheckCircle2 className="size-[18px] text-risk-low shrink-0 mt-px" weight="bold" />
-                          ) : (
-                            <AlertTriangle className="size-[18px] text-risk-high shrink-0 mt-px" weight="bold" />
-                          )}
-                          <span className="text-[13px] text-ink leading-snug">{c.text}</span>
-                        </motion.li>
-                      ))}
-                    </AnimatePresence>
-                  </ul>
-                  {phase === 'done' && (
-                    <motion.div initial={reduce ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className={cx('mt-4 rounded-2xl p-4 flex items-center gap-4', style.soft)}>
-                      <ScoreRing score={sample.score} band={band.key} />
-                      <div className="min-w-0">
-                        <div className={cx('text-sm font-semibold', style.ink)}>
-                          {band.label} · {sample.score}/100
-                        </div>
-                        <p className="text-[13px] text-ink-muted mt-1 leading-snug">{sample.advice}</p>
+              )}
+              {step > 0 && step < 4 && (
+                <div className="h-full min-h-[280px] flex flex-col items-center justify-center text-center">
+                  <div className="relative size-16">
+                    <span className="absolute inset-0 rounded-full border-2 border-line" />
+                    <span className="absolute inset-0 rounded-full border-2 border-brand border-t-transparent animate-spin" />
+                  </div>
+                  <p className="mt-4 text-sm text-ink">{DEMO_STEPS[step - 1]}…</p>
+                </div>
+              )}
+              {step === 4 && (
+                <motion.div initial={reduce ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+                  <div className={cx('rounded-2xl p-4 flex items-center gap-3', style.soft)}>
+                    <span className={cx('size-10 rounded-full bg-surface inline-flex items-center justify-center shrink-0', style.ink)}>
+                      <v.Icon className="size-5" weight="bold" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className={cx('text-[15px] font-semibold', style.ink)}>{v.label}</div>
+                      <div className="text-[12px] text-ink-muted">
+                        Risk {sample.score}/100 · {band.label}
                       </div>
-                    </motion.div>
-                  )}
-                </div>
+                    </div>
+                  </div>
+                  <div className="mt-4 text-[12px] font-semibold text-ink">What ChekueIT found</div>
+                  <ul className="mt-2 space-y-2">
+                    {sample.findings.map((f, i) => (
+                      <motion.li
+                        key={f.text}
+                        initial={reduce ? false : { opacity: 0, x: -6 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: reduce ? 0 : 0.08 * i }}
+                        className="flex items-start gap-2.5 text-[13px] text-ink leading-snug"
+                      >
+                        {f.ok ? (
+                          <CheckCircle2 className="size-[18px] text-risk-low shrink-0" weight="bold" />
+                        ) : (
+                          <AlertTriangle className="size-[18px] text-risk-high shrink-0" weight="bold" />
+                        )}
+                        <span className="min-w-0">{f.text}</span>
+                      </motion.li>
+                    ))}
+                  </ul>
+                  <div className="mt-4 rounded-2xl border border-line bg-surface p-3.5 text-[13px] text-ink leading-snug">
+                    <span className="font-semibold">What to do next: </span>
+                    {sample.next}
+                  </div>
+                </motion.div>
               )}
             </div>
           </div>
@@ -643,97 +907,117 @@ function Demo() {
   );
 }
 
-/* ----------------------------------------------------------------- Features */
-
-const FEATURES: Array<{ Icon: IconComponent; title: string; body: string }> = [
-  {
-    Icon: Globe,
-    title: 'Link checks',
-    body: 'Follows redirects safely, inspects TLS, domain age and lexical signals, and asks threat-intelligence providers such as Google Safe Browsing, URLhaus and OpenPhish.',
-  },
-  { Icon: QrCode, title: 'QR code scanning', body: 'Scan with your camera, or upload a photo or PDF. The decoded content is analysed before you open it.' },
-  {
-    Icon: FileCheck2,
-    title: 'Document checks',
-    body: 'Certificates, IDs, letters and receipts are reviewed for inconsistencies, embedded QR codes and, where the issuer publishes them, a match against their records.',
-  },
-  { Icon: ClipboardList, title: 'History and full results', body: 'Every check is saved with its findings, recommendations and limitations, so you can come back to it.' },
-  { Icon: Share2, title: 'Signed share links', body: 'Reports are signed on our server. Only signed reports can be shared, so a result cannot be faked under the ChekueIT name.' },
-  { Icon: Building2, title: 'Organizations', body: 'Publish the documents you issue so others can check them, and run link checks in bulk.' },
-  { Icon: Plug, title: 'Developer API', body: 'REST endpoints for links, QR codes and documents, with API keys, usage, signed webhooks and a playground.' },
-  { Icon: ShieldAlert, title: 'Risk alerts', body: 'High and Critical results are flagged the moment they come back, so they are hard to miss.' },
-];
-
-function Features() {
-  return (
-    <section id="features" className="scroll-mt-20 py-20 sm:py-28 border-t border-line">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        <SectionHead eyebrow="What it does" title="One place to check what you were sent." intro="Everything below is available in ChekueIT today." />
-        <div className="mt-12 grid gap-px bg-line border border-line rounded-[28px] overflow-hidden sm:grid-cols-2 lg:grid-cols-4">
-          {FEATURES.map((f, i) => (
-            <Reveal key={f.title} delay={(i % 4) * 0.05} className="bg-surface p-6 group">
-              <span className="size-10 rounded-full bg-brand-soft text-brand-soft-ink inline-flex items-center justify-center transition-transform duration-300 group-hover:-translate-y-0.5">
-                <f.Icon className="size-5" weight="bold" />
-              </span>
-              <h3 className="mt-4 text-[15px] font-semibold text-ink">{f.title}</h3>
-              <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">{f.body}</p>
-            </Reveal>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* -------------------------------------------------------------- How it works */
+/* ------------------------------------------------------------- How it works */
 
 function HowItWorks() {
-  const steps = [
-    { n: '01', title: 'Submit', body: 'Paste a link, scan or upload a QR code, or upload a document. You can add what it claims to be for extra context.' },
-    { n: '02', title: 'Analyze', body: 'The destination, content and file are checked against live signals and threat-intelligence providers. Private networks are never fetched.' },
-    { n: '03', title: 'Understand', body: 'You get a 0–100 risk score, a classification, plain-language findings and recommendations, and the limits of what could be checked.' },
+  const reduce = useReducedMotion();
+  const steps: Array<{ n: string; title: string; body: string; art: ReactNode }> = [
+    {
+      n: '01',
+      title: 'Submit',
+      body: 'Bring the link, QR code or document you want to check. Paste it, scan it or upload it.',
+      art: (
+        <div className="flex gap-2">
+          {[Globe, QrCode, FileCheck2].map((I, i) => (
+            <span key={i} className="size-11 rounded-2xl bg-surface border border-line inline-flex items-center justify-center text-ink">
+              <I className="size-5" />
+            </span>
+          ))}
+        </div>
+      ),
+    },
+    {
+      n: '02',
+      title: 'Verify',
+      body: 'ChekueIT examines it and looks for suspicious signs, such as a fake website or an edited document.',
+      art: (
+        <div className="w-full max-w-[180px] space-y-2">
+          {[78, 56, 92].map((w, i) => (
+            <div key={i} className="h-2.5 rounded-full bg-line overflow-hidden">
+              <motion.div
+                className="h-full rounded-full bg-brand/70"
+                initial={reduce ? false : { width: 0 }}
+                whileInView={{ width: `${w}%` }}
+                viewport={{ once: true }}
+                transition={{ duration: 1.1, delay: 0.2 + i * 0.2, ease: [0.22, 1, 0.36, 1] }}
+                style={reduce ? { width: `${w}%` } : undefined}
+              />
+            </div>
+          ))}
+        </div>
+      ),
+    },
+    {
+      n: '03',
+      title: 'Make an informed decision',
+      body: 'Understand the result, review what was found, and decide what to do next. The final decision is always yours.',
+      art: (
+        <div className="flex flex-col gap-1.5 items-start">
+          <Chip tone="low">
+            <CheckCircle2 className="size-3.5" weight="bold" /> Safe indicators found
+          </Chip>
+          <Chip tone="elevated">
+            <HelpCircle className="size-3.5" weight="bold" /> Verify further
+          </Chip>
+        </div>
+      ),
+    },
   ];
   return (
-    <section id="how" className="scroll-mt-20 py-20 sm:py-28 border-t border-line">
+    <section id="how" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        <SectionHead eyebrow="How it works" title="Three steps, no guesswork." />
-        <ol className="mt-12 grid gap-4 md:grid-cols-3">
+        <SectionHead eyebrow="How it works" title="Three simple steps." intro="No technical knowledge needed. If you can share a link or take a photo, you can use ChekueIT." />
+        <ol className="mt-10 sm:mt-12 grid grid-cols-1 gap-4 md:grid-cols-3">
           {steps.map((s, i) => (
-            <Reveal key={s.n} delay={i * 0.08} className="relative rounded-[28px] border border-line bg-surface p-6 sm:p-7">
-              <li className="list-none">
-                <div className="font-mono text-sm text-brand">{s.n}</div>
-                <h3 className="mt-6 text-xl font-semibold text-ink">{s.title}</h3>
-                <p className="mt-2 text-[14px] leading-relaxed text-ink-muted">{s.body}</p>
-              </li>
-            </Reveal>
+            <li key={s.n} className="list-none min-w-0">
+              <Reveal delay={i * 0.08} className="h-full rounded-[24px] sm:rounded-[28px] border border-line bg-surface overflow-hidden">
+                <div aria-hidden="true" className="h-28 sm:h-32 bg-sunken border-b border-line flex items-center justify-center px-6">
+                  {s.art}
+                </div>
+                <div className="p-5 sm:p-6">
+                  <div className="font-mono text-sm text-brand">{s.n}</div>
+                  <h3 className="mt-2 text-xl font-semibold text-ink">{s.title}</h3>
+                  <p className="mt-2 text-[14px] leading-relaxed text-ink-muted">{s.body}</p>
+                </div>
+              </Reveal>
+            </li>
           ))}
         </ol>
+        <Reveal className="mt-6 rounded-2xl bg-sunken px-4 sm:px-5 py-4 text-[13.5px] leading-relaxed text-ink-muted max-w-3xl">
+          <b className="text-ink">Good to know:</b> no automatic check can promise that something is genuine or completely safe. ChekueIT tells you what it found and
+          what it couldn’t check, so you can decide with more confidence.
+        </Reveal>
       </div>
     </section>
   );
 }
 
-/* --------------------------------------------------------------- Risk scale */
+/* ------------------------------------------------------------ Result scale */
 
-function RiskScale() {
+function ResultScale() {
   const [score, setScore] = useState(52);
   const band = bandOf(score);
   const style = BAND_STYLE[band.key];
+  const v = verdictOf(score);
   return (
-    <section id="risk" className="scroll-mt-20 py-20 sm:py-28 border-t border-line">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 grid lg:grid-cols-[1fr_1.2fr] gap-10 lg:gap-16 items-center">
+    <section id="results" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_1.2fr] gap-10 lg:gap-16 items-center">
         <SectionHead
-          eyebrow="Risk scale"
-          title="Every score lands in one of five bands."
-          intro="Drag the slider. These are the same thresholds ChekueIT uses to classify every link, QR code and document."
+          eyebrow="Understanding your result"
+          title="Every result comes with a score from 0 to 100."
+          intro="The higher the score, the more warning signs ChekueIT found. Slide to see what each level means."
         />
-        <Reveal className="rounded-[28px] border border-line bg-surface p-6 sm:p-8">
+        <Reveal className="rounded-[24px] sm:rounded-[28px] border border-line bg-surface p-5 sm:p-8 min-w-0">
           <div className="flex items-end justify-between gap-4">
             <div>
-              <div className="text-[12px] font-medium text-ink-faint">Risk score</div>
-              <div className="text-5xl font-semibold tabular-nums tracking-tight text-ink">{score}</div>
+              <div className="text-[12px] font-medium text-ink-faint">Score</div>
+              <div className="text-4xl sm:text-5xl font-semibold tabular-nums tracking-tight text-ink">{score}</div>
             </div>
-            <span className={cx('h-8 px-3.5 rounded-full inline-flex items-center text-sm font-semibold', style.soft, style.ink)}>{band.label}</span>
+            <span className={cx('h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[13px] font-semibold', style.soft, style.ink)}>
+              <v.Icon className="size-4 shrink-0" weight="bold" />
+              <span className="hidden min-[440px]:inline">{v.label}</span>
+              <span className="min-[440px]:hidden">{band.label}</span>
+            </span>
           </div>
           <div className="mt-6 relative">
             <div className="flex h-3 rounded-full overflow-hidden gap-0.5" aria-hidden="true">
@@ -747,9 +1031,9 @@ function RiskScale() {
               max={100}
               value={score}
               onChange={(e) => setScore(Number(e.target.value))}
-              aria-label="Risk score"
-              aria-valuetext={`${score}, ${band.label}`}
-              className="absolute inset-x-0 -top-1.5 w-full h-6 opacity-0 cursor-pointer"
+              aria-label="Score"
+              aria-valuetext={`${score}, ${band.label}: ${v.label}`}
+              className="absolute inset-x-0 -top-3 w-full h-9 opacity-0 cursor-pointer"
             />
             <div
               aria-hidden="true"
@@ -758,24 +1042,27 @@ function RiskScale() {
             />
           </div>
           <div className="mt-2 flex justify-between text-[11px] text-ink-faint tabular-nums" aria-hidden="true">
-            <span>0</span>
-            <span>20</span>
-            <span>40</span>
-            <span>60</span>
-            <span>80</span>
-            <span>100</span>
+            {[0, 20, 40, 60, 80, 100].map((n) => (
+              <span key={n}>{n}</span>
+            ))}
           </div>
-          <p className="mt-5 text-[14px] leading-relaxed text-ink-muted min-h-[44px]">{band.meaning}</p>
-          <ul className="mt-5 grid grid-cols-5 gap-1.5">
+          <p className="mt-5 text-[14px] leading-relaxed text-ink-muted min-h-[66px] sm:min-h-[44px]">{band.meaning}</p>
+          <ul className="mt-5 grid grid-cols-5 gap-1 sm:gap-1.5">
             {BANDS.map((b) => (
-              <li key={b.key}>
+              <li key={b.key} className="min-w-0">
                 <button
                   type="button"
                   onClick={() => setScore(Math.round((b.min + b.max) / 2))}
-                  className={cx('w-full rounded-2xl px-1.5 py-2 text-center border transition-colors', b.key === band.key ? cx(BAND_STYLE[b.key].soft, 'border-transparent') : 'border-line hover:bg-sunken')}
+                  aria-label={`${b.label}, ${b.min} to ${b.max}`}
+                  className={cx(
+                    'w-full min-w-0 rounded-xl sm:rounded-2xl px-0.5 sm:px-1.5 py-2 text-center border transition-colors',
+                    b.key === band.key ? cx(BAND_STYLE[b.key].soft, 'border-transparent') : 'border-line hover:bg-sunken'
+                  )}
                 >
-                  <div className={cx('text-[11px] sm:text-[12px] font-semibold', b.key === band.key ? BAND_STYLE[b.key].ink : 'text-ink')}>{b.label.replace(' Risk', '')}</div>
-                  <div className="text-[10px] sm:text-[11px] text-ink-faint tabular-nums">
+                  <div className={cx('text-[10px] min-[380px]:text-[11px] sm:text-[12px] font-semibold truncate', b.key === band.key ? BAND_STYLE[b.key].ink : 'text-ink')}>
+                    {b.label}
+                  </div>
+                  <div className="text-[9.5px] min-[380px]:text-[10px] sm:text-[11px] text-ink-faint tabular-nums">
                     {b.min}–{b.max}
                   </div>
                 </button>
@@ -788,33 +1075,218 @@ function RiskScale() {
   );
 }
 
-/* ---------------------------------------------------------------- Audiences */
+/* ----------------------------------------------------------------- Features */
 
-function Audiences() {
-  const items: Array<{ Icon: IconComponent; title: string; body: string; href: string; cta: string }> = [
-    { Icon: UserCheck, title: 'Individuals', body: 'Check links from SMS, email and WhatsApp, payment QR codes and documents people send you, before you click, pay or sign.', href: '/#/url', cta: 'Check a link' },
-    { Icon: Terminal, title: 'Developers', body: 'Add link, QR and document checks to your product with the REST API, API keys, signed webhooks and test-mode keys.', href: '/developers', cta: 'Read the docs' },
-    { Icon: Building2, title: 'Businesses', body: 'Screen payment receipts, supplier links and customer documents, and run link checks in bulk across your team.', href: '/#/documents', cta: 'Check a document' },
-    { Icon: Diploma, title: 'Institutions', body: 'Publish the certificates and letters you issue so anyone can check a copy against your records. Issuer features open after verification.', href: '/#/dashboard', cta: 'Open the app' },
-  ];
+const CAPABILITIES: Array<{ Icon: IconComponent; title: string; body: string }> = [
+  { Icon: UserCheck, title: 'Personal digital safety', body: 'Check what people send you on SMS, WhatsApp, email and social media, and keep a history of everything you’ve checked.' },
+  { Icon: Globe, title: 'Links and websites', body: 'See where a link really goes, how old the website is, and whether it has been reported for scams or stealing details.' },
+  { Icon: QrCode, title: 'QR codes', body: 'Scan with your camera, or upload a photo or PDF. ChekueIT shows what’s inside the code before you open it.' },
+  { Icon: FileCheck2, title: 'Documents', body: 'Certificates, IDs, letters, receipts and invoices are examined for signs of editing and details that don’t add up.' },
+  { Icon: Share2, title: 'Shareable reports', body: 'Send a result to family, friends or colleagues. Shared reports are signed by ChekueIT, so they can’t be faked.' },
+  { Icon: ClipboardList, title: 'Clear results', body: 'Every result explains what was found, what to do next, and what could not be checked, in plain language.' },
+];
+
+function Features() {
   return (
-    <section className="py-20 sm:py-28 border-t border-line">
+    <section id="features" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        <SectionHead eyebrow="Who it’s for" title="Built for everyone who has to decide what to trust." />
-        <div className="mt-12 grid gap-4 sm:grid-cols-2">
-          {items.map((a, i) => (
-            <Reveal key={a.title} delay={(i % 2) * 0.06}>
-              <a href={a.href} className="group block h-full rounded-[28px] border border-line bg-surface p-6 sm:p-7 hover:border-line-strong transition-colors">
-                <a.Icon className="size-6 text-brand" weight="bold" />
-                <h3 className="mt-5 text-lg font-semibold text-ink">{a.title}</h3>
-                <p className="mt-2 text-[14px] leading-relaxed text-ink-muted">{a.body}</p>
-                <span className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-brand">
-                  {a.cta} <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
-                </span>
-              </a>
+        <SectionHead eyebrow="Features" title="Everything you need to check before you trust." intro="All of this is available in ChekueIT today." />
+        <div className="mt-10 sm:mt-12 grid grid-cols-1 gap-px bg-line border border-line rounded-[24px] sm:rounded-[28px] overflow-hidden sm:grid-cols-2 lg:grid-cols-3">
+          {CAPABILITIES.map((f, i) => (
+            <Reveal key={f.title} delay={(i % 3) * 0.05} className="bg-surface p-5 sm:p-7 group">
+              <span className="size-10 rounded-full bg-brand-soft text-brand-soft-ink inline-flex items-center justify-center transition-transform duration-300 group-hover:-translate-y-0.5">
+                <f.Icon className="size-5" weight="bold" />
+              </span>
+              <h3 className="mt-4 text-[15px] font-semibold text-ink">{f.title}</h3>
+              <p className="mt-2 text-[13.5px] leading-relaxed text-ink-muted">{f.body}</p>
             </Reveal>
           ))}
         </div>
+        <Reveal className="mt-4 flex flex-wrap items-center gap-2 text-[13px] text-ink-muted">
+          <span className="h-6 px-2.5 rounded-full bg-sunken text-[11px] font-semibold inline-flex items-center text-ink-muted">Coming later</span>
+          Checking emails and text messages directly, without copying the link out first.
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------------------------------ Businesses & institutions */
+
+function Business({ signIn }: { signIn: SignIn }) {
+  const items: Array<{ Icon: IconComponent; title: string; body: string }> = [
+    { Icon: Layers, title: 'Check many links at once', body: 'Paste a list of supplier, partner or customer links and review them together.' },
+    { Icon: FileCheck2, title: 'Screen receipts and documents', body: 'Look for signs of editing before you release goods or accept paperwork.' },
+    {
+      Icon: Diploma,
+      title: 'Publish what you issue',
+      body: 'Schools and institutions can publish certificates and letters so anyone can confirm a copy is genuine. Available once your organisation is verified.',
+    },
+    { Icon: Plug, title: 'Build it into your systems', body: 'Your developers can add the same checks to your website, app or back office.' },
+  ];
+  return (
+    <section id="business" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-10 lg:gap-16 items-start">
+        <div className="min-w-0">
+          <SectionHead
+            eyebrow="For businesses and institutions"
+            title="Verification for your whole organisation."
+            intro="Protect your customers, staff and reputation from fake payments, forged documents and scam links."
+          />
+          <Reveal className="mt-8 flex flex-col min-[480px]:flex-row gap-3">
+            <StartButton signIn={signIn} label="Set up your organisation" />
+            <button type="button" onClick={() => scrollToId('pricing')} className={cx(BTN, BTN_SIZE, BTN_SECONDARY)}>
+              See business plans
+            </button>
+          </Reveal>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+          {items.map((it, i) => (
+            <Reveal key={it.title} delay={(i % 2) * 0.06} className="rounded-[24px] border border-line bg-surface p-5">
+              <it.Icon className="size-6 text-brand" weight="bold" />
+              <h3 className="mt-4 text-[15px] font-semibold text-ink">{it.title}</h3>
+              <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-muted">{it.body}</p>
+            </Reveal>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ Pricing */
+
+interface PublicPlan {
+  id: string;
+  audience: 'personal' | 'organization' | 'developer';
+  name: string;
+  description: string | null;
+  isFree: boolean;
+  priceMonthlyKobo: number;
+  priceYearlyKobo: number;
+  appMonthlyChecks: number | null;
+  liveMonthlyQuota?: number;
+}
+const naira = (kobo: number) =>
+  `₦${(kobo / 100).toLocaleString('en-NG', { maximumFractionDigits: kobo % 100 ? 2 : 0, minimumFractionDigits: kobo % 100 ? 2 : 0 })}`;
+const AUDIENCE_TABS: Array<{ key: PublicPlan['audience']; label: string; short: string }> = [
+  { key: 'personal', label: 'Personal', short: 'Personal' },
+  { key: 'organization', label: 'Businesses & institutions', short: 'Business' },
+  { key: 'developer', label: 'Developers', short: 'Developers' },
+];
+
+function Pricing({ signIn }: { signIn: SignIn }) {
+  const [data, setData] = useState<{ plans: PublicPlan[]; vatPercent: number | null } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [audience, setAudience] = useState<PublicPlan['audience']>('personal');
+  const [yearly, setYearly] = useState(false);
+  useEffect(() => {
+    let off = false;
+    fetch('/api/public-plans', { headers: { Accept: 'application/json' } })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d) => {
+        if (!off) setData(d);
+      })
+      .catch(() => {
+        if (!off) setFailed(true);
+      });
+    return () => {
+      off = true;
+    };
+  }, []);
+  const plans = (data?.plans ?? []).filter((p) => p.audience === audience).sort((a, b) => a.priceMonthlyKobo - b.priceMonthlyKobo);
+  const fmt = (n: number) => n.toLocaleString('en-NG');
+  return (
+    <section id="pricing" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6">
+        <SectionHead
+          eyebrow="Pricing"
+          title="Start free. Upgrade when you need more."
+          intro={
+            <>
+              Prices in Naira{data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Pay yearly and save 10%. Cancel any time and keep your
+              plan until the end of the period.
+            </>
+          }
+        />
+        <Reveal className="mt-8 flex flex-col sm:flex-row sm:items-center gap-3">
+          <div role="tablist" aria-label="Plans for" className="flex gap-1 p-1 rounded-full bg-sunken w-full sm:w-auto">
+            {AUDIENCE_TABS.map((t) => (
+              <button
+                key={t.key}
+                role="tab"
+                aria-selected={audience === t.key}
+                onClick={() => setAudience(t.key)}
+                className={cx(
+                  'h-10 px-3 sm:px-4 rounded-full text-[13px] font-medium whitespace-nowrap flex-1 sm:flex-none transition-colors',
+                  audience === t.key ? 'bg-surface text-ink' : 'text-ink-muted hover:text-ink'
+                )}
+              >
+                <span className="sm:hidden">{t.short}</span>
+                <span className="hidden sm:inline">{t.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-1 p-1 rounded-full bg-sunken self-start sm:ml-auto" role="group" aria-label="Billing period">
+            {[false, true].map((y) => (
+              <button
+                key={String(y)}
+                type="button"
+                aria-pressed={yearly === y}
+                onClick={() => setYearly(y)}
+                className={cx('h-9 px-4 rounded-full text-[13px] font-medium transition-colors', yearly === y ? 'bg-surface text-ink' : 'text-ink-muted hover:text-ink')}
+              >
+                {y ? 'Yearly · save 10%' : 'Monthly'}
+              </button>
+            ))}
+          </div>
+        </Reveal>
+
+        {failed ? (
+          <p className="mt-8 text-[14px] text-ink-muted">Prices couldn’t load right now. You’ll see every plan after you sign in.</p>
+        ) : !data ? (
+          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" aria-hidden="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-64 rounded-[24px] border border-line bg-surface animate-pulse" />
+            ))}
+          </div>
+        ) : (
+          <div className={cx('mt-8 grid grid-cols-1 sm:grid-cols-2 gap-3', plans.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
+            {plans.map((p, i) => {
+              const featured = !p.isFree && i === Math.min(1, plans.length - 1);
+              const price = yearly ? p.priceYearlyKobo : p.priceMonthlyKobo;
+              return (
+                <div key={p.id} className={cx('rounded-[24px] border bg-surface p-5 sm:p-6 flex flex-col min-w-0', featured ? 'border-brand' : 'border-line')}>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[16px] font-semibold text-ink">{p.name}</h3>
+                    {featured && <span className="h-6 px-2.5 rounded-full bg-brand-soft text-brand-soft-ink text-[11px] font-semibold inline-flex items-center">Popular</span>}
+                  </div>
+                  <div className="mt-4 flex items-baseline gap-1.5 flex-wrap">
+                    <span className="text-3xl font-semibold tracking-tight text-ink tabular-nums">{p.isFree ? '₦0' : naira(price)}</span>
+                    <span className="text-[13px] text-ink-faint">{p.isFree ? 'forever' : yearly ? '/ year' : '/ month'}</span>
+                  </div>
+                  {!p.isFree && yearly && <div className="mt-1 text-[12px] text-ink-faint">{naira(Math.round(price / 12))} a month, billed yearly</div>}
+                  <ul className="mt-5 space-y-2 text-[13.5px] text-ink flex-1">
+                    <li className="flex gap-2">
+                      <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                      {p.appMonthlyChecks == null ? 'Unlimited checks' : `${fmt(p.appMonthlyChecks)} checks a month`}
+                    </li>
+                    {p.liveMonthlyQuota != null && p.audience !== 'personal' && (
+                      <li className="flex gap-2">
+                        <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                        {fmt(p.liveMonthlyQuota)} API requests a month
+                      </li>
+                    )}
+                    {p.description && <li className="text-[13px] text-ink-muted leading-relaxed pt-1">{p.description}</li>}
+                  </ul>
+                  <button type="button" onClick={signIn.signIn} disabled={signIn.busy} className={cx(BTN, 'mt-6 h-11 px-5 w-full', featured ? BTN_PRIMARY : BTN_SECONDARY)}>
+                    {p.isFree ? 'Start free' : `Choose ${p.name}`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -836,7 +1308,7 @@ function CopyButton({ text }: { text: string }) {
           // clipboard blocked: nothing to do
         }
       }}
-      className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-muted hover:text-ink hover:bg-sunken"
+      className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-medium text-white/70 hover:text-white hover:bg-white/10"
       aria-label={copied ? 'Copied' : 'Copy code'}
     >
       {copied ? <Check className="size-3.5" weight="bold" /> : <Copy className="size-3.5" />}
@@ -850,38 +1322,35 @@ function Developers() {
   const [tab, setTab] = useState<'request' | 'response'>('request');
   const code = useMemo(
     () => ({
-      request: `curl -X POST "${base}/verify/url" \\\n  -H "Authorization: Bearer $CHEKUEIT_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{
-    "url": "https://example.com",
-    "intended_purpose": "Company homepage"
-  }'`,
+      request: `curl -X POST "${base}/verify/url" \\\n  -H "Authorization: Bearer $CHEKUEIT_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "url": "https://example.com",\n    "intended_purpose": "Company homepage"\n  }'`,
       response: JSON.stringify({ success: true, data: exampleUrlVerification, meta: exampleMeta }, null, 2),
     }),
     [base]
   );
   return (
-    <section id="developers" className="scroll-mt-20 py-20 sm:py-28 border-t border-line">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 grid lg:grid-cols-[1fr_1.3fr] gap-10 lg:gap-14 items-start">
-        <div>
+    <section id="developers" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_1.3fr] gap-10 lg:gap-14 items-start">
+        <div className="min-w-0">
           <SectionHead
             eyebrow="For developers"
-            title="One request. A result you can act on."
-            intro="POST a link, QR code or document and get a verdict, a 0–100 risk score, findings and limitations in a stable JSON shape. Use test-mode keys while you build."
+            title="Add verification to your product."
+            intro="A REST API for link, QR code and document verification. Each response has a verdict, a 0–100 risk score, findings and limitations in a stable JSON shape. Scoped API keys, signed webhooks and test-mode keys included."
           />
-          <Reveal className="mt-8 flex flex-wrap gap-3">
-            <PillLink href="/developers/docs/quickstart" primary>
-              Quickstart <ArrowRight className="size-4" />
-            </PillLink>
-            <PillLink href="/developers/docs/api-reference">API reference</PillLink>
+          <Reveal className="mt-8 flex flex-col min-[480px]:flex-row gap-3">
+            <LinkButton href="/developers/docs/quickstart" primary>
+              Read the quickstart <ArrowRight className="size-4" />
+            </LinkButton>
+            <LinkButton href="/developers/docs/api-reference">API reference</LinkButton>
           </Reveal>
-          <Reveal className="mt-8 grid grid-cols-2 gap-3 text-[13px]">
+          <Reveal className="mt-8 grid grid-cols-1 min-[420px]:grid-cols-2 gap-2.5 text-[13px]">
             {['POST /verify/url', 'POST /verify/qr', 'POST /verify/document', 'GET /verifications/{id}'].map((e) => (
-              <div key={e} className="font-mono text-ink-muted px-3 h-9 inline-flex items-center rounded-full border border-line truncate">
+              <div key={e} className="font-mono text-ink-muted px-3.5 h-10 inline-flex items-center rounded-full border border-line truncate">
                 {e}
               </div>
             ))}
           </Reveal>
         </div>
-        <Reveal className="rounded-[28px] border border-line bg-[#0b1220] text-[#e8ecf2] overflow-hidden">
+        <Reveal className="rounded-[24px] sm:rounded-[28px] border border-line bg-[#0b1220] text-[#e8ecf2] overflow-hidden min-w-0">
           <div className="flex items-center gap-1 px-3 h-12 border-b border-white/10">
             {(['request', 'response'] as const).map((t) => (
               <button
@@ -895,11 +1364,11 @@ function Developers() {
               </button>
             ))}
             <span className="ml-2 text-[11px] text-white/40 hidden sm:inline">{tab === 'request' ? 'cURL' : '200 OK · documented example'}</span>
-            <div className="ml-auto [&_button]:text-white/70 [&_button:hover]:text-white [&_button:hover]:bg-white/10">
+            <div className="ml-auto">
               <CopyButton text={code[tab]} />
             </div>
           </div>
-          <pre className="p-5 text-[12.5px] leading-relaxed font-mono overflow-auto h-[380px]">
+          <pre className="p-4 sm:p-5 text-[11.5px] sm:text-[12.5px] leading-relaxed font-mono overflow-auto scrollbar-on-dark h-[320px] sm:h-[380px]">
             <code>{code[tab]}</code>
           </pre>
         </Reveal>
@@ -911,23 +1380,55 @@ function Developers() {
 /* -------------------------------------------------------------------- Trust */
 
 function Trust() {
-  const items: Array<{ Icon: IconComponent; title: string; body: string }> = [
-    { Icon: Lock, title: 'Private networks are never fetched', body: 'Links that resolve to private or reserved addresses are blocked before any request is made.' },
-    { Icon: ShieldCheck, title: 'Signed reports', body: 'Each report is signed on the server, and share links only work for reports with a valid signature.' },
-    { Icon: AlertTriangle, title: 'Honest limitations', body: 'If a provider did not answer, the result says so. A missing check is never reported as clean.' },
-    { Icon: CheckCircle2, title: 'Card details stay with Paystack', body: 'Subscriptions are paid on Paystack’s checkout page. ChekueIT never receives your card number.' },
+  const items: Array<{ title: string; body: string }> = [
+    { title: 'We tell you what we couldn’t check', body: 'If part of a check couldn’t be completed, the result says so. A missing check is never shown as safe.' },
+    { title: 'Results can’t be faked', body: 'Reports are signed by ChekueIT, and only signed reports can be shared under our name.' },
+    { title: 'Private networks stay private', body: 'ChekueIT refuses links that point into private or internal networks instead of opening them.' },
+    { title: 'Card details stay with Paystack', body: 'Subscriptions are paid on Paystack’s secure page. ChekueIT never sees your card number.' },
   ];
   return (
-    <section className="py-20 sm:py-28 border-t border-line">
+    <section className="py-16 sm:py-28 border-t border-line">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        <SectionHead eyebrow="Trust and security" title="How we keep results honest." />
-        <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <SectionHead eyebrow="Honest by design" title="Built to earn your trust, not demand it." />
+        <div className="mt-10 sm:mt-12 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {items.map((t, i) => (
-            <Reveal key={t.title} delay={i * 0.05} className="rounded-[28px] border border-line bg-surface p-6">
-              <t.Icon className="size-6 text-brand" weight="bold" />
-              <h3 className="mt-4 text-[15px] font-semibold text-ink">{t.title}</h3>
-              <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">{t.body}</p>
+            <Reveal key={t.title} delay={i * 0.05} className="rounded-[24px] border border-line bg-surface p-5 sm:p-6">
+              <div className="font-mono text-[12px] text-brand">0{i + 1}</div>
+              <h3 className="mt-3 text-[15px] font-semibold text-ink">{t.title}</h3>
+              <p className="mt-2 text-[13.5px] leading-relaxed text-ink-muted">{t.body}</p>
             </Reveal>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------------- FAQ */
+
+function Faq() {
+  const items: Array<[string, string]> = [
+    ['Do I need to be technical to use ChekueIT?', 'No. Paste a link, scan a QR code or upload a document, and you’ll get a result in plain language with a suggested next step.'],
+    ['Is it free?', 'Yes. Every account starts on a free plan with a monthly number of checks. Paid plans add more.'],
+    [
+      'Does a good result mean it’s definitely safe?',
+      'No automatic check can guarantee that. ChekueIT shows the warning signs it found and anything it couldn’t check, so you can make a better-informed decision.',
+    ],
+    ['How do I sign in?', 'With your Google account. Your first sign-in creates your ChekueIT account, then a short setup asks how you’ll use it.'],
+  ];
+  return (
+    <section id="faq" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6">
+        <SectionHead eyebrow="Questions" title="Common questions" />
+        <div className="mt-8 border-t border-line">
+          {items.map(([q, a]) => (
+            <details key={q} className="group border-b border-line">
+              <summary className="min-h-14 py-4 flex items-center justify-between gap-4 cursor-pointer text-[15px] font-medium text-ink">
+                {q}
+                <ChevronDown className="size-4 shrink-0 text-ink-faint transition-transform group-open:rotate-180" />
+              </summary>
+              <p className="pb-5 -mt-1 text-[14px] leading-relaxed text-ink-muted">{a}</p>
+            </details>
           ))}
         </div>
       </div>
@@ -937,30 +1438,24 @@ function Trust() {
 
 /* ---------------------------------------------------------------- Final CTA */
 
-function FinalCta({ signIn }: { signIn: ReturnType<typeof useSignIn> }) {
+function FinalCta({ signIn }: { signIn: SignIn }) {
   return (
-    <section className="py-20 sm:py-28 border-t border-line">
+    <section className="py-16 sm:py-28 border-t border-line">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        <Reveal className="relative overflow-hidden rounded-[36px] bg-brand text-brand-ink px-6 py-14 sm:px-14 sm:py-20 text-center">
-          <div aria-hidden="true" className="absolute inset-0 opacity-20" style={{ backgroundImage: 'radial-gradient(circle at 20% 0%, white, transparent 45%), radial-gradient(circle at 90% 100%, white, transparent 40%)' }} />
-          <h2 className="relative text-3xl sm:text-5xl font-semibold tracking-tight text-balance">
-            Before you click. Before you scan. Before you trust.
-          </h2>
-          <p className="relative mt-4 text-base opacity-85 max-w-xl mx-auto">Run your first check now. No account needed to start.</p>
-          <div className="relative mt-8 flex flex-wrap justify-center gap-3">
-            <a href="/#/url" className="h-11 px-5 rounded-full bg-brand-ink text-brand text-sm font-medium inline-flex items-center gap-2 hover:opacity-90">
-              Check a link <ArrowRight className="size-4" />
-            </a>
-            <button
-              type="button"
-              onClick={signIn.signIn}
-              disabled={signIn.busy}
-              className="h-11 px-5 rounded-full border border-current/30 text-sm font-medium inline-flex items-center gap-2 hover:bg-white/10 disabled:opacity-60"
-            >
+        <Reveal className="relative overflow-hidden rounded-[28px] sm:rounded-[36px] bg-brand text-brand-ink px-5 py-12 sm:px-14 sm:py-20 text-center">
+          <div aria-hidden="true" className="absolute inset-0 opacity-[0.12]" style={{ backgroundImage: 'radial-gradient(currentColor 1px, transparent 1px)', backgroundSize: '18px 18px' }} />
+          <h2 className="relative text-[28px] leading-tight sm:text-5xl font-semibold tracking-tight text-balance">Before you click. Before you scan. Before you trust.</h2>
+          <p className="relative mt-3 text-xl sm:text-2xl font-medium opacity-90">Verify with ChekueIT.</p>
+          <div className="relative mt-8 flex flex-col min-[480px]:flex-row justify-center gap-3">
+            <button type="button" onClick={signIn.signIn} disabled={signIn.busy} className={cx(BTN, BTN_SIZE, 'bg-brand-ink text-brand hover:opacity-90')}>
               {signIn.busy ? <Loader2 className="size-4 animate-spin" /> : null}
-              Sign in with Google
+              Start verifying <ArrowRight className="size-4" />
+            </button>
+            <button type="button" onClick={() => scrollToId('how')} className={cx(BTN, BTN_SIZE, 'border border-current/30 hover:bg-white/10')}>
+              Learn how it works
             </button>
           </div>
+          <SignInError signIn={signIn} className="relative mt-3 !text-brand-ink" />
         </Reveal>
       </div>
     </section>
@@ -970,25 +1465,58 @@ function FinalCta({ signIn }: { signIn: ReturnType<typeof useSignIn> }) {
 /* ------------------------------------------------------------------- Footer */
 
 function Footer() {
+  const scrollLinks: Array<[string, string]> = [
+    ['How it works', 'how'],
+    ['Features', 'features'],
+    ['For businesses', 'business'],
+    ['Pricing', 'pricing'],
+    ['Questions', 'faq'],
+  ];
   const cols: Array<{ title: string; links: Array<[string, string]> }> = [
-    { title: 'Product', links: [['Check a link', '/#/url'], ['Scan a QR code', '/#/qr'], ['Check a document', '/#/documents'], ['Open the app', '/#/dashboard']] },
-    { title: 'Developers', links: [['Developer portal', '/developers'], ['Quickstart', '/developers/docs/quickstart'], ['API reference', '/developers/docs/api-reference'], ['Webhooks', '/developers/docs/webhooks']] },
-    { title: 'Resources', links: [['Security', '/developers/docs/security'], ['Changelog', '/developers/docs/changelog'], ['Status', '/status']] },
+    {
+      title: 'Developers',
+      links: [
+        ['Developer portal', '/developers'],
+        ['Quickstart', '/developers/docs/quickstart'],
+        ['API reference', '/developers/docs/api-reference'],
+        ['Webhooks', '/developers/docs/webhooks'],
+      ],
+    },
+    {
+      title: 'Resources',
+      links: [
+        ['Security', '/developers/docs/security'],
+        ['Changelog', '/developers/docs/changelog'],
+        ['System status', '/status'],
+      ],
+    },
   ];
   return (
     <footer className="border-t border-line">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-14 grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
-        <div>
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-14 grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
+        <div className="col-span-2 lg:col-span-1">
           <a href="/" className="flex items-center gap-2" aria-label="ChekueIT home">
             <LogoMark className="size-7" />
             <span className="font-semibold text-ink">ChekueIT</span>
           </a>
-          <p className="mt-3 text-[13px] text-ink-muted max-w-xs">Verify Before You Trust.</p>
+          <p className="mt-3 text-[13px] text-ink-muted max-w-xs">Verify Before You Trust. Check links, QR codes and documents before you act on them.</p>
         </div>
+        <nav aria-label="Product">
+          <div className="text-[12px] font-semibold text-ink">Product</div>
+          <ul className="mt-3 space-y-2.5">
+            {scrollLinks.map(([label, id]) => (
+              <li key={id}>
+                <button type="button" onClick={() => scrollToId(id)} className="text-[13px] text-ink-muted hover:text-ink text-left">
+                  {label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
         {cols.map((c) => (
           <nav key={c.title} aria-label={c.title}>
             <div className="text-[12px] font-semibold text-ink">{c.title}</div>
-            <ul className="mt-3 space-y-2">
+            <ul className="mt-3 space-y-2.5">
               {c.links.map(([label, href]) => (
                 <li key={href}>
                   <a href={href} className="text-[13px] text-ink-muted hover:text-ink">
@@ -1000,7 +1528,7 @@ function Footer() {
           </nav>
         ))}
       </div>
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-10 text-[12px] text-ink-faint">© {new Date().getFullYear()} ChekueIT</div>
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-[max(2.5rem,env(safe-area-inset-bottom))] text-[12px] text-ink-faint">© {new Date().getFullYear()} ChekueIT</div>
     </footer>
   );
 }
@@ -1010,23 +1538,33 @@ function Footer() {
 export default function Landing() {
   const signIn = useSignIn();
   useEffect(() => {
-    document.title = 'ChekueIT — Verify links, QR codes and documents before you trust them';
+    document.title = 'ChekueIT — Check links, QR codes and documents before you trust them';
   }, []);
   return (
     <div className="min-h-dvh bg-canvas text-ink">
-      <a href="#landing-main" onClick={(e) => { e.preventDefault(); document.getElementById('landing-main')?.focus(); }} className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:h-10 focus:px-4 focus:rounded-full focus:bg-brand focus:text-brand-ink focus:inline-flex focus:items-center">
+      <a
+        href="#landing-main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('landing-main')?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:h-10 focus:px-4 focus:rounded-full focus:bg-brand focus:text-brand-ink focus:inline-flex focus:items-center"
+      >
         Skip to content
       </a>
       <Header signIn={signIn} />
       <main id="landing-main" tabIndex={-1} className="outline-none">
         <Hero signIn={signIn} />
-        <Demo />
-        <Features />
+        <Situations />
+        <Demo signIn={signIn} />
         <HowItWorks />
-        <RiskScale />
-        <Audiences />
+        <ResultScale />
+        <Features />
+        <Business signIn={signIn} />
+        <Pricing signIn={signIn} />
         <Developers />
         <Trust />
+        <Faq />
         <FinalCta signIn={signIn} />
       </main>
       <Footer />
