@@ -23,6 +23,7 @@ export function SettingsView({
   onClearGuestHistory,
   onSignIn,
   onSignOut,
+  onChangeAccountType,
 }: {
   profile: UserProfileDoc | null;
   role: UserRole;
@@ -32,6 +33,7 @@ export function SettingsView({
   onClearGuestHistory: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
+  onChangeAccountType: () => void;
 }) {
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [retentionDays, setRetentionDays] = useState(profile?.retentionDays || 90);
@@ -144,7 +146,7 @@ export function SettingsView({
         </div>
       </div>
 
-      {profile && <ExperienceCard profile={profile} onProfileUpdated={onProfileUpdated} />}
+      {profile && <ExperienceCard profile={profile} onProfileUpdated={onProfileUpdated} onChangeAccountType={onChangeAccountType} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Account & Role Panel */}

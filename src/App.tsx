@@ -15,6 +15,7 @@ import { SettingsView, type ThemeMode } from './components/SettingsView';
 import { UrlCheckerView } from './components/UrlCheckerView';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
+import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import { NAV, canSee } from './components/shell/nav';
 import { BottomTabBar, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
 import { useHashRoute } from './lib/router';
@@ -55,6 +56,8 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   /** True once the stored session has been checked, so guests aren't prompted mid-restore. */
   const [authResolved, setAuthResolved] = useState(false);
+  /** Settings → "Change account type" opens the onboarding wizard in its cancellable mode. */
+  const [accountTypeChangeOpen, setAccountTypeChangeOpen] = useState(false);
 
   const [records, setRecords] = useState<UnifiedVerificationRecord[]>(() => loadGuestVerifications());
   const [selectedReport, setSelectedReport] = useState<UnifiedVerificationRecord | null>(null);
@@ -173,8 +176,11 @@ export default function App() {
           // Non-blocking audit log write
         }
 
-        const remoteRecords = await fetchVerificationsFromFirestore(user.uid, syncedProfile.role);
-        setRecords(remoteRecords);
+        // Until onboarding is done the data API answers onboarding_required; records load after setup.
+        if (!syncedProfile.onboarding?.required) {
+          const remoteRecords = await fetchVerificationsFromFirestore(user.uid, syncedProfile.role);
+          setRecords(remoteRecords);
+        }
       } catch (err) {
         setAuthError(err instanceof Error ? err.message : 'Unable to sync account profile.');
       }
@@ -444,6 +450,21 @@ export default function App() {
     }
   };
 
+  const onboardingRequired = profile?.onboarding?.required === true;
+
+  const handleOnboardingDone = async (next: UserProfileDoc, accountType: string) => {
+    setProfile(next);
+    setAccountTypeChangeOpen(false);
+    setActivePage(accountType === 'developer' ? 'integrations' : accountType === 'business' || accountType === 'institution' ? 'organization' : 'dashboard', { replace: true });
+    if (authUser) {
+      try {
+        setRecords(await fetchVerificationsFromFirestore(authUser.uid, next.role));
+      } catch {
+        // History loads on the next visit; setup itself succeeded.
+      }
+    }
+  };
+
   const activeNav = NAV[activePage];
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   const shellUser = {
@@ -463,7 +484,9 @@ export default function App() {
   }, [activeNav, features, authResolved, authUser, profile, authError, setActivePage]);
 
   return (
-    <div className="min-h-dvh flex bg-canvas text-ink">
+    <>
+    {/* While setup is required the app behind the overlay is inert: no clicks, focus or screen-reader access. */}
+    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || accountTypeChangeOpen}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-full focus:bg-brand focus:text-brand-ink"
@@ -619,6 +642,7 @@ export default function App() {
                 onClearGuestHistory={handleClearGuestCache}
                 onSignIn={handleSignIn}
                 onSignOut={handleSignOut}
+                onChangeAccountType={() => setAccountTypeChangeOpen(true)}
               />
             )}
           </ErrorBoundary>
@@ -680,5 +704,15 @@ export default function App() {
         pageContext={activeNav.label}
       />
     </div>
+    {profile && (onboardingRequired || accountTypeChangeOpen) && (
+      <OnboardingOverlay
+        profile={profile}
+        mode={onboardingRequired ? 'required' : 'change'}
+        onDone={handleOnboardingDone}
+        onCancel={() => setAccountTypeChangeOpen(false)}
+        onSignOut={handleSignOut}
+      />
+    )}
+    </>
   );
 }

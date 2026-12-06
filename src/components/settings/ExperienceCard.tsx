@@ -1,46 +1,33 @@
 import { useState } from 'react';
-import { Building2, Plug, UserCheck } from '../ui/icons';
+import { ACCOUNT_TYPES } from '../../shared/onboarding';
+import { Plug, UserCheck } from '../ui/icons';
 import { Button, Card, CardHeader, Notice } from '../ui/primitives';
-import { refreshProfile, setDeveloperTools, updateUserProfileSettings, type UserProfileDoc } from '../../lib/storageService';
+import { setDeveloperTools, type UserProfileDoc } from '../../lib/storageService';
 
 /**
- * Lets a signed-in user choose how ChekueIT looks for them: personal or
- * business, and whether developer tools are on. The server decides what each
- * choice unlocks; nothing here grants access by itself.
+ * Shows the account type (set during onboarding) with a way to change it, and
+ * the developer tools switch, so a personal account can add API access later
+ * without losing anything. The server decides what each choice unlocks.
  */
 export function ExperienceCard({
   profile,
   onProfileUpdated,
+  onChangeAccountType,
 }: {
   profile: UserProfileDoc;
   onProfileUpdated: (next: UserProfileDoc) => void;
+  onChangeAccountType: () => void;
 }) {
-  const [busy, setBusy] = useState<'type' | 'dev' | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const isAdmin = profile.role === 'admin';
-  const accountType: 'user' | 'business' = profile.role === 'business' ? 'business' : 'user';
   const devOn = profile.developerEnabled === true;
-
-  const changeType = async (next: 'user' | 'business') => {
-    if (next === accountType || busy) return;
-    setBusy('type');
-    setError(null);
-    setNotice(null);
-    try {
-      await updateUserProfileSettings(profile.uid, { role: next }, profile.email);
-      onProfileUpdated(await refreshProfile());
-      setNotice(next === 'business' ? 'Business tools are now in your menu.' : 'Switched to a personal account.');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not change the account type.');
-    } finally {
-      setBusy(null);
-    }
-  };
+  const typeLabel = ACCOUNT_TYPES.find((t) => t.value === profile.accountType)?.label;
 
   const toggleDev = async () => {
     if (busy) return;
-    setBusy('dev');
+    setBusy(true);
     setError(null);
     setNotice(null);
     try {
@@ -49,64 +36,44 @@ export function ExperienceCard({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not change developer tools.');
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
-  };
-
-  const option = (value: 'user' | 'business', title: string, text: string, Icon: typeof UserCheck) => {
-    const active = accountType === value;
-    return (
-      <button
-        type="button"
-        role="radio"
-        aria-checked={active}
-        disabled={busy !== null || isAdmin}
-        onClick={() => changeType(value)}
-        className={`flex-1 text-left rounded-2xl border p-4 transition-colors disabled:opacity-60 ${
-          active ? 'border-brand bg-brand-soft/40' : 'border-line hover:border-line-strong'
-        }`}
-      >
-        <span className="flex items-center gap-2 text-sm font-medium text-ink">
-          <Icon weight={active ? 'bold' : 'outline'} className="size-4 text-brand" />
-          {title}
-        </span>
-        <span className="block text-[13px] text-ink-muted mt-1 leading-5">{text}</span>
-      </button>
-    );
   };
 
   return (
     <Card>
-      <CardHeader title="How you use ChekueIT" description="Choose what appears in your menu. You can change this at any time and keep your history." />
+      <CardHeader title="How you use ChekueIT" description="This decides what appears in your menu. Changing it keeps your history." />
 
-      <div role="radiogroup" aria-label="Account type" className="mt-4 flex flex-col sm:flex-row gap-3">
-        {option('user', 'Personal', 'Check documents, QR codes and links before you trust them.', UserCheck)}
-        {option('business', 'Business or organisation', 'Manage checks for a team and register the documents your organisation issues.', Building2)}
-      </div>
-      {isAdmin && <p className="text-[13px] text-ink-muted mt-2">Administrator accounts have every tool turned on.</p>}
-
-      <div className="mt-5 pt-5 border-t border-line flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-sm font-medium text-ink">
-            <Plug weight={devOn ? 'bold' : 'outline'} className="size-4 text-brand" />
-            Developer tools
-          </div>
-          <p className="text-[13px] text-ink-muted mt-1 leading-5">
-            For connecting ChekueIT to your own app or website with API keys. Most people don't need this.
-          </p>
+      <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+        <div className="flex items-center gap-2 text-sm text-ink min-w-0">
+          <UserCheck weight="bold" className="size-4 text-brand shrink-0" />
+          <span className="truncate">
+            {isAdmin ? 'Administrator: every tool is turned on.' : typeLabel ?? 'Not set yet'}
+          </span>
         </div>
-        <Button
-          variant={devOn ? 'secondary' : 'primary'}
-          size="sm"
-          loading={busy === 'dev'}
-          disabled={busy !== null}
-          onClick={toggleDev}
-          role="switch"
-          aria-checked={devOn}
-        >
-          {devOn ? 'Turn off' : 'Turn on'}
-        </Button>
+        {!isAdmin && (
+          <Button size="sm" onClick={onChangeAccountType}>
+            Change account type
+          </Button>
+        )}
       </div>
+
+      {!isAdmin && (
+        <div className="mt-5 pt-5 border-t border-line flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-sm font-medium text-ink">
+              <Plug weight={devOn ? 'bold' : 'outline'} className="size-4 text-brand" />
+              Developer tools
+            </div>
+            <p className="text-[13px] text-ink-muted mt-1 leading-5">
+              For connecting ChekueIT to your own app or website with API keys. Most people don't need this.
+            </p>
+          </div>
+          <Button variant={devOn ? 'secondary' : 'primary'} size="sm" loading={busy} disabled={busy} onClick={toggleDev} role="switch" aria-checked={devOn}>
+            {devOn ? 'Turn off' : 'Turn on'}
+          </Button>
+        </div>
+      )}
 
       {notice && <Notice tone="low" className="mt-4">{notice}</Notice>}
       {error && <Notice tone="critical" className="mt-4">{error}</Notice>}

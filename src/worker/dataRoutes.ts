@@ -22,6 +22,7 @@ import {
 import { EVENT_DESCRIPTIONS, WEBHOOK_EVENTS, deliver, encryptSecret, enqueueEvent, newWebhookSecret, validateWebhookUrl } from '../server/webhooks.ts';
 import { hasGlobalDataAccess, isAdminRole, permissionsFor, type AdminRole } from '../server/rbac.ts';
 import { featuresFor, type Feature } from '../server/entitlements.ts';
+import { validateOnboarding } from '../server/onboarding.ts';
 
 type Role = 'user' | 'business' | 'admin';
 /** isAdmin = platform-wide data access (SUPER_ADMIN / ADMIN). adminRole drives /api/admin permissions. */
@@ -67,11 +68,13 @@ export async function loadAccess(uid: string): Promise<{
   suspended: boolean;
   suspendedReason: string | null;
   features: Feature[];
+  /** True for a non-exempt account that hasn't finished onboarding (ADMIN / SUPER_ADMIN are exempt). */
+  onboardingRequired: boolean;
 }> {
   const sql = db();
   const [r] = await sql`
     SELECT (SELECT role FROM admin_roles WHERE user_id = ${uid}) AS admin_role,
-           u.status, u.suspended_reason, u.role AS account_type, u.developer_enabled,
+           u.status, u.suspended_reason, u.role AS account_type, u.developer_enabled, u.onboarding_completed_at,
            (SELECT access FROM api_accounts WHERE user_id = ${uid}) AS api_access,
            EXISTS (SELECT 1 FROM organization_members WHERE user_id = ${uid}) AS org_member
     FROM (SELECT 1) one LEFT JOIN app_users u ON u.id = ${uid}`;
@@ -87,8 +90,16 @@ export async function loadAccess(uid: string): Promise<{
       orgMember: r?.org_member === true,
       adminRole,
     }),
+    onboardingRequired: !hasGlobalDataAccess(adminRole) && !r?.onboarding_completed_at,
   };
 }
+
+/**
+ * Data routes a signed-in user may call before finishing onboarding: loading
+ * the profile, submitting onboarding, recording the sign-in event. Everything
+ * else under /api/data answers 403 onboarding_required until it is done.
+ */
+const ONBOARDING_OPEN = new Set(['/me/sync', '/me/onboarding', '/audit-logs']);
 
 /** True when the uid holds an admin role (used by non-data routes, e.g. provider probes). */
 export async function isAdminUser(uid: string): Promise<boolean> {
@@ -146,6 +157,10 @@ export const requireUser: MiddlewareHandler<DataEnv> = async (c, next) => {
       403
     );
   }
+  const dataPath = c.req.path.startsWith('/api/data/') ? c.req.path.slice('/api/data'.length) : null;
+  if (access.onboardingRequired && dataPath !== null && !ONBOARDING_OPEN.has(dataPath)) {
+    return c.json({ error: 'Finish setting up your account first.', code: 'onboarding_required' }, 403);
+  }
   c.set('caller', {
     uid: u.uid,
     email,
@@ -178,7 +193,15 @@ data.use('*', optionalAuth);
 
 // ─── Profile ────────────────────────────────────────────────────────────────
 
-function profileOut(r: Record<string, unknown>, me: Caller) {
+type Onboarding = {
+  required: boolean;
+  completedAtIso: string | null;
+  /** Inferred from trusted records (owned organisation, existing API use); never from the email. */
+  suggestedType: 'developer' | 'business' | 'institution' | null;
+  prefill: { firstName: string; lastName: string; country: string | null; region: string | null; phone: string | null };
+};
+
+function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboarding) {
   return {
     uid: r.id,
     email: r.email,
@@ -188,8 +211,34 @@ function profileOut(r: Record<string, unknown>, me: Caller) {
     permissions: permissionsFor(me.adminRole),
     features: me.features,
     developerEnabled: r.developer_enabled === true,
+    accountType: (r.account_type as string | null) ?? null,
+    onboarding,
     orgId: r.org_id || '',
     retentionDays: Number(r.retention_days),
+  };
+}
+
+/** Onboarding state for the profile response (sync and onboarding submit). */
+async function onboardingFor(r: Record<string, unknown>, uid: string, required: boolean): Promise<Onboarding> {
+  let suggestedType: Onboarding['suggestedType'] = null;
+  if (required) {
+    const sql = db();
+    const [org] = await sql`SELECT account_category FROM organizations WHERE owner_id = ${uid} ORDER BY created_at LIMIT 1`;
+    if (org) suggestedType = org.account_category === 'institution' ? 'institution' : 'business';
+    else if (r.developer_enabled === true) suggestedType = 'developer';
+  }
+  const name = String(r.display_name ?? '').trim().split(/\s+/);
+  return {
+    required,
+    completedAtIso: r.onboarding_completed_at ? iso(r.onboarding_completed_at) : null,
+    suggestedType,
+    prefill: {
+      firstName: (r.first_name as string | null) ?? (name.length > 1 ? name.slice(0, -1).join(' ') : name[0] ?? ''),
+      lastName: (r.last_name as string | null) ?? (name.length > 1 ? name[name.length - 1] : ''),
+      country: (r.country as string | null) ?? null,
+      region: (r.region as string | null) ?? null,
+      phone: (r.phone as string | null) ?? null,
+    },
   };
 }
 
@@ -210,8 +259,115 @@ data.post('/me/sync', requireUser, async (c) => {
     VALUES (${me.uid}, ${me.email}, ${(me.name || 'ChekueIT User').slice(0, 120)}, ${me.adminRole ? 'admin' : 'user'})
     ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, last_seen_at = now()
     RETURNING *`;
-  const { features } = await loadAccess(me.uid);
-  return c.json({ profile: profileOut(row, { ...me, features }) });
+  const { features, onboardingRequired } = await loadAccess(me.uid);
+  return c.json({ profile: profileOut(row, { ...me, features }, await onboardingFor(row, me.uid, onboardingRequired)) });
+});
+
+// ─── Onboarding ─────────────────────────────────────────────────────────────
+// Classifies the account (personal / developer / business / institution) and
+// stores its details in one transaction; onboarding_completed_at is written in
+// that same transaction, so a refresh never sees a half-finished state.
+// Also used later to upgrade (e.g. personal → business). Never sets an admin
+// role, an organisation's verification status, or a plan.
+data.post('/me/onboarding', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const raw = await c.req.json().catch(() => null);
+  const result = validateOnboarding(raw, me.email);
+  if (result.ok === false) return c.json({ error: result.error, field: result.field, code: 'invalid_onboarding' }, 400);
+  const v = result.value;
+  const sql = db();
+
+  const [current] = await sql`SELECT * FROM app_users WHERE id = ${me.uid}`;
+  if (!current) return c.json({ error: 'Account not found. Reload and try again.' }, 404);
+  const isPlatformAdmin = hasGlobalDataAccess(me.adminRole);
+  // Account role column stays compatible with existing code: 'business' unlocks organisation tools.
+  const legacyRole = current.role === 'admin' ? 'admin' : v.organization ? 'business' : 'user';
+
+  const queries = [
+    sql`UPDATE app_users SET
+          first_name = ${v.person.firstName}, last_name = ${v.person.lastName},
+          display_name = ${v.person.displayName}, country = ${v.person.country},
+          region = ${v.person.region}, phone = ${v.person.phone},
+          account_type = ${v.accountType}, role = ${legacyRole},
+          developer_enabled = developer_enabled OR ${v.accountType === 'developer'},
+          developer_enabled_at = CASE WHEN ${v.accountType === 'developer'} AND NOT developer_enabled THEN now() ELSE developer_enabled_at END,
+          developer_enabled_by = CASE WHEN ${v.accountType === 'developer'} AND NOT developer_enabled THEN 'onboarding' ELSE developer_enabled_by END,
+          onboarding_completed_at = COALESCE(onboarding_completed_at, now()),
+          updated_at = now()
+        WHERE id = ${me.uid}`,
+  ];
+
+  if (v.developer) {
+    const d = v.developer;
+    queries.push(sql`
+      INSERT INTO developer_profiles (user_id, developer_type, primary_role, primary_technology, intents, project_name, website_url, repository_url, expected_usage)
+      VALUES (${me.uid}, ${d.developerType}, ${d.primaryRole}, ${d.primaryTechnology}, ${d.intents}, ${d.projectName}, ${d.websiteUrl}, ${d.repositoryUrl}, ${d.expectedUsage})
+      ON CONFLICT (user_id) DO UPDATE SET developer_type = EXCLUDED.developer_type, primary_role = EXCLUDED.primary_role,
+        primary_technology = EXCLUDED.primary_technology, intents = EXCLUDED.intents, project_name = EXCLUDED.project_name,
+        website_url = EXCLUDED.website_url, repository_url = EXCLUDED.repository_url, expected_usage = EXCLUDED.expected_usage, updated_at = now()`);
+  }
+
+  let orgId: string | null = null;
+  if (v.organization && v.representative) {
+    const o = v.organization;
+    const rep = v.representative;
+    // An existing organisation this user owns, of the same category, is completed
+    // in place (keeps its records and review status) instead of duplicated.
+    const [existing] = await sql`
+      SELECT id, name, registration_number, verification_status FROM organizations
+      WHERE owner_id = ${me.uid} AND account_category = ${o.category} ORDER BY created_at LIMIT 1`;
+    if (existing && existing.verification_status === 'verified' &&
+        (existing.name !== o.legalName || (existing.registration_number && existing.registration_number !== o.registrationNumber))) {
+      return c.json({
+        error: 'This organisation is already verified. Its legal name and registration number can only be changed by ChekueIT support.',
+        field: 'organization.legalName',
+        code: 'verified_details_locked',
+      }, 409);
+    }
+    orgId = existing ? String(existing.id) : makeId('org');
+    if (existing) {
+      queries.push(sql`
+        UPDATE organizations SET name = ${o.legalName}, display_name = ${o.displayName}, org_type = ${o.orgType},
+          legal_form = ${o.legalForm}, country = ${o.country}, region = ${o.region}, address = ${o.address},
+          sector = ${o.sector}, website = ${o.website}, official_domain = COALESCE(${o.officialDomain}, official_domain),
+          contact_email = ${rep.email}, registration_scheme = ${o.registrationScheme},
+          registration_number = ${o.registrationNumber}, tax_id = ${o.taxId}, intended_uses = ${o.intendedUses}, updated_at = now()
+        WHERE id = ${orgId}`);
+    } else {
+      queries.push(sql`
+        INSERT INTO organizations (id, name, official_domain, sector, owner_id, org_type, website, contact_email, account_category,
+          display_name, legal_form, country, region, address, registration_scheme, registration_number, tax_id, intended_uses)
+        VALUES (${orgId}, ${o.legalName}, ${o.officialDomain}, ${o.sector}, ${me.uid}, ${o.orgType}, ${o.website}, ${rep.email}, ${o.category},
+          ${o.displayName}, ${o.legalForm}, ${o.country}, ${o.region}, ${o.address}, ${o.registrationScheme}, ${o.registrationNumber}, ${o.taxId}, ${o.intendedUses})`);
+      queries.push(sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${orgId}, ${me.uid}, ${me.email}, 'owner')`);
+    }
+    queries.push(sql`
+      INSERT INTO organization_representatives (org_id, user_id, full_name, job_title, email, phone)
+      VALUES (${orgId}, ${me.uid}, ${rep.fullName}, ${rep.jobTitle}, ${rep.email}, ${rep.phone})
+      ON CONFLICT (org_id) DO UPDATE SET user_id = EXCLUDED.user_id, full_name = EXCLUDED.full_name, job_title = EXCLUDED.job_title,
+        email = EXCLUDED.email, phone = EXCLUDED.phone, updated_at = now()`);
+    if (o.category === 'institution') {
+      queries.push(sql`
+        INSERT INTO institution_profiles (org_id, category, accreditation_number, accreditation_authority, official_email_domain)
+        VALUES (${orgId}, ${o.institutionCategory}, ${o.registrationNumber}, ${o.accreditationAuthority}, ${o.officialEmailDomain})
+        ON CONFLICT (org_id) DO UPDATE SET category = EXCLUDED.category, accreditation_number = EXCLUDED.accreditation_number,
+          accreditation_authority = EXCLUDED.accreditation_authority, official_email_domain = EXCLUDED.official_email_domain, updated_at = now()`);
+    }
+    queries.push(sql`UPDATE app_users SET org_id = ${orgId} WHERE id = ${me.uid}`);
+  }
+
+  await sql.transaction(queries);
+  await audit(
+    me,
+    current.onboarding_completed_at ? 'ACCOUNT_TYPE_UPDATED' : 'ONBOARDING_COMPLETED',
+    'userProfile',
+    me.uid,
+    `Account set up as ${v.accountType}${orgId ? ` (organisation ${orgId}, awaiting review unless already verified)` : ''}.${isPlatformAdmin ? ' Administrator account.' : ''}`
+  );
+
+  const [row] = await sql`SELECT * FROM app_users WHERE id = ${me.uid}`;
+  const { features, onboardingRequired } = await loadAccess(me.uid);
+  return c.json({ profile: profileOut(row, { ...me, features }, await onboardingFor(row, me.uid, onboardingRequired)), orgId });
 });
 
 // Self-service developer tools. Turning them off keeps keys and webhooks but
@@ -251,12 +407,9 @@ data.patch('/me', requireUser, async (c) => {
     if (!displayName) return c.json({ error: 'Display name is required.' }, 400);
     changed.push('displayName');
   }
-  let role: string | null = null;
-  if (body.role !== undefined) {
-    if (body.role !== 'user' && body.role !== 'business') return c.json({ error: 'Invalid role.' }, 400);
-    role = body.role;
-    changed.push('role');
-  }
+  // Account type changes go through POST /me/onboarding (complete, validated, audited).
+  const role: string | null = null;
+  if (body.role !== undefined) return c.json({ error: 'Change your account type from Settings → How you use ChekueIT.' }, 400);
   let retention: number | null = null;
   if (body.retentionDays !== undefined) {
     retention = Number(body.retentionDays);
@@ -443,6 +596,16 @@ export function orgOut(r: Record<string, unknown>) {
     reviewedAtIso: r.reviewed_at ? iso(r.reviewed_at) : undefined,
     ownerUid: r.owner_id,
     createdAtIso: iso(r.created_at),
+    accountCategory: (r.account_category as string) ?? 'business',
+    displayName: (r.display_name as string | null) ?? undefined,
+    legalForm: (r.legal_form as string | null) ?? undefined,
+    country: (r.country as string | null) ?? undefined,
+    region: (r.region as string | null) ?? undefined,
+    address: (r.address as string | null) ?? undefined,
+    registrationScheme: (r.registration_scheme as string | null) ?? undefined,
+    registrationNumber: (r.registration_number as string | null) ?? undefined,
+    taxId: (r.tax_id as string | null) ?? undefined,
+    intendedUses: (r.intended_uses as string[] | null) ?? [],
   };
 }
 

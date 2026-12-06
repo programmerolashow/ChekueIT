@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { humanizeCode } from '../lib/labels';
 import {
+  BUSINESS_USES,
+  DEVELOPER_INTENTS,
+  DEVELOPER_ROLES,
+  DEVELOPER_TYPES,
+  EXPECTED_USAGE,
+  INSTITUTION_CATEGORIES,
+  INSTITUTION_USES,
+  LEGAL_FORMS,
+  TECHNOLOGIES,
+  type Option,
+} from '../shared/onboarding';
+
+const optLabel = (list: Option[], v: string | null | undefined) => (v ? list.find((o) => o.value === v)?.label ?? v : '—');
+import {
   ADMIN_LOCKED_EVENT,
   AdminApiError,
   adminApi,
@@ -21,6 +35,8 @@ import {
 import type { ProviderHealthInfo } from '../types/security';
 import {
   AlertCircle,
+  ChevronDown,
+  ChevronRight,
   AlertTriangle,
   Bell,
   Building2,
@@ -416,14 +432,17 @@ function UsersTab({ can, currentUid, ask }: { can: (p: string) => boolean; curre
   const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<'all' | 'active' | 'suspended'>('all');
+  const [accountType, setAccountType] = useState<'all' | 'personal' | 'developer' | 'business' | 'institution'>('all');
+  const [onboarding, setOnboarding] = useState<'all' | 'complete' | 'incomplete'>('all');
   const [offset, setOffset] = useState(0);
   const [detailId, setDetailId] = useState<string | null>(null);
   const { data, error, loading, reload } = useLoad(
     () =>
       adminApi<{ users: AdminUser[]; total: number; limit: number; offset: number }>(
-        `/users?limit=25&offset=${offset}${query ? `&q=${encodeURIComponent(query)}` : ''}${status !== 'all' ? `&status=${status}` : ''}`
+        `/users?limit=25&offset=${offset}${query ? `&q=${encodeURIComponent(query)}` : ''}${status !== 'all' ? `&status=${status}` : ''}` +
+          `${accountType !== 'all' ? `&accountType=${accountType}` : ''}${onboarding !== 'all' ? `&onboarding=${onboarding}` : ''}`
       ),
-    [query, status, offset]
+    [query, status, accountType, onboarding, offset]
   );
 
   const suspend = (u: AdminUser) =>
@@ -481,6 +500,34 @@ function UsersTab({ can, currentUid, ask }: { can: (p: string) => boolean; curre
           <option value="all">All accounts</option>
           <option value="active">Active</option>
           <option value="suspended">Suspended</option>
+        </Select>
+        <Select
+          value={accountType}
+          onChange={(e) => {
+            setOffset(0);
+            setAccountType(e.target.value as typeof accountType);
+          }}
+          aria-label="Filter by account type"
+          className="sm:w-40"
+        >
+          <option value="all">Any type</option>
+          <option value="personal">Personal</option>
+          <option value="developer">Developer</option>
+          <option value="business">Business</option>
+          <option value="institution">Institution</option>
+        </Select>
+        <Select
+          value={onboarding}
+          onChange={(e) => {
+            setOffset(0);
+            setOnboarding(e.target.value as typeof onboarding);
+          }}
+          aria-label="Filter by onboarding"
+          className="sm:w-44"
+        >
+          <option value="all">Any setup state</option>
+          <option value="complete">Setup complete</option>
+          <option value="incomplete">Setup incomplete</option>
         </Select>
         <Button type="submit" variant="primary">Search</Button>
       </form>
@@ -546,12 +593,21 @@ function UsersTab({ can, currentUid, ask }: { can: (p: string) => boolean; curre
   );
 }
 
+const ACCOUNT_TYPE_LABEL: Record<NonNullable<AdminUser['accountType']>, string> = {
+  personal: 'Personal',
+  developer: 'Developer',
+  business: 'Business',
+  institution: 'Institution',
+};
+
 function UserBadges({ u }: { u: AdminUser }) {
   return (
     <>
       {u.status === 'suspended' ? <Badge tone="critical">Suspended</Badge> : <Badge tone="low">Active</Badge>}
       {u.adminRole && <Badge tone="brand" icon={Shield}>{ROLE_LABEL[u.adminRole]}</Badge>}
-      {u.accountType === 'business' && <Badge>Business</Badge>}
+      {u.accountType && <Badge>{ACCOUNT_TYPE_LABEL[u.accountType]}</Badge>}
+      {!u.adminRole && !u.onboardingCompletedAtIso && <Badge tone="elevated">Setup incomplete</Badge>}
+      {u.developerEnabled && u.accountType !== 'developer' && <Badge>Developer tools</Badge>}
     </>
   );
 }
@@ -561,6 +617,16 @@ interface UserDetail {
   organisations: Array<{ id: string; name: string; verificationStatus: AdminOrg['verificationStatus']; memberRole: string }>;
   recentVerifications: Array<{ id: string; referenceId: string; type: string; verificationStatus: string; riskScore: number; createdAtIso: string | null }>;
   activeApiKeys: number;
+  developerProfile: {
+    developerType: string;
+    primaryRole: string;
+    primaryTechnology: string;
+    intents: string[];
+    projectName: string | null;
+    websiteUrl: string | null;
+    repositoryUrl: string | null;
+    expectedUsage: string;
+  } | null;
   sessions: { active: number; lastLoginIso: string | null } | null;
 }
 
@@ -613,7 +679,26 @@ function UserDetailSheet({
             <Row k="Active sessions" v={detail.sessions ? detail.sessions.active : 'Unavailable'} />
             <Row k="Active API keys" v={detail.activeApiKeys} />
             <Row k="Developer tools" v={u.developerEnabled ? 'On' : 'Off'} />
+            <Row k="Name" v={[u.firstName, u.lastName].filter(Boolean).join(' ') || '—'} />
+            <Row k="Location" v={[u.region, u.country].filter(Boolean).join(', ') || '—'} />
+            <Row k="Phone" v={u.phone ?? '—'} />
+            <Row k="Setup completed" v={u.adminRole === 'SUPER_ADMIN' || u.adminRole === 'ADMIN' ? 'Not required (administrator)' : when(u.onboardingCompletedAtIso)} />
           </dl>
+          {detail.developerProfile && (
+            <div>
+              <p className="font-medium text-ink mb-2">Developer profile</p>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+                <Row k="Type" v={optLabel(DEVELOPER_TYPES, detail.developerProfile.developerType)} />
+                <Row k="Role" v={optLabel(DEVELOPER_ROLES, detail.developerProfile.primaryRole)} />
+                <Row k="Technology" v={optLabel(TECHNOLOGIES, detail.developerProfile.primaryTechnology)} />
+                <Row k="Expected usage" v={optLabel(EXPECTED_USAGE, detail.developerProfile.expectedUsage)} />
+                <Row k="Use" v={detail.developerProfile.intents.map((i) => optLabel(DEVELOPER_INTENTS, i)).join(', ')} />
+                <Row k="Project" v={detail.developerProfile.projectName ?? '—'} />
+                <Row k="Website" v={<span className="wrap-anywhere">{detail.developerProfile.websiteUrl ?? '—'}</span>} />
+                <Row k="Repository" v={<span className="wrap-anywhere">{detail.developerProfile.repositoryUrl ?? '—'}</span>} />
+              </dl>
+            </div>
+          )}
           <div>
             <p className="font-medium text-ink mb-2">Organisations</p>
             {detail.organisations.length === 0 ? (
@@ -750,20 +835,22 @@ const ORG_FILTERS = [
 
 function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
   const [filter, setFilter] = useState<(typeof ORG_FILTERS)[number]['value']>('queue');
+  const [category, setCategory] = useState<'all' | 'business' | 'institution'>('all');
   const [offset, setOffset] = useState(0);
   const { data, error, loading, reload } = useLoad(async () => {
+    const cat = category !== 'all' ? `&category=${category}` : '';
     if (filter === 'queue') {
       const [p, i] = await Promise.all([
-        adminApi<{ organizations: AdminOrg[]; total: number }>('/organizations?status=pending&limit=100'),
-        adminApi<{ organizations: AdminOrg[]; total: number }>('/organizations?status=info_requested&limit=100'),
+        adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=pending&limit=100${cat}`),
+        adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=info_requested&limit=100${cat}`),
       ]);
       const all = [...p.organizations, ...i.organizations];
       return { organizations: all, total: all.length, limit: 200, offset: 0 };
     }
     return adminApi<{ organizations: AdminOrg[]; total: number; limit: number; offset: number }>(
-      `/organizations?limit=25&offset=${offset}${filter !== 'all' ? `&status=${filter}` : ''}`
+      `/organizations?limit=25&offset=${offset}${filter !== 'all' ? `&status=${filter}` : ''}${cat}`
     );
-  }, [filter, offset]);
+  }, [filter, category, offset]);
 
   const decide = (o: AdminOrg, decision: string, label: string, tone: 'primary' | 'danger' = 'primary') =>
     ask({
@@ -783,7 +870,8 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
     });
 
   const actionsFor = (o: AdminOrg) => {
-    const approveOk = can('organisations.approve') && (o.orgType !== 'educational_institution' || can('institutions.manage'));
+    const approveOk =
+      can('organisations.approve') && ((o.orgType !== 'educational_institution' && o.accountCategory !== 'institution') || can('institutions.manage'));
     const out: ReactNode[] = [];
     if (['pending', 'info_requested', 'rejected'].includes(o.verificationStatus) && approveOk)
       out.push(<Button key="a" size="sm" variant="primary" onClick={() => decide(o, 'approve', 'Approve')}>Approve</Button>);
@@ -809,6 +897,19 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
         }}
         options={ORG_FILTERS.map((f) => ({ value: f.value, label: f.label }))}
       />
+      <SegmentedControl
+        label="Organisation category"
+        value={category}
+        onChange={(v) => {
+          setOffset(0);
+          setCategory(v);
+        }}
+        options={[
+          { value: 'all', label: 'Businesses and institutions' },
+          { value: 'business', label: 'Businesses' },
+          { value: 'institution', label: 'Institutions' },
+        ]}
+      />
       {!data ? (
         <LoadState loading={loading} error={error} onRetry={reload} />
       ) : data.organizations.length === 0 ? (
@@ -827,8 +928,13 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
                   </div>
                   <Badge tone={ORG_STATUS[o.verificationStatus].tone}>{ORG_STATUS[o.verificationStatus].label}</Badge>
                 </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <Badge>{o.accountCategory === 'institution' ? 'Institution' : 'Business'}</Badge>
+                </div>
                 <dl className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[13px]">
-                  <Row k="Type" v={ORG_TYPE_LABEL[o.orgType] ?? o.orgType} />
+                  <Row k="Type" v={o.legalForm ? optLabel(LEGAL_FORMS, o.legalForm) : ORG_TYPE_LABEL[o.orgType] ?? o.orgType} />
+                  <Row k="Registration" v={<span className="wrap-anywhere">{o.registrationNumber ?? (o.registrationScheme === 'none' ? 'Not registered' : '—')}</span>} />
+                  <Row k="Location" v={<span className="wrap-anywhere">{[o.region, o.country].filter(Boolean).join(', ') || '—'}</span>} />
                   <Row k="Sector" v={<span className="wrap-anywhere">{o.sector}</span>} />
                   <Row k="Owner" v={<span className="wrap-anywhere">{o.ownerEmail ?? '—'}</span>} />
                   <Row k="Contact" v={<span className="wrap-anywhere">{o.contactEmail ?? '—'}</span>} />
@@ -838,12 +944,63 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
                   <Row k="Reviewed" v={when(o.reviewedAtIso)} />
                 </dl>
                 {o.reviewReason && <p className="mt-3 text-[13px] text-ink-muted wrap-anywhere">Last decision: {o.reviewReason}</p>}
+                <OrgApplication org={o} />
                 {actionsFor(o).length > 0 && <div className="mt-4 flex flex-wrap gap-2">{actionsFor(o)}</div>}
               </Card>
             ))}
           </div>
           <Pager total={data.total} limit={data.limit} offset={data.offset} onChange={setOffset} />
         </>
+      )}
+    </div>
+  );
+}
+
+/** Details submitted during onboarding, loaded on demand for the review. */
+function OrgApplication({ org }: { org: AdminOrg }) {
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<{
+    representative: { fullName: string; jobTitle: string; email: string; phone: string } | null;
+    institution: { category: string; accreditationNumber: string | null; accreditationAuthority: string | null; officialEmailDomain: string | null } | null;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = () => {
+    setOpen((v) => !v);
+    if (!detail && !open) {
+      adminApi<NonNullable<typeof detail>>(`/organizations/${org.id}`)
+        .then(setDetail)
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not load the application.'));
+    }
+  };
+  const uses = org.accountCategory === 'institution' ? INSTITUTION_USES : BUSINESS_USES;
+  return (
+    <div className="mt-3">
+      <Button size="sm" variant="ghost" icon={open ? ChevronDown : ChevronRight} onClick={toggle} aria-expanded={open}>
+        Application details
+      </Button>
+      {open && (
+        <div className="mt-2 rounded-2xl bg-sunken p-3 text-[13px] space-y-2">
+          {error && <Notice tone="critical" icon={AlertCircle}>{error}</Notice>}
+          {!detail && !error && <Skeleton className="h-16" />}
+          {detail && (
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5">
+              <Row k="Display name" v={org.displayName ?? '—'} />
+              <Row k="Address" v={<span className="wrap-anywhere">{org.address ?? '—'}</span>} />
+              <Row k="Tax ID" v={org.taxId ?? '—'} />
+              <Row k="Intended use" v={org.intendedUses.map((u) => optLabel(uses, u)).join(', ') || '—'} />
+              {detail.institution && (
+                <>
+                  <Row k="Institution category" v={optLabel(INSTITUTION_CATEGORIES, detail.institution.category)} />
+                  <Row k="Accreditation authority" v={detail.institution.accreditationAuthority ?? '—'} />
+                  <Row k="Official email domain" v={detail.institution.officialEmailDomain ?? '—'} />
+                </>
+              )}
+              <Row k="Representative" v={detail.representative ? `${detail.representative.fullName}, ${detail.representative.jobTitle}` : '—'} />
+              <Row k="Representative contact" v={<span className="wrap-anywhere">{detail.representative ? `${detail.representative.email} · ${detail.representative.phone}` : '—'}</span>} />
+            </dl>
+          )}
+          <p className="text-ink-faint">Supporting documents can't be uploaded yet; ask for them through "Request info" if needed.</p>
+        </div>
       )}
     </div>
   );
