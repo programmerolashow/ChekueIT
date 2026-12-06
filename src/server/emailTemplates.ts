@@ -1,0 +1,114 @@
+/**
+ * Account emails after onboarding, one per account type. Plain language; API
+ * wording only in the developer email. Every user-supplied value is escaped.
+ */
+import type { AccountType } from '../shared/onboarding.ts';
+
+export interface WelcomeInput {
+  accountType: AccountType;
+  firstName: string;
+  appUrl: string; // origin, no trailing slash
+  organizationName?: string | null;
+  supportEmail?: string | null;
+}
+
+export interface RenderedEmail {
+  subject: string;
+  html: string;
+  text: string;
+}
+
+export function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+type Block = { kind: 'p'; text: string } | { kind: 'list'; items: string[] } | { kind: 'button'; label: string; href: string };
+
+function render(subject: string, greeting: string, blocks: Block[], footer: string): RenderedEmail {
+  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f5f7f6;font-family:Arial,Helvetica,sans-serif;color:#0f1f1a">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e3e8e6;border-radius:16px">
+<tr><td style="padding:28px 28px 8px"><div style="font-size:18px;font-weight:bold;color:#0b5d47">ChekueIT</div><div style="font-size:12px;color:#6b7b75">Verify Before You Trust</div></td></tr>
+<tr><td style="padding:8px 28px 28px;font-size:15px;line-height:24px">
+<p style="margin:16px 0">${escapeHtml(greeting)}</p>
+${blocks
+  .map((b) =>
+    b.kind === 'p'
+      ? `<p style="margin:12px 0">${escapeHtml(b.text)}</p>`
+      : b.kind === 'list'
+        ? `<ul style="margin:12px 0;padding-left:20px">${b.items.map((i) => `<li style="margin:4px 0">${escapeHtml(i)}</li>`).join('')}</ul>`
+        : `<p style="margin:20px 0"><a href="${escapeHtml(b.href)}" style="display:inline-block;background:#0b5d47;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">${escapeHtml(b.label)}</a></p>`
+  )
+  .join('\n')}
+<p style="margin:24px 0 0;font-size:13px;color:#6b7b75">${escapeHtml(footer)}</p>
+</td></tr></table></td></tr></table></body></html>`;
+
+  const text = [
+    greeting,
+    '',
+    ...blocks.map((b) => (b.kind === 'p' ? b.text : b.kind === 'list' ? b.items.map((i) => `- ${i}`).join('\n') : `${b.label}: ${b.href}`)),
+    '',
+    footer,
+  ].join('\n\n').replace(/\n{3,}/g, '\n\n');
+
+  return { subject, html, text };
+}
+
+export function welcomeEmail(input: WelcomeInput): RenderedEmail {
+  const name = input.firstName.trim() || 'there';
+  const app = input.appUrl.replace(/\/+$/, '');
+  const org = input.organizationName?.trim() || 'your organisation';
+  const help = input.supportEmail ? `Questions? Reply to this email or write to ${input.supportEmail}.` : 'Questions? Reply to this email.';
+  const footer = `You received this because you set up a ChekueIT account. ${help}`;
+  const hi = `Hi ${name},`;
+
+  switch (input.accountType) {
+    case 'personal':
+      return render('Your ChekueIT account is ready', hi, [
+        { kind: 'p', text: 'Your account is set up. You can now check things before you trust them:' },
+        { kind: 'list', items: ['Check a document such as a certificate, letter or receipt', 'Scan a QR code with your camera or from a photo', 'Check a link from an SMS, email or WhatsApp message'] },
+        { kind: 'p', text: 'Your past checks are saved in History so you can find them again.' },
+        { kind: 'button', label: 'Open ChekueIT', href: `${app}/#/dashboard` },
+      ], footer);
+
+    case 'developer':
+      return render('Your ChekueIT developer account is active', hi, [
+        { kind: 'p', text: 'Developer tools are turned on for your account.' },
+        {
+          kind: 'list',
+          items: [
+            'Create test (sandbox) keys to try the API without using your live quota',
+            'Create live keys when you are ready; live requests count toward your plan\'s monthly quota',
+            'Track usage, request logs and webhooks from the Developers page',
+          ],
+        },
+        { kind: 'p', text: 'You are on the free developer plan. Its limits are shown on the Developers page.' },
+        { kind: 'button', label: 'Open the Developers page', href: `${app}/#/integrations` },
+        { kind: 'p', text: `API documentation: ${app}/developers/docs` },
+      ], footer);
+
+    case 'business':
+      return render(`${org} is set up on ChekueIT`, hi, [
+        { kind: 'p', text: `Your business account for ${org} is created and has been sent to ChekueIT for review.` },
+        { kind: 'p', text: 'Available now:' },
+        { kind: 'list', items: ['All verification tools for documents, QR codes and links', 'Your organisation workspace, including bulk link checks'] },
+        {
+          kind: 'p',
+          text: 'Your organisation shows as verified only after the review. If we need more information, such as registration documents, we will contact you at this address.',
+        },
+        { kind: 'button', label: 'Open your organisation', href: `${app}/#/organization` },
+      ], footer);
+
+    case 'institution':
+      return render(`${org} is set up on ChekueIT`, hi, [
+        { kind: 'p', text: `Your institution account for ${org} is created and has been sent to ChekueIT for review.` },
+        { kind: 'p', text: 'Available now:' },
+        { kind: 'list', items: ['All verification tools for documents, QR codes and links', 'Your organisation workspace, where you can prepare your register of issued documents'] },
+        {
+          kind: 'p',
+          text: 'Documents you register count as confirmed by your institution only after ChekueIT verifies it. We may ask for accreditation or registration documents; we will contact you at this address.',
+        },
+        { kind: 'button', label: 'Open your institution workspace', href: `${app}/#/organization` },
+      ], footer);
+  }
+}

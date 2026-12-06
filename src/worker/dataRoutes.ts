@@ -23,6 +23,9 @@ import { EVENT_DESCRIPTIONS, WEBHOOK_EVENTS, deliver, encryptSecret, enqueueEven
 import { hasGlobalDataAccess, isAdminRole, permissionsFor, type AdminRole } from '../server/rbac.ts';
 import { featuresFor, type Feature } from '../server/entitlements.ts';
 import { validateOnboarding } from '../server/onboarding.ts';
+import { sendEmail } from '../server/email.ts';
+import { welcomeEmail } from '../server/emailTemplates.ts';
+import { config } from '../server/config.ts';
 
 type Role = 'user' | 'business' | 'admin';
 /** isAdmin = platform-wide data access (SUPER_ADMIN / ADMIN). adminRole drives /api/admin permissions. */
@@ -364,6 +367,26 @@ data.post('/me/onboarding', requireUser, async (c) => {
     me.uid,
     `Account set up as ${v.accountType}${orgId ? ` (organisation ${orgId}, awaiting review unless already verified)` : ''}.${isPlatformAdmin ? ' Administrator account.' : ''}`
   );
+
+  // Welcome email, once per account type, after the response (never delays or fails setup).
+  const settings = await getSettings();
+  const mail = welcomeEmail({
+    accountType: v.accountType,
+    firstName: v.person.firstName,
+    appUrl: config.appUrl ?? new URL(c.req.url).origin,
+    organizationName: v.organization?.displayName ?? null,
+    supportEmail: settings.support_email || null,
+  });
+  const send = sendEmail({ dedupeKey: `welcome:${me.uid}:${v.accountType}`, kind: `welcome_${v.accountType}`, userId: me.uid, to: me.email, ...mail })
+    .then((r) => {
+      if (r.status !== 'sent' && r.status !== 'duplicate') console.warn(`[email] welcome ${r.status}: ${r.reason}`);
+    })
+    .catch((err) => console.error('[email] welcome failed:', err));
+  try {
+    c.executionCtx.waitUntil(send);
+  } catch {
+    await send; // no execution context (local tooling): finish inline
+  }
 
   const [row] = await sql`SELECT * FROM app_users WHERE id = ${me.uid}`;
   const { features, onboardingRequired } = await loadAccess(me.uid);

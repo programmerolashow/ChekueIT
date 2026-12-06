@@ -32,9 +32,15 @@ Developer tools turn on with a developer onboarding, the Settings switch (audite
 - Suggested type for existing users comes only from trusted records: an owned organisation, or existing developer use. Never from the email address.
 - Users change their type later from Settings → "Change account type", which runs the same endpoint.
 
+## Welcome emails (Resend)
+
+After onboarding, the Worker sends one welcome email per account type (`welcome:<user>:<type>`). It runs in the background, after the response, so it can never block setup.
+- Personal: plain language, no API wording. Developer: Developers page, docs, sandbox vs live. Business and institution: pending review, what's available now, what verification unlocks.
+- Configuration: `RESEND_API_KEY` (Worker secret: `npx wrangler secret put RESEND_API_KEY`, plus `.env` locally) and Administration → Settings → **Email sender** (a domain verified in Resend).
+- Every attempt is recorded in `email_log` and shown in the admin user detail as Sent / Failed / Not sent, with the reason. Without a key or sender, the email is logged as "Not sent"; nothing pretends it was delivered. Failed and not-sent emails are retried the next time the same account type is saved; there's no automatic retry job yet.
+
 ## Not built yet
 
-- Confirmation emails: no email provider is configured.
 - Certificate and accreditation uploads: no object storage is configured. Admins can use "Request info".
 - Profile picture and preferred language: not collected (no storage, and the UI is English-only).
 

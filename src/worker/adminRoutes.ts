@@ -354,11 +354,12 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     SELECT u.*, ar.role AS admin_role, (SELECT count(*) FROM verifications v WHERE v.owner_id = u.id) AS verification_count
     FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id WHERE u.id = ${id}`;
   if (!u) return c.json({ error: 'User not found.' }, 404);
-  const [orgs, recent, keys, devProfile] = await Promise.all([
+  const [orgs, recent, keys, devProfile, emails] = await Promise.all([
     sql`SELECT o.id, o.name, o.verification_status, m.member_role FROM organization_members m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = ${id}`,
     sql`SELECT id, reference_id, type, verification_status, risk_score, created_at FROM verifications WHERE owner_id = ${id} ORDER BY created_at DESC LIMIT 10`,
     sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM api_keys WHERE owner_id = ${id}`,
     sql`SELECT developer_type, primary_role, primary_technology, intents, project_name, website_url, repository_url, expected_usage FROM developer_profiles WHERE user_id = ${id}`,
+    sql`SELECT kind, subject, status, error, attempts, updated_at FROM email_log WHERE user_id = ${id} ORDER BY created_at DESC LIMIT 10`,
   ]);
   // Session data lives in Neon Auth; tolerate its absence (e.g. schema change).
   let sessions: { active: number; lastLoginIso: string | null } | null = null;
@@ -380,6 +381,7 @@ admin.get('/users/:id', can('users.read'), async (c) => {
       createdAtIso: iso(v.created_at),
     })),
     activeApiKeys: keys[0].active,
+    emails: emails.map((e) => ({ kind: e.kind, subject: e.subject, status: e.status, error: e.error ?? null, attempts: Number(e.attempts), updatedAtIso: iso(e.updated_at) })),
     developerProfile: devProfile[0]
       ? {
           developerType: devProfile[0].developer_type,

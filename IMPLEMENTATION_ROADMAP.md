@@ -63,7 +63,7 @@ Audit: `docs/audit/phase-9-segmentation-billing-pwa-audit.md`. Details: `docs/ac
 - [x] Sidebar pinned on desktop (8a89e3b)
 - [x] Feature-based access: `entitlements.ts`, `requireFeature()`, developer tools opt-in (0008), nav/palette/direct-URL guards (db9ecf7)
 - [x] Mandatory onboarding: personal / developer / business / institution, non-dismissible overlay, ADMIN + SUPER_ADMIN exempt, server gate `onboarding_required` (0009)
-- [ ] Onboarding confirmation emails: **needs an email provider** (none configured)
+- [x] Welcome emails through Resend, logged in `email_log` (0010). Live sending needs `RESEND_API_KEY` + a verified sender domain
 - [ ] Registration certificate / accreditation uploads: **needs object storage** (none configured)
 - [ ] Plans + usage ledger + quota enforcement (guest IP quota)
 - [ ] Paystack billing (needs test secret key)

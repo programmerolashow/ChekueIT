@@ -22,6 +22,8 @@ export interface PlatformSettings {
   providers_disabled: ProviderId[];
   /** Shown to users in account and error messages. */
   support_email: string;
+  /** Sender for account emails, on a domain verified in Resend. Empty = emails off. */
+  email_from: string;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -31,6 +33,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   intel_min_providers_for_safe: 2,
   providers_disabled: [],
   support_email: '',
+  email_from: '',
 };
 
 export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
@@ -56,6 +59,11 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
     sensitive: true,
   },
   support_email: { label: 'Support email', description: 'Contact address shown to users.', sensitive: false },
+  email_from: {
+    label: 'Email sender',
+    description: 'From address for account emails, e.g. ChekueIT <hello@chekueit.com>. Its domain must be verified in Resend. Empty turns emails off.',
+    sensitive: true,
+  },
 };
 
 type Key = keyof PlatformSettings;
@@ -91,6 +99,14 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
       const s = typeof value === 'string' ? value.trim().toLowerCase() : '';
       if (s && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return { ok: false, error: 'Must be a valid email address or empty.' };
       return { ok: true, value: s.slice(0, 254) };
+    }
+    case 'email_from': {
+      const s = typeof value === 'string' ? value.trim() : '';
+      if (!s) return { ok: true, value: '' };
+      // "Name <addr@domain>" or "addr@domain"; no line breaks (header injection).
+      const m = /^(?:([^<>\r\n"]{1,60}) <([^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)>|([^\s@<>]+@[^\s@<>]+\.[^\s@<>]+))$/.exec(s);
+      if (!m) return { ok: false, error: 'Use "Name <address@your-domain>" or just the address.' };
+      return { ok: true, value: s.slice(0, 200) };
     }
     default:
       return { ok: false, error: 'Unknown setting.' };

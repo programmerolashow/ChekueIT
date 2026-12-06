@@ -617,6 +617,7 @@ interface UserDetail {
   organisations: Array<{ id: string; name: string; verificationStatus: AdminOrg['verificationStatus']; memberRole: string }>;
   recentVerifications: Array<{ id: string; referenceId: string; type: string; verificationStatus: string; riskScore: number; createdAtIso: string | null }>;
   activeApiKeys: number;
+  emails: Array<{ kind: string; subject: string; status: 'sending' | 'sent' | 'failed' | 'skipped'; error: string | null; attempts: number; updatedAtIso: string | null }>;
   developerProfile: {
     developerType: string;
     primaryRole: string;
@@ -684,6 +685,26 @@ function UserDetailSheet({
             <Row k="Phone" v={u.phone ?? '—'} />
             <Row k="Setup completed" v={u.adminRole === 'SUPER_ADMIN' || u.adminRole === 'ADMIN' ? 'Not required (administrator)' : when(u.onboardingCompletedAtIso)} />
           </dl>
+          <div>
+            <p className="font-medium text-ink mb-2">Emails</p>
+            {detail.emails.length === 0 ? (
+              <p className="text-ink-muted">None sent.</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {detail.emails.map((e, i) => (
+                  <li key={i} className="flex justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block truncate">{e.subject}</span>
+                      {e.error && <span className="block text-xs text-ink-faint wrap-anywhere">{e.error}</span>}
+                    </span>
+                    <Badge tone={e.status === 'sent' ? 'low' : e.status === 'failed' ? 'critical' : e.status === 'skipped' ? 'elevated' : 'neutral'}>
+                      {e.status === 'sent' ? 'Sent' : e.status === 'failed' ? 'Failed' : e.status === 'skipped' ? 'Not sent' : 'Sending'}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           {detail.developerProfile && (
             <div>
               <p className="font-medium text-ink mb-2">Developer profile</p>
