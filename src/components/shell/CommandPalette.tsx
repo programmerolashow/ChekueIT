@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { UnifiedVerificationRecord, UserRole } from '../../types/security';
+import type { UnifiedVerificationRecord } from '../../types/security';
 import type { NavPage } from '../DashboardView';
 import { RiskScorePill } from '../StatusBadge';
 import { LogIn, LogOut, MessageSquarePlus, Moon, Search, Sun, type IconComponent } from '../ui/icons';
@@ -20,7 +20,7 @@ type PaletteItem =
 export function CommandPalette({
   open,
   onClose,
-  role,
+  features,
   records,
   theme,
   signedIn,
@@ -33,7 +33,7 @@ export function CommandPalette({
 }: {
   open: boolean;
   onClose: () => void;
-  role: UserRole;
+  features: readonly string[];
   records: UnifiedVerificationRecord[];
   theme: 'light' | 'dark';
   signedIn: boolean;
@@ -70,7 +70,7 @@ export function CommandPalette({
     };
 
     const pages: PaletteItem[] = Object.values(NAV)
-      .filter((n) => canSee(n, role) && match(n.label, n.description, n.id))
+      .filter((n) => canSee(n, features) && match(n.label, n.description, n.id))
       .map((n) => ({ kind: 'page', id: `page:${n.id}`, label: n.label, hint: n.description, Icon: n.Icon, run: done(() => onNavigate(n.id)) }));
 
     const actions: PaletteItem[] = (
@@ -105,7 +105,7 @@ export function CommandPalette({
       : [];
 
     return [...recs, ...pages, ...actions];
-  }, [query, role, records, theme, signedIn, onClose, onNavigate, onOpenRecord, onToggleTheme, onOpenFeedback, onSignIn, onSignOut]);
+  }, [query, features, records, theme, signedIn, onClose, onNavigate, onOpenRecord, onToggleTheme, onOpenFeedback, onSignIn, onSignOut]);
 
   useEffect(() => {
     setCursor((c) => Math.min(c, Math.max(0, items.length - 1)));

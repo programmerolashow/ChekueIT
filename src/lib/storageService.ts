@@ -1,3 +1,4 @@
+import type { OnboardingSubmission } from '../shared/onboarding';
 import type {
   DocumentAnalysisReport,
   UnifiedVerificationRecord,
@@ -19,6 +20,19 @@ export interface UserProfileDoc {
   adminRole?: AdminRole | null;
   /** Permissions for adminRole, used only to shape the UI; the server enforces them. */
   permissions?: string[];
+  /** Account features (server-computed): verify, history, developer, organization, admin. UI shaping only. */
+  features?: string[];
+  /** True when the user (or an admin) turned on developer tools. */
+  developerEnabled?: boolean;
+  /** personal | developer | business | institution; null until onboarding is done. */
+  accountType?: string | null;
+  /** Server-decided onboarding state; `required` is false for ADMIN / SUPER_ADMIN. */
+  onboarding?: {
+    required: boolean;
+    completedAtIso: string | null;
+    suggestedType: 'developer' | 'business' | 'institution' | null;
+    prefill: { firstName: string; lastName: string; country: string | null; region: string | null; phone: string | null };
+  };
   orgId?: string;
   retentionDays: number;
 }
@@ -127,13 +141,36 @@ async function api<T>(
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error || `Request failed (HTTP ${res.status}).`);
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string; code?: string; field?: string };
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (HTTP ${res.status}).`) as Error & { code?: string; field?: string };
+    err.code = data.code;
+    err.field = data.field;
+    throw err;
+  }
   return data;
 }
 
 export async function syncUserProfile(_user: AppUser): Promise<UserProfileDoc> {
   const { profile } = await api<{ profile: UserProfileDoc }>('/me/sync', { method: 'POST' });
+  return profile;
+}
+
+/** Re-read the signed-in profile (features change with account type and developer tools). */
+export async function refreshProfile(): Promise<UserProfileDoc> {
+  const { profile } = await api<{ profile: UserProfileDoc }>('/me/sync', { method: 'POST' });
+  return profile;
+}
+
+/** Save account onboarding (or a later account-type change). The server validates everything. */
+export async function submitOnboarding(body: OnboardingSubmission): Promise<UserProfileDoc> {
+  const { profile } = await api<{ profile: UserProfileDoc }>('/me/onboarding', { method: 'POST', body });
+  return profile;
+}
+
+/** Turn developer tools on or off. Returns the refreshed profile. */
+export async function setDeveloperTools(enabled: boolean): Promise<UserProfileDoc> {
+  const { profile } = await api<{ profile: UserProfileDoc }>('/me/developer', { method: 'POST', body: { enabled } });
   return profile;
 }
 

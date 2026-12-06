@@ -15,7 +15,10 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "admin:bootstrap": "tsx scripts/bootstrap-super-admin.ts",
     "admin:credentials": "tsx scripts/set-admin-credentials.ts",
-    "test:contract": "tsx scripts/contract-test.mts"
+    "test:contract": "tsx scripts/contract-test.mts",
+    "test:entitlements": "tsx scripts/entitlements-test.mts",
+    "test:onboarding": "tsx scripts/onboarding-test.mts",
+    "test:email": "tsx scripts/email-test.mts"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",

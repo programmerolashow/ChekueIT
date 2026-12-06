@@ -22,20 +22,23 @@ export interface NavItem {
   short: string;
   description: string;
   Icon: IconComponent;
-  adminOnly?: boolean;
+  /** Account feature needed to see and open the page (server-computed, see entitlements.ts). */
+  requires?: Feature;
 }
+
+export type Feature = 'verify' | 'history' | 'developer' | 'organization' | 'admin';
 
 export const NAV: Record<NavPage, NavItem> = {
   dashboard: { id: 'dashboard', label: 'Overview', short: 'Home', description: 'Activity, risk mix and quick scan', Icon: LayoutDashboard },
-  documents: { id: 'documents', label: 'Documents', short: 'Documents', description: 'Authenticate PDFs and images', Icon: FileCheck2 },
-  qr: { id: 'qr', label: 'QR codes', short: 'QR', description: 'Camera, image, PDF or raw payload', Icon: QrCode },
-  url: { id: 'url', label: 'Links', short: 'Links', description: 'Phishing and destination forensics', Icon: Globe },
-  history: { id: 'history', label: 'History', short: 'History', description: 'Search, filter and export past checks', Icon: ClipboardList },
-  reports: { id: 'reports', label: 'Report viewer', short: 'Report', description: 'Full forensic detail for one check', Icon: FileText },
-  organization: { id: 'organization', label: 'Organization', short: 'Org', description: 'Hash registry and bulk link queue', Icon: Building2 },
-  integrations: { id: 'integrations', label: 'Developers', short: 'API', description: 'API keys, usage, webhooks and playground', Icon: Plug },
-  audit: { id: 'audit', label: 'Audit log', short: 'Audit', description: 'Platform-wide security events', Icon: ScrollText, adminOnly: true },
-  admin: { id: 'admin', label: 'Administration', short: 'Admin', description: 'Users, organisations, settings and roles', Icon: Shield, adminOnly: true },
+  documents: { id: 'documents', label: 'Check a document', short: 'Document', description: 'Certificates, IDs, letters and receipts', Icon: FileCheck2 },
+  qr: { id: 'qr', label: 'Scan a QR code', short: 'QR', description: 'Camera, photo or PDF', Icon: QrCode },
+  url: { id: 'url', label: 'Check a link', short: 'Link', description: 'Links from SMS, email or WhatsApp', Icon: Globe },
+  history: { id: 'history', label: 'History', short: 'History', description: 'Your past checks', Icon: ClipboardList },
+  reports: { id: 'reports', label: 'Results', short: 'Result', description: 'Full details of one check', Icon: FileText },
+  organization: { id: 'organization', label: 'Organization', short: 'Org', description: 'Issued documents and bulk link checks', Icon: Building2, requires: 'organization' },
+  integrations: { id: 'integrations', label: 'Developers', short: 'API', description: 'API keys, usage, webhooks and playground', Icon: Plug, requires: 'developer' },
+  audit: { id: 'audit', label: 'Audit log', short: 'Audit', description: 'Platform-wide security events', Icon: ScrollText, requires: 'admin' },
+  admin: { id: 'admin', label: 'Administration', short: 'Admin', description: 'Users, organisations, settings and roles', Icon: Shield, requires: 'admin' },
   settings: { id: 'settings', label: 'Settings', short: 'Settings', description: 'Profile, theme and retention', Icon: Settings },
 };
 
@@ -49,8 +52,9 @@ export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
 
 export const SCAN_PAGES: NavPage[] = ['documents', 'qr', 'url'];
 
-export function canSee(item: NavItem, role: UserRole): boolean {
-  return !item.adminOnly || role === 'admin';
+/** Navigation visibility only; the Worker enforces the same features on every route. */
+export function canSee(item: NavItem, features: readonly string[]): boolean {
+  return !item.requires || features.includes(item.requires);
 }
 
 export const ROLE_LABEL: Record<UserRole, string> = {

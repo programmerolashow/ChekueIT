@@ -304,7 +304,14 @@ function userOut(r: Record<string, unknown>) {
     id: r.id,
     email: r.email,
     displayName: r.display_name,
-    accountType: r.role,
+    accountType: (r.account_type as string | null) ?? null,
+    developerEnabled: r.developer_enabled === true,
+    onboardingCompletedAtIso: r.onboarding_completed_at ? iso(r.onboarding_completed_at) : null,
+    firstName: (r.first_name as string | null) ?? null,
+    lastName: (r.last_name as string | null) ?? null,
+    country: (r.country as string | null) ?? null,
+    region: (r.region as string | null) ?? null,
+    phone: (r.phone as string | null) ?? null,
     status: r.status,
     suspendedReason: r.suspended_reason ?? null,
     adminRole: r.admin_role ?? null,
@@ -321,6 +328,10 @@ admin.get('/users', can('users.read'), async (c) => {
   const like = q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
   const status = c.req.query('status');
   const st = status === 'active' || status === 'suspended' ? status : null;
+  const accountType = c.req.query('accountType');
+  const at = ['personal', 'developer', 'business', 'institution'].includes(accountType ?? '') ? accountType! : null;
+  const onboarding = c.req.query('onboarding');
+  const ob = onboarding === 'complete' || onboarding === 'incomplete' ? onboarding : null;
   const sql = db();
   const rows = await sql`
     SELECT u.*, ar.role AS admin_role,
@@ -329,6 +340,8 @@ admin.get('/users', can('users.read'), async (c) => {
     FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id
     WHERE (${like}::text IS NULL OR lower(u.email) LIKE ${like} OR lower(u.display_name) LIKE ${like})
       AND (${st}::text IS NULL OR u.status = ${st})
+      AND (${at}::text IS NULL OR u.account_type = ${at})
+      AND (${ob}::text IS NULL OR (${ob} = 'complete') = (u.onboarding_completed_at IS NOT NULL))
     ORDER BY u.created_at DESC LIMIT ${limit} OFFSET ${offset}`;
   return c.json({ users: rows.map(userOut), total: rows.length ? Number(rows[0].total) : 0, limit, offset });
 });
@@ -341,10 +354,12 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     SELECT u.*, ar.role AS admin_role, (SELECT count(*) FROM verifications v WHERE v.owner_id = u.id) AS verification_count
     FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id WHERE u.id = ${id}`;
   if (!u) return c.json({ error: 'User not found.' }, 404);
-  const [orgs, recent, keys] = await Promise.all([
+  const [orgs, recent, keys, devProfile, emails] = await Promise.all([
     sql`SELECT o.id, o.name, o.verification_status, m.member_role FROM organization_members m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = ${id}`,
     sql`SELECT id, reference_id, type, verification_status, risk_score, created_at FROM verifications WHERE owner_id = ${id} ORDER BY created_at DESC LIMIT 10`,
     sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM api_keys WHERE owner_id = ${id}`,
+    sql`SELECT developer_type, primary_role, primary_technology, intents, project_name, website_url, repository_url, expected_usage FROM developer_profiles WHERE user_id = ${id}`,
+    sql`SELECT kind, subject, status, error, attempts, updated_at FROM email_log WHERE user_id = ${id} ORDER BY created_at DESC LIMIT 10`,
   ]);
   // Session data lives in Neon Auth; tolerate its absence (e.g. schema change).
   let sessions: { active: number; lastLoginIso: string | null } | null = null;
@@ -366,6 +381,19 @@ admin.get('/users/:id', can('users.read'), async (c) => {
       createdAtIso: iso(v.created_at),
     })),
     activeApiKeys: keys[0].active,
+    emails: emails.map((e) => ({ kind: e.kind, subject: e.subject, status: e.status, error: e.error ?? null, attempts: Number(e.attempts), updatedAtIso: iso(e.updated_at) })),
+    developerProfile: devProfile[0]
+      ? {
+          developerType: devProfile[0].developer_type,
+          primaryRole: devProfile[0].primary_role,
+          primaryTechnology: devProfile[0].primary_technology,
+          intents: devProfile[0].intents,
+          projectName: devProfile[0].project_name,
+          websiteUrl: devProfile[0].website_url,
+          repositoryUrl: devProfile[0].repository_url,
+          expectedUsage: devProfile[0].expected_usage,
+        }
+      : null,
     sessions,
   });
 });
@@ -409,6 +437,27 @@ admin.post('/users/:id/suspend', can('users.suspend'), async (c) => {
   return c.json({ ok: true, sessionsRevoked: revoked });
 });
 
+// Grant or revoke developer tools for an account (API keys stop working when off).
+admin.post('/users/:id/developer', can('users.update'), async (c) => {
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (typeof body.enabled !== 'boolean') return c.json({ error: 'enabled must be true or false.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const me = c.get('caller')!;
+  const sql = db();
+  const [row] = await sql`
+    UPDATE app_users SET developer_enabled = ${body.enabled},
+      developer_enabled_at = CASE WHEN ${body.enabled} THEN now() ELSE developer_enabled_at END,
+      developer_enabled_by = CASE WHEN ${body.enabled} THEN ${me.uid} ELSE developer_enabled_by END,
+      updated_at = now()
+    WHERE id = ${id} RETURNING email`;
+  if (!row) return c.json({ error: 'User not found.' }, 404);
+  await adminAudit(c, body.enabled ? 'USER_DEVELOPER_ENABLED' : 'USER_DEVELOPER_DISABLED', 'user', id, { reason, metadata: { email: row.email } });
+  return c.json({ ok: true });
+});
+
 admin.post('/users/:id/reactivate', can('users.suspend'), async (c) => {
   const id = c.req.param('id');
   const body = await readBody(c);
@@ -449,6 +498,8 @@ admin.get('/organizations', can('organisations.read'), async (c) => {
   const st = (ORG_STATUSES as readonly string[]).includes(status ?? '') ? status! : null;
   const type = c.req.query('type');
   const ty = (ORG_TYPES as readonly string[]).includes(type ?? '') ? type! : null;
+  const category = c.req.query('category');
+  const cat = category === 'business' || category === 'institution' ? category : null;
   const q = str(c.req.query('q'), 120).toLowerCase();
   const like = q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
   const sql = db();
@@ -460,6 +511,7 @@ admin.get('/organizations', can('organisations.read'), async (c) => {
     FROM organizations o LEFT JOIN app_users u ON u.id = o.owner_id
     WHERE (${st}::text IS NULL OR o.verification_status = ${st})
       AND (${ty}::text IS NULL OR o.org_type = ${ty})
+      AND (${cat}::text IS NULL OR o.account_category = ${cat})
       AND (${like}::text IS NULL OR lower(o.name) LIKE ${like} OR lower(o.official_domain) LIKE ${like})
     ORDER BY (o.verification_status IN ('pending', 'info_requested')) DESC, o.created_at DESC
     LIMIT ${limit} OFFSET ${offset}`;
@@ -482,17 +534,30 @@ admin.get('/organizations/:id', can('organisations.read'), async (c) => {
   const sql = db();
   const [o] = await sql`SELECT o.*, u.email AS owner_email FROM organizations o LEFT JOIN app_users u ON u.id = o.owner_id WHERE o.id = ${id}`;
   if (!o) return c.json({ error: 'Organisation not found.' }, 404);
-  const [members, records, history] = await Promise.all([
+  const [members, records, history, reps, inst] = await Promise.all([
     sql`SELECT user_id, email, member_role, added_at FROM organization_members WHERE org_id = ${id} ORDER BY added_at`,
     sql`SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'revoked')::int AS revoked FROM authoritative_records WHERE org_id = ${id}`,
     sql`SELECT action, actor_email, actor_role, reason, metadata, result, created_at FROM admin_audit_logs
         WHERE target_type = 'organization' AND target_id = ${id} ORDER BY created_at DESC LIMIT 20`,
+    sql`SELECT full_name, job_title, email, phone FROM organization_representatives WHERE org_id = ${id}`,
+    sql`SELECT category, accreditation_number, accreditation_authority, official_email_domain FROM institution_profiles WHERE org_id = ${id}`,
   ]);
   return c.json({
     organization: { ...orgOut(o), ownerEmail: o.owner_email ?? null },
     members: members.map((m) => ({ userId: m.user_id, email: m.email, memberRole: m.member_role, addedAtIso: iso(m.added_at) })),
     records: records[0],
     reviewHistory: history.map((h) => ({ ...h, createdAtIso: iso(h.created_at), created_at: undefined })),
+    representative: reps[0]
+      ? { fullName: reps[0].full_name, jobTitle: reps[0].job_title, email: reps[0].email, phone: reps[0].phone }
+      : null,
+    institution: inst[0]
+      ? {
+          category: inst[0].category,
+          accreditationNumber: inst[0].accreditation_number,
+          accreditationAuthority: inst[0].accreditation_authority,
+          officialEmailDomain: inst[0].official_email_domain,
+        }
+      : null,
   });
 });
 
@@ -514,11 +579,12 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
   if (!decision) return c.json({ error: 'Choose a valid decision: approve, reject, request more information, suspend or reactivate.' }, 400);
   if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
   const sql = db();
-  const [o] = await sql`SELECT id, name, org_type, verification_status, owner_id FROM organizations WHERE id = ${id}`;
+  const [o] = await sql`SELECT id, name, org_type, account_category, verification_status, owner_id FROM organizations WHERE id = ${id}`;
   if (!o) return c.json({ error: 'Organisation not found.' }, 404);
   const action = `ORG_${String(body.decision).toUpperCase()}`;
   const needed: Permission[] = [decision.permission];
-  if (o.org_type === 'educational_institution' && decision.to === 'verified') needed.push('institutions.manage');
+  // Document issuers (institutions, including schools) need institutions.manage to be verified.
+  if ((o.org_type === 'educational_institution' || o.account_category === 'institution') && decision.to === 'verified') needed.push('institutions.manage');
   const missing = needed.find((p) => !hasPermission(me.adminRole, p));
   if (missing) {
     await adminAudit(c, action, 'organization', id, { reason, result: 'denied', metadata: { permission: missing } });

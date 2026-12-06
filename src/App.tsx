@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AuditLogsView } from './components/AuditLogsView';
 import { AdminView } from './components/AdminView';
 import { DashboardView, type NavPage } from './components/DashboardView';
@@ -15,7 +15,8 @@ import { SettingsView, type ThemeMode } from './components/SettingsView';
 import { UrlCheckerView } from './components/UrlCheckerView';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
-import { NAV } from './components/shell/nav';
+import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
+import { NAV, canSee } from './components/shell/nav';
 import { BottomTabBar, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
 import { useHashRoute } from './lib/router';
 import { requestDocumentAnalysis, requestUrlAnalysis } from './lib/analysisApi';
@@ -55,6 +56,8 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   /** True once the stored session has been checked, so guests aren't prompted mid-restore. */
   const [authResolved, setAuthResolved] = useState(false);
+  /** Settings → "Change account type" opens the onboarding wizard in its cancellable mode. */
+  const [accountTypeChangeOpen, setAccountTypeChangeOpen] = useState(false);
 
   const [records, setRecords] = useState<UnifiedVerificationRecord[]>(() => loadGuestVerifications());
   const [selectedReport, setSelectedReport] = useState<UnifiedVerificationRecord | null>(null);
@@ -71,6 +74,8 @@ export default function App() {
   });
 
   const role: UserRole = profile ? profile.role : 'guest';
+  /** Server-computed account features; guests have none beyond the public checks. */
+  const features = useMemo<readonly string[]>(() => profile?.features ?? [], [profile]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -171,8 +176,11 @@ export default function App() {
           // Non-blocking audit log write
         }
 
-        const remoteRecords = await fetchVerificationsFromFirestore(user.uid, syncedProfile.role);
-        setRecords(remoteRecords);
+        // Until onboarding is done the data API answers onboarding_required; records load after setup.
+        if (!syncedProfile.onboarding?.required) {
+          const remoteRecords = await fetchVerificationsFromFirestore(user.uid, syncedProfile.role);
+          setRecords(remoteRecords);
+        }
       } catch (err) {
         setAuthError(err instanceof Error ? err.message : 'Unable to sync account profile.');
       }
@@ -442,6 +450,21 @@ export default function App() {
     }
   };
 
+  const onboardingRequired = profile?.onboarding?.required === true;
+
+  const handleOnboardingDone = async (next: UserProfileDoc, accountType: string) => {
+    setProfile(next);
+    setAccountTypeChangeOpen(false);
+    setActivePage(accountType === 'developer' ? 'integrations' : accountType === 'business' || accountType === 'institution' ? 'organization' : 'dashboard', { replace: true });
+    if (authUser) {
+      try {
+        setRecords(await fetchVerificationsFromFirestore(authUser.uid, next.role));
+      } catch {
+        // History loads on the next visit; setup itself succeeded.
+      }
+    }
+  };
+
   const activeNav = NAV[activePage];
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   const shellUser = {
@@ -451,15 +474,19 @@ export default function App() {
     signedIn: Boolean(authUser),
   };
 
-  // Non-admins landing on #/audit (e.g. via an old link) fall back to the overview.
+  // Direct links to a page the account can't use (#/integrations for a personal
+  // account, #/admin for a non-admin) fall back to the overview. The Worker
+  // refuses the matching API calls regardless.
   useEffect(() => {
-    if (activeNav.adminOnly && role !== 'admin' && profile !== null) {
-      setActivePage('dashboard', { replace: true });
-    }
-  }, [activeNav.adminOnly, role, profile, setActivePage]);
+    const signedInButLoading = authUser !== null && profile === null && !authError;
+    if (!authResolved || signedInButLoading) return;
+    if (!canSee(activeNav, features)) setActivePage('dashboard', { replace: true });
+  }, [activeNav, features, authResolved, authUser, profile, authError, setActivePage]);
 
   return (
-    <div className="min-h-dvh flex bg-canvas text-ink">
+    <>
+    {/* While setup is required the app behind the overlay is inert: no clicks, focus or screen-reader access. */}
+    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || accountTypeChangeOpen}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-full focus:bg-brand focus:text-brand-ink"
@@ -470,6 +497,7 @@ export default function App() {
       <Sidebar
         active={activePage}
         role={role}
+        features={features}
         user={shellUser}
         onNavigate={setActivePage}
         onOpenFeedback={() => setFeedbackOpen(true)}
@@ -614,6 +642,7 @@ export default function App() {
                 onClearGuestHistory={handleClearGuestCache}
                 onSignIn={handleSignIn}
                 onSignOut={handleSignOut}
+                onChangeAccountType={() => setAccountTypeChangeOpen(true)}
               />
             )}
           </ErrorBoundary>
@@ -630,7 +659,7 @@ export default function App() {
       <MoreSheet
         open={moreSheetOpen}
         active={activePage}
-        role={role}
+        features={features}
         onClose={() => setMoreSheetOpen(false)}
         onNavigate={setActivePage}
         onOpenFeedback={() => setFeedbackOpen(true)}
@@ -638,7 +667,7 @@ export default function App() {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
-        role={role}
+        features={features}
         records={records}
         theme={theme}
         signedIn={Boolean(authUser)}
@@ -675,5 +704,15 @@ export default function App() {
         pageContext={activeNav.label}
       />
     </div>
+    {profile && (onboardingRequired || accountTypeChangeOpen) && (
+      <OnboardingOverlay
+        profile={profile}
+        mode={onboardingRequired ? 'required' : 'change'}
+        onDone={handleOnboardingDone}
+        onCancel={() => setAccountTypeChangeOpen(false)}
+        onSignOut={handleSignOut}
+      />
+    )}
+    </>
   );
 }

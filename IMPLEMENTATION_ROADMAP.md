@@ -58,6 +58,18 @@ Legend: `[x]` done and verified · `[ ]` pending · `[~]` in progress
 - [x] Platform settings in the DB and enforced server-side: maintenance mode, registrations, upload limit, providers required for "safe", disabled providers, support email
 - [x] Admins & role permissions; support/feedback queue
 
+## Audience segmentation, onboarding, billing, PWA (brief of 2026-12-06)
+Audit: `docs/audit/phase-9-segmentation-billing-pwa-audit.md`. Details: `docs/accounts-and-onboarding.md`.
+- [x] Sidebar pinned on desktop (8a89e3b)
+- [x] Feature-based access: `entitlements.ts`, `requireFeature()`, developer tools opt-in (0008), nav/palette/direct-URL guards (db9ecf7)
+- [x] Mandatory onboarding: personal / developer / business / institution, non-dismissible overlay, ADMIN + SUPER_ADMIN exempt, server gate `onboarding_required` (0009)
+- [x] Welcome emails through Resend, logged in `email_log` (0010). Live sending needs `RESEND_API_KEY` + a verified sender domain
+- [ ] Registration certificate / accreditation uploads: **needs object storage** (none configured)
+- [ ] Plans + usage ledger + quota enforcement (guest IP quota)
+- [ ] Paystack billing (needs test secret key)
+- [ ] PWA (manifest, service worker, install, shortcuts, share target)
+- [ ] Android widget via TWA; iOS widget with the Expo app
+
 ## Phase 3+ (unchanged order from the brief)
 3 Document intelligence · 4 Threat-intel expansion (Web Risk, PhishTank, OpenPhish, urlscan,
 AbuseIPDB, OTX, DNS/CT) · 5 Issuer verification network · 6 Enterprise SaaS (tenancy, API v1,
@@ -69,6 +81,7 @@ webhooks, Paystack/Flutterwave billing) · 7 Communication security · 8 Mobile 
 - Institutional partners for issuer onboarding (Phase 5)
 
 ## Change log
+- 2026-12-06: Developer tools opt-in and feature-based navigation (0008); mandatory account onboarding (0009).
 - 2026-12-05: Slices 1.2, 1.3, 2.1–2.6 and Super Admin hardening (step-up sign-in, Google-only). IP allowlist removed at the owner's request (0005).
 - 2026-12-05: Slice 1.4 guest sign-in prompt.
 - 2026-12-05: Slice 1.1 security hardening (968fc91).
