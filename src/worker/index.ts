@@ -18,11 +18,13 @@ import { admin } from './adminRoutes.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
+import { billing, billingWebhooks } from './billingRoutes.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
 import { getSettings } from '../server/settings.ts';
 import { analyzeUrl } from '../server/urlAnalyzer.ts';
+import { meterCheck, refundCheck, settleCheck, type CheckKind, type Reservation } from '../server/usage.ts';
 import { lookupAuthoritativeHash, sniffDocumentType } from '../server/documentPipeline.ts';
 import type {
   AuthoritativeMatchInfo,
@@ -179,6 +181,10 @@ app.use('/status', apiLimit);
 app.route('/status', statusApp);
 app.use('/admin/*', apiLimit, bodyLimit);
 app.route('/admin', admin);
+app.use('/billing/*', apiLimit, bodyLimit);
+app.route('/billing', billing);
+// Paystack webhooks: authenticated by HMAC signature, not by session.
+app.route('/webhooks', billingWebhooks);
 
 app.get('/providers', apiLimit, optionalAuth, async (c) => {
   if (c.req.query('probe') !== '1') return c.json({ providers: getProviderHealthStatus() });
@@ -205,15 +211,47 @@ const maintenanceGate: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
-app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
+/**
+ * Usage limits for in-app checks (plan monthly limit, guest daily limit).
+ * Runs after input validation so a rejected request never uses a check.
+ */
+async function meter(c: Context<AppEnv>, kind: CheckKind): Promise<{ blocked: Response | null; reservation: Reservation | null }> {
+  const u = c.get('authUser');
   try {
-    const body = await readJson<{ url?: string; intendedPurpose?: string; expectedDomain?: string }>(c);
+    const isAdmin = !!u && u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
+    const r = await meterCheck({
+      uid: u?.uid ?? null,
+      isAdmin,
+      ip: clientIp(c),
+      secret: process.env.REPORT_SIGNING_SECRET || 'chekueit-dev-guest-salt',
+      kind,
+    });
+    if (r.ok === true) return { blocked: null, reservation: r.reservation };
+    return {
+      blocked: c.json({ error: r.message, code: 'quota_exceeded', scope: r.scope, limit: r.limit, used: r.used, resetsAtIso: r.resetsAtIso }, 429),
+      reservation: null,
+    };
+  } catch (err) {
+    // Metering must not take analysis down with it: log and let the check run.
+    console.error('[usage] metering failed, allowing check:', err);
+    return { blocked: null, reservation: null };
+  }
+}
+
+app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
+  let reservation: Reservation | null = null;
+  try {
+    const body = await readJson<{ url?: string; intendedPurpose?: string; expectedDomain?: string; source?: string }>(c);
     if (!body?.url || typeof body.url !== 'string' || !body.url.trim()) {
       return c.json({ error: 'A valid URL or QR payload string is required.' }, 400);
     }
     if (body.url.length > 4096) {
       return c.json({ error: 'Payload exceeds maximum allowed length (4096 characters).' }, 400);
     }
+
+    const metered = await meter(c, body.source === 'qr' ? 'qr' : 'url');
+    if (metered.blocked) return metered.blocked;
+    reservation = metered.reservation;
 
     const settings = await getSettings();
     const report = await analyzeUrl({
@@ -223,14 +261,18 @@ app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate
       intendedPurpose: typeof body.intendedPurpose === 'string' ? body.intendedPurpose.slice(0, 300) : undefined,
       expectedDomain: typeof body.expectedDomain === 'string' ? body.expectedDomain.slice(0, 200) : undefined,
     });
-    return c.json({ report: signReport(report) });
+    const signed = signReport(report);
+    await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
+    return c.json({ report: signed });
   } catch (err) {
+    await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
     console.error('URL analysis failed:', err);
     return c.json({ error: 'Failed to analyze URL destination. Please try again.' }, 500);
   }
 });
 
 app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
+  let reservation: Reservation | null = null;
   try {
     const body = await readJson<{
       fileName?: string;
@@ -276,6 +318,10 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
           .map((p) => ({ mimeType: p.mimeType === 'image/png' ? 'image/png' : 'image/jpeg', data: p.data }));
     if (!pageImages.length) return c.json({ error: 'No document pages were provided for analysis.' }, 400);
 
+    const metered = await meter(c, 'document');
+    if (metered.blocked) return metered.blocked;
+    reservation = metered.reservation;
+
     const [authoritativeMatch, duplicateMatch] = await Promise.all([
       lookupAuthoritativeHash(sha256Hash),
       checkDuplicateDocumentHash(sha256Hash, c.get('authUser')?.uid),
@@ -301,8 +347,11 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
       authoritativeMatch,
       duplicateMatch,
     });
-    return c.json({ report: signReport(report) });
+    const signed = signReport(report);
+    await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
+    return c.json({ report: signed });
   } catch (err) {
+    await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
     console.error('Document analysis failed:', err);
     return c.json({ error: 'Failed to analyze uploaded document. Please try again.' }, 500);
   }

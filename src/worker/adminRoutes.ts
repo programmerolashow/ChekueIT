@@ -14,6 +14,11 @@ import { probeProviderHealth } from '../server/providerProbe.ts';
 import { ADMIN_ROLES, hasPermission, isAdminRole, permissionsFor, type Permission } from '../server/rbac.ts';
 import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, validateSetting } from '../server/settings.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
+import { AUDIENCES, PLAN_ID, adminPlanOut, validatePlan, type Audience } from '../server/plans.ts';
+import { appUsageFor } from '../server/usage.ts';
+import { billingProvider } from '../server/billing/paystack.ts';
+import { paymentOut, settleByReference } from '../server/billing/service.ts';
+import { invoiceOut } from './billingRoutes.ts';
 import { ORG_TYPES, optionalAuth, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
 import {
   ADMIN_SESSION_MINUTES,
@@ -354,12 +359,13 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     SELECT u.*, ar.role AS admin_role, (SELECT count(*) FROM verifications v WHERE v.owner_id = u.id) AS verification_count
     FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id WHERE u.id = ${id}`;
   if (!u) return c.json({ error: 'User not found.' }, 404);
-  const [orgs, recent, keys, devProfile, emails] = await Promise.all([
+  const [orgs, recent, keys, devProfile, emails, usage] = await Promise.all([
     sql`SELECT o.id, o.name, o.verification_status, m.member_role FROM organization_members m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = ${id}`,
     sql`SELECT id, reference_id, type, verification_status, risk_score, created_at FROM verifications WHERE owner_id = ${id} ORDER BY created_at DESC LIMIT 10`,
     sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM api_keys WHERE owner_id = ${id}`,
     sql`SELECT developer_type, primary_role, primary_technology, intents, project_name, website_url, repository_url, expected_usage FROM developer_profiles WHERE user_id = ${id}`,
     sql`SELECT kind, subject, status, error, attempts, updated_at FROM email_log WHERE user_id = ${id} ORDER BY created_at DESC LIMIT 10`,
+    appUsageFor(id),
   ]);
   // Session data lives in Neon Auth; tolerate its absence (e.g. schema change).
   let sessions: { active: number; lastLoginIso: string | null } | null = null;
@@ -381,6 +387,7 @@ admin.get('/users/:id', can('users.read'), async (c) => {
       createdAtIso: iso(v.created_at),
     })),
     activeApiKeys: keys[0].active,
+    usage,
     emails: emails.map((e) => ({ kind: e.kind, subject: e.subject, status: e.status, error: e.error ?? null, attempts: Number(e.attempts), updatedAtIso: iso(e.updated_at) })),
     developerProfile: devProfile[0]
       ? {
@@ -763,6 +770,335 @@ admin.put('/settings/:key', can('settings.manage'), async (c) => {
   invalidateSettingsCache();
   await adminAudit(c, 'SETTING_UPDATE', 'setting', key, { reason, metadata: { before, after: checked.value } });
   return c.json({ key, value: checked.value });
+});
+
+// ─── Plans ──────────────────────────────────────────────────────────────────
+// One row per plan: in-app check limit plus developer API limits. Changes are
+// audited with before/after values and apply on the next request.
+
+const PLAN_SELECT = (sql: ReturnType<typeof db>) => sql`
+  SELECT p.*, (
+    SELECT count(*) FROM app_users u WHERE effective_plan_id(u.id) = p.id
+  )::int AS accounts
+  FROM api_plans p
+  ORDER BY CASE p.audience WHEN 'personal' THEN 0 WHEN 'organization' THEN 1 ELSE 2 END, p.sort_order, p.price_monthly_kobo`;
+
+admin.get('/plans', can('billing.read'), async (c) => {
+  const sql = db();
+  const rows = await PLAN_SELECT(sql);
+  return c.json({ plans: rows.map(adminPlanOut) });
+});
+
+admin.post('/plans', can('billing.manage'), async (c) => {
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const id = typeof body.id === 'string' ? body.id.trim().toLowerCase() : '';
+  if (!PLAN_ID.test(id)) return c.json({ error: 'Plan id must be 2 to 32 lowercase letters, numbers or underscores.', field: 'id' }, 400);
+  const v = validatePlan(body);
+  if (v.ok === false) return c.json({ error: v.error, field: v.field }, 400);
+  const p = v.value;
+  const audience = body.audience as Audience;
+  if (!(AUDIENCES as readonly string[]).includes(audience)) return c.json({ error: 'Choose who the plan is for.', field: 'audience' }, 400);
+  if (p.priceMonthlyKobo === 0) return c.json({ error: 'Each audience already has its free plan. New plans need a price.', field: 'priceMonthly' }, 400);
+  const sql = db();
+  const rows = await sql`
+    INSERT INTO api_plans (id, audience, name, description, app_monthly_checks, live_monthly_quota, test_monthly_quota, rate_per_minute, max_upload_mb, max_keys, max_webhooks, active, price_monthly_kobo, price_yearly_kobo, sort_order)
+    VALUES (${id}, ${audience}, ${p.name}, ${p.description}, ${p.appMonthlyChecks}, ${p.liveMonthlyQuota}, ${p.testMonthlyQuota}, ${p.ratePerMinute}, ${p.maxUploadMb}, ${p.maxKeys}, ${p.maxWebhooks}, ${p.active}, ${p.priceMonthlyKobo}, ${p.priceYearlyKobo}, ${p.sortOrder})
+    ON CONFLICT (id) DO NOTHING RETURNING *`;
+  if (!rows.length) return c.json({ error: 'A plan with this id already exists.', field: 'id' }, 409);
+  await adminAudit(c, 'PLAN_CREATE', 'plan', id, { reason, metadata: { after: p } });
+  return c.json({ plan: adminPlanOut(rows[0]) }, 201);
+});
+
+admin.put('/plans/:id', can('billing.manage'), async (c) => {
+  const id = c.req.param('id');
+  if (!PLAN_ID.test(id)) return c.json({ error: 'Invalid plan id.' }, 400);
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const v = validatePlan(body);
+  if (v.ok === false) return c.json({ error: v.error, field: v.field }, 400);
+  const p = v.value;
+  const sql = db();
+  const [before] = await sql`SELECT * FROM api_plans WHERE id = ${id}`;
+  if (!before) return c.json({ error: 'Plan not found.' }, 404);
+  if (before.is_default && !p.active) return c.json({ error: 'A free plan cannot be switched off.', field: 'active' }, 409);
+  if (before.is_default && p.priceMonthlyKobo > 0) return c.json({ error: 'Free plans stay free. Create a new plan to charge for it.', field: 'priceMonthly' }, 409);
+  if (!before.is_default && p.priceMonthlyKobo === 0) return c.json({ error: 'A paid plan needs a price. Switch it off instead.', field: 'priceMonthly' }, 409);
+  const [after] = await sql`
+    UPDATE api_plans SET name = ${p.name}, description = ${p.description}, app_monthly_checks = ${p.appMonthlyChecks},
+      live_monthly_quota = ${p.liveMonthlyQuota}, test_monthly_quota = ${p.testMonthlyQuota}, rate_per_minute = ${p.ratePerMinute},
+      max_upload_mb = ${p.maxUploadMb}, max_keys = ${p.maxKeys}, max_webhooks = ${p.maxWebhooks}, active = ${p.active},
+      price_monthly_kobo = ${p.priceMonthlyKobo}, price_yearly_kobo = ${p.priceYearlyKobo}, sort_order = ${p.sortOrder}, updated_at = now()
+    WHERE id = ${id} RETURNING *`;
+  await adminAudit(c, 'PLAN_UPDATE', 'plan', id, { reason, metadata: { before: adminPlanOut(before), after: adminPlanOut(after) } });
+  return c.json({ plan: adminPlanOut(after) });
+});
+
+/** Puts a user on a plan by hand (support, pilots). Paid plans will come from billing. */
+admin.post('/users/:id/plan', can('billing.manage'), async (c) => {
+  const id = c.req.param('id');
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const planId = typeof body.planId === 'string' ? body.planId : '';
+  if (!PLAN_ID.test(planId)) return c.json({ error: 'Choose a plan.' }, 400);
+  const sql = db();
+  const [[user], [plan], [current]] = await Promise.all([
+    sql`SELECT email FROM app_users WHERE id = ${id}`,
+    sql`SELECT id, active FROM api_plans WHERE id = ${planId}`,
+    sql`SELECT effective_plan_id(${id}) AS plan_id`,
+  ]);
+  if (!user) return c.json({ error: 'User not found.' }, 404);
+  if (!plan) return c.json({ error: 'Plan not found.' }, 404);
+  if (!plan.active) return c.json({ error: 'That plan is switched off. Switch it on first.' }, 409);
+  await sql`
+    INSERT INTO api_accounts (user_id, plan_id) VALUES (${id}, ${planId})
+    ON CONFLICT (user_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, updated_at = now()`;
+  await adminAudit(c, 'USER_PLAN_CHANGE', 'user', id, { reason, metadata: { email: user.email, before: current?.plan_id ?? null, after: planId } });
+  return c.json({ ok: true, usage: await appUsageFor(id) });
+});
+
+// ─── Billing ────────────────────────────────────────────────────────────────
+// Every figure comes from the payments and subscriptions tables. Revenue is
+// money actually collected: successful payments less refunds, in kobo.
+
+const SUB_STATUSES = ['active', 'past_due', 'cancelled', 'expired', 'suspended'];
+const PAY_STATUSES = ['pending', 'success', 'failed', 'abandoned', 'refunded', 'partially_refunded'];
+const SUB_ID = /^sub_[a-f0-9]{24}$/;
+const PAY_ID = /^pay_[a-f0-9]{24}$/;
+
+admin.get('/billing/overview', can('billing.read'), async (c) => {
+  const sql = db();
+  const [[money], [subs], monthly, byPlan] = await Promise.all([
+    sql`
+      SELECT
+        COALESCE(sum(total_kobo - refunded_kobo) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded')), 0)::bigint AS gross_all,
+        COALESCE(sum(subtotal_kobo - LEAST(refunded_kobo, subtotal_kobo)) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded')), 0)::bigint AS net_all,
+        COALESCE(sum(vat_kobo) FILTER (WHERE status IN ('success', 'partially_refunded')), 0)::bigint AS vat_all,
+        COALESCE(sum(total_kobo - refunded_kobo) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded') AND paid_at >= date_trunc('month', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'), 0)::bigint AS gross_month,
+        COALESCE(sum(total_kobo - refunded_kobo) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded') AND paid_at >= now() - interval '30 days'), 0)::bigint AS gross_30d,
+        COALESCE(sum(refunded_kobo), 0)::bigint AS refunded_all,
+        count(*) FILTER (WHERE status = 'success' AND paid_at >= now() - interval '30 days')::int AS paid_30d,
+        count(*) FILTER (WHERE status = 'failed' AND created_at >= now() - interval '30 days')::int AS failed_30d,
+        count(*) FILTER (WHERE status = 'abandoned' AND created_at >= now() - interval '30 days')::int AS abandoned_30d
+      FROM payments`,
+    sql`
+      SELECT
+        count(*) FILTER (WHERE s.status = 'active')::int AS active,
+        count(*) FILTER (WHERE s.status = 'past_due')::int AS past_due,
+        count(*) FILTER (WHERE s.status = 'active' AND s.cancel_at_period_end)::int AS cancelling,
+        count(*) FILTER (WHERE s.status = 'suspended')::int AS suspended,
+        count(*) FILTER (WHERE s.status IN ('cancelled', 'expired') AND s.ended_at >= now() - interval '30 days')::int AS ended_30d,
+        count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND p.audience = 'personal')::int AS personal,
+        count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND p.audience = 'organization')::int AS organization,
+        count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND p.audience = 'developer')::int AS developer,
+        COALESCE(sum(CASE WHEN s.billing_interval = 'yearly' THEN p.price_yearly_kobo / 12.0 ELSE p.price_monthly_kobo END)
+          FILTER (WHERE s.status IN ('active', 'past_due') AND NOT s.cancel_at_period_end), 0)::bigint AS mrr,
+        (SELECT count(*) FROM app_users)::int AS accounts
+      FROM subscriptions s JOIN api_plans p ON p.id = s.plan_id`,
+    sql`
+      SELECT to_char(date_trunc('month', paid_at AT TIME ZONE 'Africa/Lagos'), 'YYYY-MM') AS month,
+             sum(total_kobo - refunded_kobo)::bigint AS gross, count(*)::int AS payments
+      FROM payments WHERE status IN ('success', 'partially_refunded', 'refunded') AND paid_at >= now() - interval '12 months'
+      GROUP BY 1 ORDER BY 1`,
+    sql`
+      SELECT p.id, p.name, p.audience, count(s.*) FILTER (WHERE s.status IN ('active', 'past_due'))::int AS subscribers
+      FROM api_plans p LEFT JOIN subscriptions s ON s.plan_id = p.id
+      WHERE NOT p.is_default GROUP BY p.id ORDER BY p.audience, p.sort_order`,
+  ]);
+  const provider = billingProvider();
+  const paying = subs.active + subs.past_due;
+  return c.json({
+    provider: { id: provider.id, configured: provider.configured(), mode: provider.mode() },
+    revenue: {
+      grossAllKobo: Number(money.gross_all),
+      netOfVatAllKobo: Number(money.net_all),
+      vatAllKobo: Number(money.vat_all),
+      grossThisMonthKobo: Number(money.gross_month),
+      gross30dKobo: Number(money.gross_30d),
+      refundedAllKobo: Number(money.refunded_all),
+      mrrKobo: Number(subs.mrr),
+      byMonth: monthly.map((m) => ({ month: String(m.month), grossKobo: Number(m.gross), payments: Number(m.payments) })),
+    },
+    payments: { paid30d: money.paid_30d, failed30d: money.failed_30d, abandoned30d: money.abandoned_30d },
+    subscriptions: {
+      active: subs.active,
+      pastDue: subs.past_due,
+      cancelling: subs.cancelling,
+      suspended: subs.suspended,
+      ended30d: subs.ended_30d,
+      byAudience: { personal: subs.personal, organization: subs.organization, developer: subs.developer },
+      byPlan: byPlan.map((p) => ({ id: String(p.id), name: String(p.name), audience: String(p.audience), subscribers: Number(p.subscribers) })),
+    },
+    accounts: subs.accounts,
+    payingAccounts: paying,
+    conversionPercent: subs.accounts ? Math.round((paying / subs.accounts) * 1000) / 10 : 0,
+    churn30dPercent: paying + subs.ended_30d ? Math.round((subs.ended_30d / (paying + subs.ended_30d)) * 1000) / 10 : 0,
+  });
+});
+
+admin.get('/billing/subscriptions', can('billing.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const status = c.req.query('status');
+  const st = SUB_STATUSES.includes(status ?? '') ? status! : null;
+  const audience = c.req.query('audience');
+  const aud = AUDIENCES.includes(audience as Audience) ? audience! : null;
+  const q = str(c.req.query('q'), 120).toLowerCase();
+  const like = q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
+  const sql = db();
+  const rows = await sql`
+    SELECT s.*, u.email, u.display_name, u.account_type, p.name AS plan_name, p.audience,
+           CASE WHEN s.billing_interval = 'yearly' THEN p.price_yearly_kobo ELSE p.price_monthly_kobo END AS price_kobo,
+           pp.name AS pending_plan_name, count(*) OVER() AS total
+    FROM subscriptions s JOIN app_users u ON u.id = s.user_id JOIN api_plans p ON p.id = s.plan_id
+    LEFT JOIN api_plans pp ON pp.id = s.pending_plan_id
+    WHERE (${st}::text IS NULL OR s.status = ${st})
+      AND (${aud}::text IS NULL OR p.audience = ${aud})
+      AND (${like}::text IS NULL OR lower(u.email) LIKE ${like} OR lower(u.display_name) LIKE ${like})
+    ORDER BY s.updated_at DESC LIMIT ${limit} OFFSET ${offset}`;
+  return c.json({
+    subscriptions: rows.map((r) => ({
+      id: String(r.id),
+      userId: String(r.user_id),
+      email: String(r.email),
+      displayName: String(r.display_name),
+      accountType: (r.account_type as string | null) ?? null,
+      planId: String(r.plan_id),
+      planName: String(r.plan_name),
+      audience: String(r.audience),
+      interval: String(r.billing_interval),
+      priceKobo: Number(r.price_kobo),
+      status: String(r.status),
+      currentPeriodEndIso: iso(r.current_period_end),
+      cancelAtPeriodEnd: r.cancel_at_period_end === true,
+      pendingPlanName: (r.pending_plan_name as string | null) ?? null,
+      graceUntilIso: r.grace_until ? iso(r.grace_until) : null,
+      card: r.card_last4 ? `${r.card_brand ?? 'Card'} •••• ${r.card_last4}` : null,
+      renewalAttempts: Number(r.renewal_attempts),
+      suspendedReason: (r.suspended_reason as string | null) ?? null,
+      createdAtIso: iso(r.created_at),
+    })),
+    total: rows.length ? Number(rows[0].total) : 0,
+    limit,
+    offset,
+  });
+});
+
+admin.get('/billing/payments', can('billing.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const status = c.req.query('status');
+  const st = PAY_STATUSES.includes(status ?? '') ? status! : null;
+  const q = str(c.req.query('q'), 120).toLowerCase();
+  const like = q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
+  const sql = db();
+  const rows = await sql`
+    SELECT p.*, pl.name AS plan_name, u.email, i.id AS invoice_id, i.number AS invoice_number, count(*) OVER() AS total
+    FROM payments p JOIN app_users u ON u.id = p.user_id JOIN api_plans pl ON pl.id = p.plan_id
+    LEFT JOIN invoices i ON i.payment_id = p.id
+    WHERE (${st}::text IS NULL OR p.status = ${st})
+      AND (${like}::text IS NULL OR lower(u.email) LIKE ${like} OR lower(p.reference) LIKE ${like} OR lower(COALESCE(i.number, '')) LIKE ${like})
+    ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`;
+  return c.json({
+    payments: rows.map((r) => ({ ...paymentOut(r), userId: String(r.user_id), email: String(r.email) })),
+    total: rows.length ? Number(rows[0].total) : 0,
+    limit,
+    offset,
+  });
+});
+
+admin.get('/billing/invoices/:id', can('billing.read'), async (c) => {
+  const id = c.req.param('id');
+  if (!/^inv_[a-f0-9]{24}$/.test(id)) return c.json({ error: 'Invoice not found.' }, 404);
+  const sql = db();
+  const [i] = await sql`
+    SELECT i.*, p.reference, p.channel, p.paid_at, p.status AS payment_status, p.refunded_kobo
+    FROM invoices i JOIN payments p ON p.id = i.payment_id WHERE i.id = ${id}`;
+  if (!i) return c.json({ error: 'Invoice not found.' }, 404);
+  const settings = await getSettings();
+  return c.json({ invoice: invoiceOut(i), seller: { name: 'ChekueIT', supportEmail: settings.support_email || null } });
+});
+
+/** Re-checks a payment with Paystack and applies it if it succeeded (reconciliation). */
+admin.post('/billing/payments/:id/verify', can('billing.manage'), async (c) => {
+  const id = c.req.param('id');
+  if (!PAY_ID.test(id)) return c.json({ error: 'Payment not found.' }, 404);
+  const sql = db();
+  const [p] = await sql`SELECT reference, status FROM payments WHERE id = ${id}`;
+  if (!p) return c.json({ error: 'Payment not found.' }, 404);
+  try {
+    const outcome = await settleByReference(String(p.reference));
+    await adminAudit(c, 'PAYMENT_RECONCILE', 'payment', id, { metadata: { reference: p.reference, before: p.status, outcome } });
+    return c.json({ outcome });
+  } catch (err) {
+    console.error('[admin] reconcile failed:', err);
+    return c.json({ error: 'Paystack could not be reached. Try again.' }, 502);
+  }
+});
+
+/** Full refund through Paystack. Optionally ends the subscription the payment paid for. */
+admin.post('/billing/payments/:id/refund', can('billing.manage'), async (c) => {
+  const id = c.req.param('id');
+  if (!PAY_ID.test(id)) return c.json({ error: 'Payment not found.' }, 404);
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const [p] = await sql`SELECT * FROM payments WHERE id = ${id}`;
+  if (!p) return c.json({ error: 'Payment not found.' }, 404);
+  if (p.status !== 'success') return c.json({ error: 'Only a successful payment that has not been refunded can be refunded.' }, 409);
+  try {
+    const r = await billingProvider().refund({ reference: String(p.reference) });
+    await sql`UPDATE payments SET refunded_kobo = total_kobo, status = 'refunded', updated_at = now() WHERE id = ${id} AND status = 'success'`;
+    let ended = false;
+    if (body.endSubscription === true) {
+      const rows = await sql`
+        UPDATE subscriptions SET status = 'cancelled', ended_at = now(), cancel_at_period_end = false, updated_at = now()
+        WHERE user_id = ${p.user_id} AND status IN ('active', 'past_due') AND current_period_end = ${p.period_end} RETURNING id`;
+      ended = rows.length > 0;
+    }
+    await adminAudit(c, 'PAYMENT_REFUND', 'payment', id, { reason, metadata: { reference: p.reference, amountKobo: Number(p.total_kobo), providerStatus: r.status, subscriptionEnded: ended } });
+    return c.json({ ok: true, providerStatus: r.status, subscriptionEnded: ended });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await adminAudit(c, 'PAYMENT_REFUND', 'payment', id, { reason, metadata: { reference: p.reference, error: msg }, result: 'failed' }).catch(() => {});
+    return c.json({ error: `Paystack refused the refund: ${msg}` }, 502);
+  }
+});
+
+admin.post('/billing/subscriptions/:id/suspend', can('billing.manage'), async (c) => {
+  const id = c.req.param('id');
+  if (!SUB_ID.test(id)) return c.json({ error: 'Subscription not found.' }, 404);
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const [s] = await sql`
+    UPDATE subscriptions SET status = 'suspended', suspended_reason = ${reason.slice(0, 500)}, updated_at = now()
+    WHERE id = ${id} AND status IN ('active', 'past_due') RETURNING user_id, status`;
+  if (!s) return c.json({ error: 'Only an active or past-due subscription can be suspended.' }, 409);
+  await adminAudit(c, 'SUBSCRIPTION_SUSPEND', 'subscription', id, { reason, metadata: { userId: s.user_id } });
+  return c.json({ ok: true });
+});
+
+admin.post('/billing/subscriptions/:id/unsuspend', can('billing.manage'), async (c) => {
+  const id = c.req.param('id');
+  if (!SUB_ID.test(id)) return c.json({ error: 'Subscription not found.' }, 404);
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  // Back to active if the paid period is still running, else it simply ends.
+  const [s] = await sql`
+    UPDATE subscriptions SET status = CASE WHEN current_period_end > now() THEN 'active' ELSE 'expired' END,
+      ended_at = CASE WHEN current_period_end > now() THEN NULL ELSE now() END,
+      suspended_reason = NULL, updated_at = now()
+    WHERE id = ${id} AND status = 'suspended' RETURNING user_id, status`;
+  if (!s) return c.json({ error: 'That subscription is not suspended.' }, 409);
+  await adminAudit(c, 'SUBSCRIPTION_UNSUSPEND', 'subscription', id, { reason, metadata: { userId: s.user_id, status: s.status } });
+  return c.json({ ok: true, status: s.status });
 });
 
 // ─── Administrators & roles ─────────────────────────────────────────────────

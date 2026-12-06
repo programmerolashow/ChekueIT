@@ -25,7 +25,8 @@ import { featuresFor, type Feature } from '../server/entitlements.ts';
 import { validateOnboarding } from '../server/onboarding.ts';
 import { sendEmail } from '../server/email.ts';
 import { welcomeEmail } from '../server/emailTemplates.ts';
-import { config } from '../server/config.ts';
+import { publicOrigin } from '../server/config.ts';
+import { appUsageFor } from '../server/usage.ts';
 
 type Role = 'user' | 'business' | 'admin';
 /** isAdmin = platform-wide data access (SUPER_ADMIN / ADMIN). adminRole drives /api/admin permissions. */
@@ -373,7 +374,7 @@ data.post('/me/onboarding', requireUser, async (c) => {
   const mail = welcomeEmail({
     accountType: v.accountType,
     firstName: v.person.firstName,
-    appUrl: config.appUrl ?? new URL(c.req.url).origin,
+    appUrl: publicOrigin(c.req.url),
     organizationName: v.organization?.displayName ?? null,
     supportEmail: settings.support_email || null,
   });
@@ -395,6 +396,13 @@ data.post('/me/onboarding', requireUser, async (c) => {
 
 // Self-service developer tools. Turning them off keeps keys and webhooks but
 // they stop working (resolveApiKey checks the flag); turning on restores them.
+/** In-app checks used this month against the plan's limit. Staff with any admin role are never limited (same rule as /api/analyze). */
+data.get('/me/usage', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const usage = await appUsageFor(me.uid);
+  return c.json({ ...usage, unlimited: usage.limit === null || me.adminRole !== null });
+});
+
 data.post('/me/developer', requireUser, async (c) => {
   const me = c.get('caller')!;
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;

@@ -3,12 +3,14 @@
  * - delivers due webhook retries;
  * - runs queued async document jobs and fails jobs stuck past their timeout;
  * - every 15 minutes, records service health for /status;
- * - prunes expired idempotency keys and old health rows.
+ * - prunes expired idempotency keys and old health rows;
+ * - every 5 minutes, runs the billing cycle (renewals, cancellations, expiries).
  */
 import { db, isDbConfigured } from '../server/db.ts';
 import { recordServiceHealth } from '../server/serviceHealth.ts';
 import { processDueDeliveries } from '../server/webhooks.ts';
 import { processQueuedJobs } from './publicApi.ts';
+import { runBillingCycle } from '../server/billing/service.ts';
 
 export async function runScheduledMaintenance(now = new Date()): Promise<void> {
   if (!isDbConfigured()) return;
@@ -23,6 +25,13 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
   ];
   // Every 15 min: probes count against provider free tiers (VirusTotal: 500/day).
   if (now.getUTCMinutes() % 15 === 0) tasks.push(recordServiceHealth());
+  if (now.getUTCMinutes() % 5 === 0) {
+    tasks.push(
+      runBillingCycle().then((counts) => {
+        if (Object.keys(counts).length) console.log('[cron] billing:', JSON.stringify(counts));
+      })
+    );
+  }
   if (now.getUTCMinutes() === 0) {
     tasks.push(sql`DELETE FROM api_idempotency WHERE created_at < now() - interval '24 hours'`);
     tasks.push(sql`DELETE FROM service_checks WHERE checked_at < now() - interval '90 days'`);

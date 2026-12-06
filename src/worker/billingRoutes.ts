@@ -1,0 +1,335 @@
+/**
+ * Subscription & Billing routes.
+ *
+ *   /api/billing/*            signed-in users: plans, quote, checkout, cancel, history
+ *   /api/billing/paystack/callback   Paystack redirect after payment (verifies server-side)
+ *   /api/webhooks/paystack    signed Paystack events (charge.success, refunds)
+ *
+ * The browser sends only a plan id and an interval. Prices, VAT, credit and
+ * access are decided here and in server/billing/service.ts.
+ */
+import { Hono } from 'hono';
+import { db } from '../server/db.ts';
+import { publicOrigin } from '../server/config.ts';
+import { getSettings } from '../server/settings.ts';
+import type { Audience } from '../server/plans.ts';
+import { appUsageFor } from '../server/usage.ts';
+import { usedThisPeriod } from '../server/apiPlatform.ts';
+import { hasGlobalDataAccess } from '../server/rbac.ts';
+import { billingProvider } from '../server/billing/paystack.ts';
+import {
+  BillingError,
+  INTERVALS,
+  cancelAtPeriodEnd,
+  loadPlan,
+  loadSubscription,
+  payOverdue,
+  paymentOut,
+  planRow,
+  quote,
+  resume,
+  settleByReference,
+  startCheckout,
+  subscriptionOut,
+  undoScheduledChange,
+  type Interval,
+} from '../server/billing/service.ts';
+import { optionalAuth, requireUser, type DataEnv } from './dataRoutes.ts';
+
+const PLAN_ID = /^[a-z0-9_]{2,32}$/;
+const INVOICE_ID = /^inv_[a-f0-9]{24}$/;
+const REFERENCE = /^[A-Za-z0-9_.=-]{8,100}$/;
+
+function fail(c: { json: (b: unknown, s: number) => Response }, err: unknown): Response {
+  if (err instanceof BillingError) return c.json({ error: err.message, code: err.code }, err.status);
+  console.error('[billing] route failed:', err);
+  return c.json({ error: 'Something went wrong with billing. Please try again.' }, 500);
+}
+
+export const billing = new Hono<DataEnv>();
+billing.use('*', optionalAuth);
+
+/* ───────────────────── Paystack redirect (no session needed) ─────────────── */
+
+// Paystack sends the person back here with ?reference=. We verify with
+// Paystack before anything changes, then return them to the Billing page.
+billing.get('/paystack/callback', async (c) => {
+  const origin = publicOrigin(c.req.url);
+  const reference = c.req.query('reference') || c.req.query('trxref') || '';
+  if (!REFERENCE.test(reference)) return c.redirect(`${origin}/#/billing?payment=unknown`, 302);
+  let outcome = 'pending';
+  try {
+    outcome = await settleByReference(reference, undefined, origin);
+  } catch (err) {
+    console.error('[billing] callback verification failed:', err);
+  }
+  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'failed' || outcome === 'mismatch' ? 'failed' : outcome === 'unknown_reference' ? 'unknown' : 'pending';
+  return c.redirect(`${origin}/#/billing?payment=${result}`, 302);
+});
+
+/* ─────────────────────────────── Signed-in ──────────────────────────────── */
+
+billing.use('*', async (c, next) => {
+  if (c.req.path.endsWith('/paystack/callback')) return next();
+  return requireUser(c, next);
+});
+
+/** Billing needs a finished account setup so we know which plans apply. Staff are exempt. */
+billing.use('*', async (c, next) => {
+  const me = c.get('caller');
+  if (!me) return next();
+  if (!hasGlobalDataAccess(me.adminRole)) {
+    const sql = db();
+    const [u] = await sql`SELECT onboarding_completed_at FROM app_users WHERE id = ${me.uid}`;
+    if (!u?.onboarding_completed_at) return c.json({ error: 'Finish setting up your account first.', code: 'onboarding_required' }, 403);
+  }
+  await next();
+});
+
+billing.get('/overview', async (c) => {
+  const me = c.get('caller')!;
+  const sql = db();
+  const [[u], settings, sub, usage, liveUsed] = await Promise.all([
+    sql`SELECT plan_audience_of(id) AS audience, developer_enabled FROM app_users WHERE id = ${me.uid}`,
+    getSettings(),
+    loadSubscription(me.uid),
+    appUsageFor(me.uid),
+    usedThisPeriod(me.uid, 'live').catch(() => 0),
+  ]);
+  const audience = (u?.audience ?? 'personal') as Audience;
+  // Only the plans this account can buy (plus its current plan, e.g. one an admin gave it).
+  const planRows = await sql`
+    SELECT * FROM api_plans WHERE (audience = ${audience} AND active) OR id = effective_plan_id(${me.uid})
+    ORDER BY sort_order, price_monthly_kobo`;
+  const plans = planRows.map(planRow);
+  const [[eff]] = await Promise.all([sql`SELECT effective_plan_id(${me.uid}) AS id`]);
+  const subPlan = sub ? await loadPlan(sub.planId) : null;
+  const pendingPlan = sub?.pendingPlanId ? await loadPlan(sub.pendingPlanId) : null;
+  const effective = eff?.id ? await loadPlan(String(eff.id)) : null;
+  const showApi = audience !== 'personal';
+  const provider = billingProvider();
+  return c.json({
+    audience,
+    currentPlanId: effective?.id ?? null,
+    /** Plan given by an administrator rather than a paid subscription. */
+    complimentary: !!effective && !effective.isDefault && !(sub && subscriptionOut(sub, subPlan, pendingPlan)?.inForce),
+    plans: plans.map((p) => ({
+      id: p.id,
+      audience: p.audience,
+      name: p.name,
+      description: p.description,
+      isFree: p.isDefault,
+      priceMonthlyKobo: p.priceMonthlyKobo,
+      priceYearlyKobo: p.priceYearlyKobo,
+      appMonthlyChecks: p.appMonthlyChecks,
+      // API limits only matter on organisation and developer plans.
+      ...(p.audience !== 'personal' ? { liveMonthlyQuota: p.liveMonthlyQuota, ratePerMinute: p.ratePerMinute, maxKeys: p.maxKeys, maxWebhooks: p.maxWebhooks } : {}),
+    })),
+    subscription: subscriptionOut(sub, subPlan, pendingPlan),
+    usage: {
+      checksUsed: usage.used,
+      checksLimit: me.adminRole ? null : usage.limit,
+      resetsAtIso: usage.resetsAtIso,
+      ...(showApi && effective ? { apiLiveUsed: liveUsed, apiLiveLimit: effective.liveMonthlyQuota } : {}),
+    },
+    vatPercent: settings.vat_percent,
+    graceDays: settings.billing_grace_days,
+    checkoutOpen: settings.billing_checkout_open,
+    paymentsReady: provider.configured(),
+    testMode: provider.mode() === 'test',
+  });
+});
+
+function readChoice(planId: unknown, interval: unknown): { planId: string; interval: Interval } {
+  if (typeof planId !== 'string' || !PLAN_ID.test(planId)) throw new BillingError('Choose a plan.');
+  if (typeof interval !== 'string' || !INTERVALS.includes(interval as Interval)) throw new BillingError('Choose monthly or yearly billing.');
+  return { planId, interval: interval as Interval };
+}
+
+billing.get('/quote', async (c) => {
+  const me = c.get('caller')!;
+  try {
+    const { planId, interval } = readChoice(c.req.query('planId'), c.req.query('interval'));
+    const q = await quote(me.uid, planId, interval);
+    if (q.kind === 'cancel') return c.json({ kind: q.kind, effectiveIso: q.effectiveIso });
+    if (q.kind === 'downgrade') return c.json({ kind: q.kind, planId: q.plan.id, interval: q.interval, effectiveIso: q.effectiveIso });
+    const { plan, ...money } = q;
+    return c.json({ ...money, planId: plan.id });
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+billing.post('/checkout', async (c) => {
+  const me = c.get('caller')!;
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  try {
+    const { planId, interval } = readChoice(body.planId, body.interval);
+    const sql = db();
+    const [recent] = await sql`SELECT count(*)::int AS n FROM payments WHERE user_id = ${me.uid} AND created_at > now() - interval '1 hour'`;
+    if (Number(recent.n) >= 10) throw new BillingError('Too many payment attempts. Please wait a while and try again.', 409, 'too_many_attempts');
+    const result = await startCheckout(me.uid, planId, interval, publicOrigin(c.req.url));
+    return c.json(result);
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+billing.post('/pay-overdue', async (c) => {
+  const me = c.get('caller')!;
+  try {
+    return c.json(await payOverdue(me.uid, publicOrigin(c.req.url)));
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+billing.post('/cancel', async (c) => {
+  const me = c.get('caller')!;
+  try {
+    const s = await cancelAtPeriodEnd(me.uid);
+    return c.json({ ok: true, endsAtIso: s.periodEnd.toISOString() });
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+billing.post('/resume', async (c) => {
+  const me = c.get('caller')!;
+  try {
+    await resume(me.uid);
+    return c.json({ ok: true });
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+billing.post('/undo-change', async (c) => {
+  const me = c.get('caller')!;
+  try {
+    await undoScheduledChange(me.uid);
+    return c.json({ ok: true });
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+/** Checks a payment the person just returned from (the callback already tried; this retries). */
+billing.post('/verify', async (c) => {
+  const me = c.get('caller')!;
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const reference = typeof body.reference === 'string' ? body.reference : '';
+  if (!REFERENCE.test(reference)) return c.json({ error: 'Invalid reference.' }, 400);
+  const sql = db();
+  const [p] = await sql`SELECT user_id FROM payments WHERE reference = ${reference}`;
+  if (!p || p.user_id !== me.uid) return c.json({ error: 'Payment not found.' }, 404);
+  try {
+    return c.json({ outcome: await settleByReference(reference, undefined, publicOrigin(c.req.url)) });
+  } catch (err) {
+    return fail(c, err);
+  }
+});
+
+billing.get('/payments', async (c) => {
+  const me = c.get('caller')!;
+  const sql = db();
+  const rows = await sql`
+    SELECT p.*, pl.name AS plan_name, i.id AS invoice_id, i.number AS invoice_number
+    FROM payments p JOIN api_plans pl ON pl.id = p.plan_id LEFT JOIN invoices i ON i.payment_id = p.id
+    WHERE p.user_id = ${me.uid} AND p.status <> 'pending'
+    ORDER BY p.created_at DESC LIMIT 50`;
+  return c.json({ payments: rows.map(paymentOut) });
+});
+
+billing.get('/invoices/:id', async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  if (!INVOICE_ID.test(id)) return c.json({ error: 'Invoice not found.' }, 404);
+  const sql = db();
+  // Owners see their own invoices; staff with billing access use the admin API.
+  const [i] = await sql`
+    SELECT i.*, p.reference, p.channel, p.paid_at, p.status AS payment_status, p.refunded_kobo
+    FROM invoices i JOIN payments p ON p.id = i.payment_id WHERE i.id = ${id} AND i.user_id = ${me.uid}`;
+  if (!i) return c.json({ error: 'Invoice not found.' }, 404);
+  const settings = await getSettings();
+  return c.json({ invoice: invoiceOut(i), seller: { name: 'ChekueIT', supportEmail: settings.support_email || null } });
+});
+
+export function invoiceOut(i: Record<string, unknown>) {
+  const iso = (v: unknown) => (v ? new Date(v instanceof Date ? v.toISOString() : String(v)).toISOString() : null);
+  return {
+    id: String(i.id),
+    number: String(i.number),
+    billToName: String(i.bill_to_name),
+    billToEmail: String(i.bill_to_email),
+    description: String(i.description),
+    priceKobo: Number(i.price_kobo),
+    creditKobo: Number(i.credit_kobo),
+    subtotalKobo: Number(i.subtotal_kobo),
+    vatRate: Number(i.vat_rate),
+    vatKobo: Number(i.vat_kobo),
+    totalKobo: Number(i.total_kobo),
+    refundedKobo: Number(i.refunded_kobo ?? 0),
+    paymentStatus: String(i.payment_status ?? 'success'),
+    reference: String(i.reference ?? ''),
+    channel: (i.channel as string | null) ?? null,
+    periodStartIso: iso(i.period_start),
+    periodEndIso: iso(i.period_end),
+    issuedAtIso: iso(i.issued_at),
+    paidAtIso: iso(i.paid_at),
+  };
+}
+
+/* ──────────────────────────────── Webhook ───────────────────────────────── */
+
+export const billingWebhooks = new Hono();
+
+billingWebhooks.post('/paystack', async (c) => {
+  const raw = await c.req.text();
+  if (raw.length > 200_000) return c.json({ error: 'Too large.' }, 413);
+  const provider = billingProvider();
+  if (!provider.verifyWebhook(raw, c.req.header('x-paystack-signature'))) {
+    return c.json({ error: 'Invalid signature.' }, 401);
+  }
+  let evt: { event?: string; data?: Record<string, unknown> };
+  try {
+    evt = JSON.parse(raw);
+  } catch {
+    return c.json({ error: 'Invalid JSON.' }, 400);
+  }
+  const type = String(evt.event ?? 'unknown').slice(0, 60);
+  const d = evt.data ?? {};
+  const reference = String(d.reference ?? d.transaction_reference ?? (d.transaction as Record<string, unknown> | undefined)?.reference ?? '').slice(0, 100) || null;
+  const key = `${type}:${String(d.id ?? reference ?? '').slice(0, 120)}:${String(d.status ?? '')}`;
+  const sql = db();
+  const claimed = await sql`
+    INSERT INTO billing_events (provider, event_key, event_type, reference) VALUES ('paystack', ${key}, ${type}, ${reference})
+    ON CONFLICT DO NOTHING RETURNING 1`;
+  if (!claimed.length) return c.json({ ok: true, duplicate: true });
+
+  try {
+    let outcome = 'ignored';
+    if (type === 'charge.success' && reference) {
+      outcome = await settleByReference(reference, undefined, publicOrigin(c.req.url));
+    } else if (type === 'refund.processed' && reference) {
+      // Idempotent: the refunded amount only ever grows to what Paystack reports.
+      const amount = Math.max(0, Math.floor(Number(d.amount ?? 0)));
+      const rows = await sql`
+        UPDATE payments SET
+          refunded_kobo = LEAST(total_kobo, GREATEST(refunded_kobo, ${amount})),
+          status = CASE WHEN LEAST(total_kobo, GREATEST(refunded_kobo, ${amount})) >= total_kobo THEN 'refunded' ELSE 'partially_refunded' END,
+          updated_at = now()
+        WHERE reference = ${reference} AND status IN ('success', 'partially_refunded', 'refunded') RETURNING id`;
+      outcome = rows.length ? 'refund_recorded' : 'refund_unmatched';
+    } else if (type === 'refund.failed' || type === 'refund.pending') {
+      outcome = type;
+    }
+    await sql`UPDATE billing_events SET outcome = ${outcome} WHERE provider = 'paystack' AND event_key = ${key}`;
+    return c.json({ ok: true });
+  } catch (err) {
+    // Let Paystack retry: forget the claim so the retry is processed.
+    await sql`DELETE FROM billing_events WHERE provider = 'paystack' AND event_key = ${key}`.catch(() => {});
+    console.error('[billing] webhook processing failed:', err);
+    return c.json({ error: 'Processing failed.' }, 500);
+  }
+});

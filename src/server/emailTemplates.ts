@@ -112,3 +112,88 @@ export function welcomeEmail(input: WelcomeInput): RenderedEmail {
       ], footer);
   }
 }
+
+/* ───────────────────────────── Billing emails ───────────────────────────── */
+
+export function naira(kobo: number): string {
+  return `₦${(kobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function day(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' });
+}
+
+export interface ReceiptInput {
+  name: string;
+  appUrl: string;
+  invoiceNumber: string;
+  planLabel: string; // e.g. "Personal Plus (monthly)"
+  subtotalKobo: number;
+  creditKobo: number;
+  vatRate: number;
+  vatKobo: number;
+  totalKobo: number;
+  periodEndIso: string;
+  renews: boolean;
+}
+
+export function receiptEmail(i: ReceiptInput): RenderedEmail {
+  const app = i.appUrl.replace(/\/+$/, '');
+  const lines = [
+    `Plan: ${i.planLabel}`,
+    ...(i.creditKobo > 0 ? [`Credit for unused time: -${naira(i.creditKobo)}`] : []),
+    `Subtotal: ${naira(i.subtotalKobo)}`,
+    `VAT (${i.vatRate}%): ${naira(i.vatKobo)}`,
+    `Total paid: ${naira(i.totalKobo)}`,
+  ];
+  return render(
+    `Receipt ${i.invoiceNumber}: ${i.planLabel}`,
+    `Hi ${i.name.trim() || 'there'},`,
+    [
+      { kind: 'p', text: `Thank you. We received your payment and your plan is active.` },
+      { kind: 'list', items: lines },
+      {
+        kind: 'p',
+        text: i.renews
+          ? `Your plan renews on ${day(i.periodEndIso)}. You can cancel or change it any time from Subscription & Billing.`
+          : `Your plan runs until ${day(i.periodEndIso)}.`,
+      },
+      { kind: 'button', label: 'View invoice', href: `${app}/#/billing` },
+    ],
+    'Keep this email as your receipt. The full invoice is in Subscription & Billing.'
+  );
+}
+
+export function renewalFailedEmail(i: { name: string; appUrl: string; planLabel: string; amountKobo: number; graceUntilIso: string; reason: string | null }): RenderedEmail {
+  const app = i.appUrl.replace(/\/+$/, '');
+  return render(
+    `We couldn't renew your ${i.planLabel} plan`,
+    `Hi ${i.name.trim() || 'there'},`,
+    [
+      { kind: 'p', text: `We tried to charge ${naira(i.amountKobo)} to renew your ${i.planLabel} plan, but the payment did not go through${i.reason ? ` (${i.reason})` : ''}.` },
+      { kind: 'p', text: `You keep your plan until ${day(i.graceUntilIso)}. After that your account moves to the free plan. Your history and data stay as they are.` },
+      { kind: 'button', label: 'Pay now', href: `${app}/#/billing` },
+    ],
+    'If you have already paid, you can ignore this email.'
+  );
+}
+
+export function subscriptionEndedEmail(i: { name: string; appUrl: string; planLabel: string; why: 'cancelled' | 'expired' }): RenderedEmail {
+  const app = i.appUrl.replace(/\/+$/, '');
+  return render(
+    `Your ${i.planLabel} plan has ended`,
+    `Hi ${i.name.trim() || 'there'},`,
+    [
+      {
+        kind: 'p',
+        text:
+          i.why === 'cancelled'
+            ? `Your ${i.planLabel} plan has ended as you asked. Your account is now on the free plan.`
+            : `We could not collect the renewal payment for your ${i.planLabel} plan, so your account is now on the free plan.`,
+      },
+      { kind: 'p', text: 'Your verification history and data are kept. You can subscribe again any time.' },
+      { kind: 'button', label: 'See plans', href: `${app}/#/billing` },
+    ],
+    'Questions? Reply to this email.'
+  );
+}

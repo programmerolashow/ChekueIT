@@ -48,7 +48,7 @@ export function QrScanPanel({
     setError(null);
     setAnalyzing(true);
     try {
-      const report = await requestUrlAnalysis(p, { intendedPurpose: effectivePurpose, expectedDomain }, authToken);
+      const report = await requestUrlAnalysis(p, { intendedPurpose: effectivePurpose, expectedDomain, source: 'qr' }, authToken);
       const saved = await onSaveReport('qr', `QR: ${report.destinationDomain || p.slice(0, 60)}`, report);
       onResult(saved);
     } catch (err) {

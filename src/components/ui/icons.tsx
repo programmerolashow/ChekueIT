@@ -120,3 +120,4 @@ export const FlashlightOn = icon('FlashlightOnIcon', 'FlashlightOn');
 export const TextField = icon('TextFieldIcon', 'TextField');
 export const Documents = icon('DocumentsIcon', 'Documents');
 export const Diploma = icon('DiplomaIcon', 'Diploma');
+export const Wallet = icon('WalletIcon', 'Wallet');

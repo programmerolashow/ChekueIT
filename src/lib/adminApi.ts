@@ -10,7 +10,7 @@ export const adminSession = {
 };
 
 export class AdminApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
+  constructor(message: string, readonly status: number, readonly code?: string, readonly field?: string) {
     super(message);
   }
 }
@@ -31,13 +31,13 @@ export async function adminApi<T>(path: string, init: { method?: string; body?: 
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string; code?: string };
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string; code?: string; field?: string };
   if (!res.ok) {
     if (data.code === 'admin_session_required') {
       adminSession.clear();
       window.dispatchEvent(new Event(ADMIN_LOCKED_EVENT));
     }
-    throw new AdminApiError(data.error || `Request failed (HTTP ${res.status}).`, res.status, data.code);
+    throw new AdminApiError(data.error || `Request failed (HTTP ${res.status}).`, res.status, data.code, data.field);
   }
   return data;
 }
@@ -182,4 +182,37 @@ export interface AdminSecurity {
   loginEmail: string | null;
   passwordUpdatedAtIso: string | null;
   activeSessions: number;
+}
+
+export interface AdminPlan {
+  id: string;
+  name: string;
+  description: string | null;
+  /** In-app checks per month; null = unlimited. */
+  appMonthlyChecks: number | null;
+  liveMonthlyQuota: number;
+  testMonthlyQuota: number;
+  ratePerMinute: number;
+  maxUploadMb: number;
+  maxKeys: number;
+  maxWebhooks: number;
+  active: boolean;
+  isDefault: boolean;
+  audience: 'personal' | 'organization' | 'developer';
+  /** Prices in kobo, VAT-exclusive. */
+  priceMonthlyKobo: number;
+  priceYearlyKobo: number;
+  sortOrder: number;
+  /** Accounts on this plan (the default plan includes everyone without one). */
+  accounts?: number;
+  updatedAtIso: string | null;
+}
+
+export interface AdminUsage {
+  planId: string;
+  planName: string;
+  limit: number | null;
+  used: number;
+  periodStartIso: string;
+  resetsAtIso: string;
 }
