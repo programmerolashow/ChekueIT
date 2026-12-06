@@ -476,7 +476,7 @@ export default function App() {
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-64 print:pl-0">
         <TopBar
           active={activePage}
           user={shellUser}

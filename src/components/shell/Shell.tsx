@@ -91,7 +91,7 @@ export function Sidebar({
   onOpenPalette: () => void;
 }) {
   return (
-    <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 bg-nav border-r border-nav-line h-dvh sticky top-0 print:hidden">
+    <aside className="hidden lg:flex lg:flex-col w-64 bg-nav border-r border-nav-line lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 print:hidden">
       <div className="h-16 px-5 flex items-center gap-2.5">
         <LogoMark />
         <Wordmark />
