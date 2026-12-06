@@ -1405,12 +1405,18 @@ function UserPlanControl({ userId, email, current, ask, onSaved }: { userId: str
   return (
     <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
       <div className="flex-1">
-        <Field label="Plan" hint="Sets their monthly check limit and API limits. Takes effect on their next check.">
+        <Field label="Plan" hint="Gives this plan without payment (support, pilots). A paid subscription takes priority. Takes effect on their next check.">
           <Select value={planId} onChange={(e) => setPlanId(e.target.value)} disabled={!data}>
-            {plans.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.appMonthlyChecks === null ? 'unlimited checks' : `${p.appMonthlyChecks.toLocaleString()} checks a month`})
-              </option>
+            {(['personal', 'organization', 'developer'] as const).map((a) => (
+              <optgroup key={a} label={`${AUDIENCE_LABEL[a]} plans`}>
+                {plans
+                  .filter((p) => p.audience === a)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {AUDIENCE_LABEL[a]} · {p.name} ({p.appMonthlyChecks === null ? 'unlimited checks' : `${p.appMonthlyChecks.toLocaleString()} checks a month`})
+                    </option>
+                  ))}
+              </optgroup>
             ))}
           </Select>
         </Field>
@@ -1558,7 +1564,7 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
       },
     });
   return (
-    <Sheet open onClose={onClose} title={isNew ? 'New plan' : `Edit ${plan.name}`} description={isNew ? undefined : `Plan id: ${plan.id}`} size="lg">
+    <Sheet open onClose={onClose} title={isNew ? 'New plan' : `Edit ${AUDIENCE_LABEL[plan.audience]} ${plan.name}`} description={isNew ? undefined : `Plan id: ${plan.id}`} size="lg">
       <div className="space-y-4">
         {fieldError && <Notice tone="critical" icon={AlertCircle}>{fieldError.error}</Notice>}
         {isNew && (
@@ -1598,7 +1604,7 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
           <Textarea value={d.description} onChange={(e) => set('description', e.target.value)} maxLength={300} rows={2} />
         </Field>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {PLAN_NUMBERS.map((f) => (
+          {PLAN_NUMBERS.filter((f) => d.audience !== 'personal' || f.key === 'appMonthlyChecks' || f.key === 'maxUploadMb').map((f) => (
             <Field key={f.key} label={f.label} hint={f.hint} error={err(f.key)}>
               <Input inputMode="numeric" value={d[f.key] as string} onChange={(e) => set(f.key, e.target.value.replace(/[^\d]/g, ''))} />
             </Field>
@@ -1616,53 +1622,98 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
   );
 }
 
+const AUDIENCE_ORDER: AdminPlan['audience'][] = ['personal', 'organization', 'developer'];
+const AUDIENCE_HELP: Record<AdminPlan['audience'], string> = {
+  personal: 'Ordinary users who only run checks. API limits are not shown to them.',
+  organization: 'Business and institution accounts, and anyone who owns an organisation.',
+  developer: 'Developer accounts and anyone with developer tools turned on.',
+};
+
+function PlanRow({ p, canEdit, onEdit }: { p: AdminPlan; canEdit: boolean; onEdit: () => void }) {
+  const n = (v: number | null) => (v === null ? 'No limit' : v.toLocaleString());
+  return (
+    <li className="py-4 flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-ink">{p.name}</span>
+          <span className="text-sm text-ink tabular-nums">
+            {p.isDefault ? 'Free' : `${ngn(p.priceMonthlyKobo)}/month · ${ngn(p.priceYearlyKobo)}/year`}
+          </span>
+          <code className="text-xs text-ink-faint">{p.id}</code>
+          {!p.active && <Badge tone="neutral">Switched off</Badge>}
+        </div>
+        {p.description && <p className="text-[13px] text-ink-muted mt-1">{p.description}</p>}
+        <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-muted">
+          <div>App checks/month: <span className="text-ink">{n(p.appMonthlyChecks)}</span></div>
+          {p.audience !== 'personal' && (
+            <>
+              <div>Live API/month: <span className="text-ink">{n(p.liveMonthlyQuota)}</span></div>
+              <div>Sandbox/month: <span className="text-ink">{n(p.testMonthlyQuota)}</span></div>
+              <div>Per minute: <span className="text-ink">{n(p.ratePerMinute)}</span></div>
+              <div>Keys: <span className="text-ink">{p.maxKeys}</span></div>
+              <div>Webhooks: <span className="text-ink">{p.maxWebhooks}</span></div>
+            </>
+          )}
+          <div>Accounts on it: <span className="text-ink">{(p.accounts ?? 0).toLocaleString()}</span></div>
+        </dl>
+      </div>
+      {canEdit && <Button size="sm" onClick={onEdit}>Edit</Button>}
+    </li>
+  );
+}
+
 function PlansTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
   const { data, error, loading, reload } = useLoad(() => adminApi<{ plans: AdminPlan[] }>('/plans'), []);
   const [editing, setEditing] = useState<AdminPlan | 'new' | null>(null);
+  const [filter, setFilter] = useState<'all' | AdminPlan['audience']>('all');
   const canEdit = can('billing.manage');
-  const n = (v: number | null) => (v === null ? 'No limit' : v.toLocaleString());
+  const groups = AUDIENCE_ORDER.filter((a) => filter === 'all' || filter === a);
   return (
-    <Card>
-      <div className="flex flex-col sm:flex-row sm:items-start gap-3 justify-between">
-        <CardHeader title="Plans & limits" description="Each plan sets its price, how many checks people can run in the app each month, and developer API limits. Prices are in naira, before VAT." />
-        {canEdit && <Button variant="primary" size="sm" onClick={() => setEditing('new')}>New plan</Button>}
+    <div className="space-y-4">
+      <div className="flex flex-col lg:flex-row lg:items-end gap-3 justify-between">
+        <div>
+          <h2 className="text-[17px] font-semibold text-ink">Plans & limits</h2>
+          <p className="text-[13px] text-ink-muted mt-0.5">Plans are grouped by who can buy them. Prices are in naira, before VAT.</p>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <SegmentedControl
+            label="Show plans for"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'personal', label: 'Personal' },
+              { value: 'organization', label: 'Organisations' },
+              { value: 'developer', label: 'Developers' },
+            ]}
+          />
+          {canEdit && <Button variant="primary" size="sm" onClick={() => setEditing('new')}>New plan</Button>}
+        </div>
       </div>
-      {!canEdit && <Notice tone="neutral" icon={AlertCircle} className="mt-3">Read-only: changing plans needs the billing manage permission.</Notice>}
-      <div className="mt-4">
-        {!data ? (
-          <LoadState loading={loading} error={error} onRetry={reload} />
-        ) : (
-          <ul className="divide-y divide-line">
-            {data.plans.map((p) => (
-              <li key={p.id} className="py-4 flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-ink">{p.name}</span>
-                    <code className="text-xs text-ink-faint">{p.id}</code>
-                    <Badge tone="neutral">{AUDIENCE_LABEL[p.audience]}</Badge>
-                    {p.isDefault && <Badge tone="brand">Free plan</Badge>}
-                    {!p.active && <Badge tone="neutral">Switched off</Badge>}
-                  </div>
-                  {p.description && <p className="text-[13px] text-ink-muted mt-1">{p.description}</p>}
-                  <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-muted">
-                    {!p.isDefault && <div>Price: <span className="text-ink">{ngn(p.priceMonthlyKobo)}/month · {ngn(p.priceYearlyKobo)}/year</span></div>}
-                    <div>App checks/month: <span className="text-ink">{n(p.appMonthlyChecks)}</span></div>
-                    <div>Live API/month: <span className="text-ink">{n(p.liveMonthlyQuota)}</span></div>
-                    <div>Sandbox/month: <span className="text-ink">{n(p.testMonthlyQuota)}</span></div>
-                    <div>Per minute: <span className="text-ink">{n(p.ratePerMinute)}</span></div>
-                    <div>Keys: <span className="text-ink">{p.maxKeys}</span></div>
-                    <div>Webhooks: <span className="text-ink">{p.maxWebhooks}</span></div>
-                    <div>Accounts: <span className="text-ink">{(p.accounts ?? 0).toLocaleString()}</span></div>
-                  </dl>
-                </div>
-                {canEdit && <Button size="sm" onClick={() => setEditing(p)}>Edit</Button>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      {!canEdit && <Notice tone="neutral" icon={AlertCircle}>Read-only: changing plans needs the billing manage permission.</Notice>}
+      {!data ? (
+        <LoadState loading={loading} error={error} onRetry={reload} />
+      ) : (
+        groups.map((a) => {
+          const plans = data.plans.filter((p) => p.audience === a);
+          return (
+            <Card key={a}>
+              <CardHeader title={`${AUDIENCE_LABEL[a]} plans`} description={AUDIENCE_HELP[a]} action={<Badge tone="neutral">{plans.length} plans</Badge>} />
+              {plans.length === 0 ? (
+                <p className="text-[13px] text-ink-muted mt-3">No plans.</p>
+              ) : (
+                <ul className="mt-1 divide-y divide-line">
+                  {plans.map((p) => (
+                    <PlanRow key={p.id} p={p} canEdit={canEdit} onEdit={() => setEditing(p)} />
+                  ))}
+                </ul>
+              )}
+            </Card>
+          );
+        })
+      )}
       {editing && <PlanEditor plan={editing} onClose={() => setEditing(null)} ask={ask} onSaved={reload} />}
-    </Card>
+    </div>
   );
 }
 

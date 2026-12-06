@@ -22,7 +22,7 @@ import { publicOrigin } from '../config.ts';
 import { getSettings } from '../settings.ts';
 import { sendEmail } from '../email.ts';
 import { receiptEmail, renewalFailedEmail, subscriptionEndedEmail } from '../emailTemplates.ts';
-import { audienceFor, type Audience } from '../plans.ts';
+import type { Audience } from '../plans.ts';
 import { decryptSecret, encryptSecret } from '../webhooks.ts';
 import { billingProvider, ProviderError, type ProviderTransaction } from './paystack.ts';
 
@@ -170,13 +170,14 @@ export function inForce(s: SubRow | null, now = new Date()): boolean {
 
 async function loadAccount(uid: string): Promise<{ email: string; name: string; accountType: string | null; audience: Audience }> {
   const sql = db();
-  const [u] = await sql`SELECT email, display_name, first_name, account_type FROM app_users WHERE id = ${uid}`;
+  // plan_audience_of() is the single rule (account type, developer tools, organisation ownership).
+  const [u] = await sql`SELECT email, display_name, first_name, account_type, plan_audience_of(id) AS audience FROM app_users WHERE id = ${uid}`;
   if (!u) throw new BillingError('Account not found.', 404);
   return {
     email: String(u.email),
     name: String(u.first_name || u.display_name || u.email),
     accountType: (u.account_type as string | null) ?? null,
-    audience: audienceFor(u.account_type as string | null),
+    audience: u.audience as Audience,
   };
 }
 
@@ -218,7 +219,13 @@ export async function quote(uid: string, planId: string, interval: Interval, now
   const [account, plan, sub, settings] = await Promise.all([loadAccount(uid), loadPlan(planId), loadSubscription(uid), getSettings()]);
   if (!plan) throw new BillingError('That plan does not exist.', 404);
   if (plan.audience !== account.audience) {
-    throw new BillingError(`That plan is for ${AUDIENCE_LABEL[plan.audience].toLowerCase()} accounts. Your account can choose from the ${AUDIENCE_LABEL[account.audience].toLowerCase()} plans.`, 403, 'wrong_audience');
+    const how =
+      plan.audience === 'developer'
+        ? 'Turn on developer tools in Settings to choose a developer plan.'
+        : plan.audience === 'organization'
+          ? 'Switch your account to a business or institution account in Settings to choose an organisation plan.'
+          : 'Personal plans are for accounts without developer tools or an organisation.';
+    throw new BillingError(`That plan is for ${AUDIENCE_LABEL[plan.audience].toLowerCase()} accounts. ${how}`, 403, 'wrong_audience');
   }
   if (sub?.status === 'suspended') throw new BillingError('Your subscription is suspended. Contact support to restore it.', 409, 'suspended');
   if (sub?.status === 'past_due' && inForce(sub, now)) throw new BillingError('Your last renewal payment did not go through. Pay it first, then change plan.', 409, 'past_due');

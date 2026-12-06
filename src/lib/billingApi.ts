@@ -10,6 +10,7 @@ export type Audience = 'personal' | 'organization' | 'developer';
 
 export interface BillingPlan {
   id: string;
+  audience: Audience;
   name: string;
   description: string | null;
   isFree: boolean;

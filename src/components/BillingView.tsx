@@ -13,11 +13,16 @@ import {
 import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Lock, RefreshCw, Wallet } from './ui/icons';
 import { Badge, Button, Card, CardHeader, ConfirmDialog, cx, EmptyState, Notice, PageHeader, SegmentedControl, Sheet, Skeleton, type Tone } from './ui/primitives';
 
-const AUDIENCE_TITLE: Record<BillingOverview['audience'], string> = {
-  personal: 'Personal plans',
-  organization: 'Organisation plans',
-  developer: 'Developer plans',
+type Audience = BillingOverview['audience'];
+
+const AUDIENCE_TAB: Record<Audience, string> = { personal: 'Personal', organization: 'Organisation', developer: 'Developer' };
+
+const AUDIENCE_INTRO: Record<Audience, string> = {
+  personal: 'For people who check documents, links and QR codes for themselves.',
+  organization: 'For businesses and institutions. Higher check limits, plus API access for your systems.',
+  developer: 'For building ChekueIT into your own apps through the API.',
 };
+
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   active: { label: 'Active', tone: 'low' },
@@ -94,12 +99,17 @@ function PlanCard({
 }) {
   const price = interval === 'yearly' ? plan.priceYearlyKobo : plan.priceMonthlyKobo;
   const perMonth = interval === 'yearly' && price > 0 ? Math.round(price / 12) : null;
-  const features = [
-    count(plan.appMonthlyChecks, 'checks a month'),
-    ...(plan.liveMonthlyQuota !== undefined ? [`${plan.liveMonthlyQuota.toLocaleString('en-NG')} live API requests a month`] : []),
-    ...(plan.ratePerMinute !== undefined ? [`${plan.ratePerMinute} API requests a minute`] : []),
-    ...(plan.maxKeys !== undefined ? [`${plan.maxKeys} API keys, ${plan.maxWebhooks} webhooks`] : []),
-  ];
+  const checks = count(plan.appMonthlyChecks, 'checks a month in the app');
+  const api =
+    plan.liveMonthlyQuota !== undefined
+      ? [
+          `${plan.liveMonthlyQuota.toLocaleString('en-NG')} live API requests a month`,
+          `${plan.ratePerMinute} API requests a minute`,
+          `${plan.maxKeys} API keys, ${plan.maxWebhooks} webhooks`,
+        ]
+      : [];
+  // Developers buy API capacity first; everyone else buys checks first.
+  const features = plan.audience === 'developer' ? [...api, checks] : [checks, ...api];
   return (
     <div className={cx('flex flex-col rounded-2xl border p-4 sm:p-5', current ? 'border-brand bg-brand-soft/40' : 'border-line bg-surface')}>
       <div className="flex items-center justify-between gap-2">
@@ -272,6 +282,7 @@ export function BillingView({ uid }: { uid: string | null }) {
   const sub = data?.subscription ?? null;
   const active = sub && sub.inForce ? sub : null;
   const current = data?.plans.find((p) => p.id === data.currentPlanId) ?? null;
+  const shownPlans = data?.plans.filter((p) => p.audience === data.audience) ?? [];
 
   const actionFor = useMemo(
     () =>
@@ -418,7 +429,7 @@ export function BillingView({ uid }: { uid: string | null }) {
                 action={sub ? <Badge tone={STATUS[sub.status]?.tone ?? 'neutral'}>{STATUS[sub.status]?.label ?? sub.status}</Badge> : <Badge tone="neutral">Free</Badge>}
               />
               <div className="mt-3">
-                <div className="text-xl font-semibold text-ink">{current?.name ?? 'Free'}</div>
+                <div className="text-xl font-semibold text-ink">{current ? `${AUDIENCE_TAB[current.audience]} ${current.name}` : 'Free'}</div>
                 {active ? (
                   <div className="text-sm text-ink-muted mt-1 space-y-1">
                     <p>
@@ -492,11 +503,11 @@ export function BillingView({ uid }: { uid: string | null }) {
           </div>
 
           <section className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
               <div>
-                <h2 className="text-[17px] font-semibold text-ink">{AUDIENCE_TITLE[data.audience]}</h2>
+                <h2 className="text-[17px] font-semibold text-ink">{AUDIENCE_TAB[data.audience]} plans</h2>
                 <p className="text-[13px] text-ink-muted mt-0.5">
-                  Prices exclude VAT ({data.vatPercent}%). Pay yearly and save 10%.
+                  {AUDIENCE_INTRO[data.audience]} Prices exclude VAT ({data.vatPercent}%). Pay yearly and save 10%.
                 </p>
               </div>
               <SegmentedControl
@@ -511,8 +522,8 @@ export function BillingView({ uid }: { uid: string | null }) {
             </div>
             {!data.paymentsReady && <Notice tone="neutral" icon={AlertTriangle}>Payments aren't switched on yet. You can see the plans, but can't subscribe right now.</Notice>}
             {data.paymentsReady && !data.checkoutOpen && <Notice tone="neutral" icon={AlertTriangle}>New subscriptions are paused for a moment. Please check back soon.</Notice>}
-            <div className={cx('grid gap-4 sm:grid-cols-2', data.plans.length >= 4 ? 'xl:grid-cols-4' : 'lg:grid-cols-3')}>
-              {data.plans.map((p) => {
+            <div className={cx('grid gap-4 sm:grid-cols-2', shownPlans.length >= 4 ? 'xl:grid-cols-4' : 'lg:grid-cols-3')}>
+              {shownPlans.map((p) => {
                 const isCurrent = active ? active.planId === p.id && active.interval === interval : data.currentPlanId === p.id && (p.isFree || data.complimentary);
                 return (
                   <PlanCard

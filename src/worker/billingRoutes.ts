@@ -12,7 +12,7 @@ import { Hono } from 'hono';
 import { db } from '../server/db.ts';
 import { publicOrigin } from '../server/config.ts';
 import { getSettings } from '../server/settings.ts';
-import { audienceFor } from '../server/plans.ts';
+import type { Audience } from '../server/plans.ts';
 import { appUsageFor } from '../server/usage.ts';
 import { usedThisPeriod } from '../server/apiPlatform.ts';
 import { hasGlobalDataAccess } from '../server/rbac.ts';
@@ -90,20 +90,23 @@ billing.get('/overview', async (c) => {
   const me = c.get('caller')!;
   const sql = db();
   const [[u], settings, sub, usage, liveUsed] = await Promise.all([
-    sql`SELECT account_type, developer_enabled FROM app_users WHERE id = ${me.uid}`,
+    sql`SELECT plan_audience_of(id) AS audience, developer_enabled FROM app_users WHERE id = ${me.uid}`,
     getSettings(),
     loadSubscription(me.uid),
     appUsageFor(me.uid),
     usedThisPeriod(me.uid, 'live').catch(() => 0),
   ]);
-  const audience = audienceFor(u?.account_type as string | null);
-  const planRows = await sql`SELECT * FROM api_plans WHERE audience = ${audience} AND (active OR id = effective_plan_id(${me.uid})) ORDER BY sort_order, price_monthly_kobo`;
+  const audience = (u?.audience ?? 'personal') as Audience;
+  // Only the plans this account can buy (plus its current plan, e.g. one an admin gave it).
+  const planRows = await sql`
+    SELECT * FROM api_plans WHERE (audience = ${audience} AND active) OR id = effective_plan_id(${me.uid})
+    ORDER BY sort_order, price_monthly_kobo`;
   const plans = planRows.map(planRow);
   const [[eff]] = await Promise.all([sql`SELECT effective_plan_id(${me.uid}) AS id`]);
   const subPlan = sub ? await loadPlan(sub.planId) : null;
   const pendingPlan = sub?.pendingPlanId ? await loadPlan(sub.pendingPlanId) : null;
   const effective = eff?.id ? await loadPlan(String(eff.id)) : null;
-  const showApi = audience !== 'personal' || u?.developer_enabled === true;
+  const showApi = audience !== 'personal';
   const provider = billingProvider();
   return c.json({
     audience,
@@ -112,13 +115,15 @@ billing.get('/overview', async (c) => {
     complimentary: !!effective && !effective.isDefault && !(sub && subscriptionOut(sub, subPlan, pendingPlan)?.inForce),
     plans: plans.map((p) => ({
       id: p.id,
+      audience: p.audience,
       name: p.name,
       description: p.description,
       isFree: p.isDefault,
       priceMonthlyKobo: p.priceMonthlyKobo,
       priceYearlyKobo: p.priceYearlyKobo,
       appMonthlyChecks: p.appMonthlyChecks,
-      ...(showApi ? { liveMonthlyQuota: p.liveMonthlyQuota, ratePerMinute: p.ratePerMinute, maxKeys: p.maxKeys, maxWebhooks: p.maxWebhooks } : {}),
+      // API limits only matter on organisation and developer plans.
+      ...(p.audience !== 'personal' ? { liveMonthlyQuota: p.liveMonthlyQuota, ratePerMinute: p.ratePerMinute, maxKeys: p.maxKeys, maxWebhooks: p.maxWebhooks } : {}),
     })),
     subscription: subscriptionOut(sub, subPlan, pendingPlan),
     usage: {
