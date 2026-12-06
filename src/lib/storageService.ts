@@ -19,6 +19,10 @@ export interface UserProfileDoc {
   adminRole?: AdminRole | null;
   /** Permissions for adminRole, used only to shape the UI; the server enforces them. */
   permissions?: string[];
+  /** Account features (server-computed): verify, history, developer, organization, admin. UI shaping only. */
+  features?: string[];
+  /** True when the user (or an admin) turned on developer tools. */
+  developerEnabled?: boolean;
   orgId?: string;
   retentionDays: number;
 }
@@ -134,6 +138,18 @@ async function api<T>(
 
 export async function syncUserProfile(_user: AppUser): Promise<UserProfileDoc> {
   const { profile } = await api<{ profile: UserProfileDoc }>('/me/sync', { method: 'POST' });
+  return profile;
+}
+
+/** Re-read the signed-in profile (features change with account type and developer tools). */
+export async function refreshProfile(): Promise<UserProfileDoc> {
+  const { profile } = await api<{ profile: UserProfileDoc }>('/me/sync', { method: 'POST' });
+  return profile;
+}
+
+/** Turn developer tools on or off. Returns the refreshed profile. */
+export async function setDeveloperTools(enabled: boolean): Promise<UserProfileDoc> {
+  const { profile } = await api<{ profile: UserProfileDoc }>('/me/developer', { method: 'POST', body: { enabled } });
   return profile;
 }
 

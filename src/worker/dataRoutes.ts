@@ -21,10 +21,19 @@ import {
 } from '../server/apiPlatform.ts';
 import { EVENT_DESCRIPTIONS, WEBHOOK_EVENTS, deliver, encryptSecret, enqueueEvent, newWebhookSecret, validateWebhookUrl } from '../server/webhooks.ts';
 import { hasGlobalDataAccess, isAdminRole, permissionsFor, type AdminRole } from '../server/rbac.ts';
+import { featuresFor, type Feature } from '../server/entitlements.ts';
 
 type Role = 'user' | 'business' | 'admin';
 /** isAdmin = platform-wide data access (SUPER_ADMIN / ADMIN). adminRole drives /api/admin permissions. */
-export type Caller = { uid: string; email: string; name: string; isAdmin: boolean; adminRole: AdminRole | null };
+export type Caller = {
+  uid: string;
+  email: string;
+  name: string;
+  isAdmin: boolean;
+  adminRole: AdminRole | null;
+  /** Customer capabilities (entitlements.ts); enforced by requireFeature. */
+  features: Feature[];
+};
 export type DataEnv = { Variables: { authUser?: AuthUser; caller?: Caller } };
 
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -53,16 +62,31 @@ function len(s: string, min: number, max: number): boolean {
  * Admin role for a user id (never an email: emails can change hands).
  * Also returns account status so suspended users are refused everywhere.
  */
-export async function loadAccess(uid: string): Promise<{ adminRole: AdminRole | null; suspended: boolean; suspendedReason: string | null }> {
+export async function loadAccess(uid: string): Promise<{
+  adminRole: AdminRole | null;
+  suspended: boolean;
+  suspendedReason: string | null;
+  features: Feature[];
+}> {
   const sql = db();
   const [r] = await sql`
-    SELECT (SELECT role FROM admin_roles WHERE user_id = ${uid}) AS role,
-           (SELECT status FROM app_users WHERE id = ${uid}) AS status,
-           (SELECT suspended_reason FROM app_users WHERE id = ${uid}) AS reason`;
+    SELECT (SELECT role FROM admin_roles WHERE user_id = ${uid}) AS admin_role,
+           u.status, u.suspended_reason, u.role AS account_type, u.developer_enabled,
+           (SELECT access FROM api_accounts WHERE user_id = ${uid}) AS api_access,
+           EXISTS (SELECT 1 FROM organization_members WHERE user_id = ${uid}) AS org_member
+    FROM (SELECT 1) one LEFT JOIN app_users u ON u.id = ${uid}`;
+  const adminRole = isAdminRole(r?.admin_role) ? r.admin_role : null;
   return {
-    adminRole: isAdminRole(r?.role) ? r.role : null,
+    adminRole,
     suspended: r?.status === 'suspended',
-    suspendedReason: (r?.reason as string | null) ?? null,
+    suspendedReason: (r?.suspended_reason as string | null) ?? null,
+    features: featuresFor({
+      accountType: r?.account_type === 'business' ? 'business' : 'user',
+      developerEnabled: r?.developer_enabled === true,
+      apiAccessSuspended: r?.api_access === 'suspended',
+      orgMember: r?.org_member === true,
+      adminRole,
+    }),
   };
 }
 
@@ -128,9 +152,26 @@ export const requireUser: MiddlewareHandler<DataEnv> = async (c, next) => {
     name: u.name || email,
     isAdmin: hasGlobalDataAccess(access.adminRole),
     adminRole: access.adminRole,
+    features: access.features,
   });
   await next();
 };
+
+const FEATURE_DENIED: Partial<Record<Feature, string>> = {
+  developer: 'Developer tools are not turned on for this account. You can turn them on in Settings.',
+  organization: 'Organisation tools are for business accounts. You can switch your account type in Settings.',
+};
+
+/** Use after requireUser: refuses callers whose account lacks the feature. */
+export function requireFeature(feature: Feature): MiddlewareHandler<DataEnv> {
+  return async (c, next) => {
+    const me = c.get('caller');
+    if (!me || !me.features.includes(feature)) {
+      return c.json({ error: FEATURE_DENIED[feature] ?? 'This feature is not available on your account.', code: 'feature_not_enabled', feature }, 403);
+    }
+    await next();
+  };
+}
 
 export const data = new Hono<DataEnv>();
 data.use('*', optionalAuth);
@@ -145,6 +186,8 @@ function profileOut(r: Record<string, unknown>, me: Caller) {
     role: (me.adminRole ? 'admin' : r.role === 'business' ? 'business' : 'user') as Role,
     adminRole: me.adminRole,
     permissions: permissionsFor(me.adminRole),
+    features: me.features,
+    developerEnabled: r.developer_enabled === true,
     orgId: r.org_id || '',
     retentionDays: Number(r.retention_days),
   };
@@ -167,7 +210,33 @@ data.post('/me/sync', requireUser, async (c) => {
     VALUES (${me.uid}, ${me.email}, ${(me.name || 'ChekueIT User').slice(0, 120)}, ${me.adminRole ? 'admin' : 'user'})
     ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, last_seen_at = now()
     RETURNING *`;
-  return c.json({ profile: profileOut(row, me) });
+  const { features } = await loadAccess(me.uid);
+  return c.json({ profile: profileOut(row, { ...me, features }) });
+});
+
+// Self-service developer tools. Turning them off keeps keys and webhooks but
+// they stop working (resolveApiKey checks the flag); turning on restores them.
+data.post('/me/developer', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  if (typeof body.enabled !== 'boolean') return c.json({ error: 'enabled must be true or false.' }, 400);
+  const sql = db();
+  const [row] = await sql`
+    UPDATE app_users SET developer_enabled = ${body.enabled},
+      developer_enabled_at = CASE WHEN ${body.enabled} THEN now() ELSE developer_enabled_at END,
+      developer_enabled_by = CASE WHEN ${body.enabled} THEN ${me.uid} ELSE developer_enabled_by END,
+      updated_at = now()
+    WHERE id = ${me.uid} RETURNING *`;
+  if (!row) return c.json({ error: 'Account not found. Reload and try again.' }, 404);
+  await audit(
+    me,
+    body.enabled ? 'DEVELOPER_TOOLS_ENABLED' : 'DEVELOPER_TOOLS_DISABLED',
+    'userProfile',
+    me.uid,
+    body.enabled ? 'Turned on developer tools.' : 'Turned off developer tools. Existing API keys stop working until they are turned back on.'
+  );
+  const { features } = await loadAccess(me.uid);
+  return c.json({ profile: profileOut(row, { ...me, features }) });
 });
 
 data.patch('/me', requireUser, async (c) => {
@@ -208,7 +277,7 @@ data.patch('/me', requireUser, async (c) => {
 
   await sql`UPDATE app_users SET
       display_name = COALESCE(${displayName}, display_name),
-      role = COALESCE(${role}, role),
+      role = CASE WHEN role = 'admin' THEN role ELSE COALESCE(${role}, role) END,
       retention_days = COALESCE(${retention}, retention_days),
       updated_at = now()
     WHERE id = ${me.uid}`;
@@ -377,7 +446,7 @@ export function orgOut(r: Record<string, unknown>) {
   };
 }
 
-data.get('/organizations', requireUser, async (c) => {
+data.get('/organizations', requireUser, requireFeature('organization'), async (c) => {
   const me = c.get('caller')!;
   const sql = db();
   const rows = me.isAdmin
@@ -386,7 +455,7 @@ data.get('/organizations', requireUser, async (c) => {
   return c.json({ organizations: rows.map(orgOut) });
 });
 
-data.post('/organizations', requireUser, async (c) => {
+data.post('/organizations', requireUser, requireFeature('organization'), async (c) => {
   const me = c.get('caller')!;
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const name = str(b.name, 140);
@@ -446,7 +515,7 @@ function recordOut(r: Record<string, unknown>) {
   };
 }
 
-data.get('/organizations/:orgId/records', requireUser, async (c) => {
+data.get('/organizations/:orgId/records', requireUser, requireFeature('organization'), async (c) => {
   const me = c.get('caller')!;
   const orgId = c.req.param('orgId');
   if (!ID.test(orgId)) return c.json({ error: 'Invalid id.' }, 400);
@@ -459,7 +528,7 @@ data.get('/organizations/:orgId/records', requireUser, async (c) => {
   return c.json({ records: rows.map(recordOut) });
 });
 
-data.post('/organizations/:orgId/records', requireUser, async (c) => {
+data.post('/organizations/:orgId/records', requireUser, requireFeature('organization'), async (c) => {
   const me = c.get('caller')!;
   const orgId = c.req.param('orgId');
   if (!ID.test(orgId)) return c.json({ error: 'Invalid id.' }, 400);
@@ -495,7 +564,7 @@ data.post('/organizations/:orgId/records', requireUser, async (c) => {
   return c.json({ record: recordOut(row) });
 });
 
-data.patch('/organizations/:orgId/records/:recordId', requireUser, async (c) => {
+data.patch('/organizations/:orgId/records/:recordId', requireUser, requireFeature('organization'), async (c) => {
   const me = c.get('caller')!;
   const { orgId, recordId } = c.req.param();
   if (!ID.test(orgId) || !ID.test(recordId)) return c.json({ error: 'Invalid id.' }, 400);
@@ -552,7 +621,7 @@ async function manageableKey(me: Caller, id: string) {
   return row ?? null;
 }
 
-data.get('/api-keys', requireUser, async (c) => {
+data.get('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const sql = db();
   const rows = await sql`
@@ -581,7 +650,7 @@ async function issueKey(
 }
 
 // The raw secret is generated here and returned once; only its SHA-256 is stored.
-data.post('/api-keys', requireUser, async (c) => {
+data.post('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const name = str(b.name, 100);
@@ -610,7 +679,7 @@ data.post('/api-keys', requireUser, async (c) => {
 });
 
 /** Rotation: a new key with the same settings; the old one stops working now. */
-data.post('/api-keys/:id/rotate', requireUser, async (c) => {
+data.post('/api-keys/:id/rotate', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
@@ -631,7 +700,7 @@ data.post('/api-keys/:id/rotate', requireUser, async (c) => {
   return c.json({ record: keyOut(row), rawSecret: secret });
 });
 
-data.post('/api-keys/:id/revoke', requireUser, async (c) => {
+data.post('/api-keys/:id/revoke', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
@@ -645,7 +714,7 @@ data.post('/api-keys/:id/revoke', requireUser, async (c) => {
 
 // ─── Developer dashboard: usage, request log, webhooks ─────────────────────
 
-data.get('/developer/overview', requireUser, async (c) => {
+data.get('/developer/overview', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const env: ApiEnvironment = c.req.query('environment') === 'live' ? 'live' : 'test';
   const sql = db();
@@ -717,7 +786,7 @@ function webhookOut(r: Record<string, unknown>) {
   };
 }
 
-data.get('/developer/webhooks', requireUser, async (c) => {
+data.get('/developer/webhooks', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const sql = db();
   const [endpoints, deliveries] = await Promise.all([
@@ -745,7 +814,7 @@ data.get('/developer/webhooks', requireUser, async (c) => {
   });
 });
 
-data.post('/developer/webhooks', requireUser, async (c) => {
+data.post('/developer/webhooks', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const check = await validateWebhookUrl(b.url);
@@ -767,7 +836,7 @@ data.post('/developer/webhooks', requireUser, async (c) => {
   return c.json({ endpoint: webhookOut(row), secret });
 });
 
-data.post('/developer/webhooks/:id/enable', requireUser, async (c) => {
+data.post('/developer/webhooks/:id/enable', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -777,7 +846,7 @@ data.post('/developer/webhooks/:id/enable', requireUser, async (c) => {
   return c.json({ endpoint: webhookOut(rows[0]) });
 });
 
-data.post('/developer/webhooks/:id/disable', requireUser, async (c) => {
+data.post('/developer/webhooks/:id/disable', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -787,7 +856,7 @@ data.post('/developer/webhooks/:id/disable', requireUser, async (c) => {
   return c.json({ endpoint: webhookOut(rows[0]) });
 });
 
-data.delete('/developer/webhooks/:id', requireUser, async (c) => {
+data.delete('/developer/webhooks/:id', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -797,7 +866,7 @@ data.delete('/developer/webhooks/:id', requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
-data.post('/developer/webhooks/:id/test', requireUser, async (c) => {
+data.post('/developer/webhooks/:id/test', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -809,7 +878,7 @@ data.post('/developer/webhooks/:id/test', requireUser, async (c) => {
 });
 
 /** Manual retry of a failed delivery (resets the schedule). */
-data.post('/developer/deliveries/:id/retry', requireUser, async (c) => {
+data.post('/developer/deliveries/:id/retry', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -871,7 +940,7 @@ data.post('/feedback', async (c) => {
     VALUES (${id}, ${u?.uid ?? 'guest'}, ${email}, ${category}, ${priority}, ${subject}, ${message}, ${page})`;
   if (u?.email) {
     await audit(
-      { uid: u.uid, email: u.email.toLowerCase(), name: u.name || '', isAdmin: false, adminRole: null },
+      { uid: u.uid, email: u.email.toLowerCase(), name: u.name || '', isAdmin: false, adminRole: null, features: [] },
       'FEEDBACK_SUBMITTED', 'feedback', id, `[${category}] (${priority}) ${subject}`
     ).catch(() => {});
   }

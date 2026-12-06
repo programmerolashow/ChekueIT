@@ -9,6 +9,8 @@ import {
   type UserProfileDoc,
 } from '../lib/storageService';
 import type { UserRole } from '../types/security';
+import { ExperienceCard } from './settings/ExperienceCard';
+import { ROLE_LABEL } from './shell/nav';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -142,6 +144,8 @@ export function SettingsView({
         </div>
       </div>
 
+      {profile && <ExperienceCard profile={profile} onProfileUpdated={onProfileUpdated} />}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Account & Role Panel */}
         <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-6 space-y-4">
@@ -153,7 +157,7 @@ export function SettingsView({
           {!profile ? (
             <div className="space-y-4">
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                You are currently operating in <strong>Guest</strong> mode. Scans run against the live security engine and store temporarily in your browser session. Sign in with Google to persist reports, register authoritative organizational hashes, and issue API keys.
+                You are currently operating in <strong>Guest</strong> mode. Scans run against the live security engine and store temporarily in your browser session. Sign in with Google to keep your results and see them on any device.
               </p>
               <button
                 type="button"
@@ -171,8 +175,8 @@ export function SettingsView({
                   <dd className="font-medium text-slate-900 dark:text-slate-100 truncate">{profile.email}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500 dark:text-slate-400">Active Role</dt>
-                  <dd className="font-mono uppercase font-semibold text-blue-800 dark:text-blue-400">{role}</dd>
+                  <dt className="text-slate-500 dark:text-slate-400">Account</dt>
+                  <dd className="font-semibold text-blue-800 dark:text-blue-400">{ROLE_LABEL[role]}</dd>
                 </div>
               </dl>
 

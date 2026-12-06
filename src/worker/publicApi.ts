@@ -169,7 +169,7 @@ const authenticate: MiddlewareHandler<V1Env> = async (c, next) => {
       API_KEY_REVOKED: 'This API key has been revoked. Create a new key in the developer dashboard.',
       API_KEY_EXPIRED: 'This API key has expired. Create or rotate a key in the developer dashboard.',
       ACCOUNT_SUSPENDED: 'The account that owns this key is suspended.',
-      API_ACCESS_SUSPENDED: 'API access is suspended for this account. Contact support.',
+      API_ACCESS_SUSPENDED: 'API access is off for this account. Turn on developer tools in Settings, or contact support if an administrator suspended it.',
     };
     throw new ApiError(resolved.problem, messages[resolved.problem]);
   }

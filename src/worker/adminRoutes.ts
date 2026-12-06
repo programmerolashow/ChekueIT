@@ -305,6 +305,7 @@ function userOut(r: Record<string, unknown>) {
     email: r.email,
     displayName: r.display_name,
     accountType: r.role,
+    developerEnabled: r.developer_enabled === true,
     status: r.status,
     suspendedReason: r.suspended_reason ?? null,
     adminRole: r.admin_role ?? null,
@@ -407,6 +408,27 @@ admin.post('/users/:id/suspend', can('users.suspend'), async (c) => {
   const revoked = await revokeSessions(id);
   await adminAudit(c, 'USER_SUSPEND', 'user', id, { reason, metadata: { email: target.email, previousStatus: target.status, sessionsRevoked: revoked } });
   return c.json({ ok: true, sessionsRevoked: revoked });
+});
+
+// Grant or revoke developer tools for an account (API keys stop working when off).
+admin.post('/users/:id/developer', can('users.update'), async (c) => {
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (typeof body.enabled !== 'boolean') return c.json({ error: 'enabled must be true or false.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const me = c.get('caller')!;
+  const sql = db();
+  const [row] = await sql`
+    UPDATE app_users SET developer_enabled = ${body.enabled},
+      developer_enabled_at = CASE WHEN ${body.enabled} THEN now() ELSE developer_enabled_at END,
+      developer_enabled_by = CASE WHEN ${body.enabled} THEN ${me.uid} ELSE developer_enabled_by END,
+      updated_at = now()
+    WHERE id = ${id} RETURNING email`;
+  if (!row) return c.json({ error: 'User not found.' }, 404);
+  await adminAudit(c, body.enabled ? 'USER_DEVELOPER_ENABLED' : 'USER_DEVELOPER_DISABLED', 'user', id, { reason, metadata: { email: row.email } });
+  return c.json({ ok: true });
 });
 
 admin.post('/users/:id/reactivate', can('users.suspend'), async (c) => {

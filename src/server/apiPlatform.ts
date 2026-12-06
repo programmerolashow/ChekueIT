@@ -70,7 +70,8 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
   const sql = db();
   const [r] = await sql`
     SELECT k.id, k.owner_id, k.org_id, k.environment, k.scopes, k.name, k.status, k.expires_at,
-           u.status AS user_status, a.access AS api_access
+           u.status AS user_status, a.access AS api_access,
+           (u.developer_enabled OR EXISTS (SELECT 1 FROM admin_roles ar WHERE ar.user_id = k.owner_id AND ar.role IN ('SUPER_ADMIN', 'ADMIN'))) AS developer_ok
     FROM api_keys k
     JOIN app_users u ON u.id = k.owner_id
     LEFT JOIN api_accounts a ON a.user_id = k.owner_id
@@ -79,7 +80,8 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
   if (r.status !== 'active') return { problem: 'API_KEY_REVOKED' };
   if (r.expires_at && new Date(String(r.expires_at)) <= new Date()) return { problem: 'API_KEY_EXPIRED' };
   if (r.user_status === 'suspended') return { problem: 'ACCOUNT_SUSPENDED' };
-  if (r.api_access === 'suspended') return { problem: 'API_ACCESS_SUSPENDED' };
+  // Developer tools turned off (by the user or an admin): keys are kept but refused.
+  if (r.api_access === 'suspended' || r.developer_ok !== true) return { problem: 'API_ACCESS_SUSPENDED' };
   // The key's environment prefix must agree with the stored environment.
   const env = secret.startsWith('chk_test_') ? 'test' : 'live';
   if (env !== r.environment) return { problem: 'INVALID_API_KEY' };

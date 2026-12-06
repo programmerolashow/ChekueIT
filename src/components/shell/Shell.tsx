@@ -78,6 +78,7 @@ function Avatar({ name, className }: { name: string; className?: string }) {
 export function Sidebar({
   active,
   role,
+  features,
   user,
   onNavigate,
   onOpenFeedback,
@@ -85,6 +86,7 @@ export function Sidebar({
 }: {
   active: NavPage;
   role: UserRole;
+  features: readonly string[];
   user: ShellUser;
   onNavigate: (p: NavPage) => void;
   onOpenFeedback: () => void;
@@ -111,7 +113,7 @@ export function Sidebar({
 
       <nav aria-label="Primary" className="flex-1 overflow-y-auto px-3 py-2 space-y-5">
         {NAV_GROUPS.map((group) => {
-          const items = group.items.map((id) => NAV[id]).filter((i) => canSee(i, role));
+          const items = group.items.map((id) => NAV[id]).filter((i) => canSee(i, features));
           if (items.length === 0) return null;
           return (
             <div key={group.label ?? 'root'}>
@@ -457,7 +459,7 @@ export function ScanSheet({
 export function MoreSheet({
   open,
   active,
-  role,
+  features,
   onClose,
   onNavigate,
   onOpenFeedback,
@@ -465,7 +467,7 @@ export function MoreSheet({
 }: {
   open: boolean;
   active: NavPage;
-  role: UserRole;
+  features: readonly string[];
   onClose: () => void;
   onNavigate: (p: NavPage) => void;
   onOpenFeedback: () => void;
@@ -478,7 +480,7 @@ export function MoreSheet({
       <div className="space-y-1 -mx-1">
         {pages
           .map((id) => NAV[id])
-          .filter((i) => canSee(i, role))
+          .filter((i) => canSee(i, features))
           .map((item) => (
             <SheetLink
               key={item.id}

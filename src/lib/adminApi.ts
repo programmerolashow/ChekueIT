@@ -61,6 +61,7 @@ export interface AdminUser {
   email: string;
   displayName: string;
   accountType: string;
+  developerEnabled: boolean;
   status: 'active' | 'suspended';
   suspendedReason: string | null;
   adminRole: AdminRole | null;

@@ -612,6 +612,7 @@ function UserDetailSheet({
             <Row k="Last sign-in" v={detail.sessions ? when(detail.sessions.lastLoginIso) : 'Unavailable'} />
             <Row k="Active sessions" v={detail.sessions ? detail.sessions.active : 'Unavailable'} />
             <Row k="Active API keys" v={detail.activeApiKeys} />
+            <Row k="Developer tools" v={u.developerEnabled ? 'On' : 'Off'} />
           </dl>
           <div>
             <p className="font-medium text-ink mb-2">Organisations</p>
@@ -662,6 +663,29 @@ function UserDetailSheet({
                   }
                 >
                   Revoke sessions
+                </Button>
+              )}
+              {can('users.update') && (
+                <Button
+                  size="sm"
+                  icon={Plug}
+                  onClick={() =>
+                    ask({
+                      title: u.developerEnabled ? `Turn off developer tools for ${u.email}?` : `Turn on developer tools for ${u.email}?`,
+                      description: u.developerEnabled
+                        ? 'Their API keys stop working and the Developers page disappears. Keys and webhooks are kept.'
+                        : 'They get the Developers page and can create API keys within their plan.',
+                      confirmLabel: u.developerEnabled ? 'Turn off' : 'Turn on',
+                      tone: u.developerEnabled ? 'danger' : 'primary',
+                      run: async (reason) => {
+                        await adminApi(`/users/${u.id}/developer`, { method: 'POST', body: { enabled: !u.developerEnabled, reason } });
+                        load();
+                        onChanged();
+                      },
+                    })
+                  }
+                >
+                  {u.developerEnabled ? 'Turn off developer tools' : 'Turn on developer tools'}
                 </Button>
               )}
               {can('admins.manage') && u.adminRole !== 'SUPER_ADMIN' && (
