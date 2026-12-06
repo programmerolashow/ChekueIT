@@ -1,11 +1,27 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App.tsx';
-import { initAuth } from './lib/auth';
+import { getCurrentSession, initAuth } from './lib/auth';
 import './index.css';
 import { isPortalPath } from './portal/router';
 
+const App = lazy(() => import('./App.tsx'));
 const PortalApp = lazy(() => import('./portal/PortalApp'));
+const Landing = lazy(() => import('./landing/Landing'));
+
+const isBareRoot = () => window.location.pathname === '/' && !window.location.hash && !window.location.search;
+
+/** Landing until the visitor follows a link into the app (any #/route), then the app. */
+function LandingRoot() {
+  const [inApp, setInApp] = useState(false);
+  useEffect(() => {
+    const on = () => {
+      if (window.location.hash) setInApp(true);
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  return <Suspense fallback={null}>{inApp ? <App /> : <Landing />}</Suspense>;
+}
 
 const root = createRoot(document.getElementById('root')!);
 
@@ -40,7 +56,23 @@ if (isPortalPath(window.location.pathname)) {
     </Suspense>
   );
 } else initAuth()
-  .then(() => root.render(<App />))
+  .then(async () => {
+    // Public landing page: only at a bare "/" (no #/route, no query string such
+    // as an auth callback or ?share= link) and only when nobody is signed in.
+    // Anything else renders the app exactly as before.
+    if (isBareRoot()) {
+      const session = await getCurrentSession().catch(() => null);
+      if (!session && isBareRoot()) {
+        root.render(<LandingRoot />);
+        return;
+      }
+    }
+    root.render(
+      <Suspense fallback={null}>
+        <App />
+      </Suspense>
+    );
+  })
   .catch((err: unknown) => {
     console.error('Startup failed:', err);
     root.render(<ConfigError message={err instanceof Error ? err.message : 'Unable to load configuration.'} />);
