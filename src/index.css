@@ -213,6 +213,49 @@
     }
   }
 
+  /* Scrollbars: thin, rounded, theme-coloured. Standard properties for
+     Firefox and Chrome 121+, WebKit pseudo-elements for Safari. */
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--line-strong);
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ink-faint);
+  }
+
+  /* Native dropdown lists follow the theme (color-scheme handles the popup chrome). */
+  select option,
+  select optgroup {
+    background-color: var(--surface);
+    color: var(--ink);
+  }
+
+  /* <details> disclosure: no default triangle; components draw their own chevron. */
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
   ::selection {
     background: var(--brand-soft);
     color: var(--brand-soft-ink);
@@ -229,6 +272,14 @@
 }
 @utility pt-safe {
   padding-top: env(safe-area-inset-top);
+}
+
+/* Scrollbars on always-dark surfaces such as code panels. */
+@utility scrollbar-on-dark {
+  scrollbar-color: rgb(255 255 255 / 0.22) transparent;
+  &::-webkit-scrollbar-thumb {
+    background-color: rgb(255 255 255 / 0.22);
+  }
 }
 
 @utility scrollbar-none {

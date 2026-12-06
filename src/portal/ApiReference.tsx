@@ -1,4 +1,5 @@
 /** API reference rendered from the OpenAPI spec (the single source of truth). */
+import type { ReactNode } from 'react';
 import { Badge, cx } from '../components/ui/primitives';
 import { openApiSpec, specOperations } from '../shared/openapi';
 import { C, CodeTabs, H1, P } from './docs';
@@ -23,34 +24,55 @@ function typeLabel(s: S): string {
   return r.format ? `${t} (${r.format})` : t;
 }
 
+interface Row {
+  key: string;
+  name: string;
+  required?: boolean;
+  meta: ReactNode;
+  desc: ReactNode;
+}
+
+/** Field list: stacked on phones, three aligned columns from sm up. Never scrolls sideways. */
+function Rows({ rows }: { rows: Row[] }) {
+  return (
+    <div className="border border-line rounded-xl divide-y divide-line">
+      {rows.map((r) => (
+        <div key={r.key} className="px-3 py-2.5 text-[13px] sm:grid sm:grid-cols-[minmax(0,12rem)_minmax(0,11rem)_minmax(0,1fr)] sm:gap-4">
+          <div className="flex flex-wrap items-baseline gap-x-1.5 min-w-0">
+            <code className="font-mono text-ink [overflow-wrap:anywhere]">{r.name}</code>
+            {r.required && <span className="text-[11px] text-risk-critical-ink">required</span>}
+          </div>
+          <div className="font-mono text-[12px] text-ink-faint mt-0.5 sm:mt-0 min-w-0 [overflow-wrap:anywhere]">{r.meta}</div>
+          <div className="text-ink-muted mt-1 sm:mt-0 min-w-0 [overflow-wrap:anywhere] leading-6 sm:leading-normal">{r.desc}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Fields({ schema }: { schema: S }) {
   const s = resolve(schema);
   const props = Object.entries((s.properties ?? {}) as Record<string, S>);
-  if (!props.length) return <p className="text-[13px] text-ink-muted">{typeLabel(schema)}</p>;
+  if (!props.length) return <p className="text-[13px] text-ink-muted [overflow-wrap:anywhere]">{typeLabel(schema)}</p>;
   return (
-    <div className="overflow-x-auto border border-line rounded-xl">
-      <table className="w-full text-[13px]">
-        <tbody>
-          {props.map(([name, p]) => {
-            const r = resolve(p);
-            return (
-              <tr key={name} className="border-t border-line first:border-0 align-top">
-                <td className="px-3 py-2 whitespace-nowrap">
-                  <code className="font-mono text-ink">{name}</code>
-                  {s.required?.includes(name) && <span className="ml-1.5 text-[11px] text-risk-critical-ink">required</span>}
-                </td>
-                <td className="px-3 py-2 font-mono text-[12px] text-ink-faint">{typeLabel(p)}</td>
-                <td className="px-3 py-2 text-ink-muted">
-                  {r.description}
-                  {r.maxLength && <span className="text-ink-faint"> Max {r.maxLength} chars.</span>}
-                  {r.default !== undefined && <span className="text-ink-faint"> Default {String(r.default)}.</span>}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <Rows
+      rows={props.map(([name, p]) => {
+        const r = resolve(p);
+        return {
+          key: name,
+          name,
+          required: s.required?.includes(name),
+          meta: typeLabel(p),
+          desc: (
+            <>
+              {r.description}
+              {r.maxLength && <span className="text-ink-faint"> Max {r.maxLength} chars.</span>}
+              {r.default !== undefined && <span className="text-ink-faint"> Default {String(r.default)}.</span>}
+            </>
+          ),
+        };
+      })}
+    />
   );
 }
 
@@ -76,10 +98,10 @@ function Operation({ method, path, op }: { method: string; path: string; op: S }
   ].join(' \\\n');
 
   return (
-    <section id={anchor(method, path)} className="py-8 border-t border-line scroll-mt-20">
+    <section id={anchor(method, path)} className="py-7 sm:py-8 border-t border-line scroll-mt-32 sm:scroll-mt-20">
       <div className="flex flex-wrap items-center gap-2">
         <span className={cx('h-6 px-2 rounded-full text-[11px] font-bold inline-flex items-center', METHOD_TONE[method] ?? 'bg-sunken text-ink')}>{method}</span>
-        <code className="font-mono text-[14px] text-ink">/v1{path === '/' ? '' : path}</code>
+        <code className="font-mono text-[13px] sm:text-[14px] text-ink [overflow-wrap:anywhere] min-w-0">/v1{path === '/' ? '' : path}</code>
         {op.deprecated && <Badge tone="elevated">Deprecated</Badge>}
         {op['x-billable'] && <Badge>Counts toward quota</Badge>}
       </div>
@@ -91,23 +113,15 @@ function Operation({ method, path, op }: { method: string; path: string; op: S }
       {params.length > 0 && (
         <div className="mt-5">
           <h4 className="text-[13px] font-semibold text-ink mb-2">Parameters</h4>
-          <div className="overflow-x-auto border border-line rounded-xl">
-            <table className="w-full text-[13px]">
-              <tbody>
-                {params.map((p) => (
-                  <tr key={`${p.in}-${p.name}`} className="border-t border-line first:border-0 align-top">
-                    <td className="px-3 py-2 whitespace-nowrap">
-                      <code className="font-mono text-ink">{p.name}</code>
-                      {p.required && <span className="ml-1.5 text-[11px] text-risk-critical-ink">required</span>}
-                    </td>
-                    <td className="px-3 py-2 text-ink-faint">{p.in}</td>
-                    <td className="px-3 py-2 font-mono text-[12px] text-ink-faint">{typeLabel(p.schema ?? {})}</td>
-                    <td className="px-3 py-2 text-ink-muted">{p.description}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Rows
+            rows={params.map((p) => ({
+              key: `${p.in}-${p.name}`,
+              name: p.name,
+              required: p.required,
+              meta: `${p.in} · ${typeLabel(p.schema ?? {})}`,
+              desc: p.description,
+            }))}
+          />
         </div>
       )}
       {body &&
@@ -125,7 +139,7 @@ function Operation({ method, path, op }: { method: string; path: string; op: S }
           {Object.entries((op.responses ?? {}) as Record<string, S>).map(([code, r]) => (
             <li key={code} className="flex gap-3">
               <code className="font-mono text-ink w-10 shrink-0">{code}</code>
-              <span className="text-ink-muted">{r.description ?? resolve(r).description}</span>
+              <span className="text-ink-muted min-w-0">{r.description ?? resolve(r).description}</span>
             </li>
           ))}
         </ul>
@@ -153,7 +167,7 @@ export function ApiReference() {
       >
         API reference
       </H1>
-      <nav className="grid gap-x-8 gap-y-1 sm:grid-cols-2 text-[13px] mb-6" aria-label="Endpoints">
+      <nav className="grid grid-cols-1 gap-x-8 gap-y-1 sm:grid-cols-2 text-[13px] mb-6" aria-label="Endpoints">
         {ops.map(({ method, path, op }) => (
           <a key={`${method} ${path}`} href={`#${anchor(method, path)}`} className="flex gap-2 py-0.5 text-ink-muted hover:text-ink">
             <span className="font-mono text-[11px] w-12 shrink-0 text-ink-faint">{method}</span>
@@ -177,7 +191,7 @@ export function ApiReference() {
       <div className="mt-10 border-t border-line pt-8">
         <h2 className="text-lg font-semibold text-ink mb-4">Objects</h2>
         {Object.entries(openApiSpec.components.schemas as Record<string, S>).map(([name, schema]) => (
-          <div key={name} id={`schema-${name}`} className="mb-6 scroll-mt-20">
+          <div key={name} id={`schema-${name}`} className="mb-6 scroll-mt-32 sm:scroll-mt-20">
             <h3 className="text-[15px] font-semibold text-ink mb-2 font-mono">{name}</h3>
             <Fields schema={schema} />
           </div>

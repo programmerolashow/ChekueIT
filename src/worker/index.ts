@@ -19,6 +19,7 @@ import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
 import { billing, billingWebhooks } from './billingRoutes.ts';
+import { planRow } from '../server/billing/service.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
@@ -173,6 +174,31 @@ app.get('/public-config', apiLimit, async (c) => {
   c.header('Cache-Control', 'public, max-age=300');
   const settings = await getSettings();
   return c.json({ neonAuthUrl: config.neonAuth.baseUrl ?? null, supportEmail: settings.support_email || null });
+});
+
+// Public price list for the landing page: active plans only, the same rows
+// checkout charges from. Read-only, cached, no account data.
+app.get('/public-plans', apiLimit, async (c) => {
+  if (!isDbConfigured()) return c.json({ plans: [], vatPercent: null });
+  const [rows, settings] = await Promise.all([
+    db()`SELECT * FROM api_plans WHERE active ORDER BY audience, sort_order, price_monthly_kobo`,
+    getSettings(),
+  ]);
+  c.header('Cache-Control', 'public, max-age=300');
+  return c.json({
+    vatPercent: settings.vat_percent,
+    plans: rows.map(planRow).map((p) => ({
+      id: p.id,
+      audience: p.audience,
+      name: p.name,
+      description: p.description,
+      isFree: p.isDefault,
+      priceMonthlyKobo: p.priceMonthlyKobo,
+      priceYearlyKobo: p.priceYearlyKobo,
+      appMonthlyChecks: p.appMonthlyChecks,
+      ...(p.audience !== 'personal' ? { liveMonthlyQuota: p.liveMonthlyQuota } : {}),
+    })),
+  });
 });
 
 app.use('/data/*', apiLimit, bodyLimit);

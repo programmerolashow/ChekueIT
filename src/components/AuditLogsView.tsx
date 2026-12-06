@@ -13,7 +13,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from './ui/icons';
-import { Badge, Card, EmptyState, Skeleton, type Tone } from './ui/primitives';
+import { Select, Badge, Card, EmptyState, Skeleton, type Tone } from './ui/primitives';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchAuditLogs, type AuditLogDoc } from '../lib/storageService';
 import type { UserRole } from '../types/security';
@@ -419,11 +419,11 @@ export function AuditLogsView({
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <Select
               aria-label="Filter by audit action"
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
-              className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="text-xs font-medium"
             >
               <option value="all">All Action Types</option>
               {distinctActions.map((act) => (
@@ -431,20 +431,20 @@ export function AuditLogsView({
                   {humanizeCode(act)}
                 </option>
               ))}
-            </select>
+            </Select>
 
-            <select
+            <Select
               aria-label="Filter by date range"
               value={dateRange}
               onChange={(e) => setDateRange(e.target.value as DateRangeFilter)}
-              className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="text-xs font-medium"
             >
               <option value="all">All Dates</option>
               <option value="today">Today</option>
               <option value="7d">Past 7 Days</option>
               <option value="30d">Past 30 Days</option>
               <option value="custom">Specific Date</option>
-            </select>
+            </Select>
 
             {dateRange === 'custom' && (
               <input

@@ -1,11 +1,12 @@
 import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App.tsx';
-import { initAuth } from './lib/auth';
+import { getCurrentSession, initAuth } from './lib/auth';
 import './index.css';
 import { isPortalPath } from './portal/router';
 
+const App = lazy(() => import('./App.tsx'));
 const PortalApp = lazy(() => import('./portal/PortalApp'));
+const Landing = lazy(() => import('./landing/Landing'));
 
 const root = createRoot(document.getElementById('root')!);
 
@@ -40,7 +41,29 @@ if (isPortalPath(window.location.pathname)) {
     </Suspense>
   );
 } else initAuth()
-  .then(() => root.render(<App />))
+  .then(async () => {
+    // Signed-out visitors always get the public landing page. The one exception
+    // is a shared report link (?share=), which the app shows without an account.
+    // Signed-in users get the app exactly as before.
+    const isShareLink = new URLSearchParams(window.location.search).has('share');
+    if (!isShareLink) {
+      const session = await getCurrentSession().catch(() => null);
+      if (!session) {
+        if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        root.render(
+          <Suspense fallback={null}>
+            <Landing />
+          </Suspense>
+        );
+        return;
+      }
+    }
+    root.render(
+      <Suspense fallback={null}>
+        <App />
+      </Suspense>
+    );
+  })
   .catch((err: unknown) => {
     console.error('Startup failed:', err);
     root.render(<ConfigError message={err instanceof Error ? err.message : 'Unable to load configuration.'} />);

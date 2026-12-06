@@ -15,14 +15,14 @@ import { Link } from './Link';
 export function H1({ children, lead }: { children: ReactNode; lead?: ReactNode }) {
   return (
     <div className="mb-8">
-      <h1 className="text-[28px] font-semibold text-ink leading-tight">{children}</h1>
+      <h1 className="text-[26px] sm:text-[28px] font-semibold text-ink leading-tight [overflow-wrap:anywhere]">{children}</h1>
       {lead && <p className="text-[15px] text-ink-muted mt-2 leading-7 max-w-3xl">{lead}</p>}
     </div>
   );
 }
 export function H2({ id, children }: { id?: string; children: ReactNode }) {
   return (
-    <h2 id={id} className="text-lg font-semibold text-ink mt-10 mb-3 scroll-mt-20">
+    <h2 id={id} className="text-lg font-semibold text-ink mt-10 mb-3 scroll-mt-32 sm:scroll-mt-20">
       {children}
     </h2>
   );
@@ -31,7 +31,7 @@ export function P({ children }: { children: ReactNode }) {
   return <p className="text-[14.5px] text-ink-muted leading-7 my-3 max-w-3xl">{children}</p>;
 }
 export function C({ children }: { children: ReactNode }) {
-  return <code className="font-mono text-[13px] bg-sunken text-ink px-1.5 py-0.5 rounded-md">{children}</code>;
+  return <code className="font-mono text-[12.5px] sm:text-[13px] bg-sunken text-ink px-1.5 py-0.5 rounded-md [overflow-wrap:anywhere] [box-decoration-break:clone]">{children}</code>;
 }
 export function Callout({ tone = 'neutral', children }: { tone?: 'neutral' | 'warn'; children: ReactNode }) {
   return (
@@ -51,13 +51,13 @@ export function CodeTabs({ samples }: { samples: Record<string, string> }) {
   const code = samples[lang];
   return (
     <div className="my-5 max-w-3xl rounded-2xl border border-line overflow-hidden">
-      <div className="flex items-center gap-1 px-2 py-1.5 bg-sunken border-b border-line">
+      <div className="flex items-center gap-1 px-2 py-1.5 bg-sunken border-b border-line overflow-x-auto scrollbar-none">
         {langs.map((l) => (
           <button
             key={l}
             type="button"
             onClick={() => setLang(l)}
-            className={cx('h-7 px-3 rounded-full text-[12px] font-medium', l === lang ? 'bg-surface text-ink' : 'text-ink-muted hover:text-ink')}
+            className={cx('h-8 sm:h-7 px-3 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0', l === lang ? 'bg-surface text-ink' : 'text-ink-muted hover:text-ink')}
           >
             {l}
           </button>
@@ -71,42 +71,57 @@ export function CodeTabs({ samples }: { samples: Record<string, string> }) {
               window.setTimeout(() => setCopied(false), 1500);
             }
           }}
-          className="ml-auto size-7 rounded-full inline-flex items-center justify-center text-ink-muted hover:text-ink"
+          className="ml-auto shrink-0 size-8 sm:size-7 rounded-full inline-flex items-center justify-center text-ink-muted hover:text-ink"
         >
           {copied ? <Check weight="bold" className="size-4" /> : <Copy className="size-4" />}
         </button>
       </div>
-      <pre className="p-4 text-[12.5px] leading-5 font-mono text-ink overflow-x-auto bg-surface">{code}</pre>
+      <pre className="p-3.5 sm:p-4 text-[11.5px] sm:text-[12.5px] leading-5 font-mono text-ink overflow-x-auto bg-surface max-h-[480px]">{code}</pre>
     </div>
   );
 }
 
 export function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
-    <div className="my-5 max-w-3xl overflow-x-auto border border-line rounded-2xl">
-      <table className="w-full text-[13px]">
-        <thead>
-          <tr className="bg-sunken text-left">
-            {head.map((h) => (
-              <th key={h} className="px-3.5 py-2 font-medium text-ink">
-                {h}
-              </th>
+    <>
+      {/* Phones: one card per row, label above value. */}
+      <div className="sm:hidden my-5 border border-line rounded-2xl divide-y divide-line">
+        {rows.map((r, i) => (
+          <dl key={i} className="px-3.5 py-3 space-y-1.5 text-[13px]">
+            {r.map((cell, j) => (
+              <div key={j} className={j === 0 ? 'text-ink font-medium [overflow-wrap:anywhere]' : 'text-ink-muted [overflow-wrap:anywhere]'}>
+                {j > 0 && <dt className="text-[11px] uppercase tracking-[0.06em] text-ink-faint">{head[j]}</dt>}
+                <dd>{cell}</dd>
+              </div>
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i} className="border-t border-line align-top">
-              {r.map((cell, j) => (
-                <td key={j} className="px-3.5 py-2 text-ink-muted">
-                  {cell}
-                </td>
+          </dl>
+        ))}
+      </div>
+      <div className="hidden sm:block my-5 max-w-3xl overflow-x-auto border border-line rounded-2xl">
+        <table className="w-full text-[13px]">
+          <thead>
+            <tr className="bg-sunken text-left">
+              {head.map((h) => (
+                <th key={h} className="px-3.5 py-2 font-medium text-ink">
+                  {h}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i} className="border-t border-line align-top">
+                {r.map((cell, j) => (
+                  <td key={j} className="px-3.5 py-2 text-ink-muted">
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -149,7 +164,7 @@ export function DevelopersHome() {
 
       <section>
         <h2 className="text-lg font-semibold text-ink mb-4">Products</h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {PRODUCTS.map((p) => (
             <div key={p.name} className="border border-line rounded-2xl p-5 bg-surface">
               <div className="flex items-center justify-between gap-2">
@@ -174,7 +189,7 @@ export function DevelopersHome() {
         />
       </section>
 
-      <section className="mt-14 grid gap-3 sm:grid-cols-3">
+      <section className="mt-14 grid grid-cols-1 gap-3 sm:grid-cols-3">
         {[
           ['Webhooks', 'Signed events when verifications finish.', '/developers/docs/webhooks'],
           ['Errors', 'Stable error codes and what to do about each.', '/developers/docs/errors'],

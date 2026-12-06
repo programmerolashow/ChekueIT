@@ -91,9 +91,9 @@ const errorResponses = (...codes: Array<'400' | '401' | '403' | '404' | '409' | 
   return out;
 };
 
-const exampleMeta = { request_id: 'req_3f9c1a7b2e4d6f8a0b1c2d3e', timestamp: '2026-12-05T10:15:02.114Z', environment: 'test' };
+export const exampleMeta = { request_id: 'req_3f9c1a7b2e4d6f8a0b1c2d3e', timestamp: '2026-12-05T10:15:02.114Z', environment: 'test' };
 
-const exampleUrlVerification = {
+export const exampleUrlVerification = {
   id: 'ver_6024a2b547fbeda4dae13eb7',
   object: 'verification',
   type: 'url',

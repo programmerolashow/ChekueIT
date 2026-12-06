@@ -1,3 +1,4 @@
+import { Select } from './ui/primitives';
 import { Bug, CheckCircle2, Lightbulb, Loader2, MessageSquarePlus, Send, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
@@ -207,15 +208,15 @@ export function QuickFeedbackModal({
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   {category === 'bug_report' ? 'Severity' : 'Priority'}
                 </label>
-                <select
+                <Select
                   value={priority}
                   onChange={(e) => setPriority(e.target.value as FeedbackPriority)}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full"
                 >
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
-                </select>
+                </Select>
               </div>
             </div>
 

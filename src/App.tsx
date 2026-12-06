@@ -9,7 +9,6 @@ import { IntegrationsView } from './components/IntegrationsView';
 import { OrganizationView } from './components/OrganizationView';
 import { QrScannerView } from './components/QrScannerView';
 import { QuickFeedbackModal } from './components/QuickFeedbackModal';
-import { GuestSignInPrompt, useGuestGate } from './components/shell/GuestGate';
 import { ReportDetailView } from './components/ReportDetailView';
 import { isHighOrCriticalRisk, RiskAlertToast, type RiskAlertItem } from './components/RiskAlertToast';
 import { SettingsView, type ThemeMode } from './components/SettingsView';
@@ -201,7 +200,15 @@ export default function App() {
     }
   };
 
-  const guestGate = useGuestGate({ enabled: authResolved && !authUser, onSignIn: handleSignIn });
+  // Signed-out visitors get the public landing page, not the app. Only a shared
+  // report link (?share=) stays viewable without an account; leaving it, or
+  // signing out, returns to the landing page.
+  const [isShareView] = useState(() => new URLSearchParams(window.location.search).has('share'));
+  useEffect(() => {
+    if (!authResolved || authUser) return;
+    if (isShareView && activePage === 'reports') return;
+    window.location.replace('/');
+  }, [authResolved, authUser, activePage, isShareView]);
 
   const handleSignOut = async () => {
     if (authUser && profile) {
@@ -690,13 +697,6 @@ export default function App() {
           handleDismissRiskAlert(alertId);
         }}
         onDismiss={handleDismissRiskAlert}
-      />
-
-      <GuestSignInPrompt
-        open={guestGate.open}
-        onCancel={guestGate.cancel}
-        onContinue={guestGate.continueAsGuest}
-        onSignIn={guestGate.signIn}
       />
 
       <QuickFeedbackModal

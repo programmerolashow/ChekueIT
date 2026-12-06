@@ -1,6 +1,6 @@
 import { History, LogOut, Moon, ScrollText, Shield, Sun, Trash2, UserCheck } from './ui/icons';
 import { humanizeCode } from '../lib/labels';
-import { Card, EmptyState } from './ui/primitives';
+import { Select, Card, EmptyState } from './ui/primitives';
 import { useEffect, useState } from 'react';
 import {
   fetchAuditLogs,
@@ -227,17 +227,17 @@ export function SettingsView({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Report Retention Window</label>
-            <select
+            <Select
               value={retentionDays}
               onChange={(e) => setRetentionDays(Number(e.target.value))}
               disabled={!profile}
-              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md disabled:bg-slate-100 dark:disabled:bg-slate-900/50 disabled:text-slate-500"
+              className="w-full"
             >
               <option value={30}>30 Days</option>
               <option value={90}>90 Days (Default)</option>
               <option value={180}>180 Days</option>
               <option value={365}>365 Days</option>
-            </select>
+            </Select>
           </div>
 
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">

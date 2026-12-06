@@ -1,5 +1,5 @@
 import { Building2, CheckCircle2, Layers, Loader2, Plus, ShieldCheck } from './ui/icons';
-import { Badge, Button } from './ui/primitives';
+import { Select, Badge, Button } from './ui/primitives';
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { computeSha256Hex } from '../lib/clientMedia';
 import {
@@ -232,17 +232,17 @@ export function OrganizationView({
           ) : orgs.length > 0 ? (
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Active Organization</label>
-              <select
+              <Select
                 value={selectedOrgId}
                 onChange={(e) => setSelectedOrgId(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md"
+                className="w-full"
               >
                 {orgs.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name} ({o.officialDomain})
                   </option>
                 ))}
-              </select>
+              </Select>
               {activeOrg && <OrgStatusNotice org={activeOrg} />}
             </div>
           ) : (
@@ -270,29 +270,29 @@ export function OrganizationView({
                 placeholder="Official Domain (unilorin.edu.ng)"
                 className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-md"
               />
-              <select
+              <Select
                 value={orgSector}
                 onChange={(e) => setOrgSector(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md"
+                className="w-full text-xs"
               >
                 <option value="Education">Education</option>
                 <option value="Financial Services">Financial Services</option>
                 <option value="Government">Government</option>
                 <option value="Enterprise / HR">Enterprise / HR</option>
-              </select>
+              </Select>
             </div>
-            <select
+            <Select
               value={orgType}
               onChange={(e) => setOrgType(e.target.value)}
               aria-label="Organization type"
-              className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-md"
+              className="w-full text-xs"
             >
               {Object.entries(ORG_TYPE_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
-            </select>
+            </Select>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
                 type="url"

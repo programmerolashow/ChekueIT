@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 import { useEffect } from 'react';
 import { cx } from '../components/ui/primitives';
+import { ChevronDown } from '../components/ui/icons';
 import { ApiReference } from './ApiReference';
 import { DOC_PAGES, DocPage, DevelopersHome } from './docs';
 import { Link } from './Link';
@@ -19,26 +20,35 @@ const SECTIONS: Array<{ title: string; slugs: string[] }> = [
 ];
 
 function TopBar({ path }: { path: string }) {
-  const item = (href: string, label: string, active: boolean) => (
+  const items: Array<[string, string, boolean]> = [
+    ['/developers/docs/quickstart', 'Docs', path.startsWith('/developers/docs') && path !== '/developers/docs/api-reference'],
+    ['/developers/docs/api-reference', 'API reference', path === '/developers/docs/api-reference'],
+    ['/status', 'Status', path === '/status'],
+  ];
+  const item = ([href, label, active]: [string, string, boolean], mobile = false) => (
     <Link
+      key={href}
       href={href}
-      className={cx('h-9 px-3.5 rounded-full inline-flex items-center text-[13px] font-medium', active ? 'bg-sunken text-ink' : 'text-ink-muted hover:text-ink')}
+      aria-current={active ? 'page' : undefined}
+      className={cx(
+        'rounded-full inline-flex items-center justify-center font-medium whitespace-nowrap',
+        mobile ? 'h-9 px-3 text-[13px] flex-1' : 'h-9 px-3.5 text-[13px]',
+        active ? 'bg-sunken text-ink' : 'text-ink-muted hover:text-ink'
+      )}
     >
       {label}
     </Link>
   );
   return (
-    <header className="sticky top-0 z-20 bg-canvas/95 backdrop-blur border-b border-line">
+    <header className="sticky top-0 z-20 bg-canvas/95 backdrop-blur border-b border-line pt-[env(safe-area-inset-top)]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center gap-3">
-        <Link href="/developers" className="flex items-center gap-2 shrink-0">
+        <Link href="/developers" className="flex items-center gap-2 shrink-0 min-w-0">
           <img src="/favicon.svg" alt="" className="size-7" />
           <span className="font-semibold text-ink">ChekueIT</span>
-          <span className="text-ink-faint text-sm hidden sm:inline">Developers</span>
+          <span className="text-ink-faint text-sm hidden min-[400px]:inline">Developers</span>
         </Link>
-        <nav className="flex items-center gap-1 overflow-x-auto scrollbar-none ml-2" aria-label="Portal">
-          {item('/developers/docs/quickstart', 'Docs', path.startsWith('/developers/docs') && path !== '/developers/docs/api-reference')}
-          {item('/developers/docs/api-reference', 'API reference', path === '/developers/docs/api-reference')}
-          {item('/status', 'Status', path === '/status')}
+        <nav className="hidden sm:flex items-center gap-1 ml-2" aria-label="Portal">
+          {items.map((i) => item(i))}
         </nav>
         <a
           href="/#/integrations"
@@ -47,6 +57,9 @@ function TopBar({ path }: { path: string }) {
           Dashboard
         </a>
       </div>
+      <nav className="sm:hidden flex items-center gap-1 px-2 pb-2" aria-label="Portal">
+        {items.map((i) => item(i, true))}
+      </nav>
     </header>
   );
 }
@@ -105,14 +118,17 @@ export default function PortalApp() {
   else if (docSlug === null) body = <DevelopersHome />;
   else
     body = (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 lg:grid lg:grid-cols-[220px_1fr] lg:gap-10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
         <aside className="hidden lg:block sticky top-20 self-start max-h-[calc(100dvh-6rem)] overflow-y-auto pb-6">
           <Sidebar slug={docSlug} />
         </aside>
         <main className="min-w-0">
-          <details className="lg:hidden mb-6 border border-line rounded-2xl px-4 py-3">
-            <summary className="text-[13px] font-medium text-ink cursor-pointer">Documentation menu</summary>
-            <div className="mt-4">
+          <details className="group lg:hidden mb-6 border border-line rounded-2xl bg-surface">
+            <summary className="h-12 px-4 flex items-center justify-between text-[14px] font-medium text-ink cursor-pointer select-none">
+              Documentation menu
+              <ChevronDown className="size-4 text-ink-faint transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="px-4 pb-4">
               <Sidebar slug={docSlug} />
             </div>
           </details>
