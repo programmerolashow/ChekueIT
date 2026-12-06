@@ -10,11 +10,12 @@
  * Sign-in and sign-up both call the existing signInWithGoogle(); Google creates
  * the account on first sign-in and the app's onboarding takes over from there.
  */
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { signInWithGoogle } from '../lib/auth';
 import { exampleMeta, exampleUrlVerification } from '../shared/openapi';
 import { LogoMark } from '../components/shell/Shell';
+import { Phone, StepCaptions, useDemoTimeline } from './PhoneDemo';
 import {
   AlertTriangle,
   ArrowRight,
@@ -330,93 +331,8 @@ function Header({ signIn }: { signIn: SignIn }) {
 
 /* --------------------------------------------------------------------- Hero */
 
-function HeroVisual() {
-  const reduce = useReducedMotion();
-  // 0 message arrives, 1 brought to ChekueIT, 2 checking, 3 result
-  const [stage, setStage] = useState(reduce ? 3 : 0);
-  useEffect(() => {
-    if (reduce) return;
-    const wait = [1100, 900, 1500, 5200][stage];
-    const t = window.setTimeout(() => setStage((s) => (s + 1) % 4), wait);
-    return () => window.clearTimeout(t);
-  }, [stage, reduce]);
-  const v = verdictOf(84);
-  return (
-    <div className="relative mx-auto w-full max-w-[420px]" role="img" aria-label="Example: a prize message with a link is checked by ChekueIT and flagged as suspicious.">
-      <div aria-hidden="true" className="relative rounded-[32px] border border-line bg-surface p-3 sm:p-4">
-        <div className="flex items-center justify-between px-2 pt-1 pb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="size-8 rounded-full bg-sunken inline-flex items-center justify-center text-[10px] font-semibold text-ink-muted shrink-0">+234</span>
-            <div className="min-w-0">
-              <div className="text-[13px] font-semibold text-ink truncate">Unknown number</div>
-              <div className="text-[11px] text-ink-faint">Text message</div>
-            </div>
-          </div>
-          <ExampleTag />
-        </div>
-        <div className="rounded-[24px] bg-sunken p-3 sm:p-4 min-h-[300px] flex flex-col gap-3">
-          <div className="max-w-[88%] rounded-[20px] rounded-bl-md bg-surface border border-line px-3.5 py-2.5 text-[13px] leading-relaxed text-ink">
-            Congratulations! Your number won <b>₦250,000</b> in our anniversary promo. Claim before midnight:
-            <span className="block mt-1 font-mono text-[12px] text-brand break-all">claim-reward.example/ng</span>
-          </div>
-          <AnimatePresence>
-            {stage >= 1 && (
-              <motion.div
-                key="ask"
-                initial={reduce ? false : { opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                className="self-end max-w-[80%] rounded-[20px] rounded-br-md bg-brand text-brand-ink px-3.5 py-2.5 text-[13px]"
-              >
-                Checking this with ChekueIT first.
-              </motion.div>
-            )}
-            {stage === 2 && (
-              <motion.div key="checking" initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2 text-[12px] text-ink-muted px-1">
-                <Loader2 className="size-3.5 animate-spin" /> Looking at where the link really goes…
-              </motion.div>
-            )}
-            {stage === 3 && (
-              <motion.div
-                key="result"
-                initial={reduce ? false : { opacity: 0, y: 10, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.35 }}
-                className="rounded-[20px] bg-surface border border-line p-3.5"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="size-8 rounded-full bg-risk-critical-soft text-risk-critical-ink inline-flex items-center justify-center shrink-0">
-                    <v.Icon className="size-4" weight="bold" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-semibold text-risk-critical-ink">{v.label}</div>
-                    <div className="text-[11px] text-ink-faint">ChekueIT result</div>
-                  </div>
-                </div>
-                <ul className="mt-3 space-y-1.5 text-[12px] text-ink-muted">
-                  <li className="flex gap-2">
-                    <span className="mt-1.5 size-1.5 rounded-full bg-risk-high shrink-0" />
-                    The website was created two days ago.
-                  </li>
-                  <li className="flex gap-2">
-                    <span className="mt-1.5 size-1.5 rounded-full bg-risk-high shrink-0" />
-                    It asks for your bank card details.
-                  </li>
-                </ul>
-                <div className="mt-3 rounded-xl bg-sunken px-3 py-2 text-[12px] text-ink">
-                  <b>Next step:</b> don’t open it or share details.
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function Hero({ signIn }: { signIn: SignIn }) {
+  const t = useDemoTimeline();
   return (
     <section className="relative overflow-hidden">
       <div
@@ -424,7 +340,7 @@ function Hero({ signIn }: { signIn: SignIn }) {
         className="absolute inset-0 opacity-60 dark:opacity-40 [mask-image:radial-gradient(ellipse_at_top,black,transparent_70%)]"
         style={{ backgroundImage: 'radial-gradient(var(--line-strong) 1px, transparent 1px)', backgroundSize: '22px 22px' }}
       />
-      <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-16 lg:pt-20 pb-14 sm:pb-24 grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] gap-12 lg:gap-14 items-center">
+      <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-16 lg:pt-20 pb-14 sm:pb-24 grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-x-14 gap-y-8 sm:gap-y-10">
         <Reveal className="min-w-0">
           <span className="inline-flex items-center gap-2 h-7 px-3 rounded-full border border-line bg-surface text-[12px] font-medium text-ink-muted">
             <span className="size-1.5 rounded-full bg-brand" /> Links · QR codes · Documents
@@ -447,8 +363,11 @@ function Hero({ signIn }: { signIn: SignIn }) {
             <GoogleMark /> Free to start. Sign in with your Google account.
           </p>
         </Reveal>
-        <Reveal delay={0.1} className="min-w-0">
-          <HeroVisual />
+        <Reveal delay={0.05} className="min-w-0 lg:col-start-1 lg:row-start-2">
+          <StepCaptions t={t} />
+        </Reveal>
+        <Reveal delay={0.1} className="min-w-0 lg:row-span-2 lg:col-start-2 lg:row-start-1 lg:self-center">
+          <Phone t={t} />
         </Reveal>
       </div>
     </section>
@@ -508,7 +427,7 @@ function SituationCard({ tag, title, body, art, delay }: { tag: string; title: s
 
 function Situations() {
   return (
-    <section id="situations" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+    <section id="situations" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <SectionHead
           eyebrow="Sound familiar?"
@@ -755,7 +674,7 @@ function Demo({ signIn }: { signIn: SignIn }) {
   };
 
   return (
-    <section id="demo" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+    <section id="demo" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <SectionHead
           eyebrow="See it in action"
@@ -964,7 +883,7 @@ function HowItWorks() {
     },
   ];
   return (
-    <section id="how" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+    <section id="how" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <SectionHead eyebrow="How it works" title="Three simple steps." intro="No technical knowledge needed. If you can share a link or take a photo, you can use ChekueIT." />
         <ol className="mt-10 sm:mt-12 grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -1000,7 +919,7 @@ function ResultScale() {
   const style = BAND_STYLE[band.key];
   const v = verdictOf(score);
   return (
-    <section id="results" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+    <section id="results" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_1.2fr] gap-10 lg:gap-16 items-center">
         <SectionHead
           eyebrow="Understanding your result"
@@ -1088,7 +1007,7 @@ const CAPABILITIES: Array<{ Icon: IconComponent; title: string; body: string }> 
 
 function Features() {
   return (
-    <section id="features" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+    <section id="features" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <SectionHead eyebrow="Features" title="Everything you need to check before you trust." intro="All of this is available in ChekueIT today." />
         <div className="mt-10 sm:mt-12 grid grid-cols-1 gap-px bg-line border border-line rounded-[24px] sm:rounded-[28px] overflow-hidden sm:grid-cols-2 lg:grid-cols-3">
@@ -1125,7 +1044,7 @@ function Business({ signIn }: { signIn: SignIn }) {
     { Icon: Plug, title: 'Build it into your systems', body: 'Your developers can add the same checks to your website, app or back office.' },
   ];
   return (
-    <section id="business" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+    <section id="business" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-10 lg:gap-16 items-start">
         <div className="min-w-0">
           <SectionHead
@@ -1197,7 +1116,7 @@ function Pricing({ signIn }: { signIn: SignIn }) {
   const plans = (data?.plans ?? []).filter((p) => p.audience === audience).sort((a, b) => a.priceMonthlyKobo - b.priceMonthlyKobo);
   const fmt = (n: number) => n.toLocaleString('en-NG');
   return (
-    <section id="pricing" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+    <section id="pricing" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <SectionHead
           eyebrow="Pricing"
@@ -1328,7 +1247,7 @@ function Developers() {
     [base]
   );
   return (
-    <section id="developers" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+    <section id="developers" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_1.3fr] gap-10 lg:gap-14 items-start">
         <div className="min-w-0">
           <SectionHead
@@ -1387,7 +1306,7 @@ function Trust() {
     { title: 'Card details stay with Paystack', body: 'Subscriptions are paid on Paystack’s secure page. ChekueIT never sees your card number.' },
   ];
   return (
-    <section className="py-16 sm:py-28 border-t border-line">
+    <section className="py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <SectionHead eyebrow="Honest by design" title="Built to earn your trust, not demand it." />
         <div className="mt-10 sm:mt-12 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -1417,7 +1336,7 @@ function Faq() {
     ['How do I sign in?', 'With your Google account. Your first sign-in creates your ChekueIT account, then a short setup asks how you’ll use it.'],
   ];
   return (
-    <section id="faq" className="scroll-mt-20 py-16 sm:py-28 border-t border-line">
+    <section id="faq" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-3xl mx-auto px-4 sm:px-6">
         <SectionHead eyebrow="Questions" title="Common questions" />
         <div className="mt-8 border-t border-line">
@@ -1440,7 +1359,7 @@ function Faq() {
 
 function FinalCta({ signIn }: { signIn: SignIn }) {
   return (
-    <section className="py-16 sm:py-28 border-t border-line">
+    <section className="py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <Reveal className="relative overflow-hidden rounded-[28px] sm:rounded-[36px] bg-brand text-brand-ink px-5 py-12 sm:px-14 sm:py-20 text-center">
           <div aria-hidden="true" className="absolute inset-0 opacity-[0.12]" style={{ backgroundImage: 'radial-gradient(currentColor 1px, transparent 1px)', backgroundSize: '18px 18px' }} />
@@ -1492,7 +1411,7 @@ function Footer() {
     },
   ];
   return (
-    <footer className="border-t border-line">
+    <footer>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-14 grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
         <div className="col-span-2 lg:col-span-1">
           <a href="/" className="flex items-center gap-2" aria-label="ChekueIT home">
