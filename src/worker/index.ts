@@ -13,7 +13,8 @@ import { assertRequiredConfig, config } from '../server/config.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
 import { db, isDbConfigured } from '../server/db.ts';
 import type { AuthUser } from '../server/neonAuth.ts';
-import { data, isAdminUser, optionalAuth } from './dataRoutes.ts';
+import { data, isAdminUser, optionalAuth, requireUser } from './dataRoutes.ts';
+import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, type AgreementRequestBody } from './agreementRoutes.ts';
 import { admin } from './adminRoutes.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
@@ -202,6 +203,8 @@ app.get('/public-plans', apiLimit, async (c) => {
 });
 
 app.use('/data/*', apiLimit, bodyLimit);
+// Registered before /data so these handlers answer /data/agreements/*.
+app.route('/data/agreements', agreementsData);
 app.route('/data', data);
 app.use('/status', apiLimit);
 app.route('/status', statusApp);
@@ -380,6 +383,44 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
     await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
     console.error('Document analysis failed:', err);
     return c.json({ error: 'Failed to analyze uploaded document. Please try again.' }, 500);
+  }
+});
+
+// Agreement Intelligence: signed-in accounts only (reports are saved to the
+// owner's history). Validation runs before metering; a failed fetch or
+// analysis gives the check back.
+app.post('/analyze/agreement', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, requireUser, async (c) => {
+  let reservation: Reservation | null = null;
+  try {
+    const parsed = parseAgreementRequest(await readJson<AgreementRequestBody>(c));
+    if (parsed.ok === false) return c.json({ error: parsed.error }, parsed.status);
+
+    const metered = await meter(c, 'agreement');
+    if (metered.blocked) return metered.blocked;
+    reservation = metered.reservation;
+
+    let input;
+    if (parsed.kind === 'url') {
+      const fetched = await inputFromUrl(parsed.url, parsed.documentType);
+      if (fetched.ok === false) {
+        await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
+        reservation = null;
+        return c.json({ error: fetched.error, code: 'url_unavailable' }, 422);
+      }
+      input = fetched.input;
+    } else {
+      input = parsed.input;
+    }
+
+    const uid = c.get('authUser')!.uid;
+    const analysis = await analyzeAndSave(uid, input);
+    await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
+    return c.json({ analysis });
+  } catch (err) {
+    await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
+    // Never log document content: only the error message.
+    console.error('Agreement analysis failed:', err instanceof Error ? err.message : 'unknown error');
+    return c.json({ error: 'The agreement could not be analysed right now. Please try again in a moment.' }, 500);
   }
 });
 

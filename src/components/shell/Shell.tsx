@@ -17,7 +17,7 @@ import {
   Sun,
 } from '../ui/icons';
 import { Button, cx, IconButton, Sheet } from '../ui/primitives';
-import { canSee, NAV, NAV_GROUPS, ROLE_LABEL, SCAN_PAGES } from './nav';
+import { canSee, NAV, NAV_GROUPS, ROLE_LABEL, SCAN_PAGES, UNDERSTAND_PAGES } from './nav';
 
 export interface ShellUser {
   displayName: string;
@@ -336,7 +336,7 @@ export function BottomTabBar({
   onOpenScan: () => void;
   onOpenMore: () => void;
 }) {
-  const scanActive = SCAN_PAGES.includes(active);
+  const scanActive = SCAN_PAGES.includes(active) || UNDERSTAND_PAGES.includes(active);
   const moreActive = !scanActive && active !== 'dashboard' && active !== 'history';
   const tabs: Array<{ key: string; label: string; Icon: typeof Scan; isActive: boolean; onClick: () => void }> = [
     { key: 'home', label: 'Home', Icon: LayoutDashboard, isActive: active === 'dashboard', onClick: () => onNavigate('dashboard') },
@@ -433,7 +433,7 @@ export function ScanSheet({
   onNavigate: (p: NavPage) => void;
 }) {
   return (
-    <Sheet open={open} onClose={onClose} title="Start a verification" description="Choose what you want to check.">
+    <Sheet open={open} onClose={onClose} title="Verify or understand" description="Choose what you want to check.">
       <div className="space-y-1 -mx-1">
         {SCAN_PAGES.map((id) => {
           const item = NAV[id];
@@ -442,6 +442,25 @@ export function ScanSheet({
               key={id}
               icon={item.Icon}
               title={id === 'documents' ? 'Verify a document' : id === 'qr' ? 'Scan a QR code' : 'Check a link'}
+              description={item.description}
+              active={active === id}
+              onClick={() => {
+                onClose();
+                onNavigate(id);
+              }}
+            />
+          );
+        })}
+      </div>
+      <div className="mt-4 mb-1 px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">Understand</div>
+      <div className="space-y-1 -mx-1">
+        {UNDERSTAND_PAGES.map((id) => {
+          const item = NAV[id];
+          return (
+            <SheetLink
+              key={id}
+              icon={item.Icon}
+              title={item.label}
               description={item.description}
               active={active === id}
               onClick={() => {

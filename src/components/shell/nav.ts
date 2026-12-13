@@ -1,6 +1,7 @@
 import type { UserRole } from '../../types/security';
 import type { NavPage } from '../DashboardView';
 import {
+  Agreement,
   Building2,
   ClipboardList,
   FileCheck2,
@@ -34,6 +35,7 @@ export const NAV: Record<NavPage, NavItem> = {
   documents: { id: 'documents', label: 'Check a document', short: 'Document', description: 'Certificates, IDs, letters and receipts', Icon: FileCheck2 },
   qr: { id: 'qr', label: 'Scan a QR code', short: 'QR', description: 'Camera, photo or PDF', Icon: QrCode },
   url: { id: 'url', label: 'Check a link', short: 'Link', description: 'Links from SMS, email or WhatsApp', Icon: Globe },
+  agreements: { id: 'agreements', label: 'Agreements', short: 'Agreement', description: 'Terms, privacy policies and contracts in plain English', Icon: Agreement, requires: 'verify' },
   history: { id: 'history', label: 'History', short: 'History', description: 'Your past checks', Icon: ClipboardList },
   reports: { id: 'reports', label: 'Results', short: 'Result', description: 'Full details of one check', Icon: FileText },
   organization: { id: 'organization', label: 'Organization', short: 'Org', description: 'Issued documents and bulk link checks', Icon: Building2, requires: 'organization' },
@@ -47,6 +49,7 @@ export const NAV: Record<NavPage, NavItem> = {
 export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
   { label: null, items: ['dashboard'] },
   { label: 'Verify', items: ['documents', 'qr', 'url'] },
+  { label: 'Understand', items: ['agreements'] },
   { label: 'Records', items: ['history', 'reports'] },
   { label: 'Workspace', items: ['organization', 'integrations', 'audit'] },
   { label: 'Platform', items: ['admin'] },
@@ -54,6 +57,8 @@ export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
 ];
 
 export const SCAN_PAGES: NavPage[] = ['documents', 'qr', 'url'];
+/** Pages reached from the mobile "Verify" sheet, under "Understand". */
+export const UNDERSTAND_PAGES: NavPage[] = ['agreements'];
 
 /** Navigation visibility only; the Worker enforces the same features on every route. */
 export function canSee(item: NavItem, features: readonly string[]): boolean {

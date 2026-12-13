@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { db } from './db.ts';
 import { getSettings } from './settings.ts';
 
-export type CheckKind = 'url' | 'qr' | 'document';
+export type CheckKind = 'url' | 'qr' | 'document' | 'agreement';
 
 export interface Reservation {
   id: string;
