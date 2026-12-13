@@ -19,7 +19,8 @@
     "test:entitlements": "tsx scripts/entitlements-test.mts",
     "test:onboarding": "tsx scripts/onboarding-test.mts",
     "test:email": "tsx scripts/email-test.mts",
-    "test:billing": "tsx scripts/billing-test.mts"
+    "test:billing": "tsx scripts/billing-test.mts",
+    "test:agreements": "tsx scripts/agreements-test.mts"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",

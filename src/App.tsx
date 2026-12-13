@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AuditLogsView } from './components/AuditLogsView';
 import { AdminView } from './components/AdminView';
+import { AgreementsView } from './components/agreements/AgreementsView';
 import { BillingView } from './components/BillingView';
 import { DashboardView, type NavPage } from './components/DashboardView';
 import { DocumentVerificationView } from './components/DocumentVerificationView';
@@ -583,6 +584,8 @@ export default function App() {
                 onSelectReport={handleSelectReport}
               />
             )}
+
+            {activePage === 'agreements' && <AgreementsView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 
             {activePage === 'history' && (
               <HistoryView

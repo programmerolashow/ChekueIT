@@ -70,6 +70,16 @@ Audit: `docs/audit/phase-9-segmentation-billing-pwa-audit.md`. Details: `docs/ac
 - [ ] PWA (manifest, service worker, install, shortcuts, share target)
 - [ ] Android widget via TWA; iOS widget with the Expo app
 
+## Agreement Intelligence (brief of 2026-12-13)
+"Understand Before You Agree": terms, privacy policies and other agreements explained in plain English.
+- [x] `agreement_analyses` (owner-only; the report and its quoted excerpts are stored, never the full document) and `agreement` usage kind (0014)
+- [x] Inputs: paste, PDF/DOCX/TXT (text extracted in the browser; scanned pages disclosed, no OCR), public URL (SSRF gate on every hop, manual redirects, 3 MB, 10 s timeouts, sign-in/CAPTCHA pages reported, never bypassed)
+- [x] Pipeline: ¶-labelled chunks with the document outline; every excerpt matched against the source or discarded; consolidation pass (duplicates, contradictions, overlooked clauses, missing topics limited to ones no chunk covered); server-computed score with listed factors
+- [x] Prompt injection: delimited input, tag stripping, deterministic detection disclosed in the report
+- [x] `#/agreements` page under a new "Understand" nav group; saved reports with reopen and delete
+- [x] Tests: `npm run test:agreements` (deterministic), `npx tsx scripts/agreements-live.mts` (live Gemini)
+- [ ] OCR for scanned PDFs; domain packs (employment, loan, insurance contracts)
+
 ## Phase 3+ (unchanged order from the brief)
 3 Document intelligence · 4 Threat-intel expansion (Web Risk, PhishTank, OpenPhish, urlscan,
 AbuseIPDB, OTX, DNS/CT) · 5 Issuer verification network · 6 Enterprise SaaS (tenancy, API v1,
@@ -81,6 +91,7 @@ webhooks, Paystack/Flutterwave billing) · 7 Communication security · 8 Mobile 
 - Institutional partners for issuer onboarding (Phase 5)
 
 ## Change log
+- 2026-12-13: Agreement Intelligence (0014).
 - 2026-12-06: Developer tools opt-in and feature-based navigation (0008); mandatory account onboarding (0009).
 - 2026-12-05: Slices 1.2, 1.3, 2.1–2.6 and Super Admin hardening (step-up sign-in, Google-only). IP allowlist removed at the owner's request (0005).
 - 2026-12-05: Slice 1.4 guest sign-in prompt.
