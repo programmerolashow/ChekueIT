@@ -14,6 +14,7 @@ import { analyzeDocument } from '../server/documentAnalyzer.ts';
 import { db, isDbConfigured } from '../server/db.ts';
 import type { AuthUser } from '../server/neonAuth.ts';
 import { data, isAdminUser, optionalAuth, requireUser } from './dataRoutes.ts';
+import { AiUnavailableError } from '../server/intel/ai.ts';
 import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, type AgreementRequestBody } from './agreementRoutes.ts';
 import { admin } from './adminRoutes.ts';
 import { statusApp } from './statusRoutes.ts';
@@ -420,6 +421,7 @@ app.post('/analyze/agreement', analysisLimit, bodyLimit, optionalAuth, maintenan
     await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
     // Never log document content: only the error message.
     console.error('Agreement analysis failed:', err instanceof Error ? err.message : 'unknown error');
+    if (err instanceof AiUnavailableError) return c.json({ error: err.message, code: 'ai_unavailable' }, 503);
     return c.json({ error: 'The agreement could not be analysed right now. Please try again in a moment.' }, 500);
   }
 });

@@ -9,8 +9,8 @@
 export const MAX_ANALYSED_CHARS = 400_000;
 /** Shortest input worth analysing. */
 export const MIN_AGREEMENT_CHARS = 200;
-/** Paragraph budget per AI chunk (~11k tokens). */
-export const CHUNK_CHARS = 45_000;
+/** Paragraph budget per AI chunk (~4k tokens). Small chunks run in parallel: output length, not input, dominates latency. */
+export const CHUNK_CHARS = 15_000;
 
 /**
  * Removes control and zero-width characters, normalises line endings and

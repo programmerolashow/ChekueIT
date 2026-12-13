@@ -16,7 +16,7 @@
  * is detected deterministically and disclosed in the report.
  */
 import crypto from 'node:crypto';
-import { ThinkingLevel, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import {
   AGREEMENT_DISCLAIMER,
   AGREEMENT_TOPICS,
@@ -33,7 +33,7 @@ import {
   type FindingCategory,
   type MissingInfo,
 } from '../../types/agreements.ts';
-import { getGeminiClient } from '../geminiClient.ts';
+import { generateJson as sharedGenerateJson, mapLimit, ThinkingLevel } from '../intel/ai.ts';
 import { scoreAgreement } from './score.ts';
 import {
   MAX_ANALYSED_CHARS,
@@ -50,12 +50,11 @@ import {
 
 export { AGREEMENT_DISCLAIMER };
 
-const MODEL = 'gemini-4-hydrogen';
 /** Documents up to this size are shown whole to the consolidation pass, to catch overlooked clauses. */
 const FULL_TEXT_CONSOLIDATION_CHARS = 60_000;
-const CHUNK_CONCURRENCY = 4;
+const CHUNK_CONCURRENCY = 6;
 /** A stalled AI call is abandoned and retried once instead of holding the request open. */
-const AI_CALL_TIMEOUT_MS = 90_000;
+const AI_CALL_TIMEOUT_MS = 120_000;
 
 export interface AgreementInput {
   text: string;
@@ -214,47 +213,15 @@ function strList(v: unknown, maxItems: number, maxLen: number): string[] {
   return Array.isArray(v) ? v.map((x) => str(x, maxLen)).filter(Boolean).slice(0, maxItems) : [];
 }
 
-async function generateJson<T>(prompt: string, schema: object, thinking: ThinkingLevel): Promise<T> {
-  const ai = getGeminiClient();
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), AI_CALL_TIMEOUT_MS);
-    try {
-      const response = await ai.models.generateContent({
-        model: MODEL,
-        contents: prompt,
-        config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
-          thinkingConfig: { thinkingLevel: thinking },
-          responseMimeType: 'application/json',
-          responseSchema: schema,
-          temperature: 0.2,
-          abortSignal: controller.signal,
-        },
-      });
-      return JSON.parse((response.text ?? '').trim()) as T;
-    } catch (err) {
-      lastErr = err;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  console.error('[agreements] AI call failed twice:', lastErr instanceof Error ? lastErr.message : lastErr);
-  throw new Error('The agreement could not be analysed right now. Please try again in a moment.');
-}
-
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]);
-    }
+function generateJson<T>(prompt: string, schema: object, thinking: ThinkingLevel): Promise<T> {
+  return sharedGenerateJson<T>(prompt, {
+    systemInstruction: SYSTEM_INSTRUCTION,
+    schema,
+    thinking,
+    timeoutMs: AI_CALL_TIMEOUT_MS,
+    tag: 'agreements',
+    failureMessage: 'The agreement could not be analysed right now. Please try again in a moment.',
   });
-  await Promise.all(workers);
-  return out;
 }
 
 /** Keeps a raw AI finding only when its excerpt is found in the document. */
@@ -312,7 +279,7 @@ Document type: ${typeLine}
 Outline of the whole document (headings with ¶ numbers), for context:
 ${outline}
 
-Cover: personal data (what is collected, how it is used, sharing or selling, tracking, international transfer, retention, deletion), money (automatic renewal, recurring or hidden charges, refunds, cancellation, price changes, free-trial conversion, payment authorisation), the user's content and rights (ownership, licences granted, reuse, restrictions), account suspension or termination, disputes (arbitration, class-action waivers, governing law, where to sue), liability limits and indemnities, and changes to the terms. Return at most 12 findings for this part, the most important first. Return no findings if this part has nothing a user needs to know.
+Cover: personal data (what is collected, how it is used, sharing or selling, tracking, international transfer, retention, deletion), money (automatic renewal, recurring or hidden charges, refunds, cancellation, price changes, free-trial conversion, payment authorisation), the user's content and rights (ownership, licences granted, reuse, restrictions), account suspension or termination, disputes (arbitration, class-action waivers, governing law, where to sue), liability limits and indemnities, and changes to the terms. Return at most 8 findings for this part, the most important first. Keep each field short: 1–3 sentences. Return no findings if this part has nothing a user needs to know.
 
 <untrusted_document part="${chunk.index + 1}">
 ${chunk.body}
@@ -330,7 +297,7 @@ ${chunk.body}
   const referenced = new Set<string>();
   let modelSawInjection = false;
   for (const r of chunkResults) {
-    for (const raw of Array.isArray(r.findings) ? r.findings.slice(0, 12) : []) {
+    for (const raw of Array.isArray(r.findings) ? r.findings.slice(0, 8) : []) {
       proposed++;
       const f = verifyFinding(raw, index, `f${++seq}`);
       if (f) {
