@@ -36,19 +36,20 @@ const PAGE_LABEL: Record<NonNullable<SentryToolResult['page']>, string> = {
 type Msg = SentryMessage & { pending?: boolean; aiOff?: boolean };
 
 export function SentryLauncher({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  // Only shown while the panel is collapsed; the open panel has its own close button.
+  if (open) return null;
   return (
     <button
       type="button"
       onClick={onToggle}
-      aria-expanded={open}
+      aria-expanded={false}
       aria-controls="sentry-panel"
-      aria-label={open ? 'Collapse Sentry' : 'Open Sentry, the ChekueIT Assistant'}
-      title={open ? 'Collapse Sentry' : 'Ask Sentry'}
+      aria-label="Open Sentry, the ChekueIT Assistant"
+      title="Ask Sentry"
       className={cx(
         'fixed z-40 right-3 bottom-24 lg:bottom-5 lg:right-5 print:hidden',
         'size-20 rounded-full flex items-end justify-center',
-        'focus-visible:outline-2 focus-visible:outline-focus',
-        open && 'max-lg:hidden lg:right-[27rem]'
+        'focus-visible:outline-2 focus-visible:outline-focus'
       )}
     >
       <SentryMark className="size-20" interactive />
