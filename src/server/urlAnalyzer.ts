@@ -185,6 +185,8 @@ async function safeInspectHttpChain(initialUrl: string): Promise<{
   redirectChain: RedirectHop[];
   ssrfBlocked: boolean;
   ssrfReason?: string;
+  /** Set when a hop's hostname does not resolve: the site is unreachable, not dangerous to inspect. */
+  unreachable?: string;
   pageTitle?: string;
   hasPasswordField: boolean;
   sensitiveInputSignals: string[];
@@ -201,6 +203,18 @@ async function safeInspectHttpChain(initialUrl: string): Promise<{
 
   for (let hop = 0; hop <= maxHops; hop++) {
     const ssrf = await validateUrlForSsrf(currentUrl);
+    if (!ssrf.safe && ssrf.failure === 'unresolved') {
+      return {
+        finalUrl: currentUrl,
+        redirectChain,
+        ssrfBlocked: false,
+        unreachable: ssrf.blockedReason,
+        pageTitle,
+        hasPasswordField,
+        sensitiveInputSignals,
+        externalFormActions,
+      };
+    }
     if (!ssrf.safe) {
       return {
         finalUrl: currentUrl,
@@ -319,6 +333,18 @@ async function safeInspectHttpChain(initialUrl: string): Promise<{
   const lastHop = redirectChain[redirectChain.length - 1];
   if (lastHop && lastHop.statusCode >= 300 && lastHop.statusCode < 400 && lastHop.url !== currentUrl) {
     const finalCheck = await validateUrlForSsrf(currentUrl);
+    if (!finalCheck.safe && finalCheck.failure === 'unresolved') {
+      return {
+        finalUrl: currentUrl,
+        redirectChain,
+        ssrfBlocked: false,
+        unreachable: finalCheck.blockedReason,
+        pageTitle,
+        hasPasswordField,
+        sensitiveInputSignals: Array.from(new Set(sensitiveInputSignals)),
+        externalFormActions: Array.from(new Set(externalFormActions)),
+      };
+    }
     if (!finalCheck.safe) {
       return {
         finalUrl: currentUrl,
@@ -707,7 +733,7 @@ export async function analyzeUrl(params: {
 
   if (!httpResult.ssrfBlocked) {
     const [tlsRes, rdapRes, intelRes] = await Promise.all([
-      !usesHttps
+      !usesHttps || httpResult.unreachable
         ? Promise.resolve<TlsInspection>({ checked: false, valid: false })
         : finalHopReachedOverHttps(httpResult.redirectChain, destinationDomain)
         ? // The chain already completed a validated HTTPS request to this host.
@@ -742,6 +768,16 @@ export async function analyzeUrl(params: {
       impact: lookalike.strength === 'high' ? 35 : 20,
       severity: lookalike.strength === 'high' ? 'high' : 'medium',
       evidence: `${lookalike.evidence} This is evidence of imitation, not proof of fraud: only use ${lookalike.brand} through its official domain.`,
+    });
+  }
+
+  if (httpResult.unreachable) {
+    scoreFactors.push({
+      factor: 'Website Could Not Be Reached',
+      category: 'Network Safety',
+      impact: 8,
+      severity: 'low',
+      evidence: `${httpResult.unreachable} The domain may be unregistered, taken down, or not yet live, so its content could not be inspected. Threat feeds and registration records were still checked.`,
     });
   }
 
@@ -978,7 +1014,8 @@ export async function analyzeUrl(params: {
   const intelCoverage = { answered: intelAnswered, total: threatIntel.length };
   const insufficientCoverage = !httpResult.ssrfBlocked && intelAnswered < (params.minProvidersForSafe ?? MIN_PROVIDERS_FOR_SAFE);
 
-  let verificationStatus: VerificationStatus = insufficientCoverage ? 'UNVERIFIED' : 'SAFE INDICATORS';
+  // An unreachable site was never inspected, so a low score is not evidence of safety either.
+  let verificationStatus: VerificationStatus = insufficientCoverage || httpResult.unreachable ? 'UNVERIFIED' : 'SAFE INDICATORS';
   if (httpResult.ssrfBlocked && totalScore >= 60) {
     verificationStatus = 'HIGH RISK';
   } else if (totalScore >= 60) {
@@ -990,7 +1027,7 @@ export async function analyzeUrl(params: {
     (destinationDomain === params.expectedDomain.toLowerCase() ||
       destinationDomain.endsWith(`.${params.expectedDomain.toLowerCase()}`))
   ) {
-    verificationStatus = insufficientCoverage ? 'UNVERIFIED' : 'SAFE INDICATORS';
+    verificationStatus = insufficientCoverage || httpResult.unreachable ? 'UNVERIFIED' : 'SAFE INDICATORS';
   }
 
   const recommendedActions: string[] = [];
@@ -1002,6 +1039,8 @@ export async function analyzeUrl(params: {
     if (httpResult.hasPasswordField) {
       recommendedActions.push('Avoid entering login credentials until domain ownership is confirmed.');
     }
+  } else if (httpResult.unreachable) {
+    recommendedActions.push('The site could not be reached, so ChekueIT could not inspect it. Do not trust the link until you have confirmed it through an official channel.');
   } else if (insufficientCoverage) {
     recommendedActions.push(
       `Inconclusive: only ${intelAnswered} of ${threatIntel.length} threat-intelligence providers returned a result. Treat this link as unverified and confirm the domain independently.`
@@ -1034,6 +1073,8 @@ export async function analyzeUrl(params: {
 
   const summary = httpResult.ssrfBlocked
     ? `Blocked unsafe inspection: ${httpResult.ssrfReason}`
+    : httpResult.unreachable && totalScore < 20
+    ? `${destinationDomain} could not be reached (${httpResult.unreachable.replace(/\.$/, '')}), so its content was not inspected. Treat the link as unverified.`
     : totalScore >= 60
     ? `High-risk destination (${destinationDomain}): ${scoreFactors[0]?.factor || 'multiple threat indicators detected'}.`
     : totalScore >= 20
@@ -1055,7 +1096,7 @@ export async function analyzeUrl(params: {
     qrVerdict: qrVerdict({ payloadType: 'url', verificationStatus, threatIntel, redirectChain: httpResult.redirectChain, ssrfBlocked: httpResult.ssrfBlocked }),
     summary,
     ssrfBlocked: httpResult.ssrfBlocked,
-    ssrfReason: httpResult.ssrfReason,
+    ssrfReason: httpResult.ssrfReason ?? httpResult.unreachable,
     redirectChain: httpResult.redirectChain,
     tls: tlsInfo,
     forensics,
