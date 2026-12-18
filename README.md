@@ -4,11 +4,31 @@
 
 ChekueIT is a digital-safety and verification platform. It helps people and organisations check links, QR codes, documents, receipts and agreements before they trust them. This section explains what existed before the hackathon and what was added during it.
 
+**Quick links**
+
+- Live app: https://chekueit.olanrewajuillias.workers.dev
+- Workflow and architecture diagram (Eraser, team workspace): file "ChekueIT — Prototype Workflow", diagram "ChekueIT — Workflow & Architecture". Grey boxes existed before the hackathon; teal boxes marked **NEW** were added during it.
+- Demo kit for the Issuer Verification Network: [Demo kit (fictional issuer)](#demo-kit-fictional-issuer) and [Demo walkthrough](#demo-walkthrough) below.
+
+**Hackathon additions at a glance**
+
+| # | Feature | Where to find it | Migration | Tests |
+|---|---|---|---|---|
+| 1 | Issuer Verification Network | `#/organization`, Check a document, Administration → Issuer profiles | `0015_issuer_network.sql` | `npm run test:issuer` (23) |
+| 2 | QR scanner improvements | `#/qr` | none | `npm run test:qr` (24) |
+| 3 | Lookalike / brand-impersonation detection | Runs in every link, QR and identity check | none | covered by `test:identity` |
+| 4 | Identity & Impersonation Checker | `#/identity` | none | `npm run test:identity` (46) |
+| 5 | Community Scam Reporting Network | `#/community`, Administration → Community reports | `0016_community_reports.sql` | `npm run test:community` (27) |
+| 6 | Sentry, the ChekueIT Assistant | Sentry button, bottom right of every page | `0017_assistant_conversations.sql` | `npm run test:sentry` (17) |
+| 7 | ChekueIT Browser Guard (Chrome extension) | `extensions/browser-guard/`, `#/extension` | `0018_extension_devices.sql` | `npm run test:extension` (22) |
+| 8 | Installable app (PWA) + share target | Browser menu → Install / Add to home screen | none | manual (see [docs/mobile-compatibility.md](docs/mobile-compatibility.md)) |
+
 ### Stack
 
 - **Frontend**: React + Vite + Tailwind, using a hash router (`src/lib/router.ts`) and Solar icons.
 - **API**: Hono on Cloudflare Workers (`src/worker/*`), with analysis services in `src/server/*`.
 - **Data and sign-in**: Neon Postgres (`@neondatabase/serverless`) and Neon Auth (Better Auth, Google sign-in). There is no Firebase.
+- **File storage** (added during the hackathon): a private Cloudflare R2 bucket, `chekueit-evidence`, bound as `EVIDENCE_BUCKET`. Files are served only through authorised Worker routes.
 - **AI**: Gemini through the shared layer `src/server/intel/ai.ts`. It returns structured JSON and reports quota errors as "AI unavailable".
 - **Hosting**: https://chekueit.olanrewajuillias.workers.dev. Deployment notes are in `docs/deployment/cloudflare.md`.
 
@@ -24,7 +44,10 @@ ChekueIT is a digital-safety and verification platform. It helps people and orga
 | **Organisations / institutions** | An organisation goes through admin review before it can issue documents. Once approved it can register authoritative document records and run bulk link checks. |
 | **Developers** | API keys, usage, a public `v1` API, a playground and an API portal. SDKs are in `sdks/`. |
 | **Super Admin** (`#/admin`) | Google sign-in plus a step-up password. Covers RBAC, users, organisation review, verifications, platform settings stored in the DB, an append-only audit log, and support. |
-| **Accounts** | Mandatory onboarding as personal, developer, business or institution. Features are gated per account type, and there is a guest sign-in prompt and a usage ledger. |
+| **Accounts** | Mandatory onboarding as personal, developer, business or institution. Features are gated per account type, and there is a guest sign-in prompt and a usage ledger. Since 6 December, signed-out visitors always get the landing page and the web app needs an account; shared report links (`?share=`) stay public. |
+| **Landing page** | A public page for signed-out visitors: real-life situations, a simulated phone walkthrough, how it works, live pricing, developers and FAQ. |
+| **Plans and billing** (`#/billing`) | Plans per account type in NGN (yearly 10% off, VAT added), Paystack checkout, renewals and invoices. Checks are metered on the server against the plan's limits. |
+| **Email** | Welcome emails after onboarding, sent through Resend and logged. |
 
 ### Added during the hackathon
 
@@ -121,7 +144,8 @@ Tests: `npm run test:community` (27).
 
 #### 6. Sentry, the ChekueIT Assistant (right-side panel)
 
-- **Opening it**: click the Sentry bot button (bottom right) on any page. Sentry opens as a panel docked on the right on desktop, or full screen on phones. Click Sentry in the panel header, the close button or Esc to collapse it. Whether it is open is remembered.
+- **Mascot**: Sentry is a glossy 3D robot with teal eyes and a shield on its chest (`src/assets/sentry/`, WebP at 128 and 384 px). It bounces gently with a ground shadow that widens as it lands and fades as it rises. It bounces faster while a check runs, hops on hover, and the larger copies tilt toward the pointer. All motion stops for people who prefer reduced motion.
+- **Opening it**: click the Sentry bot button (bottom right) on any page. The button is shown only while the panel is collapsed; once the panel is open, the button disappears. Sentry opens as a panel docked on the right on desktop, or full screen on phones. Click Sentry in the panel header, the close button or Esc to collapse it. Whether it is open is remembered.
 - **What it does**: paste a link, a message, an email address or a photo of a QR code (decoded in the browser). Sentry picks the right existing check, runs it through the same services and daily quota as the check pages (each check is metered), and explains the result.
   - Link and QR content go to the link analyser, so community-confirmed scams are flagged.
   - Email addresses and websites go to the identity checker.
@@ -201,6 +225,32 @@ The sample receipts are:
 
 Sentry on WhatsApp (shown as "Coming soon" only), Browser Guard in the Chrome Web Store, and a Firefox build of the extension.
 
+**Planned and on hold: a bigger Issuer Verification Network.** A larger version was designed on 19 December and is paused. Nothing from it is in the code yet. It would add:
+
+- an issuer registry that does not need the organisation to have a ChekueIT account, with statuses discovered → under review → verified identity → connected issuer → suspended, and a source for every claim;
+- connections to issuers' own verification APIs, used only where the issuer has authorised them, with clearly labelled test connections for demos;
+- one evidence engine that combines registry, API, signature and AI findings into Confirmed / Supported / Inconclusive / Suspicious / Invalid / Tampering detected, where a check that could not run counts as "not available", never as fraud.
+
+### Running all the tests
+
+```bash
+npm run lint                 # TypeScript checks for the app and the Worker
+npm run test:issuer          # Issuer Verification Network engine (hackathon)
+npm run test:qr              # QR payload parsing and verdicts (hackathon)
+npm run test:identity        # identity and look-alike detection (hackathon)
+npm run test:community       # community reporting and indicators (hackathon)
+npm run test:sentry          # Sentry routing and safety (hackathon)
+npm run test:extension       # Browser Guard parity with the server (hackathon)
+npm run test:contract        # public API contract (before the hackathon)
+npm run test:entitlements    # account-type feature gating (before the hackathon)
+npm run test:billing         # plans and billing (before the hackathon)
+npm run test:agreements      # Agreement Intelligence (before the hackathon)
+```
+
+### Database migrations added during the hackathon
+
+`0015_issuer_network.sql`, `0016_community_reports.sql`, `0017_assistant_conversations.sql` and `0018_extension_devices.sql`. All four were tested on a Neon branch first, then applied to the main database on 18 December at the owner's request. Applied migration files are never edited; changes go in a new file.
+
 ---
 
-Further documentation: `IMPLEMENTATION_ROADMAP.md`, `docs/accounts-and-onboarding.md`, `docs/deployment/cloudflare.md`, `sdks/README.md`.
+Further documentation: `docs/accounts-and-onboarding.md`, `docs/deployment/cloudflare.md`, `sdks/README.md`.
