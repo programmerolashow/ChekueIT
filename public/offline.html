@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Offline · ChekueIT</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif; background: #f6f7f9; color: #101828; padding: 24px; }
+  @media (prefers-color-scheme: dark) { body { background: #070c16; color: #f2f4f3; } p { color: #b4bcb8 !important; } }
+  main { max-width: 360px; text-align: center; }
+  img { width: 64px; height: 64px; border-radius: 16px; }
+  h1 { font-size: 20px; margin: 16px 0 8px; }
+  p { color: #475467; margin: 0 0 20px; }
+  button { border: 0; border-radius: 999px; padding: 12px 22px; background: #0b6b57; color: #fff; font: 600 15px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<main>
+  <img src="/icons/icon-192.png" alt="" />
+  <h1>You're offline</h1>
+  <p>ChekueIT needs an internet connection to check links, QR codes and documents. Until you're back online, don't open links or make payments you aren't sure about.</p>
+  <button type="button" onclick="location.reload()">Try again</button>
+</main>
+</body>
+</html>

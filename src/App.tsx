@@ -18,6 +18,7 @@ import { IdentityCheckerView } from './components/IdentityCheckerView';
 import { CommunityView } from './components/community/CommunityView';
 import { ExtensionView } from './components/extension/ExtensionView';
 import { SentryLauncher, SentryPanel } from './components/sentry/SentryPanel';
+import { hasSharedLink, takeSharedText } from './lib/pwa';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
@@ -69,6 +70,21 @@ export default function App() {
       }
       return v;
     });
+  }, []);
+  // Content shared from another app (PWA share target): a link opens "Check a link",
+  // plain text opens Sentry with the text ready to send.
+  const [sentryDraft, setSentryDraft] = useState<string | null>(null);
+  useEffect(() => {
+    if (hasSharedLink()) {
+      setActivePage('url');
+      return;
+    }
+    const text = takeSharedText();
+    if (text) {
+      setSentryDraft(text);
+      toggleSentry(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [scanSheetOpen, setScanSheetOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
@@ -698,6 +714,8 @@ export default function App() {
       <SentryLauncher open={sentryOpen} onToggle={() => toggleSentry()} />
       <SentryPanel
         open={sentryOpen}
+        draft={sentryDraft}
+        onDraftUsed={() => setSentryDraft(null)}
         signedIn={Boolean(authUser)}
         onClose={() => toggleSentry(false)}
         onNavigate={(p) => {

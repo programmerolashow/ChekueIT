@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { takeSharedLink } from '../../lib/pwa';
 import { requestUrlAnalysis } from '../../lib/analysisApi';
 import type { DocumentAnalysisReport, UnifiedVerificationRecord, UrlAnalysisReport, VerificationType } from '../../types/security';
 import { AlertCircle, Globe, Link2, Paste } from '../ui/icons';
@@ -28,7 +29,8 @@ export function UrlScanPanel({
   onResult: (record: UnifiedVerificationRecord) => void;
   compact?: boolean;
 }) {
-  const [url, setUrl] = useState('');
+  // A link shared to ChekueIT from another app arrives prefilled (never auto-checked).
+  const [url, setUrl] = useState(() => (compact ? '' : takeSharedLink() ?? ''));
   const [purpose, setPurpose] = useState('');
   const [expectedDomain, setExpectedDomain] = useState('');
   const [loading, setLoading] = useState(false);
