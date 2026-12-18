@@ -583,9 +583,95 @@ export function ReportDetailView({
   );
 }
 
+const QR_VERDICT: Record<NonNullable<UrlAnalysisReport['qrVerdict']>, { label: string; text: string; tone: string }> = {
+  no_known_threats: {
+    label: 'No known threats detected',
+    text: 'None of the checks that answered found a threat. That is not a guarantee of safety: confirm the destination is who you expect.',
+    tone: 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200',
+  },
+  suspicious_destination: {
+    label: 'Suspicious destination',
+    text: 'The checks found warning signs. Do not enter details or pay until you have confirmed it another way.',
+    tone: 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200',
+  },
+  known_malicious: {
+    label: 'Known malicious destination',
+    text: 'A threat-intelligence source lists this destination as dangerous. Do not open it.',
+    tone: 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-900 dark:text-red-200',
+  },
+  redirect_needs_inspection: {
+    label: 'Redirect requires further inspection',
+    text: 'The link kept redirecting past the safe inspection limit, so the final destination was not reached. Treat it as unverified.',
+    tone: 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200',
+  },
+  unsupported_payload: {
+    label: 'Unsupported QR payload',
+    text: 'This code holds content ChekueIT cannot verify against threat sources. Read it carefully before acting on it.',
+    tone: 'bg-slate-50 dark:bg-[#11192C] border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-200',
+  },
+  unable_to_verify: {
+    label: 'Unable to verify',
+    text: 'Not enough checks could answer to reach a conclusion. Confirm it through an official channel.',
+    tone: 'bg-slate-50 dark:bg-[#11192C] border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-200',
+  },
+};
+
+function QrInsights({ report }: { report: UrlAnalysisReport }) {
+  const verdict = report.qrVerdict ? QR_VERDICT[report.qrVerdict] : null;
+  const details = report.payloadDetails;
+  const look = report.forensics.lookalike;
+  if (!verdict && !details && !look) return null;
+  return (
+    <div className="space-y-3">
+      {verdict && (
+        <div className={`rounded-lg border p-4 ${verdict.tone}`}>
+          <div className="text-sm font-semibold">{verdict.label}</div>
+          <p className="text-xs mt-1 leading-relaxed opacity-90">{verdict.text}</p>
+        </div>
+      )}
+      {look && (
+        <div className="rounded-lg border p-4 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900">
+          <div className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="w-4 h-4" /> Looks like {look.brand}, but is not its official site
+          </div>
+          <p className="text-xs mt-1 text-amber-900/90 dark:text-amber-200/90 leading-relaxed wrap-anywhere">{look.evidence}</p>
+          <p className="text-xs mt-1 text-amber-900/80 dark:text-amber-200/80">
+            This is evidence of imitation, not proof of fraud. Reach {look.brand} only through{' '}
+            <span className="font-mono">{look.officialDomains.join(', ')}</span>.
+          </p>
+        </div>
+      )}
+      {details && details.kind !== 'url' && (
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1220] p-4">
+          <div className="flex items-center gap-2 mb-2">
+            <QrCode className="w-4 h-4 text-slate-700 dark:text-slate-300" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">What the code contains: {details.label}</h3>
+          </div>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
+            {details.fields.map((f) => (
+              <div key={f.label} className="flex justify-between gap-3">
+                <dt className="text-slate-500 dark:text-slate-400">{f.label}</dt>
+                <dd className="font-medium text-slate-900 dark:text-slate-100 text-right wrap-anywhere">{f.value}</dd>
+              </div>
+            ))}
+          </dl>
+          {details.notes.length > 0 && (
+            <ul className="mt-3 space-y-1 text-xs text-slate-700 dark:text-slate-300 list-disc pl-4">
+              {details.notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function UrlReportSection({ report, compact = false }: { report: UrlAnalysisReport; compact?: boolean }) {
   return (
     <div className="space-y-6">
+      <QrInsights report={report} />
       {/* Context & Destination Mismatch Highlight */}
       {report.contextMismatch && (
         <div

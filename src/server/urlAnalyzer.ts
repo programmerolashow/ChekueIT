@@ -18,6 +18,9 @@ const MIN_PROVIDERS_FOR_SAFE = 2;
 import { getGeminiClient } from './geminiClient.ts';
 import { validateUrlForSsrf } from './ssrf.ts';
 import { lookupRdapDomainAge, runThreatIntelligence } from './threatIntel.ts';
+import { findLookalike } from './identity/lookalike.ts';
+import { parseQrPayload, qrVerdict } from './qrPayload.ts';
+import { loadVerifiedBrands } from './identity/verifiedBrands.ts';
 
 const URL_SHORTENERS = new Set([
   'bit.ly',
@@ -75,9 +78,10 @@ function detectPayloadType(raw: string): UrlAnalysisReport['payloadType'] {
   const trimmed = raw.trim();
   const lower = trimmed.toLowerCase();
   if (lower.startsWith('http://') || lower.startsWith('https://')) return 'url';
-  if (lower.startsWith('upi://') || lower.startsWith('bitcoin:') || lower.startsWith('ethereum:') || lower.startsWith('payto:')) {
+  if (/^(upi:\/\/|payto:|bitcoin:|ethereum:|litecoin:|lightning:|usdt:|tron:)/.test(lower) || trimmed.startsWith('000201')) {
     return 'payment_uri';
   }
+  if (/^(tel:|sms:|smsto:|mailto:|matmsg:)/.test(lower)) return 'other';
   if (lower.startsWith('wifi:')) return 'wifi';
   if (lower.startsWith('begin:vcard')) return 'vcard';
   if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(trimmed)) return 'url';
@@ -518,14 +522,37 @@ export async function analyzeUrl(params: {
   if (payloadType !== 'url') {
     const scoreFactors: ScoreFactor[] = [];
     let riskScore = 5;
+    const details = parseQrPayload(trimmed);
+    if (details.kind === 'emv_merchant' && details.fields.some((f) => f.label === 'Checksum' && f.value !== 'Valid')) {
+      riskScore += 45;
+      scoreFactors.push({
+        factor: 'Payment Code Checksum Mismatch',
+        category: 'Payment Security',
+        impact: 45,
+        severity: 'high',
+        evidence: 'The NQR/EMV checksum does not match the code’s content, so it was edited or damaged after it was generated.',
+      });
+    }
+    if (details.kind === 'wifi' && details.notes.some((n) => n.startsWith('This is an open network') || n.startsWith('WEP'))) {
+      riskScore += 10;
+      scoreFactors.push({
+        factor: 'Unprotected Wi-Fi Network',
+        category: 'Network Safety',
+        impact: 10,
+        severity: 'low',
+        evidence: 'The Wi-Fi code joins an open or WEP network, which others nearby can monitor.',
+      });
+    }
     if (payloadType === 'payment_uri') {
-      riskScore = 30;
+      riskScore += 25;
       scoreFactors.push({
         factor: 'Direct Payment URI Embedded',
         category: 'Payment Security',
         impact: 25,
         severity: 'medium',
-        evidence: `QR encodes a direct payment protocol (${trimmed.split(':')[0]}). Verify recipient address and amount out-of-band before authorizing funds.`,
+        evidence: details.kind === 'emv_merchant'
+          ? 'QR is a merchant payment code (NQR/EMV). Confirm the merchant name your banking app shows before paying: a sticker can cover a genuine code.'
+          : `QR encodes a direct payment protocol (${trimmed.split(':')[0]}). Verify recipient address and amount out-of-band before authorizing funds.`,
       });
     } else {
       scoreFactors.push({
@@ -546,9 +573,13 @@ export async function analyzeUrl(params: {
       payloadType,
       riskScore,
       riskClassification: classifyRiskScore(riskScore),
-      verificationStatus: payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED',
+      verificationStatus: riskScore >= 60 ? 'HIGH RISK' : payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED',
+      payloadDetails: details,
+      qrVerdict: qrVerdict({ payloadType, verificationStatus: riskScore >= 60 ? 'HIGH RISK' : payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED', threatIntel: [], redirectChain: [], ssrfBlocked: false }),
       summary:
-        payloadType === 'payment_uri'
+        details.kind === 'emv_merchant'
+          ? `Decoded a merchant payment code${details.fields.find((f) => f.label === 'Merchant name') ? ` for "${details.fields.find((f) => f.label === 'Merchant name')!.value}"` : ''}. Confirm the merchant before paying.`
+          : payloadType === 'payment_uri'
           ? 'Decoded a direct payment URI. Confirm payee identity through an official channel before sending funds.'
           : `Decoded a non-URL payload (${payloadType}). No external domain to inspect.`,
       ssrfBlocked: false,
@@ -695,6 +726,22 @@ export async function analyzeUrl(params: {
       impact: 85,
       severity: 'critical',
       evidence: httpResult.ssrfReason || 'Target resolved to a private or reserved network address.',
+    });
+  }
+
+  // Brand imitation (lookalike domains). Checked on the destination and, when
+  // different, on the host the user was shown first.
+  const verifiedBrands = await loadVerifiedBrands();
+  const lookalike =
+    findLookalike(destinationDomain, verifiedBrands) ??
+    (initialParsed.hostname.toLowerCase() !== destinationDomain ? findLookalike(extractRawHostname(normalizedInput) || initialParsed.hostname, verifiedBrands) : null);
+  if (lookalike) {
+    scoreFactors.push({
+      factor: `Possible imitation of ${lookalike.brand}`,
+      category: 'Impersonation',
+      impact: lookalike.strength === 'high' ? 35 : 20,
+      severity: lookalike.strength === 'high' ? 'high' : 'medium',
+      evidence: `${lookalike.evidence} This is evidence of imitation, not proof of fraud: only use ${lookalike.brand} through its official domain.`,
     });
   }
 
@@ -982,6 +1029,7 @@ export async function analyzeUrl(params: {
     externalFormActions: httpResult.externalFormActions,
     domainAgeDays: rdapInfo.domainAgeDays,
     registrar: rdapInfo.registrar,
+    lookalike,
   };
 
   const summary = httpResult.ssrfBlocked
@@ -1004,6 +1052,7 @@ export async function analyzeUrl(params: {
     riskScore: totalScore,
     riskClassification,
     verificationStatus,
+    qrVerdict: qrVerdict({ payloadType: 'url', verificationStatus, threatIntel, redirectChain: httpResult.redirectChain, ssrfBlocked: httpResult.ssrfBlocked }),
     summary,
     ssrfBlocked: httpResult.ssrfBlocked,
     ssrfReason: httpResult.ssrfReason,

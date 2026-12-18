@@ -1,0 +1,56 @@
+/**
+ * Deterministic tests for lookalike / brand-impersonation detection (no network).
+ *   npm run test:identity
+ */
+import assert from 'node:assert/strict';
+import { domainToASCII } from 'node:url';
+import { editDistance, findLookalike, skeleton, splitHost } from '../src/server/identity/lookalike.ts';
+
+let passed = 0;
+function test(name: string, fn: () => void) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    console.error(`  FAIL ${name}`);
+    throw e;
+  }
+}
+const kind = (h: string) => findLookalike(h)?.kind ?? null;
+
+console.log('helpers');
+test('skeleton folds Cyrillic and digits', () => assert.equal(skeleton('gtbаnk'), skeleton('gtbank')));
+test('skeleton folds rn → m', () => assert.equal(skeleton('rnoniepoint'), skeleton('moniepoint')));
+test('edit distance transposition = 1', () => assert.equal(editDistance('paystakc', 'paystack'), 1));
+test('splitHost handles gov.ng', () => assert.deepEqual(splitHost('portal.jamb.gov.ng'), { sub: ['portal'], label: 'jamb', suffix: 'gov.ng', registrable: 'jamb.gov.ng' }));
+test('splitHost handles com', () => assert.equal(splitHost('a.b.paypal.com').registrable, 'paypal.com'));
+
+console.log('official domains are never flagged');
+for (const h of ['gtbank.com', 'ibank.gtbank.com', 'www.paypal.com', 'portal.jamb.gov.ng', 'opayweb.com', 'kuda.com', 'sterling.ng', 'accounts.google.com', 'unilorin.edu.ng']) {
+  test(h, () => assert.equal(findLookalike(h), null));
+}
+
+console.log('unrelated domains are not flagged');
+for (const h of ['example.com', 'nairaland.com', 'jumia.com.ng', 'immigration.gov.uk', 'amazon.de', 'github.com', 'bbc.co.uk', 'medium.com', 'cbn.com', 'apple.ng']) {
+  test(h, () => assert.equal(findLookalike(h), null));
+}
+
+console.log('imitations are caught');
+test('Cyrillic а in gtbank', () => assert.equal(kind('gtbаnk.com'), 'homoglyph'));
+test('punycode form is decoded', () => assert.equal(findLookalike(domainToASCII('gtbаnk.com'))?.brand, 'GTBank'));
+test('digit swap paypa1', () => assert.equal(kind('paypa1.com'), 'homoglyph'));
+test('rn for m in moniepoint', () => assert.equal(kind('rnoniepoint.com'), 'homoglyph'));
+test('typo flutterwave', () => assert.equal(kind('flutterwve.com'), 'typosquat'));
+test('transposed paystack', () => assert.equal(kind('paystakc.com'), 'typosquat'));
+test('combosquat gtbank-verify', () => assert.equal(kind('gtbank-verify.com'), 'combosquat'));
+test('combosquat opaybonus', () => assert.equal(kind('opaybonus.xyz'), 'combosquat'));
+test('brand in subdomain', () => assert.equal(kind('gtbank.com.secure-check.xyz'), 'brand_in_subdomain'));
+test('paypal subdomain of other domain', () => assert.equal(kind('paypal.login-help.top'), 'brand_in_subdomain'));
+test('wrong suffix jamb.ng', () => assert.equal(kind('jamb.ng'), 'wrong_suffix'));
+test('wrong suffix strength is medium', () => assert.equal(findLookalike('opayweb.net')?.strength, 'medium'));
+test('high beats medium', () => assert.equal(findLookalike('paypal-verify.paypa1.com')?.strength, 'high'));
+test('extra (verified org) brands', () =>
+  assert.equal(findLookalike('kobokash-login.com', [{ name: 'Kobokash', tokens: ['kobokash'], domains: ['kobokash.example'], category: 'fintech' }])?.brand, 'Kobokash'));
+
+console.log(`\n${passed} passed`);

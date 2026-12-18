@@ -56,6 +56,26 @@ Organisations teach ChekueIT how to recognise their own documents.
 - A repeat scan of the same code within 5 minutes reuses the saved result, and a guard stops a second request while one is in flight.
 - The panel shows real timings measured on the device: camera start, time to decode, average decode time and assessment time.
 - Signed issuer codes are recognised and verified before any URL analysis.
+- **Payload parsing** (`src/server/qrPayload.ts`):
+  - NQR / EMVCo merchant codes: merchant, city, amount in NGN, static or dynamic code, and a CRC checksum check, so an edited code is flagged.
+  - Wi-Fi codes: the password is masked, and open or WEP networks are warned about.
+  - Also parsed: contact cards, crypto/UPI/payto payment URIs, and tel/sms/mailto.
+- **Plain-language QR verdicts**: No known threats detected, Suspicious destination, Known malicious destination, Redirect requires further inspection, Unsupported QR payload, and Unable to verify. "No known threats" is never presented as "safe".
+
+#### 3. Lookalike / brand-impersonation detection (shared with the coming Identity Checker)
+
+- `src/server/identity/lookalike.ts` checks hostnames against a curated list of official domains: Nigerian banks, fintechs, government agencies, universities and telcos, plus major global brands.
+- It also checks against the domains of every **ChekueIT-verified organisation** (`verifiedBrands.ts`), so a site imitating a verified issuer is caught too.
+- It detects:
+  - homoglyphs (Cyrillic/Greek letters, digit swaps, `rn`→`m`), including punycode;
+  - typosquats (Damerau–Levenshtein distance);
+  - brand + lure words (`gtbank-verify`);
+  - a brand name placed in the subdomain of an unrelated domain;
+  - the same name on a different domain ending.
+- An official domain is never flagged, and every match is worded as evidence of imitation, not proof of fraud.
+- It runs automatically in every link and QR check.
+
+Tests: `npm run test:identity` (38) and `npm run test:qr` (24).
 
 #### Demo kit (fictional issuer)
 
@@ -89,7 +109,7 @@ The sample receipts are:
 
 ### Not built yet (planned in `docs/audit/hackathon-expansion-audit.md`)
 
-Identity and impersonation checker, community scam reports, ChekueIT Assistant (WhatsApp shown as "coming soon" only), the Chrome Browser Guard extension, and the PWA/share target. None of these exist in the code yet.
+Identity Checker page (the lookalike engine above is done; the page for checking emails, names and websites is not), community scam reports, ChekueIT Assistant (WhatsApp shown as "coming soon" only), the Chrome Browser Guard extension, and the PWA/share target. None of these exist in the code yet.
 
 ---
 
