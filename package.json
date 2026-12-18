@@ -21,7 +21,11 @@
     "test:email": "tsx scripts/email-test.mts",
     "test:billing": "tsx scripts/billing-test.mts",
     "test:agreements": "tsx scripts/agreements-test.mts",
-    "test:issuer": "tsx scripts/issuer-test.mts"
+    "test:issuer": "tsx scripts/issuer-test.mts",
+    "test:identity": "tsx scripts/identity-test.mts",
+    "test:qr": "tsx scripts/qr-payload-test.mts",
+    "test:community": "tsx scripts/community-test.mts",
+    "test:sentry": "tsx scripts/sentry-test.mts"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",

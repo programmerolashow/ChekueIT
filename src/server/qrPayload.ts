@@ -1,0 +1,203 @@
+/**
+ * QR payload parsing and the plain-language QR verdict.
+ *
+ * Pure and deterministic. Parses the payload kinds people actually meet in
+ * Nigeria: links, NQR / EMVCo merchant codes, Wi-Fi join codes, contact
+ * cards, crypto and other payment URIs. Nothing here fetches anything.
+ */
+import type { UrlAnalysisReport } from '../types/security.ts';
+
+export type QrPayloadKind = 'url' | 'emv_merchant' | 'payment_uri' | 'wifi' | 'vcard' | 'phone' | 'sms' | 'email' | 'text';
+
+export interface QrPayloadDetails {
+  kind: QrPayloadKind;
+  /** Human label, e.g. "NQR / EMV merchant payment code". */
+  label: string;
+  fields: Array<{ label: string; value: string }>;
+  /** Plain-English cautions derived from the content. */
+  notes: string[];
+}
+
+const MAX_FIELD = 200;
+const clip = (s: string) => (s.length > MAX_FIELD ? `${s.slice(0, MAX_FIELD)}…` : s);
+
+/** ISO 4217 numeric codes seen on EMV codes in the region. */
+const CURRENCIES: Record<string, string> = { '566': 'NGN', '840': 'USD', '978': 'EUR', '826': 'GBP', '936': 'GHS', '404': 'KES', '710': 'ZAR', '952': 'XOF' };
+
+/** EMVCo merchant-presented QR (used by NQR): TLV with 2-digit tag and 2-digit length. */
+export function parseEmvTlv(payload: string): Map<string, string> | null {
+  const out = new Map<string, string>();
+  let i = 0;
+  while (i < payload.length) {
+    if (i + 4 > payload.length) return null;
+    const tag = payload.slice(i, i + 2);
+    const len = Number(payload.slice(i + 2, i + 4));
+    if (!/^\d{2}$/.test(tag) || !Number.isInteger(len) || len < 0 || i + 4 + len > payload.length) return null;
+    out.set(tag, payload.slice(i + 4, i + 4 + len));
+    i += 4 + len;
+  }
+  return out.get('00') === '01' ? out : null;
+}
+
+/** CRC-16/CCITT-FALSE over the payload up to and including "6304", as EMVCo specifies. */
+export function emvCrc(data: string): string {
+  let crc = 0xffff;
+  for (let i = 0; i < data.length; i++) {
+    crc ^= data.charCodeAt(i) << 8;
+    for (let b = 0; b < 8; b++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+/** Splits WIFI:T:WPA;S:name;P:pass;; honouring backslash escapes. */
+function parseWifi(payload: string): Record<string, string> {
+  const body = payload.replace(/^wifi:/i, '');
+  const out: Record<string, string> = {};
+  let key = '';
+  let val = '';
+  let inKey = true;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '\\' && i + 1 < body.length) {
+      (inKey ? (key += body[++i]) : (val += body[++i]));
+      continue;
+    }
+    if (inKey && ch === ':') {
+      inKey = false;
+    } else if (!inKey && ch === ';') {
+      if (key) out[key.toUpperCase()] = val;
+      key = '';
+      val = '';
+      inKey = true;
+    } else if (inKey) key += ch;
+    else val += ch;
+  }
+  if (key && !inKey) out[key.toUpperCase()] = val;
+  return out;
+}
+
+function vcardField(payload: string, name: string): string | null {
+  const m = new RegExp(`^${name}(?:;[^:\\r\\n]*)?:(.+)$`, 'im').exec(payload);
+  return m ? m[1].trim() : null;
+}
+
+export function parseQrPayload(raw: string): QrPayloadDetails {
+  const p = raw.trim();
+  const lower = p.toLowerCase();
+
+  if (/^https?:\/\//i.test(p)) return { kind: 'url', label: 'Web link', fields: [{ label: 'Link', value: clip(p) }], notes: [] };
+
+  // NQR / EMVCo merchant code: starts with "000201".
+  if (p.startsWith('000201')) {
+    const tlv = parseEmvTlv(p);
+    if (tlv) {
+      const fields: QrPayloadDetails['fields'] = [];
+      const notes: string[] = [];
+      const name = tlv.get('59');
+      const city = tlv.get('60');
+      const amount = tlv.get('54');
+      const currency = tlv.get('53');
+      if (name) fields.push({ label: 'Merchant name', value: clip(name) });
+      if (city) fields.push({ label: 'City', value: clip(city) });
+      if (amount) fields.push({ label: 'Amount', value: `${currency ? (CURRENCIES[currency] ?? currency) : ''} ${amount}`.trim() });
+      else fields.push({ label: 'Amount', value: 'Not set (you type it in)' });
+      if (currency && !amount) fields.push({ label: 'Currency', value: CURRENCIES[currency] ?? currency });
+      fields.push({ label: 'Code type', value: tlv.get('01') === '12' ? 'Single-use (dynamic)' : 'Reusable (static)' });
+      const crc = tlv.get('63');
+      if (crc) {
+        const idx = p.lastIndexOf('6304');
+        const ok = idx >= 0 && emvCrc(p.slice(0, idx + 4)) === crc.toUpperCase();
+        fields.push({ label: 'Checksum', value: ok ? 'Valid' : 'Does not match' });
+        if (!ok) notes.push('The code’s checksum does not match its content: it was edited or damaged. Do not pay with it.');
+      }
+      notes.push('Before you pay, check that the merchant name your banking app shows matches the business in front of you. A sticker can be placed over a genuine code.');
+      return { kind: 'emv_merchant', label: 'NQR / EMV merchant payment code', fields, notes };
+    }
+  }
+
+  if (lower.startsWith('wifi:')) {
+    const w = parseWifi(p);
+    const security = (w.T ?? '').toUpperCase() || 'NONE';
+    const fields = [
+      { label: 'Network name', value: clip(w.S ?? '(hidden)') },
+      { label: 'Security', value: security === 'NOPASS' || security === 'NONE' ? 'Open (no password)' : security },
+      { label: 'Password', value: w.P ? `${'•'.repeat(Math.min(w.P.length, 12))} (${w.P.length} characters)` : 'None' },
+    ];
+    if (w.H === 'true') fields.push({ label: 'Hidden network', value: 'Yes' });
+    const notes: string[] = [];
+    if (security === 'NOPASS' || security === 'NONE' || !w.P) notes.push('This is an open network: anyone nearby can watch unencrypted traffic. Avoid banking or logins on it.');
+    if (security === 'WEP') notes.push('WEP security is broken and easy to crack. Treat this as an open network.');
+    notes.push('Joining a Wi-Fi network from a QR code is only as safe as the place it came from. Confirm the network name with staff.');
+    return { kind: 'wifi', label: 'Wi-Fi join code', fields, notes };
+  }
+
+  if (lower.startsWith('begin:vcard')) {
+    const fields: QrPayloadDetails['fields'] = [];
+    for (const [k, label] of [['FN', 'Name'], ['ORG', 'Organisation'], ['TEL', 'Phone'], ['EMAIL', 'Email'], ['URL', 'Website']] as const) {
+      const v = vcardField(p, k);
+      if (v) fields.push({ label, value: clip(v) });
+    }
+    return { kind: 'vcard', label: 'Contact card', fields, notes: ['A contact card can claim any name. Confirm the number through an official channel before trusting it.'] };
+  }
+
+  if (/^(bitcoin|ethereum|litecoin|lightning|usdt|tron):/i.test(p) || lower.startsWith('upi://') || lower.startsWith('payto:')) {
+    const scheme = p.split(':')[0].toLowerCase();
+    const fields: QrPayloadDetails['fields'] = [{ label: 'Payment type', value: scheme }];
+    try {
+      const u = new URL(p.replace(/^(\w+):(?!\/\/)/, '$1://'));
+      const addr = (u.hostname + u.pathname).replace(/^\/+|\/+$/g, '');
+      if (addr && scheme !== 'upi') fields.push({ label: 'Recipient', value: clip(addr) });
+      for (const [k, v] of u.searchParams) {
+        if (['amount', 'am', 'value'].includes(k)) fields.push({ label: 'Amount', value: clip(v) });
+        else if (['pn', 'label', 'message', 'tn'].includes(k)) fields.push({ label: 'Note', value: clip(v) });
+        else if (k === 'pa') fields.push({ label: 'Recipient', value: clip(v) });
+      }
+    } catch {
+      /* show the scheme only */
+    }
+    return {
+      kind: 'payment_uri',
+      label: 'Direct payment request',
+      fields,
+      notes: ['Crypto and direct payments cannot be reversed. Confirm who you are paying through a channel you already trust before sending anything.'],
+    };
+  }
+
+  if (/^tel:/i.test(p)) return { kind: 'phone', label: 'Phone number', fields: [{ label: 'Number', value: clip(p.slice(4)) }], notes: ['Scammers print numbers that pretend to be customer care. Use the number on the official website instead.'] };
+  if (/^(sms|smsto):/i.test(p)) return { kind: 'sms', label: 'Pre-written text message', fields: [{ label: 'Content', value: clip(p.replace(/^(sms|smsto):/i, '')) }], notes: ['Read the message before sending: premium-rate numbers can charge your airtime.'] };
+  if (/^(mailto:|matmsg:)/i.test(p)) return { kind: 'email', label: 'Email', fields: [{ label: 'Content', value: clip(p.replace(/^(mailto:|matmsg:)/i, '')) }], notes: [] };
+
+  return { kind: 'text', label: 'Plain text', fields: [{ label: 'Text', value: clip(p) }], notes: [] };
+}
+
+export type QrVerdict =
+  | 'no_known_threats'
+  | 'suspicious_destination'
+  | 'known_malicious'
+  | 'redirect_needs_inspection'
+  | 'unsupported_payload'
+  | 'unable_to_verify';
+
+export const QR_VERDICT_LABEL: Record<QrVerdict, string> = {
+  no_known_threats: 'No known threats detected',
+  suspicious_destination: 'Suspicious destination',
+  known_malicious: 'Known malicious destination',
+  redirect_needs_inspection: 'Redirect requires further inspection',
+  unsupported_payload: 'Unsupported QR payload',
+  unable_to_verify: 'Unable to verify',
+};
+
+/** Maps a finished analysis to the six plain-language QR verdicts. "No known threats" never means "safe". */
+export function qrVerdict(r: Pick<UrlAnalysisReport, 'payloadType' | 'verificationStatus' | 'threatIntel' | 'redirectChain' | 'ssrfBlocked'>): QrVerdict {
+  if (r.threatIntel?.some((t) => t.status === 'malicious')) return 'known_malicious';
+  if (r.payloadType === 'url') {
+    if (r.verificationStatus === 'HIGH RISK' || r.verificationStatus === 'SUSPICIOUS') return 'suspicious_destination';
+    const last = r.redirectChain?.[r.redirectChain.length - 1];
+    if (last && last.statusCode >= 300 && last.statusCode < 400) return 'redirect_needs_inspection';
+    if (r.ssrfBlocked || r.verificationStatus === 'ANALYSIS FAILED' || r.verificationStatus === 'UNVERIFIED') return 'unable_to_verify';
+    return 'no_known_threats';
+  }
+  if (r.verificationStatus === 'HIGH RISK' || r.verificationStatus === 'SUSPICIOUS') return 'suspicious_destination';
+  if (r.payloadType === 'other' || r.payloadType === 'text') return 'unsupported_payload';
+  return 'unable_to_verify';
+}

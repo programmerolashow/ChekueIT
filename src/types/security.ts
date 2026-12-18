@@ -81,6 +81,15 @@ export interface UrlForensicSignals {
   externalFormActions: string[];
   domainAgeDays?: number | null;
   registrar?: string;
+  /** Brand imitation found by src/server/identity/lookalike.ts (evidence, not proof). */
+  lookalike?: {
+    brand: string;
+    officialDomains: string[];
+    kind: 'homoglyph' | 'typosquat' | 'combosquat' | 'brand_in_subdomain' | 'wrong_suffix';
+    host: string;
+    evidence: string;
+    strength: 'high' | 'medium';
+  } | null;
 }
 
 export interface UrlAnalysisReport {
@@ -93,6 +102,10 @@ export interface UrlAnalysisReport {
   riskScore: number;
   riskClassification: RiskClassification;
   verificationStatus: VerificationStatus;
+  /** Plain-language QR verdict (src/server/qrPayload.ts). "No known threats" never means "safe". */
+  qrVerdict?: 'no_known_threats' | 'suspicious_destination' | 'known_malicious' | 'redirect_needs_inspection' | 'unsupported_payload' | 'unable_to_verify';
+  /** Parsed non-link payload (Wi-Fi, NQR merchant code, contact, payment URI ...). */
+  payloadDetails?: { kind: string; label: string; fields: Array<{ label: string; value: string }>; notes: string[] };
   summary: string;
   ssrfBlocked: boolean;
   ssrfReason?: string;

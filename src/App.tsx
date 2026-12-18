@@ -14,6 +14,9 @@ import { ReportDetailView } from './components/ReportDetailView';
 import { isHighOrCriticalRisk, RiskAlertToast, type RiskAlertItem } from './components/RiskAlertToast';
 import { SettingsView, type ThemeMode } from './components/SettingsView';
 import { UrlCheckerView } from './components/UrlCheckerView';
+import { IdentityCheckerView } from './components/IdentityCheckerView';
+import { CommunityView } from './components/community/CommunityView';
+import { SentryLauncher, SentryPanel } from './components/sentry/SentryPanel';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
@@ -48,6 +51,24 @@ import type {
 export default function App() {
   const [activePage, setActivePage] = useHashRoute('dashboard');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sentryOpen, setSentryOpen] = useState(() => {
+    try {
+      return localStorage.getItem('chekueit.sentry.open') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSentry = useCallback((next?: boolean) => {
+    setSentryOpen((cur) => {
+      const v = typeof next === 'boolean' ? next : !cur;
+      try {
+        localStorage.setItem('chekueit.sentry.open', v ? '1' : '0');
+      } catch {
+        /* storage unavailable */
+      }
+      return v;
+    });
+  }, []);
   const [scanSheetOpen, setScanSheetOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
 
@@ -513,7 +534,7 @@ export default function App() {
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-64 print:pl-0">
+      <div className={`flex-1 flex flex-col min-w-0 lg:pl-64 print:pl-0 ${sentryOpen ? 'lg:pr-[26rem] print:pr-0' : ''}`}>
         <TopBar
           active={activePage}
           user={shellUser}
@@ -584,6 +605,10 @@ export default function App() {
                 onSelectReport={handleSelectReport}
               />
             )}
+
+            {activePage === 'identity' && <IdentityCheckerView />}
+
+            {activePage === 'community' && <CommunityView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 
             {activePage === 'agreements' && <AgreementsView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 
@@ -667,6 +692,16 @@ export default function App() {
         onNavigate={setActivePage}
         onOpenScan={() => setScanSheetOpen(true)}
         onOpenMore={() => setMoreSheetOpen(true)}
+      />
+      <SentryLauncher open={sentryOpen} onToggle={() => toggleSentry()} />
+      <SentryPanel
+        open={sentryOpen}
+        signedIn={Boolean(authUser)}
+        onClose={() => toggleSentry(false)}
+        onNavigate={(p) => {
+          setActivePage(p);
+          if (window.matchMedia('(max-width: 1023px)').matches) toggleSentry(false);
+        }}
       />
       <ScanSheet open={scanSheetOpen} active={activePage} onClose={() => setScanSheetOpen(false)} onNavigate={setActivePage} />
       <MoreSheet

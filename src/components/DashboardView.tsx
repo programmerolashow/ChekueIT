@@ -28,6 +28,8 @@ export type NavPage =
   | 'documents'
   | 'qr'
   | 'url'
+  | 'identity'
+  | 'community'
   | 'agreements'
   | 'history'
   | 'reports'

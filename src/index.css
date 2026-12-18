@@ -289,6 +289,18 @@
   }
 }
 
+/* Sentry assistant mark */
+@keyframes sentry-scan {
+  0%, 100% { transform: translateX(-5px); }
+  50% { transform: translateX(5px); }
+}
+@keyframes sentry-beacon {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+.sentry-scan { animation: sentry-scan 1.6s ease-in-out infinite; }
+.sentry-beacon { animation: sentry-beacon 1.2s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

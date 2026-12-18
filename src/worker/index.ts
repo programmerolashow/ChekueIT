@@ -19,6 +19,10 @@ import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, ty
 import { admin } from './adminRoutes.ts';
 import { issuerData, orgRole } from './issuerRoutes.ts';
 import { isSignedQrPayload, loadApprovedProfiles, loadProfileForTest, recordIssuerEvent, verifySignedToken, type ActiveProfile } from '../server/issuer/engine.ts';
+import { checkIdentity } from '../server/identity/checker.ts';
+import { communityData, communityPublic } from './communityRoutes.ts';
+import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
+import { sentryTurn } from '../server/assistant/sentry.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
@@ -209,7 +213,11 @@ app.use('/data/*', apiLimit, bodyLimit);
 // Registered before /data so these handlers answer /data/agreements/*.
 app.route('/data/agreements', agreementsData);
 app.route('/data/issuer', issuerData);
+app.route('/data/community', communityData);
+app.route('/data/assistant', assistantData);
 app.route('/data', data);
+app.use('/community/*', apiLimit);
+app.route('/community', communityPublic);
 app.use('/status', apiLimit);
 app.route('/status', statusApp);
 app.use('/admin/*', apiLimit, bodyLimit);
@@ -301,6 +309,120 @@ app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate
     await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
     console.error('URL analysis failed:', err);
     return c.json({ error: 'Failed to analyze URL destination. Please try again.' }, 500);
+  }
+});
+
+// Digital identity & impersonation check. Metered as a link check: it runs the
+// same threat feeds and registry lookups. Deterministic evidence only; no AI.
+app.post('/analyze/identity', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
+  let reservation: Reservation | null = null;
+  try {
+    const body = await readJson<{ website?: unknown; email?: unknown; displayName?: unknown; claimedOrganization?: unknown; message?: unknown }>(c);
+    const str = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+    const input = {
+      website: str(body?.website, 300),
+      email: str(body?.email, 300),
+      displayName: str(body?.displayName, 120),
+      claimedOrganization: str(body?.claimedOrganization, 120),
+      message: str(body?.message, 4000),
+    };
+    if (!input.website && !input.email && !input.message) {
+      return c.json({ error: 'Enter a website, an email address or a message to check.' }, 400);
+    }
+    const metered = await meter(c, 'url');
+    if (metered.blocked) return metered.blocked;
+    reservation = metered.reservation;
+    const settings = await getSettings();
+    const report = await checkIdentity({ ...input, disabledProviders: settings.providers_disabled });
+    await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
+    return c.json({ report });
+  } catch (err) {
+    await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
+    console.error('Identity check failed:', err);
+    return c.json({ error: 'The identity check failed. Please try again.' }, 500);
+  }
+});
+
+// Sentry, the ChekueIT Assistant. One chat turn: Sentry decides which existing
+// check to run (link/QR, identity, message), runs it through the same services
+// and quota as the check pages (each check is metered), and explains the result.
+// Signed-in users' conversations are stored; guests send their recent history.
+app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
+  const body = await readJson<{ message?: unknown; qrPayload?: unknown; conversationId?: unknown; history?: unknown }>(c);
+  const message = typeof body?.message === 'string' ? body.message.trim() : '';
+  const qrPayload = typeof body?.qrPayload === 'string' && body.qrPayload.trim() ? body.qrPayload.trim().slice(0, 4096) : undefined;
+  if (!message && !qrPayload) return c.json({ error: 'Type a message, or attach a QR code image.' }, 400);
+  if (message.length > 4000) return c.json({ error: 'That message is too long. Keep it under 4,000 characters.' }, 400);
+
+  const u = c.get('authUser');
+  const persist = !!u && u.emailVerified === true;
+  let conversationId = typeof body?.conversationId === 'string' ? body.conversationId : null;
+  let history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  if (persist && conversationId) {
+    const h = await loadHistory(u!.uid, conversationId).catch(() => null);
+    if (!h) return c.json({ error: 'Conversation not found.' }, 404);
+    history = h;
+  } else if (Array.isArray(body?.history)) {
+    conversationId = null;
+    history = (body!.history as unknown[])
+      .filter((m): m is { role: 'user' | 'assistant'; content: string } =>
+        !!m && typeof m === 'object' && ((m as { role?: unknown }).role === 'user' || (m as { role?: unknown }).role === 'assistant') && typeof (m as { content?: unknown }).content === 'string')
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.content.slice(0, 1500) }));
+  }
+
+  const settings = await getSettings();
+  let quota: Response | null = null;
+  // Each check Sentry runs is metered exactly like the check pages.
+  const metered = async <T,>(kind: 'url' | 'qr', run: () => Promise<T>): Promise<T> => {
+    const m = await meter(c, kind);
+    if (m.blocked) {
+      quota = m.blocked;
+      throw new Error('You have reached your check limit for today. Upgrade or try again tomorrow.');
+    }
+    try {
+      const out = await run();
+      await settleCheck(m.reservation).catch((e) => console.error('[usage] settle failed:', e));
+      return out;
+    } catch (e) {
+      await refundCheck(m.reservation).catch((er) => console.error('[usage] refund failed:', er));
+      throw e;
+    }
+  };
+
+  try {
+    const turn = await sentryTurn({
+      message: message || 'Check this QR code.',
+      qrPayload,
+      history,
+      tools: {
+        checkLink: (target) =>
+          metered(qrPayload && target === qrPayload ? 'qr' : 'url', async () =>
+            signReport(await analyzeUrl({ rawInput: target.slice(0, 4096), minProvidersForSafe: settings.intel_min_providers_for_safe, disabledProviders: settings.providers_disabled }))),
+        checkIdentity: (input) =>
+          metered('url', () => checkIdentity({ ...input, message: input.message?.slice(0, 4000), disabledProviders: settings.providers_disabled })),
+      },
+    });
+    if (quota && !turn.toolResults.some((r) => r.ok)) {
+      // Keep Sentry's explanation, but tell the client the limit was hit.
+      turn.reply = 'You have reached your check limit for today, so I could not run the check. You can upgrade your plan or try again tomorrow.';
+    }
+    if (persist) {
+      conversationId = await saveExchange({
+        userId: u!.uid,
+        conversationId,
+        userText: message || `QR code: ${qrPayload!.slice(0, 200)}`,
+        reply: turn.reply,
+        toolResults: turn.toolResults,
+      }).catch((e) => {
+        console.error('[sentry] could not save conversation:', e);
+        return conversationId;
+      });
+    }
+    return c.json({ ...turn, conversationId: persist ? conversationId : null, quotaReached: !!quota });
+  } catch (err) {
+    console.error('[sentry] turn failed:', err);
+    return c.json({ error: 'Sentry could not answer just now. Please try again.' }, 500);
   }
 });
 

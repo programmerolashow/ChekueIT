@@ -4,6 +4,12 @@ export interface SsrfValidationResult {
   safe: boolean;
   resolvedIps: string[];
   blockedReason?: string;
+  /**
+   * Why it is not safe. 'unresolved' = the name has no address or the lookup
+   * failed: nothing dangerous was contacted, the site just cannot be reached.
+   * Anything else is a real SSRF block.
+   */
+  failure?: 'blocked' | 'unresolved';
 }
 
 function ipv4ToInt(ip: string): number {
@@ -127,7 +133,7 @@ export async function validateUrlForSsrf(rawUrl: string): Promise<SsrfValidation
   try {
     const ips = await resolveHost(host);
     if (!ips.length) {
-      return { safe: false, resolvedIps: [], blockedReason: `DNS lookup returned no addresses for "${host}".` };
+      return { safe: false, resolvedIps: [], blockedReason: `DNS lookup returned no addresses for "${host}".`, failure: 'unresolved' };
     }
     const blockedIp = ips.find((ip) => isPrivateOrReservedIp(ip));
     if (blockedIp) {
@@ -143,6 +149,7 @@ export async function validateUrlForSsrf(rawUrl: string): Promise<SsrfValidation
       safe: false,
       resolvedIps: [],
       blockedReason: `The address of "${host}" could not be looked up, so the website was not opened.`,
+      failure: 'unresolved',
     };
   }
 }

@@ -9,6 +9,8 @@
  */
 import crypto from 'node:crypto';
 import { profileOut } from './issuerRoutes.ts';
+import { readEvidence } from './evidenceStore.ts';
+import { CORROBORATION_THRESHOLD, redactPII } from '../server/community/indicators.ts';
 import { ProfileValidationError, validateDefinition } from '../server/issuer/profile.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
@@ -709,6 +711,217 @@ admin.post('/issuer-profiles/:id/review', can('organisations.review'), async (c)
     metadata: { name: p.name, orgId: p.org_id, from: p.status, to: decision.to, version: updated[0].approved_version },
   });
   return c.json({ profile: profileOut(updated[0]) });
+});
+
+// ─── Community reports: moderation ─────────────────────────────────────────
+// A report never becomes threat intelligence by itself. Moderators review the
+// report and, separately, confirm or reject the indicator it points at; only
+// confirmed indicators are used by the verification engine.
+
+const REPORT_STATUSES = ['submitted', 'needs_info', 'approved', 'rejected', 'duplicate', 'escalated'] as const;
+
+admin.get('/community/reports', can('threats.manage'), async (c) => {
+  const status = c.req.query('status');
+  const st = (REPORT_STATUSES as readonly string[]).includes(status ?? '') ? status! : null;
+  const sql = db();
+  const [rows, [counts]] = await Promise.all([
+    sql`
+      SELECT r.*, u.email AS reporter_email,
+             (SELECT count(*)::int FROM community_reports x WHERE x.reporter_id = r.reporter_id) AS reporter_total,
+             (SELECT count(*)::int FROM community_reports x WHERE x.reporter_id = r.reporter_id AND x.status = 'rejected') AS reporter_rejected,
+             EXISTS (SELECT 1 FROM community_reporter_bans b WHERE b.user_id = r.reporter_id) AS reporter_banned,
+             i.id AS ind_id, i.kind AS ind_kind, i.value_normalized AS ind_value, i.status AS ind_status,
+             i.report_count AS ind_reports, i.distinct_reporters AS ind_reporters
+      FROM community_reports r
+      JOIN app_users u ON u.id = r.reporter_id
+      LEFT JOIN community_indicators i ON i.id = r.indicator_id
+      WHERE (${st}::text IS NULL OR r.status = ${st})
+      ORDER BY (r.status IN ('submitted', 'escalated')) DESC, COALESCE(i.distinct_reporters, 0) DESC, r.created_at DESC
+      LIMIT 100`,
+    sql`SELECT count(*) FILTER (WHERE status = 'submitted')::int AS submitted,
+               count(*) FILTER (WHERE status = 'escalated')::int AS escalated,
+               count(*) FILTER (WHERE status = 'needs_info')::int AS needs_info
+        FROM community_reports`,
+  ]);
+  return c.json({
+    counts,
+    reports: rows.map((r) => ({
+      id: r.id,
+      category: r.category,
+      subjectKind: r.subject_kind,
+      subject: r.subject_value,
+      description: r.description,
+      evidenceText: r.evidence_text,
+      evidenceFiles: (r.evidence_files as unknown[]).length,
+      visibility: r.visibility,
+      status: r.status,
+      duplicateOf: r.duplicate_of,
+      publicSummary: r.public_summary,
+      suggestedSummary: redactPII(String(r.description)).slice(0, 600),
+      moderatorNote: r.moderator_note,
+      createdAtIso: iso(r.created_at),
+      reviewedAtIso: iso(r.reviewed_at),
+      reporter: {
+        id: r.reporter_id,
+        email: r.reporter_email,
+        total: r.reporter_total,
+        rejected: r.reporter_rejected,
+        banned: r.reporter_banned,
+      },
+      indicator: r.ind_id
+        ? { id: r.ind_id, kind: r.ind_kind, value: r.ind_value, status: r.ind_status, reports: r.ind_reports, reporters: r.ind_reporters }
+        : null,
+    })),
+  });
+});
+
+admin.get('/community/reports/:id/evidence/:n', can('threats.manage'), async (c) => {
+  const id = c.req.param('id');
+  const n = Number(c.req.param('n'));
+  if (!/^crp_[a-f0-9]{20}$/.test(id) || !Number.isInteger(n) || n < 0 || n > 2) return c.json({ error: 'Not found.' }, 404);
+  const [r] = await db()`SELECT evidence_files FROM community_reports WHERE id = ${id}`;
+  const key = (r?.evidence_files as Array<{ key: string }> | undefined)?.[n]?.key;
+  const res = key ? await readEvidence(key) : null;
+  if (!res) return c.json({ error: 'Not found.' }, 404);
+  await adminAudit(c, 'COMMUNITY_EVIDENCE_VIEW', 'community_report', id, { metadata: { file: n } });
+  return res;
+});
+
+const REPORT_DECISIONS: Record<string, { to: (typeof REPORT_STATUSES)[number]; from: string[] }> = {
+  approve: { to: 'approved', from: ['submitted', 'needs_info', 'escalated'] },
+  reject: { to: 'rejected', from: ['submitted', 'needs_info', 'escalated', 'approved'] },
+  duplicate: { to: 'duplicate', from: ['submitted', 'needs_info', 'escalated'] },
+  request_info: { to: 'needs_info', from: ['submitted', 'escalated'] },
+  escalate: { to: 'escalated', from: ['submitted', 'needs_info'] },
+};
+
+/** Recount an indicator from its non-rejected reports (status is only raised automatically to corroborated). */
+async function recountIndicator(indicatorId: string) {
+  await db()`
+    UPDATE community_indicators i SET report_count = s.reports, distinct_reporters = s.reporters,
+      status = CASE WHEN i.status = 'unreviewed' AND s.reporters >= ${CORROBORATION_THRESHOLD} THEN 'corroborated'
+                    WHEN i.status = 'corroborated' AND s.reporters < ${CORROBORATION_THRESHOLD} THEN 'unreviewed'
+                    ELSE i.status END
+    FROM (SELECT count(*)::int AS reports, count(DISTINCT reporter_id)::int AS reporters
+          FROM community_reports WHERE indicator_id = ${indicatorId} AND status NOT IN ('rejected', 'duplicate')) s
+    WHERE i.id = ${indicatorId}`;
+}
+
+admin.post('/community/reports/:id/review', can('threats.manage'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const key = String(body.decision);
+  const decision = REPORT_DECISIONS[key];
+  const reason = requireReason(body);
+  if (!/^crp_[a-f0-9]{20}$/.test(id)) return c.json({ error: 'Invalid report id.' }, 400);
+  if (!decision) return c.json({ error: 'Choose approve, reject, duplicate, request_info or escalate.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const [r] = await sql`SELECT * FROM community_reports WHERE id = ${id}`;
+  if (!r) return c.json({ error: 'Report not found.' }, 404);
+  if (r.reporter_id === me.uid) {
+    await adminAudit(c, `COMMUNITY_REPORT_${key.toUpperCase()}`, 'community_report', id, { reason, result: 'denied', metadata: { why: 'own_report' } });
+    return c.json({ error: 'You cannot review your own report. Another moderator must review it.' }, 403);
+  }
+  if (!decision.from.includes(String(r.status))) return c.json({ error: `Cannot ${key.replace('_', ' ')} a report that is ${r.status}.` }, 409);
+
+  let duplicateOf: string | null = null;
+  if (key === 'duplicate') {
+    duplicateOf = str(body.duplicateOf, 40);
+    if (!/^crp_[a-f0-9]{20}$/.test(duplicateOf) || duplicateOf === id) return c.json({ error: 'Give the id of the original report.' }, 400);
+    const [orig] = await sql`SELECT id FROM community_reports WHERE id = ${duplicateOf}`;
+    if (!orig) return c.json({ error: 'The original report was not found.' }, 404);
+  }
+  // Public text is only ever the moderator's redacted summary, and only for public reports.
+  let publicSummary: string | null = null;
+  if (key === 'approve' && r.visibility === 'public') {
+    publicSummary = redactPII(str(body.publicSummary, 600));
+    if (publicSummary.length < 10) return c.json({ error: 'Write a short public summary (personal details are removed automatically).' }, 400);
+  }
+  const note = str(body.noteToReporter, 1000) || null;
+  if (key === 'request_info' && !note) return c.json({ error: 'Tell the reporter what information you need.' }, 400);
+
+  const updated = await sql`
+    UPDATE community_reports SET status = ${decision.to}, duplicate_of = ${duplicateOf}, public_summary = ${publicSummary},
+      moderator_note = ${note}, reviewed_by = ${me.uid}, reviewed_at = now(), updated_at = now()
+    WHERE id = ${id} AND status = ${r.status} RETURNING id`;
+  if (!updated.length) return c.json({ error: 'This report was changed by someone else. Reload and try again.' }, 409);
+  if (r.indicator_id) await recountIndicator(String(r.indicator_id));
+  await adminAudit(c, `COMMUNITY_REPORT_${key.toUpperCase()}`, 'community_report', id, {
+    reason,
+    metadata: { from: r.status, to: decision.to, category: r.category, indicatorId: r.indicator_id, duplicateOf, public: Boolean(publicSummary) },
+  });
+  return c.json({ ok: true, status: decision.to });
+});
+
+const INDICATOR_DECISIONS: Record<string, { to: string; from: string[] }> = {
+  confirm: { to: 'confirmed', from: ['unreviewed', 'corroborated'] },
+  reject: { to: 'rejected', from: ['unreviewed', 'corroborated', 'confirmed'] },
+  reopen: { to: 'unreviewed', from: ['confirmed', 'rejected'] },
+};
+
+admin.post('/community/indicators/:id/review', can('threats.manage'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const key = String(body.decision);
+  const decision = INDICATOR_DECISIONS[key];
+  const reason = requireReason(body);
+  if (!/^cin_[a-f0-9]{20}$/.test(id)) return c.json({ error: 'Invalid indicator id.' }, 400);
+  if (!decision) return c.json({ error: 'Choose confirm, reject or reopen.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const [i] = await sql`SELECT * FROM community_indicators WHERE id = ${id}`;
+  if (!i) return c.json({ error: 'Indicator not found.' }, 404);
+  if (!decision.from.includes(String(i.status))) return c.json({ error: `Cannot ${key} an indicator that is ${i.status}.` }, 409);
+  if (key === 'confirm') {
+    // Confirmation needs at least one report the moderator has approved, so a
+    // single unreviewed claim can never be published.
+    const [{ n }] = await sql`SELECT count(*)::int AS n FROM community_reports WHERE indicator_id = ${id} AND status = 'approved'`;
+    if (!n) return c.json({ error: 'Approve at least one report about this first.' }, 409);
+    const [own] = await sql`SELECT 1 FROM community_reports WHERE indicator_id = ${id} AND status = 'approved' AND reporter_id <> ${me.uid} LIMIT 1`;
+    if (!own) return c.json({ error: 'An indicator backed only by your own reports must be confirmed by another moderator.' }, 403);
+  }
+  const updated = await sql`
+    UPDATE community_indicators SET status = ${decision.to}, review_note = ${reason}, reviewed_by = ${me.uid}, reviewed_at = now()
+    WHERE id = ${id} AND status = ${i.status} RETURNING id`;
+  if (!updated.length) return c.json({ error: 'This indicator was changed by someone else. Reload and try again.' }, 409);
+  if (key === 'reopen') await recountIndicator(id);
+  await adminAudit(c, `COMMUNITY_INDICATOR_${key.toUpperCase()}`, 'community_indicator', id, {
+    reason,
+    metadata: { kind: i.kind, value: String(i.value_normalized).slice(0, 200), from: i.status, to: decision.to },
+  });
+  return c.json({ ok: true, status: decision.to });
+});
+
+admin.post('/community/bans', can('threats.manage'), async (c) => {
+  const me = c.get('caller')!;
+  const body = await readBody(c);
+  const userId = str(body.userId, 128);
+  const reason = requireReason(body);
+  if (!ID.test(userId)) return c.json({ error: 'Invalid user.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  if (userId === me.uid) return c.json({ error: 'You cannot restrict your own account.' }, 400);
+  const sql = db();
+  const [u] = await sql`SELECT id FROM app_users WHERE id = ${userId}`;
+  if (!u) return c.json({ error: 'User not found.' }, 404);
+  await sql`INSERT INTO community_reporter_bans (user_id, reason, banned_by) VALUES (${userId}, ${reason}, ${me.uid})
+            ON CONFLICT (user_id) DO UPDATE SET reason = EXCLUDED.reason, banned_by = EXCLUDED.banned_by, created_at = now()`;
+  await adminAudit(c, 'COMMUNITY_REPORTER_BAN', 'user', userId, { reason });
+  return c.json({ ok: true });
+});
+
+admin.delete('/community/bans/:userId', can('threats.manage'), async (c) => {
+  const userId = c.req.param('userId');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!ID.test(userId)) return c.json({ error: 'Invalid user.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const removed = await db()`DELETE FROM community_reporter_bans WHERE user_id = ${userId} RETURNING user_id`;
+  if (!removed.length) return c.json({ error: 'This account is not restricted.' }, 404);
+  await adminAudit(c, 'COMMUNITY_REPORTER_UNBAN', 'user', userId, { reason });
+  return c.json({ ok: true });
 });
 
 // ─── Verifications ──────────────────────────────────────────────────────────

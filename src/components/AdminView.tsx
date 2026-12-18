@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { humanizeCode } from '../lib/labels';
 import { adminIssuerApi, type AdminIssuerProfile } from '../lib/issuerApi';
+import { adminCommunityApi, communityApi } from '../lib/communityApi';
+import { INDICATOR_STATUS_LABEL, KIND_LABEL, REPORT_CATEGORY_LABEL, REPORT_STATUS_LABEL, type AdminCommunityReport } from '../types/community';
 import {
   BUSINESS_USES,
   DEVELOPER_INTENTS,
@@ -56,6 +58,7 @@ import {
   Shield,
   ShieldCheck,
   UserCheck,
+  Users,
   Wallet,
   Chart,
   Checklist,
@@ -85,13 +88,14 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'users' | 'organisations' | 'issuers' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
+type TabId = 'overview' | 'users' | 'organisations' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
   { id: 'users', label: 'Users', Icon: UserCheck, permission: 'users.read' },
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
   { id: 'issuers', label: 'Issuer profiles', Icon: Checklist, permission: 'organisations.read' },
+  { id: 'community', label: 'Community reports', Icon: Users, permission: 'threats.manage' },
   { id: 'verifications', label: 'Verifications', Icon: ShieldCheck, permission: 'verifications.read' },
   { id: 'plans', label: 'Plans & limits', Icon: Wallet, permission: 'billing.read' },
   { id: 'billing', label: 'Billing', Icon: Chart, permission: 'billing.read' },
@@ -1104,6 +1108,248 @@ function IssuerProfilesTab({ can, ask }: { can: (p: string) => boolean; ask: (r:
         </div>
       )}
     </div>
+  );
+}
+
+/* ------------------------------------------------------ Community reports */
+
+const COMMUNITY_FILTERS = [
+  { value: 'submitted', label: 'Awaiting review' },
+  { value: 'escalated', label: 'Escalated' },
+  { value: 'needs_info', label: 'Info requested' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: '', label: 'All' },
+] as const;
+
+function CommunityTab({ ask }: { ask: (r: ReasonRequest) => void }) {
+  const [filter, setFilter] = useState<(typeof COMMUNITY_FILTERS)[number]['value']>('submitted');
+  const { data, error, loading, reload } = useLoad(() => adminCommunityApi.list(filter || undefined), [filter]);
+  return (
+    <div className="space-y-4">
+      <Notice tone="neutral">
+        Approving a report does not publish the scam. Confirm the <strong>indicator</strong> (the link, number or account) separately: only confirmed
+        indicators are used to warn people. Personal details are removed from public summaries automatically.
+      </Notice>
+      <SegmentedControl label="Report filter" value={filter} onChange={setFilter} options={COMMUNITY_FILTERS.map((f) => ({ value: f.value, label: f.label }))} />
+      {data && (
+        <p className="text-[13px] text-ink-muted">
+          {data.counts.submitted} awaiting review · {data.counts.escalated} escalated · {data.counts.needs_info} waiting for the reporter
+        </p>
+      )}
+      {!data ? (
+        <LoadState loading={loading} error={error} onRetry={reload} />
+      ) : data.reports.length === 0 ? (
+        <Card>
+          <EmptyState icon={Users} title="Nothing here" description="Reports submitted from the Community page appear here for review." />
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {data.reports.map((r) => (
+            <CommunityReportCard key={r.id} r={r} ask={ask} onChanged={reload} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CommunityReportCard({ r, ask, onChanged }: { r: AdminCommunityReport; ask: (req: ReasonRequest) => void; onChanged: () => void }) {
+  const [summary, setSummary] = useState(r.publicSummary ?? r.suggestedSummary);
+  const [note, setNote] = useState(r.moderatorNote ?? '');
+  const [dupOf, setDupOf] = useState('');
+  const [images, setImages] = useState<string[] | null>(null);
+  const [imgError, setImgError] = useState<string | null>(null);
+  const open = ['submitted', 'needs_info', 'escalated'].includes(r.status);
+
+  const showEvidence = async () => {
+    setImgError(null);
+    try {
+      setImages(await Promise.all(Array.from({ length: r.evidenceFiles }, (_, n) => communityApi.evidenceUrl(r.id, n, true))));
+    } catch (e) {
+      setImgError(e instanceof Error ? e.message : 'The screenshots could not be loaded.');
+    }
+  };
+  useEffect(() => () => images?.forEach((u) => URL.revokeObjectURL(u)), [images]);
+
+  const decide = (decision: string, label: string, tone: 'primary' | 'danger' = 'primary', description?: ReactNode) =>
+    ask({
+      title: `${label}: ${REPORT_CATEGORY_LABEL[r.category] ?? r.category}`,
+      description,
+      confirmLabel: label,
+      tone,
+      run: async (reason) => {
+        await adminCommunityApi.reviewReport(r.id, {
+          decision,
+          reason,
+          publicSummary: decision === 'approve' && r.visibility === 'public' ? summary : undefined,
+          noteToReporter: note.trim() || undefined,
+          duplicateOf: decision === 'duplicate' ? dupOf.trim() : undefined,
+        });
+        onChanged();
+      },
+    });
+  const decideIndicator = (decision: 'confirm' | 'reject' | 'reopen', label: string, tone: 'primary' | 'danger' = 'primary') =>
+    r.indicator &&
+    ask({
+      title: `${label}: ${r.indicator.value}`,
+      description:
+        decision === 'confirm'
+          ? 'ChekueIT will flag this as a confirmed scam whenever anyone checks it, and list it on the public community dashboard.'
+          : decision === 'reject'
+          ? 'It will not be used as evidence, however many people report it.'
+          : undefined,
+      confirmLabel: label,
+      tone,
+      run: async (reason) => {
+        await adminCommunityApi.reviewIndicator(r.indicator!.id, decision, reason);
+        onChanged();
+      },
+    });
+  const ban = () =>
+    ask({
+      title: `Stop ${r.reporter.email} from reporting`,
+      description: 'Their account keeps working; they can no longer submit community reports.',
+      confirmLabel: 'Restrict reporting',
+      tone: 'danger',
+      run: async (reason) => {
+        await adminCommunityApi.ban(r.reporter.id, reason);
+        onChanged();
+      },
+    });
+  const unban = () =>
+    ask({
+      title: `Allow ${r.reporter.email} to report again`,
+      confirmLabel: 'Lift restriction',
+      run: async (reason) => {
+        await adminCommunityApi.unban(r.reporter.id, reason);
+        onChanged();
+      },
+    });
+
+  return (
+    <Card className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[15px] font-semibold text-ink">{REPORT_CATEGORY_LABEL[r.category] ?? r.category}</p>
+          <p className="text-[13px] text-ink-muted">
+            {new Date(r.createdAtIso).toLocaleString()} · {r.visibility === 'public' ? 'Reporter allowed a public summary' : 'Private'} ·{' '}
+            <span className="font-mono">{r.id}</span>
+          </p>
+        </div>
+        <Badge tone={r.status === 'approved' ? 'low' : r.status === 'rejected' ? 'critical' : r.status === 'escalated' ? 'high' : 'moderate'}>
+          {REPORT_STATUS_LABEL[r.status] ?? r.status}
+        </Badge>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-2 text-[13px]">
+        <div className="space-y-2 min-w-0">
+          {r.subject && (
+            <div>
+              <div className="text-xs font-semibold text-ink-muted">{r.subjectKind ? KIND_LABEL[r.subjectKind] : 'Subject'}</div>
+              <p className="font-mono text-ink wrap-anywhere">{r.subject}</p>
+            </div>
+          )}
+          <div>
+            <div className="text-xs font-semibold text-ink-muted">What happened</div>
+            <p className="text-ink wrap-anywhere whitespace-pre-wrap">{r.description}</p>
+          </div>
+          {r.evidenceText && (
+            <div>
+              <div className="text-xs font-semibold text-ink-muted">Message / text</div>
+              <p className="text-ink-muted wrap-anywhere whitespace-pre-wrap">{r.evidenceText}</p>
+            </div>
+          )}
+          {r.evidenceFiles > 0 && (
+            <div className="space-y-2">
+              {!images && <Button size="sm" variant="ghost" onClick={showEvidence}>Show {r.evidenceFiles} screenshot(s) (logged)</Button>}
+              {imgError && <p className="text-xs text-risk-critical-ink">{imgError}</p>}
+              {images && (
+                <div className="flex flex-wrap gap-2">
+                  {images.map((u, i) => (
+                    <a key={u} href={u} target="_blank" rel="noreferrer">
+                      <img src={u} alt={`Evidence ${i + 1}`} className="h-28 rounded-xl border border-line object-cover" />
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="space-y-2 min-w-0">
+          <div className="rounded-2xl bg-sunken p-3">
+            <div className="text-xs font-semibold text-ink-muted">Indicator</div>
+            {r.indicator ? (
+              <>
+                <p className="font-mono text-ink wrap-anywhere">{r.indicator.value}</p>
+                <p className="text-xs text-ink-muted">
+                  {INDICATOR_STATUS_LABEL[r.indicator.status] ?? r.indicator.status} · {r.indicator.reports} report(s) from {r.indicator.reporters} reporter(s)
+                </p>
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {['unreviewed', 'corroborated'].includes(r.indicator.status) && (
+                    <>
+                      <Button size="sm" variant="primary" onClick={() => decideIndicator('confirm', 'Confirm as scam')} disabled={r.status !== 'approved'} title={r.status !== 'approved' ? 'Approve this report first' : undefined}>
+                        Confirm as scam
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => decideIndicator('reject', 'Mark not a scam', 'danger')}>Not a scam</Button>
+                    </>
+                  )}
+                  {['confirmed', 'rejected'].includes(r.indicator.status) && (
+                    <Button size="sm" variant="ghost" onClick={() => decideIndicator('reopen', 'Reopen indicator')}>Reopen</Button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="text-xs text-ink-faint">No identifier to group or confirm.</p>
+            )}
+          </div>
+          <div className="rounded-2xl bg-sunken p-3">
+            <div className="text-xs font-semibold text-ink-muted">Reporter</div>
+            <p className="text-ink wrap-anywhere">{r.reporter.email}</p>
+            <p className="text-xs text-ink-muted">
+              {r.reporter.total} report(s), {r.reporter.rejected} rejected{r.reporter.banned ? ' · restricted from reporting' : ''}
+            </p>
+            <div className="mt-2">
+              {r.reporter.banned ? (
+                <Button size="sm" variant="ghost" onClick={unban}>Lift restriction</Button>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={ban}>Restrict reporting</Button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {open && (
+        <div className="grid gap-3 md:grid-cols-2">
+          {r.visibility === 'public' && (
+            <Field label="Public summary" htmlFor={`sum-${r.id}`} hint="Shown on the community dashboard if approved. Emails, phone and account numbers are removed on save.">
+              <Textarea id={`sum-${r.id}`} rows={3} maxLength={600} value={summary} onChange={(e) => setSummary(e.target.value)} />
+            </Field>
+          )}
+          <Field label="Note to the reporter" htmlFor={`note-${r.id}`} optional hint="Required when asking for more information.">
+            <Textarea id={`note-${r.id}`} rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+        </div>
+      )}
+
+      {r.moderatorNote && !open && <p className="text-[13px] text-ink-muted">Note to reporter: {r.moderatorNote}</p>}
+      {r.duplicateOf && <p className="text-[13px] text-ink-muted">Duplicate of <span className="font-mono">{r.duplicateOf}</span></p>}
+
+      <div className="flex flex-wrap items-center gap-2">
+        {open && (
+          <>
+            <Button size="sm" variant="primary" onClick={() => decide('approve', 'Approve report')}>Approve</Button>
+            <Button size="sm" variant="ghost" onClick={() => decide('reject', 'Reject report', 'danger')}>Reject</Button>
+            {r.status !== 'needs_info' && <Button size="sm" variant="ghost" onClick={() => decide('request_info', 'Ask for more information')} disabled={!note.trim()}>Ask for info</Button>}
+            {r.status !== 'escalated' && <Button size="sm" variant="ghost" onClick={() => decide('escalate', 'Escalate report')}>Escalate</Button>}
+            <Input aria-label="Original report id" placeholder="crp_… (original)" value={dupOf} onChange={(e) => setDupOf(e.target.value)} className="w-48" />
+            <Button size="sm" variant="ghost" onClick={() => decide('duplicate', 'Mark as duplicate')} disabled={!/^crp_[a-f0-9]{20}$/.test(dupOf.trim())}>Duplicate</Button>
+          </>
+        )}
+        {r.status === 'approved' && <Button size="sm" variant="ghost" onClick={() => decide('reject', 'Withdraw approval', 'danger')}>Withdraw approval</Button>}
+      </div>
+    </Card>
   );
 }
 
@@ -2556,6 +2802,7 @@ function AdminPanel({
         {tab === 'users' && <UsersTab can={can} currentUid={currentUid} ask={setRequest} />}
         {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}
         {tab === 'issuers' && <IssuerProfilesTab can={can} ask={setRequest} />}
+        {tab === 'community' && <CommunityTab ask={setRequest} />}
         {tab === 'verifications' && <VerificationsTab can={can} ask={setRequest} />}
         {tab === 'plans' && <PlansTab can={can} ask={setRequest} />}
         {tab === 'billing' && <BillingTab can={can} ask={setRequest} />}

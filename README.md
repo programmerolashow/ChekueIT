@@ -56,6 +56,87 @@ Organisations teach ChekueIT how to recognise their own documents.
 - A repeat scan of the same code within 5 minutes reuses the saved result, and a guard stops a second request while one is in flight.
 - The panel shows real timings measured on the device: camera start, time to decode, average decode time and assessment time.
 - Signed issuer codes are recognised and verified before any URL analysis.
+- **Payload parsing** (`src/server/qrPayload.ts`):
+  - NQR / EMVCo merchant codes: merchant, city, amount in NGN, static or dynamic code, and a CRC checksum check, so an edited code is flagged.
+  - Wi-Fi codes: the password is masked, and open or WEP networks are warned about.
+  - Also parsed: contact cards, crypto/UPI/payto payment URIs, and tel/sms/mailto.
+- **Plain-language QR verdicts**: No known threats detected, Suspicious destination, Known malicious destination, Redirect requires further inspection, Unsupported QR payload, and Unable to verify. "No known threats" is never presented as "safe".
+
+#### 3. Lookalike / brand-impersonation detection (shared with the coming Identity Checker)
+
+- `src/server/identity/lookalike.ts` checks hostnames against a curated list of official domains: Nigerian banks, fintechs, government agencies, universities and telcos, plus major global brands.
+- It also checks against the domains of every **ChekueIT-verified organisation** (`verifiedBrands.ts`), so a site imitating a verified issuer is caught too.
+- It detects:
+  - homoglyphs (Cyrillic/Greek letters, digit swaps, `rn`→`m`), including punycode;
+  - typosquats (Damerau–Levenshtein distance);
+  - brand + lure words (`gtbank-verify`);
+  - a brand name placed in the subdomain of an unrelated domain;
+  - the same name on a different domain ending.
+- An official domain is never flagged, and every match is worded as evidence of imitation, not proof of fraud.
+- It runs automatically in every link and QR check.
+
+#### 4. Identity & Impersonation Checker (`#/identity`, `POST /api/analyze/identity`)
+
+- **Inputs**: a website, a sender's email (including its display name), the organisation they claim to be, and the message itself.
+- **Evidence gathered**:
+  - official-domain match (curated list + ChekueIT-verified organisations);
+  - lookalike analysis;
+  - RDAP registration age;
+  - first public certificate (crt.sh certificate transparency);
+  - threat feeds;
+  - free-mail accounts posing as organisations;
+  - display-name/domain mismatches;
+  - MX records;
+  - scam language (OTP/PIN requests, upfront fees, payments to personal accounts, gift cards/crypto, pressure, secrecy, paid job offers).
+- **Results**: Confirmed official, Unverified, Suspicious, or Likely impersonation, with a confidence level, the evidence behind it, next steps, and what the check *cannot* establish.
+  - It never claims to verify a social-media account.
+  - It never calls something fraud on similarity or missing information alone.
+- Metered as a link check. Deterministic: no AI.
+
+Tests: `npm run test:identity` (46) and `npm run test:qr` (24).
+
+#### 5. Community Scam Reporting Network (`#/community`)
+
+- **Report**:
+  - Signed-in users report links, websites, phone numbers, emails, accounts, payment accounts, messages, fake jobs and QR codes.
+  - They can attach up to 3 screenshots, stored in a **private Cloudflare R2 bucket** (`EVIDENCE_BUCKET`). The server checks the real image type, and only the reporter and moderators can open them.
+  - Reporters choose whether a report is private or public.
+  - Limits: 10 reports a day, and one report per identifier per reporter every 30 days.
+- **Grouping**: reports about the same thing are normalised into one indicator, however they were written (`0803…` = `+234803…`, `WWW.X.com/login/?utm` = `x.com/login`).
+- **No report becomes intelligence on its own**:
+  1. `unreviewed`.
+  2. `corroborated`: 3 or more distinct reporters. Raised automatically; it only moves the indicator up the review queue.
+  3. `confirmed`: a moderator confirms it after approving a report that someone else submitted.
+  - Only **confirmed** indicators feed the link, QR and identity checks, as the provider "ChekueIT Community". Corroborated ones are shown but never scored, and finding nothing never counts as "safe".
+- **Moderation** (Administration → Community reports, permission `threats.manage`):
+  - Decisions: approve, reject, duplicate, ask for info (with a note to the reporter), escalate, withdraw an approval.
+  - Moderators can confirm, reject or reopen indicators, and restrict abusive reporters without suspending their account.
+  - Every decision needs a reason and goes to the audit log, and viewing evidence is logged too.
+  - Moderators cannot review their own reports.
+- **Public dashboard** (`GET /api/community/dashboard`, no sign-in): totals, top categories, weekly trend, confirmed indicators, and approved summaries written by moderators. Emails, phone, account and card numbers are removed automatically. No reporter identity, private report or unconfirmed identifier is ever exposed.
+- **Migration** `0016_community_reports.sql`. Demo data: `npx tsx scripts/community-demo.mts seed --confirm-host=<hackathon db host>` adds three fictional `[DEMO]` reporters on `.invalid` emails; `unseed` removes them.
+- **Before deploying**, create the bucket: `npx wrangler r2 bucket create chekueit-evidence`. Local dev emulates it automatically.
+
+Tests: `npm run test:community` (27).
+
+#### 6. Sentry, the ChekueIT Assistant (right-side panel)
+
+- **Opening it**: click the Sentry bot button (bottom right) on any page. Sentry opens as a panel docked on the right on desktop, or full screen on phones. Click Sentry in the panel header, the close button or Esc to collapse it. Whether it is open is remembered.
+- **What it does**: paste a link, a message, an email address or a photo of a QR code (decoded in the browser). Sentry picks the right existing check, runs it through the same services and daily quota as the check pages (each check is metered), and explains the result.
+  - Link and QR content go to the link analyser, so community-confirmed scams are flagged.
+  - Email addresses and websites go to the identity checker.
+  - Pasted offers and messages go to the message red-flag check.
+- **Evidence first**: verdicts, scores and findings shown in a card come from the check's own report, with its reference ID and a link to the full check page. The AI only plans which check to run and writes the explanation. It may target only something the user actually sent, and user text is treated as data, so prompt-injection attempts are ignored.
+- **When the AI is unavailable** (no key, quota or rate limit): Sentry still runs the checks, routes requests by rules, gives built-in safety guidance (reporting, "I already clicked", fake bank alerts), and says that its explanation is a standard reply.
+- **Conversations**: signed-in users' conversations are saved (`assistant_conversations` / `assistant_messages`, migration `0017`) and can be reopened or deleted from the history view. Guest chats are never stored.
+- **Channels**: the orchestration (`src/server/assistant/sentry.ts`) does not depend on the web UI, and the `channel` column reserves `whatsapp`. **WhatsApp is shown as "Coming soon" only: there is no WhatsApp integration.**
+- API: `POST /api/assistant/message`; `GET/DELETE /api/data/assistant/conversations[/:id]`.
+
+Tests: `npm run test:sentry` (17).
+
+#### Fix: dead domains are no longer scored as SSRF blocks
+
+A domain that does not resolve used to score +85 as "SSRF blocked". It is now a low "Website could not be reached" factor: threat feeds and RDAP still run, and the result is never shown as safe. Real private-network targets are still blocked.
 
 #### Demo kit (fictional issuer)
 
@@ -89,7 +170,7 @@ The sample receipts are:
 
 ### Not built yet (planned in `docs/audit/hackathon-expansion-audit.md`)
 
-Identity and impersonation checker, community scam reports, ChekueIT Assistant (WhatsApp shown as "coming soon" only), the Chrome Browser Guard extension, and the PWA/share target. None of these exist in the code yet.
+The Chrome Browser Guard extension and the PWA/share target. None of these exist in the code yet.
 
 ---
 
