@@ -44,7 +44,7 @@ export interface OrganizationDoc {
   sector: string;
   orgType?: string;
   /** Records only confirm documents once ChekueIT has verified the organisation. */
-  verificationStatus?: 'pending' | 'info_requested' | 'verified' | 'rejected' | 'suspended';
+  verificationStatus?: 'pending' | 'under_review' | 'info_requested' | 'verified' | 'rejected' | 'suspended' | 'revoked';
   website?: string;
   contactEmail?: string;
   reviewReason?: string;

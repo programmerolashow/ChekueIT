@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { humanizeCode } from '../lib/labels';
+import { adminIssuerApi, type AdminIssuerProfile } from '../lib/issuerApi';
 import {
   BUSINESS_USES,
   DEVELOPER_INTENTS,
@@ -57,6 +58,7 @@ import {
   UserCheck,
   Wallet,
   Chart,
+  Checklist,
   FileText,
   type IconComponent,
 } from './ui/icons';
@@ -83,12 +85,13 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'users' | 'organisations' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
+type TabId = 'overview' | 'users' | 'organisations' | 'issuers' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
   { id: 'users', label: 'Users', Icon: UserCheck, permission: 'users.read' },
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
+  { id: 'issuers', label: 'Issuer profiles', Icon: Checklist, permission: 'organisations.read' },
   { id: 'verifications', label: 'Verifications', Icon: ShieldCheck, permission: 'verifications.read' },
   { id: 'plans', label: 'Plans & limits', Icon: Wallet, permission: 'billing.read' },
   { id: 'billing', label: 'Billing', Icon: Chart, permission: 'billing.read' },
@@ -121,6 +124,8 @@ const ORG_TYPE_LABEL: Record<string, string> = {
 
 const ORG_STATUS: Record<AdminOrg['verificationStatus'], { label: string; tone: Tone }> = {
   pending: { label: 'Pending review', tone: 'moderate' },
+  under_review: { label: 'Under review', tone: 'brand' },
+  revoked: { label: 'Revoked', tone: 'critical' },
   info_requested: { label: 'Info requested', tone: 'elevated' },
   verified: { label: 'Verified', tone: 'low' },
   rejected: { label: 'Rejected', tone: 'critical' },
@@ -858,6 +863,7 @@ const ORG_FILTERS = [
   { value: 'verified', label: 'Verified' },
   { value: 'rejected', label: 'Rejected' },
   { value: 'suspended', label: 'Suspended' },
+  { value: 'revoked', label: 'Revoked' },
   { value: 'all', label: 'All' },
 ] as const;
 
@@ -868,11 +874,12 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
   const { data, error, loading, reload } = useLoad(async () => {
     const cat = category !== 'all' ? `&category=${category}` : '';
     if (filter === 'queue') {
-      const [p, i] = await Promise.all([
+      const [p, u, i] = await Promise.all([
         adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=pending&limit=100${cat}`),
+        adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=under_review&limit=100${cat}`),
         adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=info_requested&limit=100${cat}`),
       ]);
-      const all = [...p.organizations, ...i.organizations];
+      const all = [...p.organizations, ...u.organizations, ...i.organizations];
       return { organizations: all, total: all.length, limit: 200, offset: 0 };
     }
     return adminApi<{ organizations: AdminOrg[]; total: number; limit: number; offset: number }>(
@@ -901,16 +908,20 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
     const approveOk =
       can('organisations.approve') && ((o.orgType !== 'educational_institution' && o.accountCategory !== 'institution') || can('institutions.manage'));
     const out: ReactNode[] = [];
-    if (['pending', 'info_requested', 'rejected'].includes(o.verificationStatus) && approveOk)
-      out.push(<Button key="a" size="sm" variant="primary" onClick={() => decide(o, 'approve', 'Approve')}>Approve</Button>);
-    if (o.verificationStatus === 'pending' && can('organisations.review'))
-      out.push(<Button key="i" size="sm" onClick={() => decide(o, 'request_info', 'Request info')}>Request info</Button>);
     if (['pending', 'info_requested'].includes(o.verificationStatus) && can('organisations.review'))
+      out.push(<Button key="sr" size="sm" onClick={() => decide(o, 'start_review', 'Start review')}>Start review</Button>);
+    if (['pending', 'under_review', 'info_requested', 'rejected'].includes(o.verificationStatus) && approveOk)
+      out.push(<Button key="a" size="sm" variant="primary" onClick={() => decide(o, 'approve', 'Approve')}>Approve</Button>);
+    if (['pending', 'under_review'].includes(o.verificationStatus) && can('organisations.review'))
+      out.push(<Button key="i" size="sm" onClick={() => decide(o, 'request_info', 'Request info')}>Request info</Button>);
+    if (['pending', 'under_review', 'info_requested'].includes(o.verificationStatus) && can('organisations.review'))
       out.push(<Button key="r" size="sm" variant="ghost" onClick={() => decide(o, 'reject', 'Reject', 'danger')}>Reject</Button>);
     if (o.verificationStatus === 'verified' && can('organisations.approve'))
       out.push(<Button key="s" size="sm" variant="ghost" onClick={() => decide(o, 'suspend', 'Suspend', 'danger')}>Suspend</Button>);
     if (o.verificationStatus === 'suspended' && can('organisations.approve'))
       out.push(<Button key="re" size="sm" onClick={() => decide(o, 'reactivate', 'Reactivate')}>Reactivate</Button>);
+    if (['verified', 'suspended'].includes(o.verificationStatus) && can('organisations.approve'))
+      out.push(<Button key="rv" size="sm" variant="ghost" onClick={() => decide(o, 'revoke', 'Revoke issuer approval', 'danger')}>Revoke</Button>);
     return out;
   };
 
@@ -979,6 +990,118 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
           </div>
           <Pager total={data.total} limit={data.limit} offset={data.offset} onChange={setOffset} />
         </>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------- Issuer profiles */
+
+const PROFILE_FILTERS = [
+  { value: 'submitted', label: 'Awaiting review' },
+  { value: 'approved', label: 'Live' },
+  { value: 'rejected', label: 'Changes requested' },
+  { value: 'suspended', label: 'Suspended' },
+  { value: '', label: 'All' },
+] as const;
+
+const RULE_KIND_LABEL: Record<string, string> = {
+  field_pattern: 'Field format',
+  value_in_list: 'Accepted values',
+  text_present: 'Required wording',
+  signed_qr_required: 'Signed QR required',
+};
+
+function IssuerProfilesTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const [filter, setFilter] = useState<(typeof PROFILE_FILTERS)[number]['value']>('submitted');
+  const { data, error, loading, reload } = useLoad(() => adminIssuerApi.list(filter || undefined), [filter]);
+  const decide = (p: AdminIssuerProfile, decision: 'approve' | 'reject' | 'suspend' | 'reinstate', label: string, tone: 'primary' | 'danger' = 'primary') =>
+    ask({
+      title: `${label}: ${p.organizationName} · ${p.name}`,
+      description:
+        decision === 'approve'
+          ? 'The current definition becomes the live version used when documents claim to come from this issuer. Later edits need a new review.'
+          : decision === 'suspend'
+          ? 'Documents stop being checked against this profile until it is reinstated.'
+          : undefined,
+      confirmLabel: label,
+      tone,
+      run: async (reason) => {
+        await adminIssuerApi.review(p.id, decision, reason);
+        reload();
+      },
+    });
+  return (
+    <div className="space-y-4">
+      <SegmentedControl label="Profile filter" value={filter} onChange={setFilter} options={PROFILE_FILTERS.map((f) => ({ value: f.value, label: f.label }))} />
+      {!data ? (
+        <LoadState loading={loading} error={error} onRetry={reload} />
+      ) : data.profiles.length === 0 ? (
+        <Card>
+          <EmptyState icon={Checklist} title="Nothing here" description="Organisations submit verification profiles from their portal. They appear here for review." />
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {data.profiles.map((p) => (
+            <Card key={p.id} className="space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[15px] font-semibold text-ink">{p.organizationName} · {p.name}</p>
+                  <p className="text-[13px] text-ink-muted">
+                    {p.documentCategory} · organisation {p.organizationStatus.replace('_', ' ')} · {p.activeKeys} active key(s) · used {p.uses} time(s)
+                    {p.approvedVersion > 0 && ` · live version ${p.approvedVersion}`}
+                  </p>
+                </div>
+                <Badge tone={p.status === 'approved' ? 'low' : p.status === 'submitted' ? 'moderate' : p.status === 'suspended' ? 'critical' : 'high'}>{p.status}</Badge>
+              </div>
+              <div className="grid gap-3 md:grid-cols-3 text-[13px]">
+                <div>
+                  <div className="text-xs font-semibold text-ink-muted mb-1">Names and domains</div>
+                  <p className="text-ink wrap-anywhere">{p.definition.aliases.join(', ')}</p>
+                  <p className="text-ink-faint wrap-anywhere">{p.definition.domains.join(', ') || 'No domains'}</p>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-ink-muted mb-1">Fields</div>
+                  <ul className="space-y-0.5">
+                    {p.definition.fields.map((f) => (
+                      <li key={f.key} className="text-ink">
+                        {f.label} {f.required && <span className="text-ink-faint">(required)</span>} {f.signedClaim && <span className="font-mono text-ink-faint">signed: {f.signedClaim}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-ink-muted mb-1">Rules</div>
+                  <ul className="space-y-0.5">
+                    {p.definition.rules.map((r) => (
+                      <li key={r.id} className="text-ink">
+                        {RULE_KIND_LABEL[r.kind]}: <span className="text-ink-muted wrap-anywhere">{r.kind === 'field_pattern' ? <code className="font-mono">{r.pattern}</code> : r.kind === 'value_in_list' ? r.values.join(', ') : r.kind === 'text_present' ? r.text : 'yes'}</span>{' '}
+                        <span className="text-ink-faint">({r.severity})</span>
+                      </li>
+                    ))}
+                    {p.definition.rules.length === 0 && <li className="text-ink-faint">No rules</li>}
+                  </ul>
+                </div>
+              </div>
+              {p.hasUnapprovedChanges && <p className="text-[13px] text-risk-elevated-ink">The draft differs from the live version shown to users.</p>}
+              {p.reviewReason && <p className="text-[13px] text-ink-muted">Last decision: {p.reviewReason}</p>}
+              <div className="flex flex-wrap gap-2">
+                {p.status === 'submitted' && can('organisations.approve') && (
+                  <Button size="sm" variant="primary" onClick={() => decide(p, 'approve', 'Approve profile')} disabled={p.organizationStatus !== 'verified'}>Approve</Button>
+                )}
+                {p.status === 'submitted' && can('organisations.review') && (
+                  <Button size="sm" variant="ghost" onClick={() => decide(p, 'reject', 'Request changes', 'danger')}>Request changes</Button>
+                )}
+                {['approved', 'submitted'].includes(p.status) && can('organisations.approve') && (
+                  <Button size="sm" variant="ghost" onClick={() => decide(p, 'suspend', 'Suspend profile', 'danger')}>Suspend</Button>
+                )}
+                {p.status === 'suspended' && p.approvedVersion > 0 && can('organisations.approve') && (
+                  <Button size="sm" onClick={() => decide(p, 'reinstate', 'Reinstate profile')}>Reinstate</Button>
+                )}
+              </div>
+            </Card>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -2432,6 +2555,7 @@ function AdminPanel({
         {tab === 'overview' && <OverviewTab onOpen={setTab} />}
         {tab === 'users' && <UsersTab can={can} currentUid={currentUid} ask={setRequest} />}
         {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}
+        {tab === 'issuers' && <IssuerProfilesTab can={can} ask={setRequest} />}
         {tab === 'verifications' && <VerificationsTab can={can} ask={setRequest} />}
         {tab === 'plans' && <PlansTab can={can} ask={setRequest} />}
         {tab === 'billing' && <BillingTab can={can} ask={setRequest} />}

@@ -5,12 +5,49 @@ import type { UnifiedVerificationRecord } from '../../types/security';
 import { AlertCircle, Camera, FileUp, Flashlight, FlashlightOn, Image, QrCode, TextField, X } from '../ui/icons';
 import { Button, cx, Field, Input, Notice, SegmentedControl, Textarea } from '../ui/primitives';
 import { AnalysisProgress, ContextDisclosure, Dropzone } from './ScanShared';
-import { useQrCamera } from './useQrCamera';
+import { useQrCamera, type QrScanMetrics } from './useQrCamera';
+import { getAuthToken } from '../../lib/auth';
+import { Badge } from '../ui/primitives';
+import { KeyRound, ShieldAlert, ShieldCheck } from '../ui/icons';
 import type { SaveReportFn } from './UrlScanPanel';
 
 type Mode = 'camera' | 'image' | 'pdf' | 'text';
 
 const QR_STEPS = ['Decoded on your device. Nothing was opened.', 'Tracing the destination and redirects', 'Comparing it with the stated purpose'];
+
+/** A code checked this recently is not re-analysed: the saved result is shown again. */
+const REUSE_MS = 5 * 60 * 1000;
+const SIGNED_PREFIX = 'CHKV1:';
+
+interface IssuerCodeResult {
+  status: 'valid' | 'invalid' | 'unknown_key' | 'revoked_key' | 'malformed' | 'absent';
+  kid: string | null;
+  organizationName: string | null;
+  claims: Record<string, string> | null;
+  profileName: string | null;
+  checkedMs: number;
+}
+
+async function checkIssuerCode(payload: string): Promise<IssuerCodeResult> {
+  const token = await getAuthToken().catch(() => null);
+  const res = await fetch('/api/analyze/issuer-code', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ payload }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { result?: IssuerCodeResult; error?: string };
+  if (!res.ok || !data.result) throw new Error(data.error || 'The verification code could not be checked.');
+  return data.result;
+}
+
+const ISSUER_CODE_COPY: Record<IssuerCodeResult['status'], { title: string; tone: 'low' | 'critical' | 'elevated'; text: (r: IssuerCodeResult) => string }> = {
+  valid: { title: 'Signed by a verified issuer', tone: 'low', text: (r) => `This code was signed by ${r.organizationName}, an issuer ChekueIT has verified. Compare the signed details below with the document you were given: if any differ, the document was changed.` },
+  invalid: { title: 'Signature does not match', tone: 'critical', text: (r) => `The code claims to come from ${r.organizationName ?? 'a registered issuer'}, but its signature does not verify. The code was altered or forged.` },
+  revoked_key: { title: 'Signed with a revoked key', tone: 'critical', text: (r) => `${r.organizationName ?? 'The issuer'} has revoked the key that signed this code. Do not rely on it.` },
+  unknown_key: { title: 'Unknown signer', tone: 'elevated', text: () => 'This looks like a ChekueIT verification code, but no issuer ChekueIT has verified registered the key that signed it. Treat it as unproven.' },
+  malformed: { title: 'Damaged verification code', tone: 'elevated', text: () => 'The code is not a valid signed token. It may be damaged or imitated.' },
+  absent: { title: 'No signature', tone: 'elevated', text: () => 'No signature was found.' },
+};
 
 function defaultMode(): Mode {
   const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
@@ -39,21 +76,50 @@ export function QrScanPanel({
   const [parsing, setParsing] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [issuerCode, setIssuerCode] = useState<IssuerCodeResult | null>(null);
+  const [timing, setTiming] = useState<{ scan?: QrScanMetrics; assessMs?: number } | null>(null);
+  const recentRef = useRef(new Map<string, { record: UnifiedVerificationRecord; at: number }>());
+  const inFlightRef = useRef<string | null>(null);
 
   const effectivePurpose = purpose === '__custom' ? customPurpose.trim() : purpose;
 
-  const inspect = async (payload: string) => {
+  const inspect = async (payload: string, scan?: QrScanMetrics) => {
     const p = payload.trim();
     if (!p) return;
     setError(null);
+    setInfo(null);
+    setIssuerCode(null);
+    const key = `${p}\n${effectivePurpose}\n${expectedDomain.trim().toLowerCase()}`;
+    // One request per code: ignore repeat triggers while it runs, reuse a recent result.
+    if (inFlightRef.current === key) return;
+    const recent = recentRef.current.get(key);
+    if (recent && Date.now() - recent.at < REUSE_MS) {
+      setInfo(`This code was checked ${Math.round((Date.now() - recent.at) / 1000)} s ago, so that result is shown instead of checking again.`);
+      setTiming({ scan, assessMs: 0 });
+      onResult(recent.record);
+      return;
+    }
+    inFlightRef.current = key;
     setAnalyzing(true);
+    const t0 = performance.now();
     try {
+      if (p.startsWith(SIGNED_PREFIX)) {
+        // Issuer-signed codes are verified cryptographically, never opened as links.
+        const r = await checkIssuerCode(p);
+        setIssuerCode(r);
+        setTiming({ scan, assessMs: Math.round(performance.now() - t0) });
+        return;
+      }
       const report = await requestUrlAnalysis(p, { intendedPurpose: effectivePurpose, expectedDomain, source: 'qr' }, authToken);
       const saved = await onSaveReport('qr', `QR: ${report.destinationDomain || p.slice(0, 60)}`, report);
+      recentRef.current.set(key, { record: saved, at: Date.now() });
+      setTiming({ scan, assessMs: Math.round(performance.now() - t0) });
       onResult(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'QR inspection failed.');
     } finally {
+      inFlightRef.current = null;
       setAnalyzing(false);
     }
   };
@@ -62,10 +128,10 @@ export function QrScanPanel({
   const inspectRef = useRef(inspect);
   inspectRef.current = inspect;
 
-  const camera = useQrCamera((payload) => {
+  const camera = useQrCamera((payload, metrics) => {
     setPayloads([payload]);
     setSelected(payload);
-    void inspectRef.current(payload);
+    void inspectRef.current(payload, metrics);
   });
 
   useEffect(() => {
@@ -335,6 +401,44 @@ export function QrScanPanel({
         <Notice tone="critical" icon={AlertCircle}>
           {error}
         </Notice>
+      )}
+
+      {info && <Notice tone="neutral">{info}</Notice>}
+
+      {issuerCode && (
+        <div className="rounded-2xl border border-line p-4 space-y-3" aria-live="polite">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-ink-faint">Issuer verification code</div>
+            <Badge tone={ISSUER_CODE_COPY[issuerCode.status].tone} icon={issuerCode.status === 'valid' ? ShieldCheck : ShieldAlert}>
+              {ISSUER_CODE_COPY[issuerCode.status].title}
+            </Badge>
+          </div>
+          <p className="text-sm text-ink leading-6">{ISSUER_CODE_COPY[issuerCode.status].text(issuerCode)}</p>
+          {issuerCode.claims && Object.keys(issuerCode.claims).length > 0 && (
+            <div className="rounded-xl bg-sunken px-3.5 py-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+                <KeyRound className="size-3.5" /> Signed details{issuerCode.profileName ? ` · ${issuerCode.profileName}` : ''} (key {issuerCode.kid})
+              </div>
+              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
+                {Object.entries(issuerCode.claims).map(([k, v]) => (
+                  <div key={k} className="contents">
+                    <dt className="text-ink-faint font-mono">{k}</dt>
+                    <dd className="text-ink font-mono break-all">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+          <p className="text-xs text-ink-faint">To check the whole document against the issuer's rules, upload it under Check a document.</p>
+        </div>
+      )}
+
+      {timing && (timing.scan || timing.assessMs !== undefined) && (
+        <p className="text-xs text-ink-faint tabular-nums">
+          {timing.scan?.cameraInitMs != null && `Camera ready in ${timing.scan.cameraInitMs} ms · `}
+          {timing.scan?.timeToDecodeMs != null && `decoded in ${timing.scan.timeToDecodeMs} ms (${timing.scan.engine === 'native' ? 'built-in detector' : 'jsQR'}, ${timing.scan.attempts} frame${timing.scan.attempts === 1 ? '' : 's'}) · `}
+          {timing.assessMs ? `checked in ${(timing.assessMs / 1000).toFixed(1)} s` : timing.assessMs === 0 ? 'reused a recent result' : ''}
+        </p>
       )}
 
       {analyzing && <AnalysisProgress steps={QR_STEPS} />}

@@ -1,0 +1,96 @@
+# ChekueIT: Verify Before You Trust
+
+## Hackathon manual (Kwara AI Summit 2.0)
+
+ChekueIT is a digital-safety and verification platform. It helps people and organisations check links, QR codes, documents, receipts and agreements before they trust them. This section explains what existed before the hackathon and what was added during it.
+
+### Stack
+
+- **Frontend**: React + Vite + Tailwind, using a hash router (`src/lib/router.ts`) and Solar icons.
+- **API**: Hono on Cloudflare Workers (`src/worker/*`), with analysis services in `src/server/*`.
+- **Data and sign-in**: Neon Postgres (`@neondatabase/serverless`) and Neon Auth (Better Auth, Google sign-in). There is no Firebase.
+- **AI**: Gemini through the shared layer `src/server/intel/ai.ts`. It returns structured JSON and reports quota errors as "AI unavailable".
+- **Hosting**: https://chekueit.olanrewajuillias.workers.dev. Deployment notes are in `docs/deployment/cloudflare.md`.
+
+### Features that existed before the hackathon
+
+| Area | What it does |
+|---|---|
+| **Check a link** (`#/url`) | Follows each redirect hop through an SSRF-safe path (5 hops, DNS validated per hop). It also runs structural and homograph signals and checks RDAP domain age. Threat intel comes from URLhaus, OpenPhish, Google Safe Browsing and VirusTotal. A provider that is not configured never counts as clean, and a "safe" result needs a minimum number of providers to agree. Gemini then explains the result. |
+| **Scan a QR code** (`#/qr`) | Reads a code from the camera, a photo or a PDF. Each payload is classified, and any URL inside goes through the link engine. |
+| **Check a document** (`#/documents`) | Checks magic bytes and file size and computes a real SHA-256 hash. The hash is looked up against records from verified issuers, and a revocation outranks a match. Gemini then does forensic OCR and field extraction. Every report is signed with an HMAC. |
+| **Agreements** (`#/agreements`) | Explains terms, privacy policies and contracts in plain English. Every quoted excerpt is matched against the source text, and the score is computed by the server. |
+| **History and results** | Shows past checks and the full detail of each signed report. |
+| **Organisations / institutions** | An organisation goes through admin review before it can issue documents. Once approved it can register authoritative document records and run bulk link checks. |
+| **Developers** | API keys, usage, a public `v1` API, a playground and an API portal. SDKs are in `sdks/`. |
+| **Super Admin** (`#/admin`) | Google sign-in plus a step-up password. Covers RBAC, users, organisation review, verifications, platform settings stored in the DB, an append-only audit log, and support. |
+| **Accounts** | Mandatory onboarding as personal, developer, business or institution. Features are gated per account type, and there is a guest sign-in prompt and a usage ledger. |
+
+### Added during the hackathon
+
+#### 1. Issuer Verification Network (flagship)
+
+Organisations teach ChekueIT how to recognise their own documents.
+
+- **Migration** `migrations/0015_issuer_network.sql` adds:
+  - two organisation states, `under_review` and `revoked`;
+  - the tables `issuer_profiles` (a draft definition plus an approved snapshot) and `issuer_signing_keys` (public keys only, EdDSA or ES256), plus supporting tables.
+  - At the time of this commit it has only been applied to the hackathon Neon branch.
+- **Engine** (`src/server/issuer/`):
+  - It matches the claimed issuer from the OCR text, then applies only **admin-approved** profiles from **verified** organisations.
+  - Rules are typed (required fields, formats, value lists, a signed-QR requirement, severity). No scripts are executed.
+  - Signed QR codes (`CHKV1:<compact JWS>`) are verified with WebCrypto against the issuer's registered public key, and the signed values are compared with the printed ones.
+  - Evidence ranks as follows, and the order is never inverted: issuer registry record > valid signature > pattern match. A pattern match alone is never presented as proof.
+  - Result classes: Issuer Confirmed, Digital Signature Valid, Issuer Pattern Matched, Inconclusive, Suspicious Indicators, Tampering Detected, Issuer Verification Failed.
+  - A document from an issuer with no profile is reported as **inconclusive, never as fraud**.
+- **Organisation portal** (`#/organization` → Issuer Verification Network): create profiles, define fields, variants and rules, register public keys, test draft rules against a sample document, and submit for review. Only the owner or an analyst can do this; a viewer has read-only access.
+- **Super Admin**: a new **Issuer profiles** tab. Admins approve profiles, request changes or suspend them, and can revoke an issuer. Every decision is written to the audit log.
+- **QR fast path**: `POST /api/analyze/issuer-code` checks a signed issuer code instantly. It uses no AI and no network fetch, and it is not metered.
+- **Reports** gain an issuer evidence panel (`src/components/issuer/IssuerEvidencePanel.tsx`) that shows what was actually verified.
+
+#### 2. QR scanner improvements
+
+- Uses the native `BarcodeDetector` where the browser has it, and falls back to jsQR otherwise.
+- jsQR decodes a cropped, downscaled viewfinder area on a reused canvas.
+- Only one decode runs at a time, and scanning pauses while the tab is hidden. Torch control is available where the device supports it.
+- A repeat scan of the same code within 5 minutes reuses the saved result, and a guard stops a second request while one is in flight.
+- The panel shows real timings measured on the device: camera start, time to decode, average decode time and assessment time.
+- Signed issuer codes are recognised and verified before any URL analysis.
+
+#### Demo kit (fictional issuer)
+
+"Kobokash Demo Fintech" is **fictional**. All receipts are synthetic, and no real company's branding or document standards are used.
+
+```bash
+npx tsx scripts/issuer-demo.mts keys                       # demo Ed25519 key pair (private key stays in demo/issuer-network/private/, gitignored)
+npx tsx scripts/issuer-demo.mts receipts                   # writes 5 sample receipts to demo/issuer-network/
+npx tsx scripts/issuer-demo.mts seed --owner-email <you> --stage pending|submitted|live   # hackathon Neon branch only
+npx tsx scripts/issuer-demo.mts check                      # verifies the receipts' signed codes against the DB
+npx tsx scripts/issuer-demo.mts unseed
+npm run test:issuer                                        # 23 deterministic engine tests
+```
+
+The sample receipts are:
+
+| File | What it shows |
+|---|---|
+| 1 | A genuine receipt: the signature is valid |
+| 2 | A genuine receipt in an older layout |
+| 3 | The amount was edited after signing: tampering detected |
+| 4 | Signed with an unregistered key |
+| 5 | No signed code: fails the issuer's requirement |
+
+#### Demo walkthrough
+
+1. A business user registers "Kobokash Demo Fintech", and the Super Admin approves it under Administration → Organisations.
+2. The organisation creates a "Transaction receipt" profile, with fields, two layout variants, a signed-QR rule and its public key. It tests the profile against receipt 1, then submits it.
+3. The Super Admin approves the profile under Administration → Issuer profiles.
+4. Under Check a document, upload receipts 1 to 5 and compare the evidence panels. Then scan the QR code on receipt 1 under Scan a QR code, which verifies instantly.
+
+### Not built yet (planned in `docs/audit/hackathon-expansion-audit.md`)
+
+Identity and impersonation checker, community scam reports, ChekueIT Assistant (WhatsApp shown as "coming soon" only), the Chrome Browser Guard extension, and the PWA/share target. None of these exist in the code yet.
+
+---
+
+Further documentation: `IMPLEMENTATION_ROADMAP.md`, `docs/accounts-and-onboarding.md`, `docs/deployment/cloudflare.md`, `sdks/README.md`.

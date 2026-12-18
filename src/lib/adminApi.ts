@@ -83,7 +83,7 @@ export interface AdminOrg {
   officialDomain: string;
   sector: string;
   orgType: string;
-  verificationStatus: 'pending' | 'info_requested' | 'verified' | 'rejected' | 'suspended';
+  verificationStatus: 'pending' | 'under_review' | 'info_requested' | 'verified' | 'rejected' | 'suspended' | 'revoked';
   accountCategory: 'business' | 'institution';
   displayName?: string;
   legalForm?: string;

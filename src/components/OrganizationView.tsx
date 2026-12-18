@@ -13,6 +13,7 @@ import {
 } from '../lib/storageService';
 import type { UnifiedVerificationRecord, UrlAnalysisReport, UserRole } from '../types/security';
 import { RiskScorePill, VerificationStatusBadge } from './StatusBadge';
+import { IssuerNetworkPanel } from './issuer/IssuerNetworkPanel';
 
 export function OrganizationView({
   uid,
@@ -453,6 +454,8 @@ export function OrganizationView({
         </div>
       </div>
 
+      {activeOrg && <IssuerNetworkPanel orgId={activeOrg.id} />}
+
       {/* Bulk URL Verification Runner */}
       <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-6 space-y-4">
         <div className="flex items-center gap-2">
@@ -546,6 +549,16 @@ const ORG_STATUS_COPY: Record<NonNullable<OrganizationDoc['verificationStatus']>
     label: 'Pending review',
     text: 'ChekueIT is reviewing this organization. Records can be registered once it is verified.',
     tone: 'bg-risk-moderate-soft text-risk-moderate-ink',
+  },
+  under_review: {
+    label: 'Under review',
+    text: 'A ChekueIT reviewer is checking this organization now.',
+    tone: 'bg-risk-moderate-soft text-risk-moderate-ink',
+  },
+  revoked: {
+    label: 'Issuer approval revoked',
+    text: 'ChekueIT revoked this organization’s issuer approval. Its records, profiles and keys no longer confirm documents.',
+    tone: 'bg-risk-critical-soft text-risk-critical-ink',
   },
   info_requested: {
     label: 'More information needed',
