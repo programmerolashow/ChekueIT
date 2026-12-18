@@ -20,6 +20,7 @@ import { validateUrlForSsrf } from './ssrf.ts';
 import { lookupRdapDomainAge, runThreatIntelligence } from './threatIntel.ts';
 import { findLookalike } from './identity/lookalike.ts';
 import { parseQrPayload, qrVerdict } from './qrPayload.ts';
+import { communityIntel } from './community/intel.ts';
 import { loadVerifiedBrands } from './identity/verifiedBrands.ts';
 
 const URL_SHORTENERS = new Set([
@@ -745,6 +746,12 @@ export async function analyzeUrl(params: {
     tlsInfo = tlsRes;
     rdapInfo = rdapRes;
     threatIntel = intelRes;
+    const community = await communityIntel([
+      { kind: 'url', value: httpResult.finalUrl },
+      { kind: 'domain', value: destinationDomain },
+      ...(initialParsed.toString() !== httpResult.finalUrl ? [{ kind: 'url' as const, value: initialParsed.toString() }, { kind: 'domain' as const, value: initialParsed.hostname }] : []),
+    ]);
+    if (community) threatIntel = [...threatIntel, community];
   } else {
     scoreFactors.push({
       factor: 'SSRF / Restricted Network Destination Blocked',

@@ -67,6 +67,7 @@ export const ShieldCheck = icon('ShieldCheckIcon', 'ShieldCheck');
 export const Lock = icon('LockKeyholeMinimalisticIcon', 'Lock');
 export const KeyRound = icon('KeyMinimalisticIcon', 'KeyRound');
 export const UserCheck = icon('UserCheckRoundedIcon', 'UserCheck');
+export const Users = icon('UsersGroupRoundedIcon', 'Users');
 
 // Actions
 export const ArrowRight = icon('ArrowRightIcon', 'ArrowRight');

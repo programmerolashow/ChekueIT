@@ -15,6 +15,7 @@ import { isHighOrCriticalRisk, RiskAlertToast, type RiskAlertItem } from './comp
 import { SettingsView, type ThemeMode } from './components/SettingsView';
 import { UrlCheckerView } from './components/UrlCheckerView';
 import { IdentityCheckerView } from './components/IdentityCheckerView';
+import { CommunityView } from './components/community/CommunityView';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
@@ -587,6 +588,8 @@ export default function App() {
             )}
 
             {activePage === 'identity' && <IdentityCheckerView />}
+
+            {activePage === 'community' && <CommunityView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 
             {activePage === 'agreements' && <AgreementsView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 

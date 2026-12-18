@@ -14,6 +14,7 @@ import {
   Settings,
   Shield,
   UserCheck,
+  Users,
   Wallet,
   type IconComponent,
 } from '../ui/icons';
@@ -37,6 +38,7 @@ export const NAV: Record<NavPage, NavItem> = {
   qr: { id: 'qr', label: 'Scan a QR code', short: 'QR', description: 'Camera, photo or PDF', Icon: QrCode },
   url: { id: 'url', label: 'Check a link', short: 'Link', description: 'Links from SMS, email or WhatsApp', Icon: Globe },
   identity: { id: 'identity', label: 'Check an identity', short: 'Identity', description: 'Is this website, email or sender who they claim to be?', Icon: UserCheck },
+  community: { id: 'community', label: 'Community reports', short: 'Community', description: 'Report scams and see what others report', Icon: Users },
   agreements: { id: 'agreements', label: 'Agreements', short: 'Agreement', description: 'Terms, privacy policies and contracts in plain English', Icon: Agreement, requires: 'verify' },
   history: { id: 'history', label: 'History', short: 'History', description: 'Your past checks', Icon: ClipboardList },
   reports: { id: 'reports', label: 'Results', short: 'Result', description: 'Full details of one check', Icon: FileText },
@@ -52,6 +54,7 @@ export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
   { label: null, items: ['dashboard'] },
   { label: 'Verify', items: ['documents', 'qr', 'url', 'identity'] },
   { label: 'Understand', items: ['agreements'] },
+  { label: 'Community', items: ['community'] },
   { label: 'Records', items: ['history', 'reports'] },
   { label: 'Workspace', items: ['organization', 'integrations', 'audit'] },
   { label: 'Platform', items: ['admin'] },

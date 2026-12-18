@@ -15,6 +15,7 @@
  */
 import { findLookalike, KNOWN_BRANDS, skeleton, splitHost, type KnownBrand, type LookalikeMatch } from './lookalike.ts';
 import { loadVerifiedBrands } from './verifiedBrands.ts';
+import { communityIntel } from '../community/intel.ts';
 import { lookupRdapDomainAge, runThreatIntelligence } from '../threatIntel.ts';
 import type { ThreatProviderResult } from '../../types/security.ts';
 import type { IdentityClassification, IdentityFinding, IdentityReport } from '../../types/identity.ts';
@@ -281,6 +282,22 @@ export async function checkIdentity(input: IdentityInput): Promise<IdentityRepor
     }
   }
 
+  // ── Community reports (confirmed only count; corroborated is shown) ───
+  const community = await communityIntel([
+    ...(websiteDomain ? [{ kind: 'domain' as const, value: websiteDomain }] : []),
+    ...(input.website && websiteDomain ? [{ kind: 'url' as const, value: input.website }] : []),
+    ...(email ? [{ kind: 'email' as const, value: email.address }, { kind: 'domain' as const, value: email.domain }] : []),
+  ]);
+  if (community) {
+    threatIntel = [...threatIntel, community];
+    if (community.status === 'malicious') {
+      score += 6;
+      findings.push({ source: 'threat_intel', severity: 'danger', title: 'Confirmed community scam reports', detail: community.details });
+    } else {
+      findings.push({ source: 'threat_intel', severity: 'info', title: 'Reported by the community (unconfirmed)', detail: community.details });
+    }
+  }
+
   // ── Message text ─────────────────────────────────────────────────────
   let messageWeight = 0;
   if (message.trim()) {
@@ -298,6 +315,7 @@ export async function checkIdentity(input: IdentityInput): Promise<IdentityRepor
   let classification: IdentityClassification;
   let confidence: IdentityReport['confidence'];
   const malicious = threatIntel.some((t) => t.status === 'malicious');
+  if (malicious && officialHits && score >= 6) officialHits = 0; // a confirmed report outranks a domain-list match
   if (impersonation) {
     classification = 'impersonating';
     confidence = score >= 8 || malicious ? 'high' : 'medium';

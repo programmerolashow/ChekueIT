@@ -29,6 +29,7 @@ export type NavPage =
   | 'qr'
   | 'url'
   | 'identity'
+  | 'community'
   | 'agreements'
   | 'history'
   | 'reports'

@@ -20,6 +20,7 @@ import { admin } from './adminRoutes.ts';
 import { issuerData, orgRole } from './issuerRoutes.ts';
 import { isSignedQrPayload, loadApprovedProfiles, loadProfileForTest, recordIssuerEvent, verifySignedToken, type ActiveProfile } from '../server/issuer/engine.ts';
 import { checkIdentity } from '../server/identity/checker.ts';
+import { communityData, communityPublic } from './communityRoutes.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
@@ -210,7 +211,10 @@ app.use('/data/*', apiLimit, bodyLimit);
 // Registered before /data so these handlers answer /data/agreements/*.
 app.route('/data/agreements', agreementsData);
 app.route('/data/issuer', issuerData);
+app.route('/data/community', communityData);
 app.route('/data', data);
+app.use('/community/*', apiLimit);
+app.route('/community', communityPublic);
 app.use('/status', apiLimit);
 app.route('/status', statusApp);
 app.use('/admin/*', apiLimit, bodyLimit);

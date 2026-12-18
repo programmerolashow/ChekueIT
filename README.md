@@ -95,6 +95,30 @@ Organisations teach ChekueIT how to recognise their own documents.
 
 Tests: `npm run test:identity` (46) and `npm run test:qr` (24).
 
+#### 5. Community Scam Reporting Network (`#/community`)
+
+- **Report**:
+  - Signed-in users report links, websites, phone numbers, emails, accounts, payment accounts, messages, fake jobs and QR codes.
+  - They can attach up to 3 screenshots, stored in a **private Cloudflare R2 bucket** (`EVIDENCE_BUCKET`). The server checks the real image type, and only the reporter and moderators can open them.
+  - Reporters choose whether a report is private or public.
+  - Limits: 10 reports a day, and one report per identifier per reporter every 30 days.
+- **Grouping**: reports about the same thing are normalised into one indicator, however they were written (`0803…` = `+234803…`, `WWW.X.com/login/?utm` = `x.com/login`).
+- **No report becomes intelligence on its own**:
+  1. `unreviewed`.
+  2. `corroborated`: 3 or more distinct reporters. Raised automatically; it only moves the indicator up the review queue.
+  3. `confirmed`: a moderator confirms it after approving a report that someone else submitted.
+  - Only **confirmed** indicators feed the link, QR and identity checks, as the provider "ChekueIT Community". Corroborated ones are shown but never scored, and finding nothing never counts as "safe".
+- **Moderation** (Administration → Community reports, permission `threats.manage`):
+  - Decisions: approve, reject, duplicate, ask for info (with a note to the reporter), escalate, withdraw an approval.
+  - Moderators can confirm, reject or reopen indicators, and restrict abusive reporters without suspending their account.
+  - Every decision needs a reason and goes to the audit log, and viewing evidence is logged too.
+  - Moderators cannot review their own reports.
+- **Public dashboard** (`GET /api/community/dashboard`, no sign-in): totals, top categories, weekly trend, confirmed indicators, and approved summaries written by moderators. Emails, phone, account and card numbers are removed automatically. No reporter identity, private report or unconfirmed identifier is ever exposed.
+- **Migration** `0016_community_reports.sql`. Demo data: `npx tsx scripts/community-demo.mts seed --confirm-host=<hackathon db host>` adds three fictional `[DEMO]` reporters on `.invalid` emails; `unseed` removes them.
+- **Before deploying**, create the bucket: `npx wrangler r2 bucket create chekueit-evidence`. Local dev emulates it automatically.
+
+Tests: `npm run test:community` (27).
+
 #### Fix: dead domains are no longer scored as SSRF blocks
 
 A domain that does not resolve used to score +85 as "SSRF blocked". It is now a low "Website could not be reached" factor: threat feeds and RDAP still run, and the result is never shown as safe. Real private-network targets are still blocked.
@@ -131,7 +155,7 @@ The sample receipts are:
 
 ### Not built yet (planned in `docs/audit/hackathon-expansion-audit.md`)
 
-Community scam reports, ChekueIT Assistant (WhatsApp shown as "coming soon" only), the Chrome Browser Guard extension, and the PWA/share target. None of these exist in the code yet.
+Sentry, the ChekueIT Assistant (a collapsible right-side panel; WhatsApp shown as "coming soon" only), the Chrome Browser Guard extension, and the PWA/share target. None of these exist in the code yet.
 
 ---
 
