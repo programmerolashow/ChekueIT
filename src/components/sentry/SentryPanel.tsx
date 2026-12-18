@@ -45,13 +45,13 @@ export function SentryLauncher({ open, onToggle }: { open: boolean; onToggle: ()
       aria-label={open ? 'Collapse Sentry' : 'Open Sentry, the ChekueIT Assistant'}
       title={open ? 'Collapse Sentry' : 'Ask Sentry'}
       className={cx(
-        'fixed z-40 right-4 bottom-24 lg:bottom-6 lg:right-6 print:hidden',
-        'size-14 rounded-full bg-surface border border-line flex items-center justify-center',
-        'hover:border-brand transition-colors focus-visible:outline-2 focus-visible:outline-focus',
+        'fixed z-40 right-3 bottom-24 lg:bottom-5 lg:right-5 print:hidden',
+        'size-20 rounded-full flex items-end justify-center',
+        'focus-visible:outline-2 focus-visible:outline-focus',
         open && 'max-lg:hidden lg:right-[27rem]'
       )}
     >
-      <SentryMark className="size-10" />
+      <SentryMark className="size-20" interactive />
     </button>
   );
 }
@@ -245,7 +245,7 @@ export function SentryPanel({
           title="Collapse Sentry"
           aria-label="Collapse Sentry"
         >
-          <SentryMark className="size-10 shrink-0" scanning={busy} />
+          <SentryMark className="size-11 shrink-0" scanning={busy} />
           <span className="text-left min-w-0">
             <span className="block text-[15px] font-semibold text-ink leading-tight">Sentry</span>
             <span className="block text-xs text-ink-muted truncate">{busy ? 'Checking…' : 'ChekueIT Assistant'}</span>
@@ -280,7 +280,7 @@ export function SentryPanel({
           {messages.length === 0 && (
             <div className="pt-4">
               <div className="flex flex-col items-center text-center px-4">
-                <SentryMark className="size-16" />
+                <SentryMark className="size-28" interactive scanning={busy} />
                 <h2 className="mt-3 text-base font-semibold text-ink">Hi, I'm Sentry</h2>
                 <p className="mt-1 text-sm text-ink-muted">
                   Paste a link, a message, an email address or a photo of a QR code. I run ChekueIT's checks on it and explain what I find.
@@ -308,7 +308,7 @@ export function SentryPanel({
               </div>
             ) : (
               <div key={i} className="flex gap-2.5">
-                <SentryMark className="size-7 shrink-0 mt-0.5" scanning={m.pending} />
+                <SentryMark className="size-9 shrink-0 -mt-1" scanning={m.pending} />
                 <div className="min-w-0 flex-1 space-y-2.5">
                   {m.pending ? (
                     <p className="text-sm text-ink-muted pt-1">Running the checks…</p>
