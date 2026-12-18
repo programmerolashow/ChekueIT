@@ -115,7 +115,7 @@ Tests: `npm run test:identity` (46) and `npm run test:qr` (24).
   - Moderators cannot review their own reports.
 - **Public dashboard** (`GET /api/community/dashboard`, no sign-in): totals, top categories, weekly trend, confirmed indicators, and approved summaries written by moderators. Emails, phone, account and card numbers are removed automatically. No reporter identity, private report or unconfirmed identifier is ever exposed.
 - **Migration** `0016_community_reports.sql`. Demo data: `npx tsx scripts/community-demo.mts seed --confirm-host=<hackathon db host>` adds three fictional `[DEMO]` reporters on `.invalid` emails; `unseed` removes them.
-- **Screenshot storage is switched off in `wrangler.jsonc`** until R2 is enabled on the Cloudflare account, because a binding to a missing bucket fails the deploy. Until then, text reports work and screenshot uploads return a clear "not available" message. To turn it on: enable R2 in the Cloudflare dashboard, run `npx wrangler r2 bucket create chekueit-evidence`, then uncomment the `r2_buckets` line.
+- **Screenshot storage**: the private R2 bucket `chekueit-evidence` (public r2.dev access disabled), bound as `EVIDENCE_BUCKET` in `wrangler.jsonc`.
 
 Tests: `npm run test:community` (27).
 
