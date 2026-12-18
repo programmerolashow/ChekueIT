@@ -16,6 +16,7 @@ import { SettingsView, type ThemeMode } from './components/SettingsView';
 import { UrlCheckerView } from './components/UrlCheckerView';
 import { IdentityCheckerView } from './components/IdentityCheckerView';
 import { CommunityView } from './components/community/CommunityView';
+import { ExtensionView } from './components/extension/ExtensionView';
 import { SentryLauncher, SentryPanel } from './components/sentry/SentryPanel';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
@@ -609,6 +610,7 @@ export default function App() {
             {activePage === 'identity' && <IdentityCheckerView />}
 
             {activePage === 'community' && <CommunityView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
+            {activePage === 'extension' && <ExtensionView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 
             {activePage === 'agreements' && <AgreementsView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 

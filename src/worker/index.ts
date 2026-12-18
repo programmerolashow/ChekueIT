@@ -23,6 +23,7 @@ import { checkIdentity } from '../server/identity/checker.ts';
 import { communityData, communityPublic } from './communityRoutes.ts';
 import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
 import { sentryTurn } from '../server/assistant/sentry.ts';
+import { extensionAuth, extensionData, extensionPublic } from './extensionRoutes.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
@@ -215,9 +216,14 @@ app.route('/data/agreements', agreementsData);
 app.route('/data/issuer', issuerData);
 app.route('/data/community', communityData);
 app.route('/data/assistant', assistantData);
+app.route('/data/extension', extensionData);
 app.route('/data', data);
 app.use('/community/*', apiLimit);
 app.route('/community', communityPublic);
+app.use('/extension/link/*', apiLimit);
+app.use('/extension/me', apiLimit);
+app.use('/extension/blocklist', apiLimit);
+app.route('/extension', extensionPublic);
 app.use('/status', apiLimit);
 app.route('/status', statusApp);
 app.use('/admin/*', apiLimit, bodyLimit);
@@ -423,6 +429,33 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
   } catch (err) {
     console.error('[sentry] turn failed:', err);
     return c.json({ error: 'Sentry could not answer just now. Please try again.' }, 500);
+  }
+});
+
+// ChekueIT Browser Guard: a full link check requested from the extension
+// (popup or context menu). Never called automatically on navigation: automatic
+// protection runs inside the extension against /api/extension/blocklist.
+// A linked browser is metered as its account; otherwise the guest quota applies.
+app.post('/extension/check', analysisLimit, bodyLimit, extensionAuth as unknown as MiddlewareHandler<AppEnv>, maintenanceGate, async (c) => {
+  let reservation: Reservation | null = null;
+  try {
+    const body = await readJson<{ url?: unknown }>(c);
+    const url = typeof body?.url === 'string' ? body.url.trim() : '';
+    if (!url || url.length > 4096) return c.json({ error: 'A link to check is required.' }, 400);
+    if (!/^https?:\/\//i.test(url)) return c.json({ error: 'Only web pages (http or https) can be checked.' }, 400);
+    const metered = await meter(c, 'url');
+    if (metered.blocked) return metered.blocked;
+    reservation = metered.reservation;
+    const settings = await getSettings();
+    const report = signReport(
+      await analyzeUrl({ rawInput: url, minProvidersForSafe: settings.intel_min_providers_for_safe, disabledProviders: settings.providers_disabled })
+    );
+    await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
+    return c.json({ report });
+  } catch (err) {
+    await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
+    console.error('Extension check failed:', err);
+    return c.json({ error: 'The check failed. Please try again.' }, 500);
   }
 });
 

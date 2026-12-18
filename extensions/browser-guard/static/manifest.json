@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "ChekueIT Browser Guard",
+  "short_name": "ChekueIT Guard",
+  "version": "0.1.0",
+  "description": "Warns you before you open a link ChekueIT confirmed as a scam, and checks any link or page on demand.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "contextMenus", "webNavigation", "alarms", "activeTab"],
+  "host_permissions": ["https://chekueit.olanrewajuillias.workers.dev/*", "http://localhost:3000/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "ChekueIT Browser Guard", "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png" } },
+  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "web_accessible_resources": [],
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'" }
+}

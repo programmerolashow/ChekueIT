@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>ChekueIT Browser Guard</title><link rel="stylesheet" href="styles.css" />
+<style>main { max-width: 620px; margin: 48px auto; padding: 0 16px; } .hero { display:flex; gap:14px; align-items:center; } .hero img { width:56px; height:56px; } h1 { font-size: 22px; } .actions { display:flex; gap:10px; flex-wrap:wrap; }</style>
+</head>
+<body>
+  <main class="stack">
+    <div class="hero"><img src="icons/icon-128.png" alt="" /><div><h1 id="title">ChekueIT Browser Guard</h1><p class="muted" id="subtitle"></p></div></div>
+    <div class="card stack">
+      <div class="faint">Address</div>
+      <div class="mono" id="url"></div>
+      <div id="body" class="stack"></div>
+    </div>
+    <div class="actions" id="actions"></div>
+    <p class="faint">ChekueIT Browser Guard. Automatic warnings use links confirmed by ChekueIT moderators and run on your device. "No known threats" never proves a page is safe.</p>
+  </main>
+  <script src="guard.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>ChekueIT Browser Guard</title><link rel="stylesheet" href="styles.css" />
+<style>body { width: 360px; padding: 12px; } header { display:flex; align-items:center; gap:10px; margin-bottom: 10px; } header img { width: 32px; height: 32px; }</style>
+</head>
+<body>
+  <header>
+    <img src="icons/icon-48.png" alt="" />
+    <div><h1 style="font-size:15px">Browser Guard</h1><p class="faint">ChekueIT</p></div>
+  </header>
+  <div class="stack">
+    <section class="card stack" id="page">
+      <div class="faint">This page</div>
+      <div class="mono" id="page-host">…</div>
+      <div id="local"></div>
+      <div id="result" class="stack hidden"></div>
+      <div id="error" class="hidden" role="alert" style="color:var(--high-ink)"></div>
+      <button class="btn-primary" id="check" style="width:100%">Check this page</button>
+      <p class="faint" id="check-note">Sends this page's address to ChekueIT for a full check. Uses one check from your quota.</p>
+    </section>
+
+    <section class="card stack" id="account">
+      <div class="faint">Account</div>
+      <div id="acct-linked" class="hidden"><div id="acct-name"></div><button class="btn-ghost" id="unlink">Unlink this browser</button></div>
+      <div id="acct-guest">
+        <p class="muted">Not linked. Checks use the guest daily limit. Link your ChekueIT account to use your plan.</p>
+        <button class="btn-secondary" id="link" style="margin-top:8px">Link account</button>
+      </div>
+      <div id="acct-pending" class="hidden stack">
+        <p class="muted">Enter this code on the ChekueIT tab that just opened:</p>
+        <div class="code" id="code"></div>
+        <p class="faint" id="pending-note">Waiting for approval…</p>
+        <button class="btn-ghost" id="cancel-link">Cancel</button>
+      </div>
+    </section>
+
+    <section class="card stack">
+      <label class="switch"><span><strong>Automatic protection</strong><br /><span class="faint">Warns before you open a link ChekueIT moderators confirmed as a scam. Runs on your device; pages you visit are not sent anywhere.</span></span><input type="checkbox" id="protection" /></label>
+      <div class="row faint" id="list-info"></div>
+      <label class="switch faint"><span>Server</span><select id="server"><option value="production">ChekueIT</option><option value="local">Local development</option></select></label>
+    </section>
+  </div>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>
