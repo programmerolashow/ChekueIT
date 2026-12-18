@@ -134,6 +134,25 @@ Tests: `npm run test:community` (27).
 
 Tests: `npm run test:sentry` (17).
 
+#### 7. ChekueIT Browser Guard (Chrome MV3 extension, `extensions/browser-guard/`)
+
+- **Automatic protection runs on your device.** The extension downloads the hashes of links and domains that ChekueIT moderators confirmed as scams (`GET /api/extension/blocklist`) and checks every page against them locally. Pages you visit are never sent to ChekueIT.
+  - A confirmed scam is stopped before it loads, with a warning page. You can go back, see the full check, or open it anyway for that session.
+  - A look-alike of a known brand only gets a `?` badge and an explanation, because similarity is not proof of fraud.
+- **Full checks only on request.** "Check this page" in the popup, or right-click → "Check this link with ChekueIT", calls `POST /api/extension/check`. It uses the same analyser and is metered like the link-check page.
+- **Same logic as the server.** Normalisation and look-alike detection are bundled from ChekueIT's own server modules, with browser shims for `node:url` and `node:crypto`. `npm run test:extension` (22) proves the hashes and punycode decoding match the server exactly.
+- **Account link by device code.** The extension never sees a password.
+  1. The popup shows a code, like `ABCD-EFGH`, and opens ChekueIT → **Browser Guard** (`#/extension`).
+  2. The signed-in user approves the code there.
+  3. The extension collects a token, once.
+  - Tokens (`chkx_…`) are stored only as hashes and work only on `/api/extension/*`; data routes refuse them.
+  - Users can unlink browsers on the same page. Unlinking revokes the token immediately, and linking and unlinking are audit-logged.
+  - Without linking, full checks use the guest daily limit.
+- **Migration** `0018_extension_devices.sql`.
+- **Install (not in the Chrome Web Store)**: run `npm run build:extension`, open `chrome://extensions`, turn on Developer mode, then Load unpacked → `extensions/browser-guard/dist`. In the popup, the server selector chooses between the deployed ChekueIT and `localhost:3000`.
+- **Permissions**: `storage`, `contextMenus`, `webNavigation`, `alarms`, `activeTab`, plus host access to the ChekueIT origins only. There are no content scripts, and the extension never reads page content.
+- Phone browsers such as Chrome for Android do not support extensions.
+
 #### Fix: dead domains are no longer scored as SSRF blocks
 
 A domain that does not resolve used to score +85 as "SSRF blocked". It is now a low "Website could not be reached" factor: threat feeds and RDAP still run, and the result is never shown as safe. Real private-network targets are still blocked.
@@ -170,7 +189,7 @@ The sample receipts are:
 
 ### Not built yet (planned in `docs/audit/hackathon-expansion-audit.md`)
 
-The Chrome Browser Guard extension and the PWA/share target. None of these exist in the code yet.
+The PWA/share target. It does not exist in the code yet.
 
 ---
 
