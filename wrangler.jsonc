@@ -20,9 +20,14 @@
   },
   // Every minute: webhook retries, stuck-job timeouts; health checks every 15 min.
   "triggers": { "crons": ["* * * * *"] },
-  // Private bucket for community-report screenshots; read only through authorised
-  // Worker routes. Create it once before deploying: npx wrangler r2 bucket create chekueit-evidence
-  "r2_buckets": [{ "binding": "EVIDENCE_BUCKET", "bucket_name": "chekueit-evidence" }],
+  // Private bucket for community-report screenshots (read only through authorised
+  // Worker routes). DISABLED until R2 is enabled on the Cloudflare account: a
+  // binding to a missing bucket fails the deploy. Without it, text reports work and
+  // screenshot uploads answer 503 with a clear message. To turn it on:
+  //   1. Enable R2 in the Cloudflare dashboard (R2 Object Storage).
+  //   2. npx wrangler r2 bucket create chekueit-evidence
+  //   3. Uncomment the line below and deploy.
+  // "r2_buckets": [{ "binding": "EVIDENCE_BUCKET", "bucket_name": "chekueit-evidence" }],
   "ratelimits": [
     // Per client IP (CF-Connecting-IP). Counters are per Cloudflare location.
     { "name": "ANALYSIS_LIMITER", "namespace_id": "1001", "simple": { "limit": 35, "period": 60 } },
