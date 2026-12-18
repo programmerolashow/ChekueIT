@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { getCurrentSession, initAuth } from './lib/auth';
 import './index.css';
 import { isPortalPath } from './portal/router';
+import { captureShareTarget, registerServiceWorker } from './lib/pwa';
+
+captureShareTarget();
+registerServiceWorker();
 
 const App = lazy(() => import('./App.tsx'));
 const PortalApp = lazy(() => import('./portal/PortalApp'));

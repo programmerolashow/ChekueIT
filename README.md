@@ -115,7 +115,7 @@ Tests: `npm run test:identity` (46) and `npm run test:qr` (24).
   - Moderators cannot review their own reports.
 - **Public dashboard** (`GET /api/community/dashboard`, no sign-in): totals, top categories, weekly trend, confirmed indicators, and approved summaries written by moderators. Emails, phone, account and card numbers are removed automatically. No reporter identity, private report or unconfirmed identifier is ever exposed.
 - **Migration** `0016_community_reports.sql`. Demo data: `npx tsx scripts/community-demo.mts seed --confirm-host=<hackathon db host>` adds three fictional `[DEMO]` reporters on `.invalid` emails; `unseed` removes them.
-- **Screenshot storage is switched off in `wrangler.jsonc`** until R2 is enabled on the Cloudflare account, because a binding to a missing bucket fails the deploy. Until then, text reports work and screenshot uploads return a clear "not available" message. To turn it on: enable R2 in the Cloudflare dashboard, run `npx wrangler r2 bucket create chekueit-evidence`, then uncomment the `r2_buckets` line.
+- **Screenshot storage**: the private R2 bucket `chekueit-evidence` (public r2.dev access disabled), bound as `EVIDENCE_BUCKET` in `wrangler.jsonc`.
 
 Tests: `npm run test:community` (27).
 
@@ -153,6 +153,16 @@ Tests: `npm run test:sentry` (17).
 - **Permissions**: `storage`, `contextMenus`, `webNavigation`, `alarms`, `activeTab`, plus host access to the ChekueIT origins only. There are no content scripts, and the extension never reads page content.
 - Phone browsers such as Chrome for Android do not support extensions.
 
+#### 8. Mobile: installable app (PWA)
+
+- **Install**: `manifest.webmanifest` with ChekueIT icons (any + maskable), standalone display, and home-screen shortcuts (Check a link, Scan a QR code, Report a scam).
+- **Share target**: on Android, after installing, Share → ChekueIT from WhatsApp, SMS or email.
+  - A link, including one buried inside the message text, opens **Check a link** prefilled.
+  - Text without a link opens **Sentry** with the text in the message box.
+  - Nothing runs until you press the button, and shared content survives signing in.
+- **Service worker** (`public/sw.js`) caches **only the app shell**: the page, hashed assets, icons and an offline page. It never caches `/api/*`, non-GET requests or other origins, so check results always come live from the server. It is not registered under the Vite dev server.
+- **Compatibility**: [docs/mobile-compatibility.md](docs/mobile-compatibility.md) lists what works on each phone. iOS and Firefox have no share target, and phones cannot run Browser Guard.
+
 #### Fix: dead domains are no longer scored as SSRF blocks
 
 A domain that does not resolve used to score +85 as "SSRF blocked". It is now a low "Website could not be reached" factor: threat feeds and RDAP still run, and the result is never shown as safe. Real private-network targets are still blocked.
@@ -187,9 +197,9 @@ The sample receipts are:
 3. The Super Admin approves the profile under Administration → Issuer profiles.
 4. Under Check a document, upload receipts 1 to 5 and compare the evidence panels. Then scan the QR code on receipt 1 under Scan a QR code, which verifies instantly.
 
-### Not built yet (planned in `docs/audit/hackathon-expansion-audit.md`)
+### Not built yet
 
-The PWA/share target. It does not exist in the code yet.
+Sentry on WhatsApp (shown as "Coming soon" only), Browser Guard in the Chrome Web Store, and a Firefox build of the extension.
 
 ---
 

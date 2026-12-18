@@ -58,11 +58,16 @@ export function SentryLauncher({ open, onToggle }: { open: boolean; onToggle: ()
 
 export function SentryPanel({
   open,
+  draft,
+  onDraftUsed,
   signedIn,
   onClose,
   onNavigate,
 }: {
   open: boolean;
+  /** Text to place in the message box (e.g. shared from another app). Never sent automatically. */
+  draft?: string | null;
+  onDraftUsed?: () => void;
   signedIn: boolean;
   onClose: () => void;
   onNavigate: (p: NavPage) => void;
@@ -83,6 +88,14 @@ export function SentryPanel({
   useEffect(() => {
     if (open && view === 'chat') inputRef.current?.focus();
   }, [open, view]);
+
+  useEffect(() => {
+    if (draft) {
+      setInput(draft);
+      setView('chat');
+      onDraftUsed?.();
+    }
+  }, [draft, onDraftUsed]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
