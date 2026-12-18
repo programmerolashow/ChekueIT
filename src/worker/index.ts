@@ -19,6 +19,7 @@ import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, ty
 import { admin } from './adminRoutes.ts';
 import { issuerData, orgRole } from './issuerRoutes.ts';
 import { isSignedQrPayload, loadApprovedProfiles, loadProfileForTest, recordIssuerEvent, verifySignedToken, type ActiveProfile } from '../server/issuer/engine.ts';
+import { checkIdentity } from '../server/identity/checker.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
@@ -301,6 +302,37 @@ app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate
     await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
     console.error('URL analysis failed:', err);
     return c.json({ error: 'Failed to analyze URL destination. Please try again.' }, 500);
+  }
+});
+
+// Digital identity & impersonation check. Metered as a link check: it runs the
+// same threat feeds and registry lookups. Deterministic evidence only; no AI.
+app.post('/analyze/identity', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
+  let reservation: Reservation | null = null;
+  try {
+    const body = await readJson<{ website?: unknown; email?: unknown; displayName?: unknown; claimedOrganization?: unknown; message?: unknown }>(c);
+    const str = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+    const input = {
+      website: str(body?.website, 300),
+      email: str(body?.email, 300),
+      displayName: str(body?.displayName, 120),
+      claimedOrganization: str(body?.claimedOrganization, 120),
+      message: str(body?.message, 4000),
+    };
+    if (!input.website && !input.email && !input.message) {
+      return c.json({ error: 'Enter a website, an email address or a message to check.' }, 400);
+    }
+    const metered = await meter(c, 'url');
+    if (metered.blocked) return metered.blocked;
+    reservation = metered.reservation;
+    const settings = await getSettings();
+    const report = await checkIdentity({ ...input, disabledProviders: settings.providers_disabled });
+    await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
+    return c.json({ report });
+  } catch (err) {
+    await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
+    console.error('Identity check failed:', err);
+    return c.json({ error: 'The identity check failed. Please try again.' }, 500);
   }
 });
 

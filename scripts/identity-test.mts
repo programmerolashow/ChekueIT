@@ -4,7 +4,8 @@
  */
 import assert from 'node:assert/strict';
 import { domainToASCII } from 'node:url';
-import { editDistance, findLookalike, skeleton, splitHost } from '../src/server/identity/lookalike.ts';
+import { editDistance, findLookalike, KNOWN_BRANDS, skeleton, splitHost } from '../src/server/identity/lookalike.ts';
+import { matchBrandByName, parseEmail, parseWebsite } from '../src/server/identity/checker.ts';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -52,5 +53,15 @@ test('wrong suffix strength is medium', () => assert.equal(findLookalike('opaywe
 test('high beats medium', () => assert.equal(findLookalike('paypal-verify.paypa1.com')?.strength, 'high'));
 test('extra (verified org) brands', () =>
   assert.equal(findLookalike('kobokash-login.com', [{ name: 'Kobokash', tokens: ['kobokash'], domains: ['kobokash.example'], category: 'fintech' }])?.brand, 'Kobokash'));
+
+console.log('identity checker parsing');
+test('email with display name', () => assert.deepEqual(parseEmail('GTBank Care <care@gtbank-ng.com>'), { address: 'care@gtbank-ng.com', domain: 'gtbank-ng.com', displayName: 'GTBank Care' }));
+test('bare email', () => assert.equal(parseEmail('a.b@Example.COM')?.domain, 'example.com'));
+test('not an email', () => assert.equal(parseEmail('hello there'), null));
+test('website with path and www', () => assert.equal(parseWebsite('https://www.paypal.com/signin?x=1'), 'paypal.com'));
+test('bare word is not a website', () => assert.equal(parseWebsite('paypal'), null));
+test('brand by full name', () => assert.equal(matchBrandByName('Access Bank PLC', KNOWN_BRANDS)?.name, 'Access Bank'));
+test('brand by token', () => assert.equal(matchBrandByName('GTBank Customer Care', KNOWN_BRANDS)?.name, 'GTBank'));
+test('unknown name', () => assert.equal(matchBrandByName('Mama Put Kitchen', KNOWN_BRANDS), null));
 
 console.log(`\n${passed} passed`);

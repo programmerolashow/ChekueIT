@@ -13,6 +13,7 @@ import {
   ScrollText,
   Settings,
   Shield,
+  UserCheck,
   Wallet,
   type IconComponent,
 } from '../ui/icons';
@@ -35,6 +36,7 @@ export const NAV: Record<NavPage, NavItem> = {
   documents: { id: 'documents', label: 'Check a document', short: 'Document', description: 'Certificates, IDs, letters and receipts', Icon: FileCheck2 },
   qr: { id: 'qr', label: 'Scan a QR code', short: 'QR', description: 'Camera, photo or PDF', Icon: QrCode },
   url: { id: 'url', label: 'Check a link', short: 'Link', description: 'Links from SMS, email or WhatsApp', Icon: Globe },
+  identity: { id: 'identity', label: 'Check an identity', short: 'Identity', description: 'Is this website, email or sender who they claim to be?', Icon: UserCheck },
   agreements: { id: 'agreements', label: 'Agreements', short: 'Agreement', description: 'Terms, privacy policies and contracts in plain English', Icon: Agreement, requires: 'verify' },
   history: { id: 'history', label: 'History', short: 'History', description: 'Your past checks', Icon: ClipboardList },
   reports: { id: 'reports', label: 'Results', short: 'Result', description: 'Full details of one check', Icon: FileText },
@@ -48,7 +50,7 @@ export const NAV: Record<NavPage, NavItem> = {
 
 export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
   { label: null, items: ['dashboard'] },
-  { label: 'Verify', items: ['documents', 'qr', 'url'] },
+  { label: 'Verify', items: ['documents', 'qr', 'url', 'identity'] },
   { label: 'Understand', items: ['agreements'] },
   { label: 'Records', items: ['history', 'reports'] },
   { label: 'Workspace', items: ['organization', 'integrations', 'audit'] },
@@ -56,7 +58,7 @@ export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
   { label: 'Account', items: ['billing'] },
 ];
 
-export const SCAN_PAGES: NavPage[] = ['documents', 'qr', 'url'];
+export const SCAN_PAGES: NavPage[] = ['documents', 'qr', 'url', 'identity'];
 /** Pages reached from the mobile "Verify" sheet, under "Understand". */
 export const UNDERSTAND_PAGES: NavPage[] = ['agreements'];
 

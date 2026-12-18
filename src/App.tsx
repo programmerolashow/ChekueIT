@@ -14,6 +14,7 @@ import { ReportDetailView } from './components/ReportDetailView';
 import { isHighOrCriticalRisk, RiskAlertToast, type RiskAlertItem } from './components/RiskAlertToast';
 import { SettingsView, type ThemeMode } from './components/SettingsView';
 import { UrlCheckerView } from './components/UrlCheckerView';
+import { IdentityCheckerView } from './components/IdentityCheckerView';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
@@ -584,6 +585,8 @@ export default function App() {
                 onSelectReport={handleSelectReport}
               />
             )}
+
+            {activePage === 'identity' && <IdentityCheckerView />}
 
             {activePage === 'agreements' && <AgreementsView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 

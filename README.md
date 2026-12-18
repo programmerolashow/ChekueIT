@@ -75,7 +75,29 @@ Organisations teach ChekueIT how to recognise their own documents.
 - An official domain is never flagged, and every match is worded as evidence of imitation, not proof of fraud.
 - It runs automatically in every link and QR check.
 
-Tests: `npm run test:identity` (38) and `npm run test:qr` (24).
+#### 4. Identity & Impersonation Checker (`#/identity`, `POST /api/analyze/identity`)
+
+- **Inputs**: a website, a sender's email (including its display name), the organisation they claim to be, and the message itself.
+- **Evidence gathered**:
+  - official-domain match (curated list + ChekueIT-verified organisations);
+  - lookalike analysis;
+  - RDAP registration age;
+  - first public certificate (crt.sh certificate transparency);
+  - threat feeds;
+  - free-mail accounts posing as organisations;
+  - display-name/domain mismatches;
+  - MX records;
+  - scam language (OTP/PIN requests, upfront fees, payments to personal accounts, gift cards/crypto, pressure, secrecy, paid job offers).
+- **Results**: Confirmed official, Unverified, Suspicious, or Likely impersonation, with a confidence level, the evidence behind it, next steps, and what the check *cannot* establish.
+  - It never claims to verify a social-media account.
+  - It never calls something fraud on similarity or missing information alone.
+- Metered as a link check. Deterministic: no AI.
+
+Tests: `npm run test:identity` (46) and `npm run test:qr` (24).
+
+#### Fix: dead domains are no longer scored as SSRF blocks
+
+A domain that does not resolve used to score +85 as "SSRF blocked". It is now a low "Website could not be reached" factor: threat feeds and RDAP still run, and the result is never shown as safe. Real private-network targets are still blocked.
 
 #### Demo kit (fictional issuer)
 
@@ -109,7 +131,7 @@ The sample receipts are:
 
 ### Not built yet (planned in `docs/audit/hackathon-expansion-audit.md`)
 
-Identity Checker page (the lookalike engine above is done; the page for checking emails, names and websites is not), community scam reports, ChekueIT Assistant (WhatsApp shown as "coming soon" only), the Chrome Browser Guard extension, and the PWA/share target. None of these exist in the code yet.
+Community scam reports, ChekueIT Assistant (WhatsApp shown as "coming soon" only), the Chrome Browser Guard extension, and the PWA/share target. None of these exist in the code yet.
 
 ---
 

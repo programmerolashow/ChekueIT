@@ -12,6 +12,7 @@ export const NAV_PAGES: NavPage[] = [
   'documents',
   'qr',
   'url',
+  'identity',
   'agreements',
   'history',
   'reports',
