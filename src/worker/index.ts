@@ -17,6 +17,8 @@ import { data, isAdminUser, optionalAuth, requireUser } from './dataRoutes.ts';
 import { AiUnavailableError } from '../server/intel/ai.ts';
 import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, type AgreementRequestBody } from './agreementRoutes.ts';
 import { admin } from './adminRoutes.ts';
+import { issuerData, orgRole } from './issuerRoutes.ts';
+import { isSignedQrPayload, loadApprovedProfiles, loadProfileForTest, recordIssuerEvent, verifySignedToken, type ActiveProfile } from '../server/issuer/engine.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
@@ -206,6 +208,7 @@ app.get('/public-plans', apiLimit, async (c) => {
 app.use('/data/*', apiLimit, bodyLimit);
 // Registered before /data so these handlers answer /data/agreements/*.
 app.route('/data/agreements', agreementsData);
+app.route('/data/issuer', issuerData);
 app.route('/data', data);
 app.use('/status', apiLimit);
 app.route('/status', statusApp);
@@ -301,6 +304,33 @@ app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate
   }
 });
 
+// Issuer-signed QR codes (CHKV1:<JWS>). Pure signature check against keys of
+// ChekueIT-verified issuers: no AI, no network fetch, so it answers instantly
+// and is not metered. The QR panel uses it before any URL analysis.
+app.post('/analyze/issuer-code', analysisLimit, optionalAuth, maintenanceGate, async (c) => {
+  const body = await readJson<{ payload?: string }>(c);
+  const payload = typeof body?.payload === 'string' ? body.payload.trim().slice(0, 4096) : '';
+  if (!isSignedQrPayload(payload)) return c.json({ error: 'This is not a ChekueIT issuer verification code.' }, 400);
+  const t0 = Date.now();
+  const token = await verifySignedToken(payload);
+  let profileName: string | null = null;
+  if (token.status === 'valid' && token.orgId) {
+    const profiles = await loadApprovedProfiles(token.orgId);
+    const typ = (token.claims?.typ ?? '').toLowerCase();
+    profileName = (profiles.find((p) => p.documentCategory.toLowerCase() === typ) ?? profiles[0])?.name ?? null;
+  }
+  return c.json({
+    result: {
+      status: token.status,
+      kid: token.kid ?? null,
+      organizationName: token.status === 'valid' || token.status === 'invalid' || token.status === 'revoked_key' ? token.organizationName ?? null : null,
+      claims: token.status === 'valid' ? token.claims ?? {} : null,
+      profileName,
+      checkedMs: Date.now() - t0,
+    },
+  });
+});
+
 app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
   let reservation: Reservation | null = null;
   try {
@@ -316,7 +346,21 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
       claimedCategory?: string;
       expectedIssuer?: string;
       expectedDomain?: string;
+      /** An organisation testing its own draft issuer profile against a sample. */
+      issuerTestProfileId?: string;
+      issuerTestOrgId?: string;
     }>(c);
+
+    let issuerTestProfile: ActiveProfile | null = null;
+    if (body?.issuerTestProfileId) {
+      const authUser = c.get('authUser');
+      if (!authUser) return c.json({ error: 'Sign in to test issuer profiles.' }, 401);
+      const orgId = String(body.issuerTestOrgId ?? '');
+      const access = await orgRole(orgId, { uid: authUser.uid, isAdmin: false } as Parameters<typeof orgRole>[1]);
+      if (access.role !== 'owner' && access.role !== 'analyst') return c.json({ error: 'Only the owner or an analyst can test this profile.' }, 403);
+      issuerTestProfile = await loadProfileForTest(String(body.issuerTestProfileId).slice(0, 64), orgId);
+      if (!issuerTestProfile) return c.json({ error: 'Profile not found.' }, 404);
+    }
 
     if (!body?.fileName || !body.mimeType || typeof body.rawBase64 !== 'string' || !Array.isArray(body.pageImagesBase64)) {
       return c.json({ error: 'Missing required document payload fields (the original file is required).' }, 400);
@@ -376,7 +420,9 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
       expectedDomain: typeof body.expectedDomain === 'string' ? body.expectedDomain.slice(0, 200) : undefined,
       authoritativeMatch,
       duplicateMatch,
+      issuerTestProfile,
     });
+    await recordIssuerEvent(report.issuerVerification, issuerTestProfile ? 'test' : 'app');
     const signed = signReport(report);
     await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
     return c.json({ report: signed });

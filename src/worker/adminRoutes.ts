@@ -8,6 +8,8 @@
  * placeholder data: every number comes from the database.
  */
 import crypto from 'node:crypto';
+import { profileOut } from './issuerRoutes.ts';
+import { ProfileValidationError, validateDefinition } from '../server/issuer/profile.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
@@ -497,7 +499,7 @@ admin.post('/users/:id/sessions/revoke', can('users.suspend'), async (c) => {
 
 // ─── Organisations & institutions ───────────────────────────────────────────
 
-const ORG_STATUSES = ['pending', 'info_requested', 'verified', 'rejected', 'suspended'] as const;
+const ORG_STATUSES = ['pending', 'under_review', 'info_requested', 'verified', 'rejected', 'suspended', 'revoked'] as const;
 
 admin.get('/organizations', can('organisations.read'), async (c) => {
   const { limit, offset } = page(c);
@@ -520,7 +522,7 @@ admin.get('/organizations', can('organisations.read'), async (c) => {
       AND (${ty}::text IS NULL OR o.org_type = ${ty})
       AND (${cat}::text IS NULL OR o.account_category = ${cat})
       AND (${like}::text IS NULL OR lower(o.name) LIKE ${like} OR lower(o.official_domain) LIKE ${like})
-    ORDER BY (o.verification_status IN ('pending', 'info_requested')) DESC, o.created_at DESC
+    ORDER BY (o.verification_status IN ('pending', 'under_review', 'info_requested')) DESC, o.created_at DESC
     LIMIT ${limit} OFFSET ${offset}`;
   return c.json({
     organizations: rows.map((r) => ({
@@ -569,11 +571,14 @@ admin.get('/organizations/:id', can('organisations.read'), async (c) => {
 });
 
 const DECISIONS: Record<string, { to: (typeof ORG_STATUSES)[number]; from: readonly string[]; permission: Permission }> = {
-  approve: { to: 'verified', from: ['pending', 'info_requested', 'rejected'], permission: 'organisations.approve' },
-  reject: { to: 'rejected', from: ['pending', 'info_requested'], permission: 'organisations.review' },
-  request_info: { to: 'info_requested', from: ['pending'], permission: 'organisations.review' },
+  start_review: { to: 'under_review', from: ['pending', 'info_requested'], permission: 'organisations.review' },
+  approve: { to: 'verified', from: ['pending', 'under_review', 'info_requested', 'rejected'], permission: 'organisations.approve' },
+  reject: { to: 'rejected', from: ['pending', 'under_review', 'info_requested'], permission: 'organisations.review' },
+  request_info: { to: 'info_requested', from: ['pending', 'under_review'], permission: 'organisations.review' },
   suspend: { to: 'suspended', from: ['verified'], permission: 'organisations.approve' },
   reactivate: { to: 'verified', from: ['suspended'], permission: 'organisations.approve' },
+  // Revoking ends issuer status for good: profiles, keys and records stop counting.
+  revoke: { to: 'revoked', from: ['verified', 'suspended'], permission: 'organisations.approve' },
 };
 
 admin.post('/organizations/:id/review', can('organisations.review'), async (c) => {
@@ -614,6 +619,96 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
     metadata: { name: o.name, orgType: o.org_type, from: o.verification_status, to: decision.to },
   });
   return c.json({ organization: orgOut(updated[0]) });
+});
+
+// ─── Issuer verification profiles ───────────────────────────────────────────
+// Organisations define how their documents are verified; nothing they define
+// is used until an administrator approves it, and approval snapshots the
+// definition so later edits need a fresh review.
+
+const PROFILE_STATUSES = ['draft', 'submitted', 'approved', 'rejected', 'suspended'] as const;
+
+admin.get('/issuer-profiles', can('organisations.read'), async (c) => {
+  const status = c.req.query('status');
+  const st = (PROFILE_STATUSES as readonly string[]).includes(status ?? '') ? status! : null;
+  const sql = db();
+  const rows = await sql`
+    SELECT p.*, COALESCE(o.display_name, o.name) AS org_name, o.verification_status AS org_status, o.owner_id,
+           (SELECT count(*)::int FROM issuer_signing_keys k WHERE k.org_id = p.org_id AND k.status = 'active') AS active_keys,
+           (SELECT count(*)::int FROM issuer_verification_events e WHERE e.profile_id = p.id AND e.channel <> 'test') AS uses
+    FROM issuer_profiles p JOIN organizations o ON o.id = p.org_id
+    WHERE (${st}::text IS NULL OR p.status = ${st}) AND p.status <> 'draft'
+    ORDER BY (p.status = 'submitted') DESC, p.updated_at DESC LIMIT 100`;
+  return c.json({
+    profiles: rows.map((r) => ({
+      ...profileOut(r),
+      organizationStatus: r.org_status,
+      activeKeys: r.active_keys,
+      uses: r.uses,
+    })),
+  });
+});
+
+const PROFILE_DECISIONS: Record<string, { to: string; from: string[]; permission: Permission }> = {
+  approve: { to: 'approved', from: ['submitted'], permission: 'organisations.approve' },
+  reject: { to: 'rejected', from: ['submitted'], permission: 'organisations.review' },
+  suspend: { to: 'suspended', from: ['approved', 'submitted'], permission: 'organisations.approve' },
+  reinstate: { to: 'approved', from: ['suspended'], permission: 'organisations.approve' },
+};
+
+admin.post('/issuer-profiles/:id/review', can('organisations.review'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const decision = PROFILE_DECISIONS[String(body.decision)];
+  const reason = requireReason(body);
+  if (!/^ipf_[a-f0-9]{20}$/.test(id)) return c.json({ error: 'Invalid profile id.' }, 400);
+  if (!decision) return c.json({ error: 'Choose approve, reject, suspend or reinstate.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const [p] = await sql`
+    SELECT p.*, o.owner_id, o.verification_status AS org_status FROM issuer_profiles p JOIN organizations o ON o.id = p.org_id WHERE p.id = ${id}`;
+  if (!p) return c.json({ error: 'Profile not found.' }, 404);
+  const action = `ISSUER_PROFILE_${String(body.decision).toUpperCase()}`;
+  if (!hasPermission(me.adminRole, decision.permission)) {
+    await adminAudit(c, action, 'issuer_profile', id, { reason, result: 'denied', metadata: { permission: decision.permission } });
+    return c.json({ error: 'You do not have permission to make this decision.', permission: decision.permission }, 403);
+  }
+  if (p.owner_id === me.uid && decision.to === 'approved') {
+    await adminAudit(c, action, 'issuer_profile', id, { reason, result: 'denied', metadata: { why: 'own_organisation' } });
+    return c.json({ error: 'You cannot approve a profile of an organisation you own. Another administrator must review it.' }, 403);
+  }
+  if (!decision.from.includes(String(p.status))) return c.json({ error: `Cannot ${body.decision} a profile that is ${p.status}.` }, 409);
+  if (decision.to === 'approved' && p.org_status !== 'verified') {
+    return c.json({ error: 'The organisation itself must be verified before its profiles can be approved.' }, 409);
+  }
+  let updated;
+  if (String(body.decision) === 'approve') {
+    let definition;
+    try {
+      definition = validateDefinition(p.definition);
+    } catch (e) {
+      if (e instanceof ProfileValidationError) return c.json({ error: `The profile is not valid: ${e.message}` }, 400);
+      throw e;
+    }
+    updated = await sql`
+      UPDATE issuer_profiles SET status = 'approved', approved_definition = ${JSON.stringify(definition)}::jsonb,
+        approved_version = approved_version + 1, approved_at = now(), review_reason = ${reason}, reviewed_by = ${me.uid},
+        reviewed_at = now(), updated_at = now()
+      WHERE id = ${id} AND status = ${p.status} RETURNING *`;
+  } else if (String(body.decision) === 'reinstate' && !p.approved_definition) {
+    return c.json({ error: 'This profile was never approved; review it instead.' }, 409);
+  } else {
+    updated = await sql`
+      UPDATE issuer_profiles SET status = ${decision.to}, review_reason = ${reason}, reviewed_by = ${me.uid}, reviewed_at = now(), updated_at = now()
+      WHERE id = ${id} AND status = ${p.status} RETURNING *`;
+  }
+  if (!updated.length) return c.json({ error: 'This profile was changed by someone else. Reload and try again.' }, 409);
+  await adminAudit(c, action, 'issuer_profile', id, {
+    reason,
+    metadata: { name: p.name, orgId: p.org_id, from: p.status, to: decision.to, version: updated[0].approved_version },
+  });
+  return c.json({ profile: profileOut(updated[0]) });
 });
 
 // ─── Verifications ──────────────────────────────────────────────────────────

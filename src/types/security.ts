@@ -1,3 +1,4 @@
+import type { IssuerEvaluation } from './issuer.ts';
 export type RiskClassification =
   | 'Low Risk'
   | 'Moderate Risk'
@@ -169,6 +170,8 @@ export interface DocumentAnalysisReport {
   scoreFactors: ScoreFactor[];
   recommendedActions: string[];
   aiForensicNotes: string;
+  /** Issuer Verification Network evidence, when a claimed issuer or issuer code was found. */
+  issuerVerification?: IssuerEvaluation;
   /** HMAC issued by the ChekueIT server; required to publish a share link. */
   serverSignature?: string;
 }
