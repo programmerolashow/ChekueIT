@@ -343,7 +343,7 @@ export async function checkIdentity(input: IdentityInput): Promise<IdentityRepor
   if (classification === 'impersonating' || classification === 'suspicious') {
     nextSteps.push('Do not send money, codes, PINs, BVN/NIN or documents.');
     if (official) nextSteps.push(`Contact ${official.name} directly through ${official.domains[0]} or the number printed on your card or official documents.`);
-    nextSteps.push('Report it so others are warned (community reporting is coming to ChekueIT).');
+    nextSteps.push('Report it in ChekueIT Community reports so others can be warned once a moderator confirms it.');
   } else if (classification === 'unverified') {
     nextSteps.push(official ? `Confirm through ${official.name}’s official channel (${official.domains[0]}) before acting.` : 'Find the organisation’s official website yourself (not from the message) and confirm there.');
     nextSteps.push('Be cautious with any request for payment or personal details.');

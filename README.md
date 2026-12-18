@@ -119,6 +119,21 @@ Tests: `npm run test:identity` (46) and `npm run test:qr` (24).
 
 Tests: `npm run test:community` (27).
 
+#### 6. Sentry, the ChekueIT Assistant (right-side panel)
+
+- **Opening it**: click the Sentry bot button (bottom right) on any page. Sentry opens as a panel docked on the right on desktop, or full screen on phones. Click Sentry in the panel header, the close button or Esc to collapse it. Whether it is open is remembered.
+- **What it does**: paste a link, a message, an email address or a photo of a QR code (decoded in the browser). Sentry picks the right existing check, runs it through the same services and daily quota as the check pages (each check is metered), and explains the result.
+  - Link and QR content go to the link analyser, so community-confirmed scams are flagged.
+  - Email addresses and websites go to the identity checker.
+  - Pasted offers and messages go to the message red-flag check.
+- **Evidence first**: verdicts, scores and findings shown in a card come from the check's own report, with its reference ID and a link to the full check page. The AI only plans which check to run and writes the explanation. It may target only something the user actually sent, and user text is treated as data, so prompt-injection attempts are ignored.
+- **When the AI is unavailable** (no key, quota or rate limit): Sentry still runs the checks, routes requests by rules, gives built-in safety guidance (reporting, "I already clicked", fake bank alerts), and says that its explanation is a standard reply.
+- **Conversations**: signed-in users' conversations are saved (`assistant_conversations` / `assistant_messages`, migration `0017`) and can be reopened or deleted from the history view. Guest chats are never stored.
+- **Channels**: the orchestration (`src/server/assistant/sentry.ts`) does not depend on the web UI, and the `channel` column reserves `whatsapp`. **WhatsApp is shown as "Coming soon" only: there is no WhatsApp integration.**
+- API: `POST /api/assistant/message`; `GET/DELETE /api/data/assistant/conversations[/:id]`.
+
+Tests: `npm run test:sentry` (17).
+
 #### Fix: dead domains are no longer scored as SSRF blocks
 
 A domain that does not resolve used to score +85 as "SSRF blocked". It is now a low "Website could not be reached" factor: threat feeds and RDAP still run, and the result is never shown as safe. Real private-network targets are still blocked.
@@ -155,7 +170,7 @@ The sample receipts are:
 
 ### Not built yet (planned in `docs/audit/hackathon-expansion-audit.md`)
 
-Sentry, the ChekueIT Assistant (a collapsible right-side panel; WhatsApp shown as "coming soon" only), the Chrome Browser Guard extension, and the PWA/share target. None of these exist in the code yet.
+The Chrome Browser Guard extension and the PWA/share target. None of these exist in the code yet.
 
 ---
 

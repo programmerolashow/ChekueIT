@@ -24,7 +24,8 @@
     "test:issuer": "tsx scripts/issuer-test.mts",
     "test:identity": "tsx scripts/identity-test.mts",
     "test:qr": "tsx scripts/qr-payload-test.mts",
-    "test:community": "tsx scripts/community-test.mts"
+    "test:community": "tsx scripts/community-test.mts",
+    "test:sentry": "tsx scripts/sentry-test.mts"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",
