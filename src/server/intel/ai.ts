@@ -13,6 +13,8 @@ import { getGeminiClient } from '../geminiClient.ts';
 export { ThinkingLevel };
 
 export const INTEL_MODEL = 'gemini-4-hydrogen';
+/** Tried in order when the primary model fails (overload, timeout). Must exist on API v1. */
+const FALLBACK_MODELS = ['gemini-helium', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'];
 
 export type InlinePart = { inlineData: { mimeType: string; data: string } };
 
@@ -35,13 +37,16 @@ export class AiUnavailableError extends Error {}
 export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): Promise<T> {
   const ai = getGeminiClient();
   let lastErr: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // One attempt per model: the primary first, then each fallback in turn.
+  const models = [INTEL_MODEL, ...FALLBACK_MODELS];
+  for (let attempt = 0; attempt < models.length; attempt++) {
+    const model = models[attempt];
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), o.timeoutMs ?? 90_000);
     const started = Date.now();
     try {
       const response = await ai.models.generateContent({
-        model: INTEL_MODEL,
+        model,
         contents: o.parts?.length ? { parts: [...o.parts, { text: prompt }] } : prompt,
         config: {
           systemInstruction: o.systemInstruction,
@@ -55,17 +60,16 @@ export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): P
       return JSON.parse((response.text ?? '').trim()) as T;
     } catch (err) {
       lastErr = err;
-      // Quota / rate limit: retrying immediately only burns more quota.
-      if (isQuotaError(err)) {
-        console.error(`[${o.tag}] AI quota or rate limit reached (429).`);
-        throw new AiUnavailableError('AI analysis is temporarily unavailable because the service is at capacity. Please try again later.');
-      }
-      console.warn(`[${o.tag}] AI attempt ${attempt + 1} failed after ${Date.now() - started} ms:`, err instanceof Error ? err.message.slice(0, 200) : 'unknown');
+      // Quota is per model, so a 429 still moves on to the next model.
+      console.warn(`[${o.tag}] AI attempt ${attempt + 1} (${model}) failed after ${Date.now() - started} ms:`, err instanceof Error ? err.message.slice(0, 200) : 'unknown');
     } finally {
       clearTimeout(timer);
     }
   }
-  console.error(`[${o.tag}] AI call failed twice:`, lastErr instanceof Error ? lastErr.message.slice(0, 200) : 'unknown');
+  console.error(`[${o.tag}] AI call failed on every model:`, lastErr instanceof Error ? lastErr.message.slice(0, 200) : 'unknown');
+  if (isQuotaError(lastErr)) {
+    throw new AiUnavailableError('AI analysis is temporarily unavailable because the service is at capacity. Please try again later.');
+  }
   throw new AiUnavailableError(o.failureMessage ?? 'The analysis could not be completed right now. Please try again in a moment.');
 }
 

@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { signInWithGoogle } from '../lib/auth';
 import { exampleMeta, exampleUrlVerification } from '../shared/openapi';
 import { LogoMark } from '../components/shell/Shell';
+import { SentryMark } from '../components/sentry/SentryMark';
 import { Phone, StepCaptions, useDemoTimeline } from './PhoneDemo';
 import {
   AlertTriangle,
@@ -27,18 +28,24 @@ import {
   ClipboardList,
   Copy,
   Diploma,
+  Download,
+  Agreement,
   FileCheck2,
   Globe,
   HelpCircle,
   Layers,
   Loader2,
   Menu,
+  MessageSquarePlus,
   Moon,
   Plug,
   QrCode,
   Share2,
+  ShieldAlert,
+  ShieldCheck,
   Sun,
   UserCheck,
+  Users,
   X,
   type IconComponent,
 } from '../components/ui/icons';
@@ -195,6 +202,7 @@ function Chip({ tone, children }: { tone: Band; children: ReactNode }) {
 
 const NAV: Array<{ label: string; target: string; external?: boolean }> = [
   { label: 'How it works', target: 'how' },
+  { label: 'Sentry AI', target: 'sentry' },
   { label: 'Features', target: 'features' },
   { label: 'For businesses', target: 'business' },
   { label: 'Pricing', target: 'pricing' },
@@ -343,7 +351,7 @@ function Hero({ signIn }: { signIn: SignIn }) {
       <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-16 lg:pt-20 pb-14 sm:pb-24 grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-x-14 gap-y-8 sm:gap-y-10">
         <Reveal className="min-w-0">
           <span className="inline-flex items-center gap-2 h-7 px-3 rounded-full border border-line bg-surface text-[12px] font-medium text-ink-muted">
-            <span className="size-1.5 rounded-full bg-brand" /> Links · QR codes · Documents
+            <span className="size-1.5 rounded-full bg-brand" /> Links · QR codes · Documents · Identities
           </span>
           <h1 className="mt-5 text-[40px] min-[380px]:text-[46px] leading-[1.02] sm:text-6xl lg:text-[70px] font-semibold tracking-[-0.035em] text-ink text-balance">
             Verify Before You Trust.
@@ -994,14 +1002,148 @@ function ResultScale() {
   );
 }
 
+/* -------------------------------------------------------------- Meet Sentry
+ * The conversation below is a labelled example. Its card mirrors a real link
+ * check (the same lure-word look-alike the identity checker flags), and every
+ * claim in the copy describes what the Sentry panel does today.
+ */
+
+const SENTRY_POINTS: Array<{ title: string; body: string }> = [
+  {
+    title: 'Ask in your own words',
+    body: 'Paste a link, a message, an email address or a photo of a QR code, and ask what you want to know. No menus, no jargon.',
+  },
+  {
+    title: 'It runs the real check',
+    body: 'Sentry chooses the right ChekueIT check, runs it, and shows you the result with its reference number. Its verdicts come from the check, never from guesswork.',
+  },
+  {
+    title: 'Then it tells you what to do',
+    body: 'You get a plain-language explanation and clear next steps, like how to confirm with your bank or where to report a scam.',
+  },
+  {
+    title: 'Always one tap away',
+    body: 'Sentry waits in the corner of every page. Your conversations are saved to your account so you can pick them up later.',
+  },
+];
+
+function MeetSentry({ signIn }: { signIn: SignIn }) {
+  return (
+    <section id="sentry" className="scroll-mt-20 py-16 sm:py-28">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] gap-10 lg:gap-16 items-center">
+        <div className="min-w-0">
+          <SectionHead
+            eyebrow="Meet Sentry · Your AI assistant"
+            title="Not sure about something? Just ask Sentry."
+            intro={
+              <>
+                Sentry is ChekueIT’s friendly AI assistant. Tell it what you received, whether that’s a strange link, an “urgent” SMS from your
+                bank or a job offer that sounds too good, and Sentry checks it for you and explains what it found, the way a careful friend would.
+              </>
+            }
+          />
+          <ul className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5">
+            {SENTRY_POINTS.map((p, i) => (
+              <Reveal key={p.title} delay={(i % 2) * 0.05} className="min-w-0">
+                <li className="flex gap-3">
+                  <span className="mt-0.5 size-6 rounded-full bg-brand-soft text-brand-soft-ink inline-flex items-center justify-center shrink-0">
+                    <Check className="size-3.5" weight="bold" />
+                  </span>
+                  <span>
+                    <span className="block text-[14.5px] font-semibold text-ink">{p.title}</span>
+                    <span className="mt-1 block text-[13.5px] leading-relaxed text-ink-muted">{p.body}</span>
+                  </span>
+                </li>
+              </Reveal>
+            ))}
+          </ul>
+          <Reveal className="mt-8 flex flex-col min-[480px]:flex-row gap-3">
+            <StartButton signIn={signIn} label="Ask Sentry" />
+          </Reveal>
+          <Reveal className="mt-4 text-[13px] text-ink-faint">Sentry never asks for your OTP, PIN, BVN or passwords, and you should never share them with it.</Reveal>
+        </div>
+
+        <Reveal delay={0.08} className="min-w-0">
+          <div className="relative rounded-[28px] border border-line bg-surface overflow-hidden">
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 top-0 h-56 opacity-70 dark:opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent)]"
+              style={{ backgroundImage: 'radial-gradient(var(--line-strong) 1px, transparent 1px)', backgroundSize: '18px 18px' }}
+            />
+            <div className="relative flex items-center justify-between gap-3 px-5 pt-5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <SentryMark className="size-9" />
+                <div className="min-w-0">
+                  <div className="text-[14px] font-semibold text-ink leading-tight">Sentry</div>
+                  <div className="text-[12px] text-ink-muted leading-tight">ChekueIT Assistant</div>
+                </div>
+              </div>
+              <ExampleTag />
+            </div>
+            <div className="relative flex flex-col items-center text-center px-6 pt-4">
+              <SentryMark className="size-36 sm:size-44" interactive title="Sentry, the ChekueIT Assistant" />
+              <div className="mt-2 text-[17px] font-semibold text-ink">Hi, I’m Sentry</div>
+              <p className="mt-1 text-[13px] text-ink-muted max-w-xs">Paste a link, a message, an email address or a photo of a QR code. I’ll check it and explain what I find.</p>
+            </div>
+            <div className="relative px-5 pb-5 pt-6 space-y-4">
+              <div className="flex justify-end">
+                <div className="max-w-[85%] rounded-[20px] rounded-br-md bg-brand text-brand-ink px-4 py-2.5 text-[13.5px] leading-relaxed">
+                  Is this link safe? <span className="font-mono break-all">gtbank-verify.com/login</span>
+                </div>
+              </div>
+              <div className="flex gap-2.5 items-start">
+                <SentryMark className="size-8 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-3">
+                  <div className="rounded-[18px] border border-line bg-canvas p-3.5">
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-ink-muted">
+                      <span className="font-medium">Link check</span>
+                      <span>Risk 48/100</span>
+                    </div>
+                    <div className="mt-1 font-mono text-[12px] text-ink truncate">https://gtbank-verify.com/login</div>
+                    <div className="mt-2.5">
+                      <Chip tone="elevated">
+                        <AlertTriangle className="size-3.5" weight="bold" /> Suspicious destination
+                      </Chip>
+                    </div>
+                    <ul className="mt-3 space-y-1.5 text-[12.5px] leading-relaxed text-ink-muted">
+                      <li className="flex gap-2">
+                        <span className={cx('mt-1.5 size-1.5 rounded-full shrink-0', BAND_STYLE.high.mark)} />
+                        Looks like GTBank, but adds “-verify” to the name. GTBank’s official site is gtbank.com.
+                      </li>
+                      <li className="flex gap-2">
+                        <span className={cx('mt-1.5 size-1.5 rounded-full shrink-0', BAND_STYLE.elevated.mark)} />
+                        The website could not be reached, so it may be new or already taken down.
+                      </li>
+                    </ul>
+                  </div>
+                  <p className="text-[13.5px] leading-relaxed text-ink">
+                    This link imitates GTBank, so don’t sign in or enter any details. Open your banking app or type <span className="font-mono">gtbank.com</span>{' '}
+                    yourself instead.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
 /* ----------------------------------------------------------------- Features */
 
-const CAPABILITIES: Array<{ Icon: IconComponent; title: string; body: string }> = [
-  { Icon: UserCheck, title: 'Personal digital safety', body: 'Check what people send you on SMS, WhatsApp, email and social media, and keep a history of everything you’ve checked.' },
+const CAPABILITIES: Array<{ Icon: IconComponent; title: string; body: string; isNew?: boolean }> = [
+  { Icon: MessageSquarePlus, title: 'Sentry, your AI assistant', body: 'Paste anything you’re unsure about and ask in your own words. Sentry runs the right check and explains the result.', isNew: true },
   { Icon: Globe, title: 'Links and websites', body: 'See where a link really goes, how old the website is, and whether it has been reported for scams or stealing details.' },
-  { Icon: QrCode, title: 'QR codes', body: 'Scan with your camera, or upload a photo or PDF. ChekueIT shows what’s inside the code before you open it.' },
+  { Icon: QrCode, title: 'QR codes', body: 'Scan with your camera, or upload a photo or PDF. See what’s inside first, including NQR payment details and Wi-Fi codes.' },
   { Icon: FileCheck2, title: 'Documents', body: 'Certificates, IDs, letters, receipts and invoices are examined for signs of editing and details that don’t add up.' },
+  { Icon: ShieldAlert, title: 'Identity and impersonation', body: 'Is that email, website or “bank officer” really who they say? ChekueIT compares them with official domains and spots look-alikes.', isNew: true },
+  { Icon: Users, title: 'Community scam reports', body: 'Report a scam you came across and see what others are reporting. A moderator confirms each one before it is used to warn people.', isNew: true },
+  { Icon: ShieldCheck, title: 'Browser Guard for Chrome', body: 'A Chrome extension that stops confirmed scam sites before they load. The pages you visit stay on your device.', isNew: true },
+  { Icon: Agreement, title: 'Agreements in plain English', body: 'Terms of service, privacy policies and contracts explained simply, with the clauses worth a second look.', isNew: true },
+  { Icon: Download, title: 'Install it on your phone', body: 'Add ChekueIT to your home screen. On Android, share a link straight from WhatsApp, SMS or email to check it.', isNew: true },
   { Icon: Share2, title: 'Shareable reports', body: 'Send a result to family, friends or colleagues. Shared reports are signed by ChekueIT, so they can’t be faked.' },
+  { Icon: UserCheck, title: 'Your history in one place', body: 'Keep a record of everything you’ve checked, from SMS, WhatsApp, email and social media, and reopen any result.' },
   { Icon: ClipboardList, title: 'Clear results', body: 'Every result explains what was found, what to do next, and what could not be checked, in plain language.' },
 ];
 
@@ -1016,14 +1158,17 @@ function Features() {
               <span className="size-10 rounded-full bg-brand-soft text-brand-soft-ink inline-flex items-center justify-center transition-transform duration-300 group-hover:-translate-y-0.5">
                 <f.Icon className="size-5" weight="bold" />
               </span>
-              <h3 className="mt-4 text-[15px] font-semibold text-ink">{f.title}</h3>
+              <h3 className="mt-4 text-[15px] font-semibold text-ink flex items-center gap-2">
+                {f.title}
+                {f.isNew && <span className="h-5 px-2 rounded-full bg-brand-soft text-brand-soft-ink text-[10px] font-semibold uppercase tracking-wide inline-flex items-center">New</span>}
+              </h3>
               <p className="mt-2 text-[13.5px] leading-relaxed text-ink-muted">{f.body}</p>
             </Reveal>
           ))}
         </div>
         <Reveal className="mt-4 flex flex-wrap items-center gap-2 text-[13px] text-ink-muted">
           <span className="h-6 px-2.5 rounded-full bg-sunken text-[11px] font-semibold inline-flex items-center text-ink-muted">Coming later</span>
-          Checking emails and text messages directly, without copying the link out first.
+          Sentry on WhatsApp, and Browser Guard in the Chrome Web Store.
         </Reveal>
       </div>
     </section>
@@ -1038,8 +1183,8 @@ function Business({ signIn }: { signIn: SignIn }) {
     { Icon: FileCheck2, title: 'Screen receipts and documents', body: 'Look for signs of editing before you release goods or accept paperwork.' },
     {
       Icon: Diploma,
-      title: 'Publish what you issue',
-      body: 'Schools and institutions can publish certificates and letters so anyone can confirm a copy is genuine. Available once your organisation is verified.',
+      title: 'Issuer Verification Network',
+      body: 'Teach ChekueIT what your genuine receipts, certificates and letters look like, and add signed QR codes, so anyone can tell a real copy from an edited one. Available once your organisation is verified.',
     },
     { Icon: Plug, title: 'Build it into your systems', body: 'Your developers can add the same checks to your website, app or back office.' },
   ];
@@ -1333,6 +1478,10 @@ function Faq() {
       'Does a good result mean it’s definitely safe?',
       'No automatic check can guarantee that. ChekueIT shows the warning signs it found and anything it couldn’t check, so you can make a better-informed decision.',
     ],
+    [
+      'What is Sentry?',
+      'Sentry is ChekueIT’s AI assistant. Paste a link, a message, an email address or a photo of a QR code and ask your question. Sentry runs the right check and explains the result in plain language. Its verdicts always come from the check itself, never from guesswork.',
+    ],
     ['How do I sign in?', 'With your Google account. Your first sign-in creates your ChekueIT account, then a short setup asks how you’ll use it.'],
   ];
   return (
@@ -1386,6 +1535,7 @@ function FinalCta({ signIn }: { signIn: SignIn }) {
 function Footer() {
   const scrollLinks: Array<[string, string]> = [
     ['How it works', 'how'],
+    ['Sentry AI', 'sentry'],
     ['Features', 'features'],
     ['For businesses', 'business'],
     ['Pricing', 'pricing'],
@@ -1418,7 +1568,7 @@ function Footer() {
             <LogoMark className="size-7" />
             <span className="font-semibold text-ink">ChekueIT</span>
           </a>
-          <p className="mt-3 text-[13px] text-ink-muted max-w-xs">Verify Before You Trust. Check links, QR codes and documents before you act on them.</p>
+          <p className="mt-3 text-[13px] text-ink-muted max-w-xs">Verify Before You Trust. Check links, QR codes, documents and identities before you act on them, with Sentry by your side.</p>
         </div>
         <nav aria-label="Product">
           <div className="text-[12px] font-semibold text-ink">Product</div>
@@ -1476,6 +1626,7 @@ export default function Landing() {
         <Hero signIn={signIn} />
         <Situations />
         <Demo signIn={signIn} />
+        <MeetSentry signIn={signIn} />
         <HowItWorks />
         <ResultScale />
         <Features />
