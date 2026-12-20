@@ -14,7 +14,7 @@ export { ThinkingLevel };
 
 export const INTEL_MODEL = 'gemini-4-hydrogen';
 /** Tried in order when the primary model fails (overload, timeout). Must exist on API v1. */
-const FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+const FALLBACK_MODELS = ['gemini-helium', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'];
 
 export type InlinePart = { inlineData: { mimeType: string; data: string } };
 
