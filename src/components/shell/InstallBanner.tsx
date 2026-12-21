@@ -52,8 +52,26 @@ function useInstallState() {
   return { prompt, installed };
 }
 
+/**
+ * Phone-sized or touch-first screen. The user agent alone isn't enough: a phone
+ * on "Desktop site" or a narrow window reports as desktop Chrome.
+ */
+const MOBILE_QUERY = '(max-width: 767px), (pointer: coarse)';
+function useIsMobileScreen(): boolean {
+  return useSyncExternalStore(
+    (fn) => {
+      const mq = window.matchMedia?.(MOBILE_QUERY);
+      mq?.addEventListener('change', fn);
+      return () => mq?.removeEventListener('change', fn);
+    },
+    () => window.matchMedia?.(MOBILE_QUERY).matches ?? false,
+    () => false
+  );
+}
+
 function InstallBanner({ platform }: { platform: InstallPlatform }) {
   const { prompt, installed } = useInstallState();
+  const mobile = useIsMobileScreen() || platform === 'android';
   const [ready, setReady] = useState(false);
   const [closed, setClosed] = useState(isSnoozed);
   const [busy, setBusy] = useState(false);
@@ -108,7 +126,9 @@ function InstallBanner({ platform }: { platform: InstallPlatform }) {
           <p className="text-sm font-semibold text-ink">Install ChekueIT for quick access</p>
           {oneTap ? (
             <p className="text-xs text-ink-muted mt-0.5">
-              {platform === 'android' ? 'Open it from your home screen and check links shared from WhatsApp or SMS.' : 'Open it from your desktop or taskbar, like any other app.'}
+              {mobile
+                ? 'Add it to your home screen and open it in one tap, like any other app on your phone.'
+                : 'Open it from your desktop or taskbar, like any other app.'}
             </p>
           ) : platform === 'ios' ? (
             <p className="text-xs text-ink-muted mt-0.5">
