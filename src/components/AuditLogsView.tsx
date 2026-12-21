@@ -125,7 +125,7 @@ export function AuditLogsView({
     setLoading(true);
     setError(null);
     try {
-      const items = await fetchAuditLogs(uid, role, 250);
+      const items = await fetchAuditLogs(uid, role, 250, { platform: true });
       setLogs(items);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to fetch platform audit logs.');

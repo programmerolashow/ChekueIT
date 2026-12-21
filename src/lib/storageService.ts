@@ -324,8 +324,22 @@ export async function revokeDeveloperApiKey(
   await api(`/api-keys/${encodeURIComponent(keyId)}/revoke`, { method: 'POST' });
 }
 
-export async function fetchAuditLogs(_uid: string, _role: UserRole, limitCount?: number): Promise<AuditLogDoc[]> {
-  const { logs } = await api<{ logs: AuditLogDoc[] }>(`/audit-logs${limitCount ? `?limit=${limitCount}` : ''}`);
+/**
+ * The caller's own activity. `platform: true` asks for every user's events and
+ * is honoured only for admins (the workspace Audit log page); everywhere else,
+ * admins included, sees just their own.
+ */
+export async function fetchAuditLogs(
+  _uid: string,
+  _role: UserRole,
+  limitCount?: number,
+  opts: { platform?: boolean } = {}
+): Promise<AuditLogDoc[]> {
+  const q = new URLSearchParams();
+  if (limitCount) q.set('limit', String(limitCount));
+  if (opts.platform) q.set('scope', 'platform');
+  const qs = q.toString();
+  const { logs } = await api<{ logs: AuditLogDoc[] }>(`/audit-logs${qs ? `?${qs}` : ''}`);
   return logs;
 }
 

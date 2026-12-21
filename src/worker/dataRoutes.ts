@@ -498,9 +498,12 @@ data.post('/audit-logs', requireUser, async (c) => {
 data.get('/audit-logs', requireUser, async (c) => {
   const me = c.get('caller')!;
   const requested = Number(c.req.query('limit'));
-  const lim = Math.min(Number.isInteger(requested) && requested > 0 ? requested : me.isAdmin ? 250 : 60, 500);
+  // Personal by default, admins included. The platform-wide feed is opt-in
+  // (?scope=platform) and only for admins, from the workspace Audit log page.
+  const platform = me.isAdmin && c.req.query('scope') === 'platform';
+  const lim = Math.min(Number.isInteger(requested) && requested > 0 ? requested : platform ? 250 : 60, 500);
   const sql = db();
-  const rows = me.isAdmin
+  const rows = platform
     ? await sql`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ${lim}`
     : await sql`SELECT * FROM audit_logs WHERE actor_id = ${me.uid} ORDER BY created_at DESC LIMIT ${lim}`;
   return c.json({
@@ -538,10 +541,10 @@ function verificationOut(r: Record<string, unknown>) {
 
 data.get('/verifications', requireUser, async (c) => {
   const me = c.get('caller')!;
+  // Always the caller's own checks. Admins see other users' activity only in
+  // the Administration panel (/api/admin/verifications), never in their own History.
   const sql = db();
-  const rows = me.isAdmin
-    ? await sql`SELECT * FROM verifications ORDER BY created_at DESC LIMIT 100`
-    : await sql`SELECT * FROM verifications WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 100`;
+  const rows = await sql`SELECT * FROM verifications WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 100`;
   return c.json({ verifications: rows.map(verificationOut) });
 });
 
@@ -599,9 +602,7 @@ data.delete('/verifications/:id', requireUser, async (c) => {
   const id = c.req.param('id');
   if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
   const sql = db();
-  const rows = me.isAdmin
-    ? await sql`DELETE FROM verifications WHERE id = ${id} RETURNING id`
-    : await sql`DELETE FROM verifications WHERE id = ${id} AND owner_id = ${me.uid} RETURNING id`;
+  const rows = await sql`DELETE FROM verifications WHERE id = ${id} AND owner_id = ${me.uid} RETURNING id`;
   if (!rows.length) return c.json({ error: 'Not found.' }, 404);
   return c.json({ ok: true });
 });
@@ -643,9 +644,8 @@ export function orgOut(r: Record<string, unknown>) {
 data.get('/organizations', requireUser, requireFeature('organization'), async (c) => {
   const me = c.get('caller')!;
   const sql = db();
-  const rows = me.isAdmin
-    ? await sql`SELECT * FROM organizations ORDER BY created_at DESC LIMIT 50`
-    : await sql`SELECT * FROM organizations WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 25`;
+  // Own organisations only; admins review everyone's in the Administration panel.
+  const rows = await sql`SELECT * FROM organizations WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 25`;
   return c.json({ organizations: rows.map(orgOut) });
 });
 
@@ -715,9 +715,7 @@ data.get('/organizations/:orgId/records', requireUser, requireFeature('organizat
   if (!ID.test(orgId)) return c.json({ error: 'Invalid id.' }, 400);
   if (!(await orgAccess(orgId, me)).member) return c.json({ error: 'Forbidden.' }, 403);
   const sql = db();
-  const rows = me.isAdmin
-    ? await sql`SELECT * FROM authoritative_records WHERE org_id = ${orgId} ORDER BY created_at DESC LIMIT 100`
-    : await sql`SELECT * FROM authoritative_records WHERE org_id = ${orgId} AND created_by = ${me.uid}
+  const rows = await sql`SELECT * FROM authoritative_records WHERE org_id = ${orgId} AND created_by = ${me.uid}
                 ORDER BY created_at DESC LIMIT 100`;
   return c.json({ records: rows.map(recordOut) });
 });
