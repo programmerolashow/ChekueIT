@@ -3,10 +3,14 @@ import { createRoot } from 'react-dom/client';
 import { getCurrentSession, initAuth } from './lib/auth';
 import './index.css';
 import { isPortalPath } from './portal/router';
-import { captureShareTarget, registerServiceWorker } from './lib/pwa';
+import { captureInstallPrompt, captureShareTarget, registerServiceWorker } from './lib/pwa';
+import { mountInstallBanner } from './components/shell/InstallBanner';
 
 captureShareTarget();
 registerServiceWorker();
+captureInstallPrompt();
+// The developer portal and status page are reference pages; don't nag there.
+if (!isPortalPath(window.location.pathname)) mountInstallBanner();
 
 const App = lazy(() => import('./App.tsx'));
 const PortalApp = lazy(() => import('./portal/PortalApp'));
