@@ -3,7 +3,9 @@
  *
  * - Chrome / Edge / Samsung (Android and desktop): the Install button opens the
  *   browser's own install window via the captured beforeinstallprompt event.
- *   No event means the browser can't install right now, so nothing is shown.
+ *   Without the event (Incognito, other Android browsers, or it hasn't fired
+ *   yet) the banner shows the browser-menu steps instead, and switches to the
+ *   button if the event arrives later. Shown to signed-out visitors too.
  * - iPhone / iPad: no install API exists, so the banner shows the manual steps
  *   (Share, then Add to Home Screen).
  * - Safari on Mac: File, then Add to Dock.
@@ -13,7 +15,7 @@
  * It mounts into its own root so it works on the landing page and in the app
  * without either one knowing about it.
  */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Download, Share2, X } from '../ui/icons';
 import { cx } from '../ui/primitives';
@@ -82,7 +84,12 @@ function InstallBanner({ platform }: { platform: InstallPlatform }) {
   }, []);
 
   const oneTap = platform === 'android' || platform === 'desktop-chromium';
-  const canShow = !installed && !closed && (oneTap ? Boolean(prompt) : platform === 'ios' || platform === 'mac-safari');
+  // Chrome only hands over its one-tap install some of the time (never in
+  // Incognito, not in every Android browser, sometimes late). Without it the
+  // banner still shows, with the browser-menu steps instead of the button, so
+  // first-time visitors on the landing page always learn how to install.
+  const canShow = !installed && !closed;
+  const isEdge = /Edg\//.test(navigator.userAgent);
   const visible = ready && canShow;
 
   const close = () => {
@@ -124,7 +131,24 @@ function InstallBanner({ platform }: { platform: InstallPlatform }) {
         <img src="/icons/icon-192.png" alt="" className="size-10 rounded-xl shrink-0" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-ink">Install ChekueIT for quick access</p>
-          {oneTap ? (
+          {oneTap && !prompt ? (
+            <p className="text-xs text-ink-muted mt-0.5">
+              {mobile ? (
+                <>
+                  Tap <Strong>⋮</Strong> at the top right of your browser, then <Strong>Add to Home screen</Strong> or{' '}
+                  <Strong>Install app</Strong>.
+                </>
+              ) : isEdge ? (
+                <>
+                  Click <Strong>…</Strong> at the top right, then <Strong>Apps</Strong> › <Strong>Install this site as an app</Strong>.
+                </>
+              ) : (
+                <>
+                  Click <Strong>⋮</Strong> at the top right, then <Strong>Cast, save and share</Strong> › <Strong>Install page as app</Strong>.
+                </>
+              )}
+            </p>
+          ) : oneTap ? (
             <p className="text-xs text-ink-muted mt-0.5">
               {mobile
                 ? 'Add it to your home screen and open it in one tap, like any other app on your phone.'
@@ -140,7 +164,7 @@ function InstallBanner({ platform }: { platform: InstallPlatform }) {
               In the menu bar, choose <span className="text-ink font-medium">File</span>, then <span className="text-ink font-medium">Add to Dock</span>.
             </p>
           )}
-          {oneTap && (
+          {oneTap && prompt && (
             <button
               type="button"
               onClick={() => void install()}
@@ -163,6 +187,10 @@ function InstallBanner({ platform }: { platform: InstallPlatform }) {
       </div>
     </div>
   );
+}
+
+function Strong({ children }: { children: ReactNode }) {
+  return <span className="text-ink font-medium">{children}</span>;
 }
 
 /** Call once at startup. Does nothing where installing isn't possible. */

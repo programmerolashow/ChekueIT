@@ -136,7 +136,8 @@ export function detectInstallPlatform(): InstallPlatform {
   // iPadOS reports itself as a Mac; touch support gives it away.
   const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
   if (isIOS) return 'ios';
-  if (/Android/i.test(ua)) return /Firefox/i.test(ua) ? 'unsupported' : 'android';
+  // Every major Android browser can add to the home screen from its menu.
+  if (/Android/i.test(ua)) return 'android';
   if (/Edg\/|Chrome\/|Chromium\//i.test(ua) && !/OPR\//i.test(ua)) return 'desktop-chromium';
   if (/Macintosh/i.test(ua) && /Safari\//i.test(ua) && !/Chrome|Firefox/i.test(ua)) return 'mac-safari';
   return 'unsupported';
