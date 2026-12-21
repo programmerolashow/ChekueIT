@@ -441,7 +441,7 @@ export function ScanSheet({
             <SheetLink
               key={id}
               icon={item.Icon}
-              title={id === 'documents' ? 'Verify a document' : id === 'qr' ? 'Scan a QR code' : 'Check a link'}
+              title={id === 'documents' ? 'Verify a document' : item.label}
               description={item.description}
               active={active === id}
               onClick={() => {
