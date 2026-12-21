@@ -74,3 +74,70 @@ export function registerServiceWorker(): void {
   if (document.readyState === 'complete') void register();
   else window.addEventListener('load', () => void register(), { once: true });
 }
+
+/* ------------------------------------------------------------------ */
+/* Install prompt                                                       */
+/* ------------------------------------------------------------------ */
+
+/** Chrome/Edge/Samsung fire this when the app can be installed in one tap. */
+export interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+let deferredPrompt: BeforeInstallPromptEvent | null = null;
+let installed = false;
+const listeners = new Set<() => void>();
+const notify = () => listeners.forEach((fn) => fn());
+
+/**
+ * Call once at startup. The event can fire before React mounts (the app is
+ * lazy-loaded), so it is captured here and handed to the banner later.
+ */
+export function captureInstallPrompt(): void {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault(); // keep Chrome's mini-infobar away; our banner replaces it
+    deferredPrompt = e as BeforeInstallPromptEvent;
+    notify();
+  });
+  window.addEventListener('appinstalled', () => {
+    installed = true;
+    deferredPrompt = null;
+    notify();
+  });
+}
+
+export function getInstallPrompt(): BeforeInstallPromptEvent | null {
+  return deferredPrompt;
+}
+export function clearInstallPrompt(): void {
+  deferredPrompt = null;
+  notify();
+}
+export function onInstallStateChange(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/** True when running as the installed app (or just installed this session). */
+export function isInstalledApp(): boolean {
+  return (
+    installed ||
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
+export type InstallPlatform = 'ios' | 'android' | 'desktop-chromium' | 'mac-safari' | 'unsupported';
+
+export function detectInstallPlatform(): InstallPlatform {
+  const ua = navigator.userAgent;
+  // iPadOS reports itself as a Mac; touch support gives it away.
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  if (isIOS) return 'ios';
+  if (/Android/i.test(ua)) return /Firefox/i.test(ua) ? 'unsupported' : 'android';
+  if (/Edg\/|Chrome\/|Chromium\//i.test(ua) && !/OPR\//i.test(ua)) return 'desktop-chromium';
+  if (/Macintosh/i.test(ua) && /Safari\//i.test(ua) && !/Chrome|Firefox/i.test(ua)) return 'mac-safari';
+  return 'unsupported';
+}
