@@ -1497,6 +1497,7 @@ const TEAM: TeamMember[] = [
     links: [
       { label: 'Email', href: 'mailto:lolade617@gmail.com' },
       { label: 'X (Twitter)', href: 'https://x.com/Firdauz_001' },
+      { label: 'TikTok', href: 'https://www.tiktok.com/@firdauz_001' },
     ],
     mark: ['bg-risk-elevated', 'bg-risk-elevated/60'],
   },
