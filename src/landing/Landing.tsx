@@ -1493,7 +1493,7 @@ const TEAM: TeamMember[] = [
     role: 'Ambassador & Security Awareness Specialist',
     photo: firdauzPhoto,
     eyebrow: 'Security Awareness Specialist',
-    headline: 'Helping more people verify before they trust.',
+    headline: 'Strategic communicator, public speaker and community builder',
     links: [{ label: 'lolade617@gmail.com', href: 'mailto:lolade617@gmail.com' }],
     mark: ['bg-risk-elevated', 'bg-risk-elevated/60'],
   },
