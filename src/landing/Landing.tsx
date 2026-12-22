@@ -1494,7 +1494,10 @@ const TEAM: TeamMember[] = [
     photo: firdauzPhoto,
     eyebrow: 'Security Awareness Specialist',
     headline: 'Strategic communicator, public speaker and community builder',
-    links: [{ label: 'lolade617@gmail.com', href: 'mailto:lolade617@gmail.com' }],
+    links: [
+      { label: 'Email', href: 'mailto:lolade617@gmail.com' },
+      { label: 'X (Twitter)', href: 'https://x.com/Firdauz_001' },
+    ],
     mark: ['bg-risk-elevated', 'bg-risk-elevated/60'],
   },
 ];
