@@ -1479,7 +1479,7 @@ const TEAM: TeamMember[] = [
     role: 'Founder & Chief Technology Officer',
     photo: illiasPhoto,
     eyebrow: 'Lagos, Nigeria',
-    headline: 'Full-stack product engineer turning ideas into AI-powered software that solves real problems.',
+    headline: 'Fullstack Product & AI Engineer',
     links: [
       { label: 'Portfolio', href: 'https://olanrewaju-illias-portfolio.olanrewajuillias.workers.dev' },
       { label: 'LinkedIn', href: 'https://www.linkedin.com/in/olanrewaju-illias-993a982bb' },
