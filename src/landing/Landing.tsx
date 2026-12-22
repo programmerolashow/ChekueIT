@@ -17,6 +17,9 @@ import { exampleMeta, exampleUrlVerification } from '../shared/openapi';
 import { LogoMark } from '../components/shell/Shell';
 import { SentryMark } from '../components/sentry/SentryMark';
 import { Phone, StepCaptions, useDemoTimeline } from './PhoneDemo';
+import { TeamCard, type TeamMember } from './TeamCard';
+import illiasPhoto from '../assets/team/olanrewaju-illias.webp';
+import firdauzPhoto from '../assets/team/mustapha-ololade-firdauz.webp';
 import {
   AlertTriangle,
   ArrowRight,
@@ -1468,6 +1471,51 @@ function Trust() {
   );
 }
 
+/* --------------------------------------------------------------------- Team */
+
+const TEAM: TeamMember[] = [
+  {
+    name: 'Olanrewaju Illias',
+    role: 'Founder & Chief Technology Officer',
+    photo: illiasPhoto,
+    eyebrow: 'Lagos, Nigeria',
+    headline: 'Full-stack product engineer, building for web and mobile since 2022.',
+    links: [
+      { label: 'Portfolio', href: 'https://olanrewaju-illias-portfolio.olanrewajuillias.workers.dev' },
+      { label: 'LinkedIn', href: 'https://www.linkedin.com/in/olanrewaju-illias-993a982bb' },
+      { label: 'GitHub', href: 'https://github.com/programmerolashow' },
+      { label: 'Email', href: 'mailto:olanrewajuillias@gmail.com' },
+    ],
+    mark: ['bg-brand', 'bg-brand/60'],
+  },
+  {
+    name: 'Mustapha Ololade Firdauz',
+    role: 'Ambassador & Cybersecurity',
+    photo: firdauzPhoto,
+    eyebrow: 'Cybersecurity',
+    headline: 'Helping more people verify before they trust.',
+    links: [{ label: 'lolade617@gmail.com', href: 'mailto:lolade617@gmail.com' }],
+    mark: ['bg-risk-elevated', 'bg-risk-elevated/60'],
+  },
+];
+
+function Team() {
+  return (
+    <section id="team" className="scroll-mt-20 py-16 sm:py-28">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6">
+        <SectionHead center eyebrow="Our team" title="Meet the people behind ChekueIT." />
+        <div className="mx-auto mt-12 sm:mt-14 grid max-w-3xl grid-cols-1 gap-x-10 gap-y-14 sm:grid-cols-2">
+          {TEAM.map((m, i) => (
+            <Reveal key={m.name} delay={i * 0.08} className="min-w-0">
+              <TeamCard member={m} />
+            </Reveal>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /* ---------------------------------------------------------------------- FAQ */
 
 function Faq() {
@@ -1539,6 +1587,7 @@ function Footer() {
     ['Features', 'features'],
     ['For businesses', 'business'],
     ['Pricing', 'pricing'],
+    ['Our team', 'team'],
     ['Questions', 'faq'],
   ];
   const cols: Array<{ title: string; links: Array<[string, string]> }> = [
@@ -1634,6 +1683,7 @@ export default function Landing() {
         <Pricing signIn={signIn} />
         <Developers />
         <Trust />
+        <Team />
         <Faq />
         <FinalCta signIn={signIn} />
       </main>
