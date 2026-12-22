@@ -1490,9 +1490,9 @@ const TEAM: TeamMember[] = [
   },
   {
     name: 'Mustapha Ololade Firdauz',
-    role: 'Ambassador & Cybersecurity',
+    role: 'Ambassador & Security Awareness Specialist',
     photo: firdauzPhoto,
-    eyebrow: 'Cybersecurity',
+    eyebrow: 'Security Awareness Specialist',
     headline: 'Helping more people verify before they trust.',
     links: [{ label: 'lolade617@gmail.com', href: 'mailto:lolade617@gmail.com' }],
     mark: ['bg-risk-elevated', 'bg-risk-elevated/60'],
