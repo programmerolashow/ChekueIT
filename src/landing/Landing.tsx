@@ -1478,7 +1478,7 @@ const TEAM: TeamMember[] = [
     name: 'Olanrewaju Illias',
     role: 'Founder & Chief Technology Officer',
     photo: illiasPhoto,
-    eyebrow: 'Lagos, Nigeria',
+    eyebrow: 'Software Engineer, Qorelly',
     headline: 'Fullstack Product & AI Engineer',
     links: [
       { label: 'Portfolio', href: 'https://olanrewaju-illias-portfolio.olanrewajuillias.workers.dev' },
