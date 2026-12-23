@@ -26,6 +26,7 @@ import { validateOnboarding } from '../server/onboarding.ts';
 import { sendEmail } from '../server/email.ts';
 import { welcomeEmail } from '../server/emailTemplates.ts';
 import { publicOrigin } from '../server/config.ts';
+import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { appUsageFor } from '../server/usage.ts';
 
 type Role = 'user' | 'business' | 'admin';
@@ -74,11 +75,18 @@ export async function loadAccess(uid: string): Promise<{
   features: Feature[];
   /** True for a non-exempt account that hasn't finished onboarding (ADMIN / SUPER_ADMIN are exempt). */
   onboardingRequired: boolean;
+  /** True when they signed in with Google after phone_required_since and have no number on file. */
+  phoneRequired: boolean;
 }> {
   const sql = db();
+  const phoneSince = (await getSettings()).phone_required_since || null;
   const [r] = await sql`
     SELECT (SELECT role FROM admin_roles WHERE user_id = ${uid}) AS admin_role,
            u.status, u.suspended_reason, u.role AS account_type, u.developer_enabled, u.onboarding_completed_at,
+           CASE WHEN ${phoneSince}::timestamptz IS NULL OR u.phone IS NOT NULL THEN false ELSE
+             EXISTS (SELECT 1 FROM neon_auth.account a WHERE a."userId"::text = ${uid} AND a."providerId" = 'google')
+             AND EXISTS (SELECT 1 FROM neon_auth.session s WHERE s."userId"::text = ${uid} AND s."createdAt" >= ${phoneSince}::timestamptz)
+           END AS phone_required,
            (SELECT access FROM api_accounts WHERE user_id = ${uid}) AS api_access,
            EXISTS (SELECT 1 FROM organization_members WHERE user_id = ${uid}) AS org_member
     FROM (SELECT 1) one LEFT JOIN app_users u ON u.id = ${uid}`;
@@ -95,15 +103,17 @@ export async function loadAccess(uid: string): Promise<{
       adminRole,
     }),
     onboardingRequired: !hasGlobalDataAccess(adminRole) && !r?.onboarding_completed_at,
+    phoneRequired: r?.phone_required === true,
   };
 }
 
 /**
  * Data routes a signed-in user may call before finishing onboarding: loading
  * the profile, submitting onboarding, recording the sign-in event. Everything
- * else under /api/data answers 403 onboarding_required until it is done.
+ * else under /api/data answers 403 onboarding_required until it is done. The
+ * same routes stay open while a phone number is still needed (phone_required).
  */
-const ONBOARDING_OPEN = new Set(['/me/sync', '/me/onboarding', '/audit-logs']);
+const ONBOARDING_OPEN = new Set(['/me/sync', '/me/onboarding', '/me/phone', '/me/phone/google', '/audit-logs']);
 
 /** True when the uid holds an admin role (used by non-data routes, e.g. provider probes). */
 export async function isAdminUser(uid: string): Promise<boolean> {
@@ -165,6 +175,9 @@ export const requireUser: MiddlewareHandler<DataEnv> = async (c, next) => {
   if (access.onboardingRequired && dataPath !== null && !ONBOARDING_OPEN.has(dataPath)) {
     return c.json({ error: 'Finish setting up your account first.', code: 'onboarding_required' }, 403);
   }
+  if (access.phoneRequired && dataPath !== null && !ONBOARDING_OPEN.has(dataPath)) {
+    return c.json({ error: 'Add your phone number first.', code: 'phone_required' }, 403);
+  }
   c.set('caller', {
     uid: u.uid,
     email,
@@ -203,6 +216,8 @@ type Onboarding = {
   /** Inferred from trusted records (owned organisation, existing API use); never from the email. */
   suggestedType: 'developer' | 'business' | 'institution' | null;
   prefill: { firstName: string; lastName: string; country: string | null; region: string | null; phone: string | null };
+  phoneRequired: boolean;
+  phoneFromGoogle: boolean;
 };
 
 function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboarding) {
@@ -224,6 +239,7 @@ function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboard
 
 /** Onboarding state for the profile response (sync and onboarding submit). */
 async function onboardingFor(r: Record<string, unknown>, uid: string, required: boolean): Promise<Onboarding> {
+  const phone = await syncPhone(uid);
   let suggestedType: Onboarding['suggestedType'] = null;
   if (required) {
     const sql = db();
@@ -243,6 +259,8 @@ async function onboardingFor(r: Record<string, unknown>, uid: string, required: 
       region: (r.region as string | null) ?? null,
       phone: (r.phone as string | null) ?? null,
     },
+    phoneRequired: phone.required,
+    phoneFromGoogle: phone.tryGoogle,
   };
 }
 
@@ -267,6 +285,37 @@ data.post('/me/sync', requireUser, async (c) => {
   return c.json({ profile: profileOut(row, { ...me, features }, await onboardingFor(row, me.uid, onboardingRequired)) });
 });
 
+/** The caller's full profile, re-read after a change. */
+async function freshProfile(me: Caller) {
+  const [row] = await db()`SELECT * FROM app_users WHERE id = ${me.uid}`;
+  const { features, onboardingRequired } = await loadAccess(me.uid);
+  return profileOut(row, { ...me, features }, await onboardingFor(row, me.uid, onboardingRequired));
+}
+
+// ─── Phone number ───────────────────────────────────────────────────────────
+// Stored with the id of the Google account the person signed in with.
+data.post('/me/phone', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const phone = parsePhone(body?.phone);
+  if (!phone) return c.json({ error: 'Enter a valid phone number, e.g. 0803 000 0000 or +44 20 7946 0000.', field: 'phone' }, 400);
+  await saveTypedPhone(me.uid, phone);
+  await audit(me, 'PHONE_SAVED', 'userProfile', me.uid, 'Phone number entered and linked to the Google account.');
+  return c.json({ profile: await freshProfile(me) });
+});
+
+data.post('/me/phone/google', requireUser, async (c) => {
+  const me = c.get('caller')!;
+  if (!(await getSettings()).google_phone_enabled) return c.json({ error: 'Reading phone numbers from Google is turned off.' }, 409);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const token = str(body?.accessToken, 4096);
+  if (!/^[\x21-\x7e]{20,}$/.test(token)) return c.json({ error: 'accessToken is required.' }, 400);
+  const result = await savePhoneFromGoogle(me.uid, token);
+  if (result === 'wrong_account') return c.json({ error: 'That Google account is not the one you signed in with.' }, 403);
+  if (result === 'saved') await audit(me, 'PHONE_SAVED', 'userProfile', me.uid, 'Phone number read from the linked Google account.');
+  return c.json({ profile: await freshProfile(me) });
+});
+
 // ─── Onboarding ─────────────────────────────────────────────────────────────
 // Classifies the account (personal / developer / business / institution) and
 // stores its details in one transaction; onboarding_completed_at is written in
@@ -276,13 +325,18 @@ data.post('/me/sync', requireUser, async (c) => {
 data.post('/me/onboarding', requireUser, async (c) => {
   const me = c.get('caller')!;
   const raw = await c.req.json().catch(() => null);
-  const result = validateOnboarding(raw, me.email);
+  const sql = db();
+  const [[current], access] = await Promise.all([sql`SELECT * FROM app_users WHERE id = ${me.uid}`, loadAccess(me.uid)]);
+  if (!current) return c.json({ error: 'Account not found. Reload and try again.' }, 404);
+  // Once a number is on file it can be changed but not removed.
+  const result = validateOnboarding(raw, me.email, { phoneRequired: access.phoneRequired || !!current.phone });
   if (result.ok === false) return c.json({ error: result.error, field: result.field, code: 'invalid_onboarding' }, 400);
   const v = result.value;
-  const sql = db();
-
-  const [current] = await sql`SELECT * FROM app_users WHERE id = ${me.uid}`;
-  if (!current) return c.json({ error: 'Account not found. Reload and try again.' }, 404);
+  let phone = v.person.phone;
+  if (phone && phone !== current.phone) {
+    phone = parsePhone(phone);
+    if (!phone) return c.json({ error: 'Enter a valid phone number, e.g. 0803 000 0000 or +44 20 7946 0000.', field: 'person.phone', code: 'invalid_onboarding' }, 400);
+  }
   const isPlatformAdmin = hasGlobalDataAccess(me.adminRole);
   // Account role column stays compatible with existing code: 'business' unlocks organisation tools.
   const legacyRole = current.role === 'admin' ? 'admin' : v.organization ? 'business' : 'user';
@@ -291,7 +345,7 @@ data.post('/me/onboarding', requireUser, async (c) => {
     sql`UPDATE app_users SET
           first_name = ${v.person.firstName}, last_name = ${v.person.lastName},
           display_name = ${v.person.displayName}, country = ${v.person.country},
-          region = ${v.person.region}, phone = ${v.person.phone},
+          region = ${v.person.region},
           account_type = ${v.accountType}, role = ${legacyRole},
           developer_enabled = developer_enabled OR ${v.accountType === 'developer'},
           developer_enabled_at = CASE WHEN ${v.accountType === 'developer'} AND NOT developer_enabled THEN now() ELSE developer_enabled_at END,
@@ -360,6 +414,7 @@ data.post('/me/onboarding', requireUser, async (c) => {
     queries.push(sql`UPDATE app_users SET org_id = ${orgId} WHERE id = ${me.uid}`);
   }
 
+  if (phone && phone !== current.phone) queries.push(saveTypedPhone(me.uid, phone));
   await sql.transaction(queries);
   await audit(
     me,

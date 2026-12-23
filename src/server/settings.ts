@@ -32,6 +32,10 @@ export interface PlatformSettings {
   billing_grace_days: number;
   /** Lets people start new paid subscriptions. Off = existing ones still renew. */
   billing_checkout_open: boolean;
+  /** Google sign-ins after this time need a phone number (ISO date and time). Empty = never. */
+  phone_required_since: string;
+  /** Ask Google for the phone number at sign-in. Needs our own Google app with that permission approved. */
+  google_phone_enabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -46,6 +50,8 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   vat_percent: 7.5,
   billing_grace_days: 3,
   billing_checkout_open: true,
+  phone_required_since: '',
+  google_phone_enabled: false,
 };
 
 export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
@@ -94,6 +100,16 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
   billing_checkout_open: {
     label: 'Accept new subscriptions',
     description: 'When off, nobody can start or upgrade a paid plan. Existing subscriptions keep renewing.',
+    sensitive: true,
+  },
+  phone_required_since: {
+    label: 'Phone number required since',
+    description: 'Anyone who signs in with Google after this time must have a phone number, e.g. 2026-12-23T09:00:00Z. People still signed in from before are not asked. Empty turns this off.',
+    sensitive: true,
+  },
+  google_phone_enabled: {
+    label: 'Read phone numbers from Google',
+    description: 'Turn on only after your own Google app is set up in Neon Auth and Google has approved its phone number permission. Otherwise sign-in may show a warning or fail.',
     sensitive: true,
   },
 };
@@ -154,6 +170,13 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
       const n = Number(value);
       return Number.isInteger(n) && n >= 0 && n <= 14 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 14.' };
     }
+    case 'phone_required_since': {
+      const s = typeof value === 'string' ? value.trim() : '';
+      if (!s) return { ok: true, value: '' };
+      const t = /^\d{4}-\d{2}-\d{2}T/.test(s) ? Date.parse(s) : NaN;
+      return Number.isNaN(t) ? { ok: false, error: 'Use a date and time like 2026-12-23T09:00:00Z, or leave it empty.' } : { ok: true, value: new Date(t).toISOString() };
+    }
+    case 'google_phone_enabled':
     case 'billing_checkout_open':
       return typeof value === 'boolean' ? { ok: true, value } : { ok: false, error: 'Must be true or false.' };
     default:

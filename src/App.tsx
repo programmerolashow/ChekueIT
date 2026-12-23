@@ -22,6 +22,7 @@ import { hasSharedLink, takeSharedText } from './lib/pwa';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
+import { PhoneOverlay } from './components/onboarding/PhoneOverlay';
 import { NAV, canSee } from './components/shell/nav';
 import { BottomTabBar, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
 import { useHashRoute } from './lib/router';
@@ -215,8 +216,8 @@ export default function App() {
           // Non-blocking audit log write
         }
 
-        // Until onboarding is done the data API answers onboarding_required; records load after setup.
-        if (!syncedProfile.onboarding?.required) {
+        // Until setup is done (and a phone number given) the data API refuses; records load after that.
+        if (!syncedProfile.onboarding?.required && !syncedProfile.onboarding?.phoneRequired) {
           const remoteRecords = await fetchVerificationsFromFirestore(user.uid, syncedProfile.role);
           setRecords(remoteRecords);
         }
@@ -512,6 +513,17 @@ export default function App() {
     }
   };
 
+  const phoneRequired = !onboardingRequired && profile?.onboarding?.phoneRequired === true;
+
+  const handlePhoneDone = async (next: UserProfileDoc) => {
+    setProfile(next);
+    try {
+      setRecords(await fetchVerificationsFromFirestore(next.uid, next.role));
+    } catch {
+      // History loads on the next visit; the number itself was saved.
+    }
+  };
+
   const activeNav = NAV[activePage];
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   const shellUser = {
@@ -533,7 +545,7 @@ export default function App() {
   return (
     <>
     {/* While setup is required the app behind the overlay is inert: no clicks, focus or screen-reader access. */}
-    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || accountTypeChangeOpen}>
+    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || phoneRequired || accountTypeChangeOpen}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-full focus:bg-brand focus:text-brand-ink"
@@ -765,7 +777,8 @@ export default function App() {
         pageContext={activeNav.label}
       />
     </div>
-    {profile && (onboardingRequired || accountTypeChangeOpen) && (
+    {profile && phoneRequired && <PhoneOverlay email={profile.email} onDone={handlePhoneDone} onSignOut={handleSignOut} />}
+    {profile && !phoneRequired && (onboardingRequired || accountTypeChangeOpen) && (
       <OnboardingOverlay
         profile={profile}
         mode={onboardingRequired ? 'required' : 'change'}

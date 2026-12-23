@@ -180,7 +180,7 @@ const ORG_TYPE_FOR_INSTITUTION: Record<string, string> = {
   financial_institution: 'financial_institution',
 };
 
-export function validateOnboarding(raw: unknown, authEmail: string): OnboardingResult {
+export function validateOnboarding(raw: unknown, authEmail: string, opts: { phoneRequired?: boolean } = {}): OnboardingResult {
   try {
     const b = obj(raw);
     const accountType = oneOf(b, 'accountType', 'accountType', values(ACCOUNT_TYPES), 'how you will use ChekueIT') as AccountType;
@@ -193,7 +193,7 @@ export function validateOnboarding(raw: unknown, authEmail: string): OnboardingR
       displayName: text(p, 'displayName', 'person.displayName', 2, 120, 'Display name'),
       country: personCountry,
       region: region(p, 'person.region', personCountry, false),
-      phone: phone(p, 'phone', 'person.phone', accountType === 'developer'),
+      phone: phone(p, 'phone', 'person.phone', accountType === 'developer' || opts.phoneRequired === true),
     };
 
     let developer: CleanDeveloper | null = null;

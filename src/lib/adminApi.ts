@@ -68,6 +68,8 @@ export interface AdminUser {
   country: string | null;
   region: string | null;
   phone: string | null;
+  /** 'google' = read from their Google account, 'user' = typed in. */
+  phoneSource: 'google' | 'user' | null;
   status: 'active' | 'suspended';
   suspendedReason: string | null;
   adminRole: AdminRole | null;

@@ -37,6 +37,8 @@ ChekueIT gives them one place to ask "can I trust this?", and an answer that sho
 
 Every account goes through a short onboarding and picks one of four types. Features and plans follow the account type.
 
+Everyone who signs in with Google after the setting `phone_required_since` must have a phone number, stored with their Google account id. People still signed in from before are asked the next time they sign in. With `google_phone_enabled` on, the number is read from Google first; that needs our own Google OAuth app in Neon Auth with the `user.phonenumbers.read` permission approved.
+
 | Account | Typical use |
 |---|---|
 | **Personal** | Check a suspicious link, message, QR code or receipt; ask Sentry; report a scam |
@@ -295,6 +297,8 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0016_community_reports.sql` | Community reports, indicators, moderation |
 | `0017_assistant_conversations.sql` | Sentry conversations and messages |
 | `0018_extension_devices.sql` | Browser Guard device links and tokens |
+| `0019_free_plan_limits.sql` | Smaller free plans, per-minute and per-hour check limits |
+| `0020_google_phone.sql` | Phone number linked to the Google account at sign-in |
 
 ---
 
@@ -313,6 +317,8 @@ npm run test:agreements      # Agreement Intelligence
 npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating
 npm run test:onboarding      # onboarding
+npm run test:usage           # check limits (uses the database in .env)
+npm run test:phone           # phone number at Google sign-in (uses the database in .env)
 npm run test:billing         # plans and billing
 npm run test:email           # email templates
 ```

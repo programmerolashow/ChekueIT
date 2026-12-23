@@ -50,6 +50,10 @@ t('personal: minimal valid', () => {
   assert.equal(v.developer, null);
   assert.equal(v.organization, null);
 });
+t('personal: phone required when the sign-in needs one', () => {
+  const r = validateOnboarding({ accountType: 'personal', person: { ...person, phone: '' } }, 'ada@example.com', { phoneRequired: true });
+  assert.ok(r.ok === false && r.field === 'person.phone');
+});
 t('personal: Nigerian state must be from the list', () => bad({ accountType: 'personal', person: { ...person, region: 'Atlantis' } }, 'person.region'));
 t('personal: other countries take free-text region or none', () => ok({ accountType: 'personal', person: { ...person, country: 'GH', region: '' } }));
 t('personal: business fields are not stored', () => {

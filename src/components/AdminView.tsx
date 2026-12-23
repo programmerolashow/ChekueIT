@@ -697,7 +697,7 @@ function UserDetailSheet({
             <Row k="Developer tools" v={u.developerEnabled ? 'On' : 'Off'} />
             <Row k="Name" v={[u.firstName, u.lastName].filter(Boolean).join(' ') || '—'} />
             <Row k="Location" v={[u.region, u.country].filter(Boolean).join(', ') || '—'} />
-            <Row k="Phone" v={u.phone ?? '—'} />
+            <Row k="Phone" v={u.phone ? `${u.phone}${u.phoneSource === 'google' ? ' (from Google)' : ' (entered by user)'}` : '—'} />
             <Row k="Setup completed" v={u.adminRole === 'SUPER_ADMIN' || u.adminRole === 'ADMIN' ? 'Not required (administrator)' : when(u.onboardingCompletedAtIso)} />
           </dl>
           <div>
@@ -1666,7 +1666,7 @@ function SettingEditor({ s, canEdit, ask, onSaved }: { s: AdminSetting; canEdit:
       </div>
     );
   } else if (typeof s.default === 'boolean') {
-    control = <Toggle checked={Boolean(value)} disabled={!canEdit} onChange={setValue} label={value ? 'Open' : 'Closed'} />;
+    control = <Toggle checked={Boolean(value)} disabled={!canEdit} onChange={setValue} label={s.key === 'google_phone_enabled' ? (value ? 'On' : 'Off') : value ? 'Open' : 'Closed'} />;
   } else if (typeof s.default === 'number') {
     control = (
       <Input type="number" className="w-28" value={String(value)} disabled={!canEdit} onChange={(e) => setValue(Number(e.target.value))} aria-label={s.label} />

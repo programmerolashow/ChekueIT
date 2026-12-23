@@ -182,7 +182,7 @@ app.get('/health', apiLimit, (c) =>
 app.get('/public-config', apiLimit, async (c) => {
   c.header('Cache-Control', 'public, max-age=300');
   const settings = await getSettings();
-  return c.json({ neonAuthUrl: config.neonAuth.baseUrl ?? null, supportEmail: settings.support_email || null });
+  return c.json({ neonAuthUrl: config.neonAuth.baseUrl ?? null, supportEmail: settings.support_email || null, googlePhone: settings.google_phone_enabled });
 });
 
 // Public price list for the landing page: active plans only, the same rows

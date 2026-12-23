@@ -321,6 +321,7 @@ function userOut(r: Record<string, unknown>) {
     country: (r.country as string | null) ?? null,
     region: (r.region as string | null) ?? null,
     phone: (r.phone as string | null) ?? null,
+    phoneSource: (r.phone_source as string | null) ?? null,
     status: r.status,
     suspendedReason: r.suspended_reason ?? null,
     adminRole: r.admin_role ?? null,

@@ -6,7 +6,7 @@ import type {
   UserRole,
   VerificationType,
 } from '../types/security';
-import { getAuthToken, type AppUser } from './auth';
+import { getAuthToken, getGoogleAccessToken, type AppUser } from './auth';
 import type { AdminRole } from './adminApi';
 
 const GUEST_STORAGE_KEY = 'chekueit_guest_verifications_v1';
@@ -32,6 +32,10 @@ export interface UserProfileDoc {
     completedAtIso: string | null;
     suggestedType: 'developer' | 'business' | 'institution' | null;
     prefill: { firstName: string; lastName: string; country: string | null; region: string | null; phone: string | null };
+    /** This sign-in needs a phone number before the app opens. */
+    phoneRequired: boolean;
+    /** Google can be asked for the number first. */
+    phoneFromGoogle: boolean;
   };
   orgId?: string;
   retentionDays: number;
@@ -153,6 +157,20 @@ async function api<T>(
 
 export async function syncUserProfile(_user: AppUser): Promise<UserProfileDoc> {
   const { profile } = await api<{ profile: UserProfileDoc }>('/me/sync', { method: 'POST' });
+  if (!profile.onboarding?.phoneFromGoogle) return profile;
+  try {
+    const accessToken = await getGoogleAccessToken();
+    if (!accessToken) return profile;
+    return (await api<{ profile: UserProfileDoc }>('/me/phone/google', { method: 'POST', body: { accessToken } })).profile;
+  } catch {
+    // Google didn't answer: the person types the number instead.
+    return profile;
+  }
+}
+
+/** Save a typed phone number against the signed-in Google account. */
+export async function savePhone(phone: string): Promise<UserProfileDoc> {
+  const { profile } = await api<{ profile: UserProfileDoc }>('/me/phone', { method: 'POST', body: { phone } });
   return profile;
 }
 
