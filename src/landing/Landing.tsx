@@ -20,6 +20,7 @@ import { Phone, StepCaptions, useDemoTimeline } from './PhoneDemo';
 import { TeamCard, type TeamMember } from './TeamCard';
 import illiasPhoto from '../assets/team/olanrewaju-illias.webp';
 import firdauzPhoto from '../assets/team/mustapha-ololade-firdauz.webp';
+import abdulhakeemPhoto from '../assets/team/abdulhakeem-abdulraheem.webp';
 import {
   AlertTriangle,
   ArrowRight,
@@ -1495,7 +1496,7 @@ const TEAM: TeamMember[] = [
       { label: 'GitHub', href: 'https://github.com/programmerolashow' },
       { label: 'Email', href: 'mailto:olanrewajuillias@gmail.com' },
     ],
-    mark: ['bg-brand', 'bg-brand/60'],
+    mark: ['bg-red-600', 'bg-red-600/60'],
   },
   {
     name: 'Mustapha Ololade Firdauz',
@@ -1510,6 +1511,18 @@ const TEAM: TeamMember[] = [
     ],
     mark: ['bg-risk-elevated', 'bg-risk-elevated/60'],
   },
+  {
+    name: 'Abdulhakeem Abdulraheem',
+    role: 'Frontend Developer',
+    photo: abdulhakeemPhoto,
+    eyebrow: 'ChekueIT team',
+    headline: 'Frontend Developer',
+    links: [
+      { label: 'LinkedIn', href: 'https://www.linkedin.com/in/abdulhakeem-abdulraheem-321a7642b' },
+      { label: 'Email', href: 'mailto:abdulhakeemabdulraheem258@gmail.com' },
+    ],
+    mark: ['bg-risk-low', 'bg-risk-low/60'],
+  },
 ];
 
 function Team() {
@@ -1517,9 +1530,9 @@ function Team() {
     <section id="team" className="scroll-mt-20 py-16 sm:py-28">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <SectionHead center eyebrow="Our team" title="Meet the people behind ChekueIT." />
-        <div className="mx-auto mt-12 sm:mt-14 grid max-w-3xl grid-cols-1 gap-x-10 gap-y-14 sm:grid-cols-2">
+        <div className="mx-auto mt-12 sm:mt-14 grid max-w-3xl grid-cols-1 gap-x-10 gap-y-14 sm:grid-cols-2 lg:max-w-none lg:grid-cols-3">
           {TEAM.map((m, i) => (
-            <Reveal key={m.name} delay={i * 0.08} className="min-w-0">
+            <Reveal key={m.name} delay={i * 0.08} className="min-w-0 sm:last:odd:col-span-2 lg:last:odd:col-span-1">
               <TeamCard member={m} />
             </Reveal>
           ))}
