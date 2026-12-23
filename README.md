@@ -37,6 +37,8 @@ ChekueIT gives them one place to ask "can I trust this?", and an answer that sho
 
 Every account goes through a short onboarding and picks one of four types. Features and plans follow the account type.
 
+Everyone who signs in with Google after the setting `phone_required_since` must have a phone number, stored with their Google account id. People still signed in from before are asked the next time they sign in. With `google_phone_enabled` on, the number is read from Google first; that needs our own Google OAuth app in Neon Auth with the `user.phonenumbers.read` permission approved.
+
 | Account | Typical use |
 |---|---|
 | **Personal** | Check a suspicious link, message, QR code or receipt; ask Sentry; report a scam |
@@ -55,7 +57,7 @@ Signed-out visitors see the public landing page. The web app needs an account, w
 Sentry is a conversational assistant that lives on every page. It is drawn as a glossy 3D robot with teal eyes and a shield on its chest (`src/assets/sentry/`).
 
 - **Opening it:** click the Sentry button at the bottom right. It opens as a panel docked on the right on desktop and full screen on phones. Close it with its header, the close button or Esc. Whether it is open is remembered.
-- **What it does:** paste a link, a message, an email address or a photo of a QR code (decoded in the browser). Sentry picks the right check, runs it through the same services and daily quota as the check pages, and explains the result.
+- **What it does:** paste a link, a message, an email address or a photo of a QR code (decoded in the browser). Sentry picks the right check, runs it through the same services and check limits as the check pages, and explains the result.
   - Links and QR content go to the link analyser.
   - Email addresses and websites go to the Identity Checker.
   - Pasted offers and messages go to the message red-flag check.
@@ -295,6 +297,8 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0016_community_reports.sql` | Community reports, indicators, moderation |
 | `0017_assistant_conversations.sql` | Sentry conversations and messages |
 | `0018_extension_devices.sql` | Browser Guard device links and tokens |
+| `0019_free_plan_limits.sql` | Smaller free plans, per-minute and per-hour check limits |
+| `0020_google_phone.sql` | Phone number linked to the Google account at sign-in |
 
 ---
 
@@ -313,6 +317,8 @@ npm run test:agreements      # Agreement Intelligence
 npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating
 npm run test:onboarding      # onboarding
+npm run test:usage           # check limits (uses the database in .env)
+npm run test:phone           # phone number at Google sign-in (uses the database in .env)
 npm run test:billing         # plans and billing
 npm run test:email           # email templates
 ```

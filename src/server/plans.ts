@@ -24,6 +24,9 @@ export interface PlanInput {
   name: string;
   description: string | null;
   appMonthlyChecks: number | null; // null = unlimited
+  /** Rolling limits on in-app checks, per account. null = no limit. */
+  checksPerMinute: number | null;
+  checksPerHour: number | null;
   liveMonthlyQuota: number;
   testMonthlyQuota: number;
   ratePerMinute: number;
@@ -64,6 +67,15 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
     appMonthlyChecks = n;
   }
 
+  const rolling: { checksPerMinute: number | null; checksPerHour: number | null } = { checksPerMinute: null, checksPerHour: null };
+  for (const [key, label] of [['checksPerMinute', 'Checks per minute'], ['checksPerHour', 'Checks per hour']] as const) {
+    const v = b[key];
+    if (v === null || v === '' || v === undefined) continue;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1 || n > 100_000) return { ok: false, field: key, error: `${label} must be a whole number from 1, or empty for no limit.` };
+    rolling[key] = n;
+  }
+
   const ints: Partial<Record<keyof PlanInput, number>> = {};
   for (const f of INT_FIELDS) {
     const n = Number(b[f.key]);
@@ -99,6 +111,7 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
       name,
       description,
       appMonthlyChecks,
+      ...rolling,
       liveMonthlyQuota: ints.liveMonthlyQuota!,
       testMonthlyQuota: ints.testMonthlyQuota!,
       ratePerMinute: ints.ratePerMinute!,
@@ -119,6 +132,8 @@ export function adminPlanOut(r: Record<string, unknown>) {
     name: String(r.name),
     description: (r.description as string | null) ?? null,
     appMonthlyChecks: r.app_monthly_checks === null || r.app_monthly_checks === undefined ? null : Number(r.app_monthly_checks),
+    checksPerMinute: r.checks_per_minute === null || r.checks_per_minute === undefined ? null : Number(r.checks_per_minute),
+    checksPerHour: r.checks_per_hour === null || r.checks_per_hour === undefined ? null : Number(r.checks_per_hour),
     liveMonthlyQuota: Number(r.live_monthly_quota),
     testMonthlyQuota: Number(r.test_monthly_quota),
     ratePerMinute: Number(r.rate_per_minute),

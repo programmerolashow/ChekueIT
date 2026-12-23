@@ -148,6 +148,8 @@ export function OnboardingOverlay({
   const [submitting, setSubmitting] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // Once a number is on file it can be changed here but not removed.
+  const phoneRequired = accountType === 'developer' || profile.onboarding?.phoneRequired === true || !!pre?.phone;
   const isOrg = accountType === 'business' || accountType === 'institution';
   const isInstitution = accountType === 'institution';
 
@@ -181,8 +183,8 @@ export function OnboardingOverlay({
     need('person.displayName', person.displayName, 'Display name is required.');
     need('person.country', person.country, 'Choose a country.');
     if (person.country === 'NG') need('person.region', person.region, 'Choose a state.');
+    if (phoneRequired) need('person.phone', person.phone, 'Phone number is required.');
     if (accountType === 'developer') {
-      need('person.phone', person.phone, 'Phone number is required.');
       need('developer.developerType', developer.developerType, 'Choose a developer type.');
       need('developer.primaryRole', developer.primaryRole, 'Choose a primary role.');
       need('developer.primaryTechnology', developer.primaryTechnology, 'Choose a primary technology.');
@@ -379,8 +381,8 @@ export function OnboardingOverlay({
                   id="person.phone"
                   label="Phone number"
                   type="tel"
-                  optional={accountType !== 'developer'}
-                  hint={accountType === 'developer' ? 'Used for account security and important notices about your API access.' : undefined}
+                  optional={!phoneRequired}
+                  hint="Saved with your Google account. Outside Nigeria, start with your country code, e.g. +44."
                   value={person.phone}
                   onChange={(v) => setPerson({ ...person, phone: v })}
                   errors={errors}

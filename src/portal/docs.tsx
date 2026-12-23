@@ -463,12 +463,12 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
         <H1 lead="Two independent limits: requests per minute per key, and verifications per month per environment.">Rate limits and quotas</H1>
         <H2>Rate limit</H2>
         <P>
-          Each key may make a set number of requests per rolling minute (Free plan: 30). Every authenticated response carries <C>X-RateLimit-Limit</C>,{' '}
+          Each key may make a set number of requests per rolling minute (Free plan: 10). Every authenticated response carries <C>X-RateLimit-Limit</C>,{' '}
           <C>X-RateLimit-Remaining</C> and <C>X-RateLimit-Reset</C> (unix seconds). Over the limit you get 429 RATE_LIMIT_EXCEEDED with <C>Retry-After</C>.
         </P>
         <H2>Monthly quota</H2>
         <P>
-          Accepted verification requests count toward the quota of the key’s environment (Free plan: 500 live, 1,000 test). Reads, rejected requests and errors
+          Accepted verification requests count toward the quota of the key’s environment (Free plan: 250 live, 500 test). Reads, rejected requests and errors
           are free. Verification responses carry <C>X-Quota-Limit</C> and <C>X-Quota-Remaining</C>; at zero you get 429 QUOTA_EXCEEDED until the UTC calendar month
           resets.
         </P>
@@ -477,8 +477,8 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
           head={['Limit', 'Free plan']}
           rows={[
             ['Upload size', '10 MB (or the platform maximum, if lower)'],
-            ['Active keys', '10'],
-            ['Webhook endpoints', '5'],
+            ['Active keys', '2'],
+            ['Webhook endpoints', '1'],
             ['QR image size', '4 megapixels'],
             ['Request body', '16 MB'],
           ]}

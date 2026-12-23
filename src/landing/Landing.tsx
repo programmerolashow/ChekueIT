@@ -1232,6 +1232,9 @@ interface PublicPlan {
   priceMonthlyKobo: number;
   priceYearlyKobo: number;
   appMonthlyChecks: number | null;
+  /** Rolling limits on in-app checks; null = no limit. */
+  checksPerMinute: number | null;
+  checksPerHour: number | null;
   liveMonthlyQuota?: number;
 }
 const naira = (kobo: number) =>
@@ -1338,6 +1341,12 @@ function Pricing({ signIn }: { signIn: SignIn }) {
                       <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
                       {p.appMonthlyChecks == null ? 'Unlimited checks' : `${fmt(p.appMonthlyChecks)} checks a month`}
                     </li>
+                    {p.checksPerMinute != null && p.checksPerHour != null && (
+                      <li className="flex gap-2">
+                        <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                        Up to {fmt(p.checksPerMinute)} checks a minute, {fmt(p.checksPerHour)} an hour
+                      </li>
+                    )}
                     {p.liveMonthlyQuota != null && p.audience !== 'personal' && (
                       <li className="flex gap-2">
                         <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />

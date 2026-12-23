@@ -50,6 +50,25 @@ function clean(value: string | undefined, max: number): string | undefined {
   return v ? v.slice(0, max) : undefined;
 }
 
+/** The plan's checks-per-minute limit was hit; a slot frees up after retryAfterMs. */
+class MinuteLimitError extends Error {
+  constructor(message: string, readonly retryAfterMs: number) {
+    super(message);
+  }
+}
+
+/** For batches: waits out the per-minute limit and tries again, so later items don't fail. */
+export async function waitingOutMinuteLimit<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (err) {
+      if (!(err instanceof MinuteLimitError) || attempt >= 2) throw err;
+      await new Promise((r) => setTimeout(r, err.retryAfterMs));
+    }
+  }
+}
+
 async function postJson<T>(path: string, body: unknown, authToken: string | null): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   // Neon Auth JWTs last 15 minutes: when signed in, always send a fresh one.
@@ -61,8 +80,12 @@ async function postJson<T>(path: string, body: unknown, authToken: string | null
   } catch {
     throw new Error('Network error. Check your connection and try again.');
   }
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string; scope?: string; retryAfterSeconds?: number };
   if (!res.ok) {
+    if (res.status === 429 && data.scope === 'plan_minute') {
+      // A duration, not a time, so a wrong device clock doesn't matter.
+      throw new MinuteLimitError(data.error || 'Too many checks in a minute.', (data.retryAfterSeconds ?? 60) * 1000 + 500);
+    }
     if (res.status === 429) throw new Error(data.error || 'Too many checks in a minute. Wait a moment and try again.');
     if (res.status === 413) throw new Error('This file is too large to analyse. The limit is 10 MB.');
     throw new Error(data.error || `Analysis failed (HTTP ${res.status}).`);

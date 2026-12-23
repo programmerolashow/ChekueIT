@@ -321,6 +321,7 @@ function userOut(r: Record<string, unknown>) {
     country: (r.country as string | null) ?? null,
     region: (r.region as string | null) ?? null,
     phone: (r.phone as string | null) ?? null,
+    phoneSource: (r.phone_source as string | null) ?? null,
     status: r.status,
     suspendedReason: r.suspended_reason ?? null,
     adminRole: r.admin_role ?? null,
@@ -1111,8 +1112,8 @@ admin.post('/plans', can('billing.manage'), async (c) => {
   if (p.priceMonthlyKobo === 0) return c.json({ error: 'Each audience already has its free plan. New plans need a price.', field: 'priceMonthly' }, 400);
   const sql = db();
   const rows = await sql`
-    INSERT INTO api_plans (id, audience, name, description, app_monthly_checks, live_monthly_quota, test_monthly_quota, rate_per_minute, max_upload_mb, max_keys, max_webhooks, active, price_monthly_kobo, price_yearly_kobo, sort_order)
-    VALUES (${id}, ${audience}, ${p.name}, ${p.description}, ${p.appMonthlyChecks}, ${p.liveMonthlyQuota}, ${p.testMonthlyQuota}, ${p.ratePerMinute}, ${p.maxUploadMb}, ${p.maxKeys}, ${p.maxWebhooks}, ${p.active}, ${p.priceMonthlyKobo}, ${p.priceYearlyKobo}, ${p.sortOrder})
+    INSERT INTO api_plans (id, audience, name, description, app_monthly_checks, checks_per_minute, checks_per_hour, live_monthly_quota, test_monthly_quota, rate_per_minute, max_upload_mb, max_keys, max_webhooks, active, price_monthly_kobo, price_yearly_kobo, sort_order)
+    VALUES (${id}, ${audience}, ${p.name}, ${p.description}, ${p.appMonthlyChecks}, ${p.checksPerMinute}, ${p.checksPerHour}, ${p.liveMonthlyQuota}, ${p.testMonthlyQuota}, ${p.ratePerMinute}, ${p.maxUploadMb}, ${p.maxKeys}, ${p.maxWebhooks}, ${p.active}, ${p.priceMonthlyKobo}, ${p.priceYearlyKobo}, ${p.sortOrder})
     ON CONFLICT (id) DO NOTHING RETURNING *`;
   if (!rows.length) return c.json({ error: 'A plan with this id already exists.', field: 'id' }, 409);
   await adminAudit(c, 'PLAN_CREATE', 'plan', id, { reason, metadata: { after: p } });
@@ -1136,6 +1137,7 @@ admin.put('/plans/:id', can('billing.manage'), async (c) => {
   if (!before.is_default && p.priceMonthlyKobo === 0) return c.json({ error: 'A paid plan needs a price. Switch it off instead.', field: 'priceMonthly' }, 409);
   const [after] = await sql`
     UPDATE api_plans SET name = ${p.name}, description = ${p.description}, app_monthly_checks = ${p.appMonthlyChecks},
+      checks_per_minute = ${p.checksPerMinute}, checks_per_hour = ${p.checksPerHour},
       live_monthly_quota = ${p.liveMonthlyQuota}, test_monthly_quota = ${p.testMonthlyQuota}, rate_per_minute = ${p.ratePerMinute},
       max_upload_mb = ${p.maxUploadMb}, max_keys = ${p.maxKeys}, max_webhooks = ${p.maxWebhooks}, active = ${p.active},
       price_monthly_kobo = ${p.priceMonthlyKobo}, price_yearly_kobo = ${p.priceYearlyKobo}, sort_order = ${p.sortOrder}, updated_at = now()

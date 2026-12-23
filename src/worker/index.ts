@@ -182,7 +182,7 @@ app.get('/health', apiLimit, (c) =>
 app.get('/public-config', apiLimit, async (c) => {
   c.header('Cache-Control', 'public, max-age=300');
   const settings = await getSettings();
-  return c.json({ neonAuthUrl: config.neonAuth.baseUrl ?? null, supportEmail: settings.support_email || null });
+  return c.json({ neonAuthUrl: config.neonAuth.baseUrl ?? null, supportEmail: settings.support_email || null, googlePhone: settings.google_phone_enabled });
 });
 
 // Public price list for the landing page: active plans only, the same rows
@@ -205,6 +205,8 @@ app.get('/public-plans', apiLimit, async (c) => {
       priceMonthlyKobo: p.priceMonthlyKobo,
       priceYearlyKobo: p.priceYearlyKobo,
       appMonthlyChecks: p.appMonthlyChecks,
+      checksPerMinute: p.checksPerMinute,
+      checksPerHour: p.checksPerHour,
       ...(p.audience !== 'personal' ? { liveMonthlyQuota: p.liveMonthlyQuota } : {}),
     })),
   });
@@ -262,7 +264,7 @@ const maintenanceGate: MiddlewareHandler<AppEnv> = async (c, next) => {
  * Usage limits for in-app checks (plan monthly limit, guest daily limit).
  * Runs after input validation so a rejected request never uses a check.
  */
-async function meter(c: Context<AppEnv>, kind: CheckKind): Promise<{ blocked: Response | null; reservation: Reservation | null }> {
+async function meter(c: Context<AppEnv>, kind: CheckKind): Promise<{ blocked: Response | null; reservation: Reservation | null; message?: string }> {
   const u = c.get('authUser');
   try {
     const isAdmin = !!u && u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
@@ -275,8 +277,9 @@ async function meter(c: Context<AppEnv>, kind: CheckKind): Promise<{ blocked: Re
     });
     if (r.ok === true) return { blocked: null, reservation: r.reservation };
     return {
-      blocked: c.json({ error: r.message, code: 'quota_exceeded', scope: r.scope, limit: r.limit, used: r.used, resetsAtIso: r.resetsAtIso }, 429),
+      blocked: c.json({ error: r.message, code: 'quota_exceeded', scope: r.scope, limit: r.limit, used: r.used, resetsAtIso: r.resetsAtIso, retryAfterSeconds: r.retryAfterSeconds }, 429),
       reservation: null,
+      message: r.message,
     };
   } catch (err) {
     // Metering must not take analysis down with it: log and let the check run.
@@ -379,12 +382,14 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
 
   const settings = await getSettings();
   let quota: Response | null = null;
+  let quotaMessage = '';
   // Each check Sentry runs is metered exactly like the check pages.
   const metered = async <T,>(kind: 'url' | 'qr', run: () => Promise<T>): Promise<T> => {
     const m = await meter(c, kind);
     if (m.blocked) {
       quota = m.blocked;
-      throw new Error('You have reached your check limit for today. Upgrade or try again tomorrow.');
+      quotaMessage = m.message ?? 'You have reached your check limit.';
+      throw new Error(quotaMessage);
     }
     try {
       const out = await run();
@@ -411,7 +416,7 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
     });
     if (quota && !turn.toolResults.some((r) => r.ok)) {
       // Keep Sentry's explanation, but tell the client the limit was hit.
-      turn.reply = 'You have reached your check limit for today, so I could not run the check. You can upgrade your plan or try again tomorrow.';
+      turn.reply = `I could not run the check. ${quotaMessage}`;
     }
     if (persist) {
       conversationId = await saveExchange({

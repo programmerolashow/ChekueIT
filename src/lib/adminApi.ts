@@ -68,6 +68,8 @@ export interface AdminUser {
   country: string | null;
   region: string | null;
   phone: string | null;
+  /** 'google' = read from their Google account, 'user' = typed in. */
+  phoneSource: 'google' | 'user' | null;
   status: 'active' | 'suspended';
   suspendedReason: string | null;
   adminRole: AdminRole | null;
@@ -190,6 +192,9 @@ export interface AdminPlan {
   description: string | null;
   /** In-app checks per month; null = unlimited. */
   appMonthlyChecks: number | null;
+  /** Rolling limits on in-app checks; null = no limit. */
+  checksPerMinute: number | null;
+  checksPerHour: number | null;
   liveMonthlyQuota: number;
   testMonthlyQuota: number;
   ratePerMinute: number;

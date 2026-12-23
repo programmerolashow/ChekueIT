@@ -17,6 +17,9 @@ export interface BillingPlan {
   priceMonthlyKobo: number;
   priceYearlyKobo: number;
   appMonthlyChecks: number | null;
+  /** Rolling limits on in-app checks; null = no limit. */
+  checksPerMinute: number | null;
+  checksPerHour: number | null;
   liveMonthlyQuota?: number;
   ratePerMinute?: number;
   maxKeys?: number;
