@@ -614,7 +614,13 @@ data.get('/verifications', requireUser, async (c) => {
   // Always the caller's own checks. Admins see other users' activity only in
   // the Administration panel (/api/admin/verifications), never in their own History.
   const sql = db();
-  const rows = await sql`SELECT * FROM verifications WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 100`;
+  // The latest 100, plus older risky ones so they can still be reported (same rule as src/lib/reportDraft.ts).
+  const rows = await sql`
+    SELECT * FROM verifications
+    WHERE owner_id = ${me.uid} AND (
+      id IN (SELECT id FROM verifications WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 100)
+      OR verification_status IN ('SUSPICIOUS', 'HIGH RISK') OR risk_score >= 60 OR risk_classification IN ('High Risk', 'Critical Risk'))
+    ORDER BY created_at DESC LIMIT 400`;
   return c.json({ verifications: rows.map(verificationOut) });
 });
 

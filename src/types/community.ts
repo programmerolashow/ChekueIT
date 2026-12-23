@@ -11,6 +11,7 @@ export const REPORT_CATEGORY_LABEL: Record<string, string> = {
   payment_request: 'Fraudulent payment request',
   qr_code: 'Suspicious QR code',
   fake_business: 'Fake business or organisation',
+  fake_document: 'Fake document',
 };
 
 export const REPORT_STATUS_LABEL: Record<string, string> = {

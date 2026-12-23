@@ -1,7 +1,8 @@
-import { Archive, ClipboardList, Download, Search, Trash2, X } from './ui/icons';
+import { Archive, ClipboardList, Download, Search, ShieldAlert, Trash2, X } from './ui/icons';
 import { Button, Card, cx, EmptyState, IconButton, Input, SegmentedControl, Select } from './ui/primitives';
 import { useEffect, useRef, useState } from 'react';
 import { exportBulkVerificationReportsZip } from '../lib/pdfExport';
+import { canReport, draftFromRecord, startReport } from '../lib/reportDraft';
 import type {
   RiskClassification,
   UnifiedVerificationRecord,
@@ -9,6 +10,25 @@ import type {
   VerificationType,
 } from '../types/security';
 import { RiskScorePill, VerificationStatusBadge } from './StatusBadge';
+
+/** On every risky check, however old: opens the scam report already filled in. */
+function ReportButton({ rec, className }: { rec: UnifiedVerificationRecord; className?: string }) {
+  if (!canReport(rec)) return null;
+  return (
+    <Button
+      size="sm"
+      icon={ShieldAlert}
+      aria-label={`Report ${rec.subjectTitle} as a scam`}
+      className={className}
+      onClick={() => {
+        const draft = draftFromRecord(rec);
+        if (draft) startReport(draft);
+      }}
+    >
+      Report
+    </Button>
+  );
+}
 
 type DateRangeFilter = 'all' | 'today' | '7d' | '30d' | 'custom';
 
@@ -395,10 +415,11 @@ export function HistoryView({
                         onChange={() => toggleSelectOne(rec.id)}
                         className={cx(checkbox, 'mt-1')}
                       />
+                      <div className="min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={() => onSelectReport(rec)}
-                        className="min-w-0 flex-1 text-left"
+                        className="w-full text-left"
                       >
                         <span className="block text-sm font-medium text-ink truncate">{rec.subjectTitle}</span>
                         <span className="block mt-0.5 font-mono text-[11.5px] text-ink-faint truncate">
@@ -410,6 +431,8 @@ export function HistoryView({
                         </span>
                         <span className="block mt-1.5 text-xs text-ink-faint tabular-nums">{formatDate(rec.createdAtIso)}</span>
                       </button>
+                      <ReportButton rec={rec} className="mt-2.5" />
+                      </div>
                       <IconButton
                         icon={Trash2}
                         size="sm"
@@ -480,6 +503,8 @@ export function HistoryView({
                         </td>
                         <td className="py-3 px-3 text-ink-muted tabular-nums whitespace-nowrap">{formatDate(rec.createdAtIso)}</td>
                         <td className="py-3 pl-3 pr-5 text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-end gap-1">
+                          <ReportButton rec={rec} />
                           <IconButton
                             icon={Trash2}
                             size="sm"
@@ -488,6 +513,7 @@ export function HistoryView({
                             onClick={() => void handleDelete(rec.id)}
                             className="hover:text-risk-critical-ink"
                           />
+                          </div>
                         </td>
                       </tr>
                     );
