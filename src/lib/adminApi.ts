@@ -150,6 +150,7 @@ export interface AdminEntry {
   status: string;
   grantedBy: string | null;
   grantedAtIso: string | null;
+  hasCredentials: boolean;
   permissions: string[];
 }
 
@@ -186,6 +187,8 @@ export interface AdminSessionStatus {
   unlocked: boolean;
   expiresAtIso: string | null;
   credentialsConfigured: boolean;
+  /** A new admin (never a Super admin) who has yet to choose their sign-in. */
+  canCreateCredentials: boolean;
   lockedUntilIso: string | null;
 }
 

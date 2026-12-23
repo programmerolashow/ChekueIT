@@ -91,7 +91,7 @@ import {
 
 type TabId = 'overview' | 'users' | 'organisations' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'announcements';
 
-const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string }> = [
+const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string | null }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
   { id: 'users', label: 'Users', Icon: UserCheck, permission: 'users.read' },
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
@@ -104,7 +104,8 @@ const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: s
   { id: 'integrations', label: 'Integrations', Icon: Plug, permission: 'integrations.read' },
   { id: 'audit', label: 'Audit trail', Icon: ScrollText, permission: 'audit_logs.read' },
   { id: 'settings', label: 'Settings', Icon: Settings, permission: 'analytics.read' },
-  { id: 'security', label: 'Security', Icon: Lock, permission: 'settings.manage' },
+  // Every admin manages their own sign-in here.
+  { id: 'security', label: 'Security', Icon: Lock, permission: null },
   { id: 'admins', label: 'Admins & roles', Icon: KeyRound, permission: 'admins.manage' },
   { id: 'support', label: 'Support', Icon: MessageSquarePlus, permission: 'support.read' },
 ];
@@ -2594,6 +2595,17 @@ function AdminsTab({ currentUid, ask }: { currentUid: string; ask: (r: ReasonReq
     () => adminApi<{ admins: AdminEntry[]; roles: Array<{ role: AdminRole; permissions: string[] }> }>('/admins'),
     []
   );
+  const resetSignIn = (a: AdminEntry) =>
+    ask({
+      title: `Reset ${a.email}'s admin sign-in?`,
+      description: 'Use this if they forgot their password. They are signed out of Administration and choose a new email and password the next time they open it.',
+      confirmLabel: 'Reset sign-in',
+      tone: 'danger',
+      run: async (reason) => {
+        await adminApi(`/admins/${a.userId}/credentials`, { method: 'DELETE', body: { reason } });
+        reload();
+      },
+    });
   const remove = (a: AdminEntry) =>
     ask({
       title: `Remove ${a.email}'s ${ROLE_LABEL[a.role]} role?`,
@@ -2608,7 +2620,7 @@ function AdminsTab({ currentUid, ask }: { currentUid: string; ask: (r: ReasonReq
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader title="Administrators" description="To give someone a role, open them from the Users tab." />
+        <CardHeader title="Administrators" description="To give someone a role, open them from the Users tab. They create their own admin sign-in the first time they open Administration." />
         <ul className="mt-3 divide-y divide-line">
           {data.admins.map((a) => (
             <li key={a.userId} className="py-3 flex flex-col sm:flex-row sm:items-center gap-2 text-[13px]">
@@ -2616,8 +2628,12 @@ function AdminsTab({ currentUid, ask }: { currentUid: string; ask: (r: ReasonReq
                 <p className="font-medium text-ink truncate">{a.displayName} {a.userId === currentUid && <span className="text-ink-faint">(you)</span>}</p>
                 <p className="text-ink-muted truncate">{a.email} · granted {when(a.grantedAtIso)}{a.grantedBy ? ` by ${a.grantedBy}` : ''}</p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {!a.hasCredentials && <Badge tone="neutral">Not set up yet</Badge>}
                 <Badge tone="brand" icon={Shield}>{ROLE_LABEL[a.role]}</Badge>
+                {a.hasCredentials && a.userId !== currentUid && a.role !== 'SUPER_ADMIN' && (
+                  <Button size="sm" variant="ghost" onClick={() => resetSignIn(a)}>Reset sign-in</Button>
+                )}
                 {a.userId !== currentUid && a.role !== 'SUPER_ADMIN' && (
                   <Button size="sm" variant="ghost" onClick={() => remove(a)}>Remove</Button>
                 )}
@@ -2732,7 +2748,7 @@ function SupportTab({ can }: { can: (p: string) => boolean }) {
 
 /* ----------------------------------------------------------------- Unlock */
 
-function UnlockScreen({ status, onUnlocked }: { status: AdminSessionStatus; onUnlocked: () => void }) {
+function UnlockScreen({ status, isSuperAdmin, onUnlocked }: { status: AdminSessionStatus; isSuperAdmin: boolean; onUnlocked: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -2782,8 +2798,66 @@ function UnlockScreen({ status, onUnlocked }: { status: AdminSessionStatus; onUn
             <Button type="submit" variant="primary" block loading={busy} disabled={!email || !password}>
               Unlock
             </Button>
+            {!isSuperAdmin && <p className="text-xs text-ink-faint text-center">Forgot your password? Ask a super admin to reset your sign-in.</p>}
           </form>
         )}
+      </Card>
+    </div>
+  );
+}
+
+/** First visit after being given a role: choose a sign-in and go straight in. */
+function CreateSignInScreen({ onCreated }: { onCreated: () => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (password !== confirm) {
+      setError('The passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await adminApi<{ token: string; expiresAtIso: string }>('/session/setup', { method: 'POST', body: { email, password } });
+      adminSession.set(r.token);
+      onCreated();
+    } catch (err) {
+      // Already created, for example in another tab: show the normal sign-in.
+      if (err instanceof AdminApiError && err.code === 'credentials_exist') onCreated();
+      else setError(err instanceof Error ? err.message : 'Could not create your sign-in.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="max-w-md mx-auto pt-6 sm:pt-12">
+      <Card>
+        <div className="size-12 rounded-full bg-brand-soft text-brand-soft-ink flex items-center justify-center mb-4">
+          <KeyRound weight="bold" className="size-6" />
+        </div>
+        <h1 className="text-xl font-semibold text-ink">Create your admin sign-in</h1>
+        <p className="text-[13px] text-ink-muted mt-1 leading-5">
+          You've been given an admin role. Choose the email and password you'll use to open Administration from now on.
+        </p>
+        <form onSubmit={submit} className="mt-5 space-y-3">
+          <Field label="Admin email" htmlFor="admin-new-email">
+            <Input id="admin-new-email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+          </Field>
+          <Field label="Password" htmlFor="admin-new-password" hint="At least 12 characters, mixing three of: lowercase, uppercase, numbers, symbols.">
+            <Input id="admin-new-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          </Field>
+          <Field label="Confirm password" htmlFor="admin-confirm-password">
+            <Input id="admin-confirm-password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
+          </Field>
+          {error && <Notice tone="critical" icon={AlertCircle}>{error}</Notice>}
+          <Button type="submit" variant="primary" block loading={busy} disabled={!email || !password || !confirm}>
+            Create and sign in
+          </Button>
+        </form>
       </Card>
     </div>
   );
@@ -2833,7 +2907,8 @@ export function AdminView({ adminRole, permissions, currentUid }: { adminRole: A
     );
   }
   if (!status) return <LoadState loading error={null} onRetry={recheck} />;
-  if (!status.unlocked) return <UnlockScreen status={status} onUnlocked={recheck} />;
+  if (!status.unlocked && status.canCreateCredentials) return <CreateSignInScreen onCreated={recheck} />;
+  if (!status.unlocked) return <UnlockScreen status={status} isSuperAdmin={adminRole === 'SUPER_ADMIN'} onUnlocked={recheck} />;
 
   const lock = async () => {
     await adminApi('/session', { method: 'DELETE' }).catch(() => {});
@@ -2857,7 +2932,7 @@ function AdminPanel({
   onLock: () => void;
 }) {
   const can = useCallback((p: string) => permissions.includes(p), [permissions]);
-  const tabs = useMemo(() => TABS.filter((t) => can(t.permission)), [can]);
+  const tabs = useMemo(() => TABS.filter((t) => t.permission === null || can(t.permission)), [can]);
   const [tab, setTab] = useState<TabId>(() => tabs[0]?.id ?? 'overview');
   const [request, setRequest] = useState<ReasonRequest | null>(null);
   useEffect(() => {

@@ -171,6 +171,8 @@ Plans per account type in Naira (yearly billing 10% off, VAT added), Paystack ch
 
 Google sign-in plus a step-up password. Covers role-based access control, users, organisation and issuer-profile review, community moderation, verifications, platform settings stored in the database, an append-only audit log, billing and support.
 
+An admin given any other role creates their own admin email and password the first time they open Administration, and is signed in at once. They change it in the Security tab. A super admin can reset it (Admins & roles → Reset sign-in), and removing a role deletes it. A Super Admin's sign-in is only ever set with `npm run admin:credentials`.
+
 ### Email
 
 Welcome emails after onboarding, sent through Resend and logged. The sender address is a database setting.
@@ -326,6 +328,7 @@ npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating
 npm run test:onboarding      # onboarding
 npm run test:usage           # check limits (uses the database in .env)
+npm run test:admin-access    # admin sign-in, end to end (uses the database in .env)
 npm run test:notifications   # the bell, end to end (uses the database in .env)
 npm run test:phone           # phone number at Google sign-in (uses the database in .env)
 npm run test:billing         # plans and billing

@@ -1,0 +1,83 @@
+/**
+ * Admin sign-in end to end: a new admin creates their own sign-in and is in at
+ * once, it works from then on, and nobody can use it to get more than their role.
+ * Run: npm run test:admin-access   (development database only)
+ */
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { call, finish, giveRole, makeAdmin, run, sql, t, user, type User } from './lib/worker-harness.mts';
+
+const password = `Aa1-${crypto.randomBytes(12).toString('hex')}`;
+const other = `Bb2-${crypto.randomBytes(12).toString('hex')}`;
+const email = `admin-${run}@example.com`;
+const reason = 'Automated test';
+const setup = (u: User, body: object = { email, password }) => call(u, 'POST', '/api/admin/session/setup', body);
+
+const [boss, owner, fresh, plain, racer] = await Promise.all(['boss', 'owner', 'fresh', 'plain', 'racer'].map(user));
+try {
+  await makeAdmin(boss, 'SUPER_ADMIN');
+  await giveRole(owner, 'SUPER_ADMIN');
+  await giveRole(fresh, 'SUPPORT_ADMIN');
+  await giveRole(racer, 'ADMIN');
+
+  await t('someone without a role cannot create a sign-in', async () => {
+    assert.equal((await setup(plain)).status, 404);
+  });
+  await t('a Super admin cannot create one this way', async () => {
+    assert.equal((await call(owner, 'GET', '/api/admin/session')).json.canCreateCredentials, false);
+    assert.equal((await setup(owner)).status, 403);
+    assert.equal((await sql`SELECT 1 FROM admin_credentials WHERE user_id = ${owner.id}`).length, 0);
+  });
+  await t('a new admin is locked out until they create one, and weak passwords are refused', async () => {
+    assert.equal((await call(fresh, 'GET', '/api/admin/me')).status, 401);
+    assert.equal((await call(fresh, 'GET', '/api/admin/session')).json.canCreateCredentials, true);
+    assert.equal((await setup(fresh, { email, password: 'short' })).status, 400);
+    assert.equal((await setup(fresh, { email: 'nope', password })).status, 400);
+  });
+  await t('creating it signs them in at once, with their own role only', async () => {
+    const r = await setup(fresh, { email: email.toUpperCase(), password });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    fresh.session = r.json.token;
+    assert.equal((await call(fresh, 'GET', '/api/admin/me')).json.role, 'SUPPORT_ADMIN');
+    assert.equal((await call(fresh, 'GET', '/api/admin/admins')).status, 403);
+    assert.equal((await call(plain, 'GET', '/api/admin/me')).status, 404);
+  });
+  await t('it cannot be created twice, even at the same moment', async () => {
+    assert.equal((await setup(fresh, { email, password: other })).status, 409);
+    const both = await Promise.all([setup(racer), setup(racer, { email, password: other })]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
+  });
+  await t('the same email and password sign them in later; a wrong one does not', async () => {
+    fresh.session = undefined;
+    assert.equal((await call(fresh, 'POST', '/api/admin/session', { email, password: other })).status, 401);
+    const r = await call(fresh, 'POST', '/api/admin/session', { email, password });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    fresh.session = r.json.token;
+  });
+  await t('they can change their own password', async () => {
+    assert.equal((await call(fresh, 'GET', '/api/admin/security')).json.loginEmail, email);
+    assert.equal((await call(fresh, 'PUT', '/api/admin/security/credentials', { currentPassword: other, newPassword: password })).status, 401);
+    assert.equal((await call(fresh, 'PUT', '/api/admin/security/credentials', { currentPassword: password, newPassword: other })).status, 200);
+    assert.equal((await call(fresh, 'POST', '/api/admin/session', { email, password: other })).status, 200);
+  });
+  await t('only a Super admin can reset a sign-in, and never another Super admin\'s', async () => {
+    assert.equal((await call(fresh, 'DELETE', `/api/admin/admins/${racer.id}/credentials`, { reason })).status, 403);
+    assert.equal((await call(boss, 'DELETE', `/api/admin/admins/${owner.id}/credentials`, { reason })).status, 403);
+    assert.equal((await call(boss, 'DELETE', `/api/admin/admins/${fresh.id}/credentials`, { reason })).status, 200);
+    assert.equal((await call(fresh, 'GET', '/api/admin/me')).status, 401);
+    const r = await setup(fresh);
+    assert.equal(r.status, 201);
+    fresh.session = r.json.token;
+  });
+  await t('removing the role deletes the sign-in; a new role starts fresh', async () => {
+    const entry = (await call(boss, 'GET', '/api/admin/admins')).json.admins.find((a: { userId: string }) => a.userId === fresh.id);
+    assert.equal(entry.hasCredentials, true);
+    assert.equal((await call(boss, 'DELETE', `/api/admin/admins/${fresh.id}`, { reason })).status, 200);
+    assert.equal((await call(fresh, 'GET', '/api/admin/me')).status, 404);
+    assert.equal((await call(boss, 'PUT', `/api/admin/admins/${fresh.id}`, { role: 'BILLING_ADMIN', reason })).status, 200);
+    assert.equal((await call(fresh, 'GET', '/api/admin/me')).status, 401);
+    assert.equal((await call(fresh, 'GET', '/api/admin/session')).json.canCreateCredentials, true);
+  });
+} finally {
+  await finish();
+}

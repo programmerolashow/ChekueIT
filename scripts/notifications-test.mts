@@ -4,67 +4,13 @@
  * and every account sees it in GET /api/data/notifications. Also announcements
  * and the personal notifications (report outcomes, organisations, plans, limits).
  *
- * Sign-in tokens are signed here and checked against a key server on
- * localhost, so no real account is used. Test rows are deleted at the end
- * (the admin audit log is append-only and keeps its entries).
  * Run: npm run test:notifications   (development database only)
  */
-import 'dotenv/config';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
-import { createServer } from 'node:http';
-import { registerHooks } from 'node:module';
-import type { AddressInfo } from 'node:net';
-import { SignJWT, exportJWK, generateKeyPair } from 'jose';
+import { call, finish, makeAdmin, run, sql, t, user, users, type User } from './lib/worker-harness.mts';
 
-// "cloudflare:workers" only exists inside Workers; here its env has no bindings.
-registerHooks({
-  resolve: (specifier, context, next) =>
-    specifier === 'cloudflare:workers' ? { url: 'data:text/javascript,export const env = {}', format: 'module', shortCircuit: true } : next(specifier, context),
-});
-
-const { publicKey, privateKey } = await generateKeyPair('EdDSA');
-const jwk = { ...(await exportJWK(publicKey)), alg: 'EdDSA', kid: 'test' };
-const keys = createServer((_, res) => res.setHeader('content-type', 'application/json').end(JSON.stringify({ keys: [jwk] })));
-await new Promise<void>((r) => keys.listen(0, '127.0.0.1', r));
-const origin = `http://127.0.0.1:${(keys.address() as AddressInfo).port}`;
-process.env.NEON_AUTH_BASE_URL = origin; // read when the Worker modules load, below
-
-const { db } = await import('../src/server/db.ts');
-const { sha256Hex } = await import('../src/server/adminAuth.ts');
 const { meterCheck, monthPeriod, userSubject } = await import('../src/server/usage.ts');
-const worker = (await import('../src/worker/index.ts')).default;
-const sql = db();
 
-const run = crypto.randomBytes(4).toString('hex');
-const users: string[] = [];
-type User = { id: string; token: string; session?: string };
-
-async function user(name: string): Promise<User> {
-  const id = crypto.randomUUID();
-  const email = `ntf-${name}-${run}@example.com`;
-  users.push(id);
-  // A phone number on file, so the phone step doesn't apply.
-  await sql`INSERT INTO app_users (id, email, display_name, phone, onboarding_completed_at) VALUES (${id}, ${email}, ${`Test ${name}`}, '+2348030000000', now())`;
-  const token = await new SignJWT({ email, name: `Test ${name}`, emailVerified: true })
-    .setProtectedHeader({ alg: 'EdDSA', kid: 'test' }).setSubject(id).setIssuer(origin).setAudience(origin).setIssuedAt().setExpirationTime('10m').sign(privateKey);
-  return { id, token };
-}
-
-const ctx = { waitUntil: () => undefined, passThroughOnException: () => undefined, props: {} };
-async function call(u: User | null, method: string, path: string, body?: unknown) {
-  const res = await (worker.fetch as unknown as (r: Request, e: unknown, c: unknown) => Promise<Response>)(
-    new Request(`http://localhost${path}`, {
-      method,
-      headers: {
-        'content-type': 'application/json',
-        ...(u ? { authorization: `Bearer ${u.token}` } : {}),
-        ...(u?.session ? { 'x-admin-session': u.session } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    }), {}, ctx);
-  return { status: res.status, json: (await res.json()) as any };
-}
 type Item = { id: string; kind: string; title: string; body: string | null; subject: { label: string; value: string } | null; page: string | null; unread: boolean };
 const mine = async (u: User) => {
   const r = await call(u, 'GET', '/api/data/notifications');
@@ -78,25 +24,7 @@ const report = async (u: User, body: object) => {
 };
 const review = (id: string, decision: string, extra: object = {}) =>
   call(moderator, 'POST', `/api/admin/community/reports/${id}/review`, { decision, reason: 'Automated test', ...extra });
-async function makeAdmin(u: User, role: string) {
-  u.session = crypto.randomBytes(32).toString('hex');
-  await sql`INSERT INTO admin_roles (user_id, role) VALUES (${u.id}, ${role})`;
-  await sql`INSERT INTO neon_auth."user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES (${u.id}, 'Test', ${`${u.id}@example.com`}, true, now(), now())`;
-  await sql`INSERT INTO neon_auth.account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (${crypto.randomUUID()}, ${`test${u.id.slice(0, 8)}`}, 'google', ${u.id}, now(), now())`;
-  await sql`INSERT INTO admin_sessions (token_hash, user_id, expires_at) VALUES (${await sha256Hex(u.session)}, ${u.id}, now() + interval '10 minutes')`;
-}
 const alertFor = async (id: string) => (await sql`SELECT id FROM notifications WHERE report_id = ${id}`)[0]?.id as string | undefined;
-
-let failed = 0;
-async function t(name: string, fn: () => Promise<void>) {
-  try {
-    await fn();
-    console.log(`ok   ${name}`);
-  } catch (e) {
-    failed++;
-    console.error(`FAIL ${name}: ${(e as Error).message}`);
-  }
-}
 
 const [reporter, second, reader, moderator, boss] = await Promise.all(['reporter', 'second', 'reader', 'moderator', 'boss'].map(user));
 const host = `fake-bank-${run}.example`;
@@ -218,10 +146,5 @@ try {
   await sql`DELETE FROM community_indicators i WHERE id = ANY(${indicators}) AND NOT EXISTS (SELECT 1 FROM community_reports r WHERE r.indicator_id = i.id)`;
   await sql`DELETE FROM usage_events WHERE user_id = ANY(${users})`;
   await sql`DELETE FROM usage_counters WHERE subject = ANY(${users.map(userSubject)})`;
-  await sql`DELETE FROM app_users WHERE id = ANY(${users})`;
-  await sql`DELETE FROM neon_auth.account WHERE "userId"::text = ANY(${users})`;
-  await sql`DELETE FROM neon_auth."user" WHERE id::text = ANY(${users})`;
-  keys.close();
+  await finish();
 }
-console.log(failed ? `\n${failed} failed` : '\nAll passed');
-process.exit(failed ? 1 : 0);
