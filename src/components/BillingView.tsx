@@ -105,11 +105,15 @@ function PlanCard({
       ? [
           `${plan.liveMonthlyQuota.toLocaleString('en-NG')} live API requests a month`,
           `${plan.ratePerMinute} API requests a minute`,
-          `${plan.maxKeys} API keys, ${plan.maxWebhooks} webhooks`,
+          `${plan.maxKeys} API key${plan.maxKeys === 1 ? '' : 's'}, ${plan.maxWebhooks} webhook${plan.maxWebhooks === 1 ? '' : 's'}`,
         ]
       : [];
+  const pace =
+    plan.checksPerMinute != null && plan.checksPerHour != null
+      ? [`Up to ${plan.checksPerMinute} checks a minute, ${plan.checksPerHour} an hour`]
+      : [];
   // Developers buy API capacity first; everyone else buys checks first.
-  const features = plan.audience === 'developer' ? [...api, checks] : [checks, ...api];
+  const features = plan.audience === 'developer' ? [...api, checks, ...pace] : [checks, ...pace, ...api];
   return (
     <div className={cx('flex flex-col rounded-2xl border p-4 sm:p-5', current ? 'border-brand bg-brand-soft/40' : 'border-line bg-surface')}>
       <div className="flex items-center justify-between gap-2">

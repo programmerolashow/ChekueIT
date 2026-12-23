@@ -55,7 +55,7 @@ Signed-out visitors see the public landing page. The web app needs an account, w
 Sentry is a conversational assistant that lives on every page. It is drawn as a glossy 3D robot with teal eyes and a shield on its chest (`src/assets/sentry/`).
 
 - **Opening it:** click the Sentry button at the bottom right. It opens as a panel docked on the right on desktop and full screen on phones. Close it with its header, the close button or Esc. Whether it is open is remembered.
-- **What it does:** paste a link, a message, an email address or a photo of a QR code (decoded in the browser). Sentry picks the right check, runs it through the same services and daily quota as the check pages, and explains the result.
+- **What it does:** paste a link, a message, an email address or a photo of a QR code (decoded in the browser). Sentry picks the right check, runs it through the same services and check limits as the check pages, and explains the result.
   - Links and QR content go to the link analyser.
   - Email addresses and websites go to the Identity Checker.
   - Pasted offers and messages go to the message red-flag check.

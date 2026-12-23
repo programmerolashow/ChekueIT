@@ -190,6 +190,9 @@ export interface AdminPlan {
   description: string | null;
   /** In-app checks per month; null = unlimited. */
   appMonthlyChecks: number | null;
+  /** Rolling limits on in-app checks; null = no limit. */
+  checksPerMinute: number | null;
+  checksPerHour: number | null;
   liveMonthlyQuota: number;
   testMonthlyQuota: number;
   ratePerMinute: number;

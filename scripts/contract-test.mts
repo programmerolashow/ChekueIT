@@ -8,7 +8,8 @@
  * Static: every route the Worker serves is documented and every documented
  * route exists; error codes and statuses match the server.
  * Live: responses (success and error) validate against the spec's schemas.
- * Live checks use a TEST key only and run at most two URL verifications.
+ * Live checks use a TEST key only and run at most two URL verifications. They
+ * make more than 10 requests a minute, so the key must be on a paid plan.
  */
 import { ERROR_STATUS } from '../src/server/apiPlatform.ts';
 import { ERROR_CODES, openApiSpec, specOperations } from '../src/shared/openapi.ts';

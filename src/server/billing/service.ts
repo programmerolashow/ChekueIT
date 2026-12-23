@@ -78,6 +78,8 @@ export interface PlanRow {
   appMonthlyChecks: number | null;
   liveMonthlyQuota: number;
   testMonthlyQuota: number;
+  checksPerMinute: number | null;
+  checksPerHour: number | null;
   ratePerMinute: number;
   maxKeys: number;
   maxWebhooks: number;
@@ -95,6 +97,8 @@ export function planRow(r: Record<string, unknown>): PlanRow {
     priceMonthlyKobo: Number(r.price_monthly_kobo),
     priceYearlyKobo: Number(r.price_yearly_kobo),
     appMonthlyChecks: r.app_monthly_checks === null ? null : Number(r.app_monthly_checks),
+    checksPerMinute: r.checks_per_minute == null ? null : Number(r.checks_per_minute),
+    checksPerHour: r.checks_per_hour == null ? null : Number(r.checks_per_hour),
     liveMonthlyQuota: Number(r.live_monthly_quota),
     testMonthlyQuota: Number(r.test_monthly_quota),
     ratePerMinute: Number(r.rate_per_minute),

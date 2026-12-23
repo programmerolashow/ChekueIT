@@ -25,7 +25,7 @@ import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import { NAV, canSee } from './components/shell/nav';
 import { BottomTabBar, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
 import { useHashRoute } from './lib/router';
-import { requestDocumentAnalysis, requestUrlAnalysis } from './lib/analysisApi';
+import { requestDocumentAnalysis, requestUrlAnalysis, waitingOutMinuteLimit } from './lib/analysisApi';
 import { processDocumentFile } from './lib/clientMedia';
 import { getCurrentSession, signInWithGoogle, signOutUser, type AppUser } from './lib/auth';
 import {
@@ -401,7 +401,7 @@ export default function App() {
           updateBulkJobItem(jobId, itemId, { status: 'processing' });
           try {
             const processed = await processDocumentFile(file);
-            const report = await requestDocumentAnalysis(processed, options ?? {}, authToken);
+            const report = await waitingOutMinuteLimit(() => requestDocumentAnalysis(processed, options ?? {}, authToken));
             const saved = await handleSaveReport('document', processed.fileName, report, {
               selectAfterSave: false,
             });
@@ -452,7 +452,7 @@ export default function App() {
         const itemId = items[i].id;
         updateBulkJobItem(jobId, itemId, { status: 'processing' });
         try {
-          const report = await requestUrlAnalysis(line, options ?? {}, authToken);
+          const report = await waitingOutMinuteLimit(() => requestUrlAnalysis(line, options ?? {}, authToken));
           const saved = await handleSaveReport('url', report.destinationDomain || line, report, {
             selectAfterSave: false,
           });

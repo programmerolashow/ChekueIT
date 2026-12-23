@@ -3,10 +3,12 @@
  *
  * - Signed-in users: monthly limit from their plan (api_plans.app_monthly_checks,
  *   NULL = unlimited). Platform administrators are never limited.
+ *   Plans can also cap checks per rolling minute and hour, per account
+ *   (checks_per_minute, checks_per_hour; NULL = no cap).
  * - Guests: daily limit per IP address (setting guest_daily_checks). The IP is
  *   stored only as a keyed hash.
- * - Enforcement is atomic: one conditional upsert on usage_counters, so two
- *   parallel checks cannot both take the last unit.
+ * - Enforcement is atomic (take_app_check() for accounts, one conditional upsert
+ *   for guests), so two parallel checks cannot both take the last unit.
  * - A check is reserved before analysis and refunded if the analysis fails, so
  *   people are only charged for checks that produced a result.
  * - Periods are UTC (same as API quotas): months reset on the 1st, days at
@@ -28,10 +30,12 @@ export type MeterResult =
   | { ok: true; reservation: Reservation | null }
   | {
       ok: false;
-      scope: 'guest_daily' | 'plan_monthly';
+      scope: 'guest_daily' | 'plan_monthly' | 'plan_hour' | 'plan_minute';
       limit: number;
       used: number;
       resetsAtIso: string;
+      /** Set for plan_minute and plan_hour. */
+      retryAfterSeconds?: number;
       message: string;
     };
 
@@ -56,14 +60,24 @@ export function userSubject(uid: string): string {
   return `user:${uid}`;
 }
 
-/** The in-app monthly limit for a user: their plan, else the default plan. null = unlimited. */
-export async function appLimitFor(uid: string): Promise<{ planId: string; planName: string; limit: number | null }> {
+export interface AppLimits {
+  planId: string;
+  planName: string;
+  /** Checks per month. */
+  limit: number | null;
+  perMinute: number | null;
+  perHour: number | null;
+}
+
+/** The in-app limits for a user: their plan, else the default plan. null = unlimited. */
+export async function appLimitFor(uid: string): Promise<AppLimits> {
   const sql = db();
   const [r] = await sql`
-    SELECT p.id, p.name, p.app_monthly_checks FROM api_plans p
+    SELECT p.id, p.name, p.app_monthly_checks, p.checks_per_minute, p.checks_per_hour FROM api_plans p
     WHERE p.id = effective_plan_id(${uid})`;
-  if (!r) return { planId: 'none', planName: 'No plan', limit: null };
-  return { planId: String(r.id), planName: String(r.name), limit: r.app_monthly_checks === null ? null : Number(r.app_monthly_checks) };
+  if (!r) return { planId: 'none', planName: 'No plan', limit: null, perMinute: null, perHour: null };
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  return { planId: String(r.id), planName: String(r.name), limit: num(r.app_monthly_checks), perMinute: num(r.checks_per_minute), perHour: num(r.checks_per_hour) };
 }
 
 export async function usedIn(subject: string, period: string): Promise<number> {
@@ -72,26 +86,24 @@ export async function usedIn(subject: string, period: string): Promise<number> {
   return r ? Number(r.used) : 0;
 }
 
-/**
- * Takes one unit from the subject's allowance, or refuses when it is used up.
- * limit null = unlimited (still recorded in the ledger).
- */
-async function take(subject: string, period: string, limit: number | null, userId: string | null, kind: CheckKind): Promise<{ ok: true; reservation: Reservation } | { ok: false; used: number }> {
+/** Takes one unit from a guest's daily allowance, or refuses when it is used up. */
+async function takeGuest(subject: string, period: string, limit: number, kind: CheckKind): Promise<{ ok: true; reservation: Reservation } | { ok: false; used: number }> {
   const sql = db();
-  if (limit !== null && limit <= 0) return { ok: false, used: await usedIn(subject, period) };
-  const cap = limit ?? 2_000_000_000;
+  if (limit <= 0) return { ok: false, used: await usedIn(subject, period) };
   const rows = await sql`
     INSERT INTO usage_counters (subject, period, used) VALUES (${subject}, ${period}, 1)
     ON CONFLICT (subject, period) DO UPDATE SET used = usage_counters.used + 1, updated_at = now()
-      WHERE usage_counters.used < ${cap}
+      WHERE usage_counters.used < ${limit}
     RETURNING used`;
   if (!rows.length) return { ok: false, used: await usedIn(subject, period) };
-  const id = `use_${crypto.randomBytes(12).toString('hex')}`;
+  const id = eventId();
   await sql`
     INSERT INTO usage_events (id, subject, user_id, channel, kind, period, status)
-    VALUES (${id}, ${subject}, ${userId}, 'app', ${kind}, ${period}, 'reserved')`;
+    VALUES (${id}, ${subject}, NULL, 'app', ${kind}, ${period}, 'reserved')`;
   return { ok: true, reservation: { id, subject, period } };
 }
+
+const eventId = () => `use_${crypto.randomBytes(12).toString('hex')}`;
 
 export async function meterCheck(opts: { uid: string | null; isAdmin: boolean; ip: string; secret: string; kind: CheckKind }): Promise<MeterResult> {
   if (opts.isAdmin) return { ok: true, reservation: null };
@@ -101,14 +113,34 @@ export async function meterCheck(opts: { uid: string | null; isAdmin: boolean; i
     const plan = await appLimitFor(opts.uid);
     const subject = userSubject(opts.uid);
     const period = monthPeriod(now);
-    const r = await take(subject, period, plan.limit, opts.uid, opts.kind);
-    if (r.ok === true) return { ok: true, reservation: r.reservation };
+    const id = eventId();
+    const [r] = await db()`
+      SELECT outcome, month_used, EXTRACT(EPOCH FROM retry_at - clock_timestamp()) AS wait_seconds
+      FROM take_app_check(${id}, ${subject}, ${opts.uid}, ${opts.kind}, ${period}, ${plan.limit}::int, ${plan.perMinute}::int, ${plan.perHour}::int)`;
+    if (r.outcome === 'ok') return { ok: true, reservation: { id, subject, period } };
+    if (r.outcome === 'minute' || r.outcome === 'hour') {
+      const perMinute = r.outcome === 'minute';
+      const limit = (perMinute ? plan.perMinute : plan.perHour) ?? 0;
+      // Measured by the database clock alone: this server's clock may differ from it.
+      const seconds = Math.max(1, Math.ceil(Number(r.wait_seconds)));
+      const minutes = Math.ceil(seconds / 60);
+      const wait = perMinute ? `${seconds} second${seconds === 1 ? '' : 's'}` : `${minutes} minute${minutes === 1 ? '' : 's'}`;
+      return {
+        ok: false,
+        scope: perMinute ? 'plan_minute' : 'plan_hour',
+        limit,
+        used: limit,
+        resetsAtIso: new Date(Date.now() + seconds * 1000).toISOString(),
+        retryAfterSeconds: seconds,
+        message: `The ${plan.planName} plan allows ${limit} checks ${perMinute ? 'a minute' : 'an hour'}. Try again in ${wait}.`,
+      };
+    }
     const resets = nextMonthStart(now);
     return {
       ok: false,
       scope: 'plan_monthly',
       limit: plan.limit ?? 0,
-      used: r.used,
+      used: Number(r.month_used),
       resetsAtIso: resets.toISOString(),
       message: `You've used all ${plan.limit ?? 0} checks on the ${plan.planName} plan this month. Your checks reset on ${resets.toUTCString().slice(5, 16)}.`,
     };
@@ -117,7 +149,7 @@ export async function meterCheck(opts: { uid: string | null; isAdmin: boolean; i
   const { guest_daily_checks } = await getSettings();
   const subject = guestSubject(opts.ip, opts.secret);
   const period = dayPeriod(now);
-  const r = await take(subject, period, guest_daily_checks, null, opts.kind);
+  const r = await takeGuest(subject, period, guest_daily_checks, opts.kind);
   if (r.ok === true) return { ok: true, reservation: r.reservation };
   return {
     ok: false,
@@ -150,7 +182,7 @@ export async function refundCheck(res: Reservation | null): Promise<void> {
 }
 
 /** Usage summary for the signed-in user's account page. */
-export async function appUsageFor(uid: string): Promise<{ planId: string; planName: string; limit: number | null; used: number; periodStartIso: string; resetsAtIso: string }> {
+export async function appUsageFor(uid: string): Promise<AppLimits & { used: number; periodStartIso: string; resetsAtIso: string }> {
   const now = new Date();
   const [plan, used] = await Promise.all([appLimitFor(uid), usedIn(userSubject(uid), monthPeriod(now))]);
   return {

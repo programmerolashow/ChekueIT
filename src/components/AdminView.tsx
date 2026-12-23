@@ -1816,6 +1816,8 @@ type PlanDraft = {
   name: string;
   description: string;
   appMonthlyChecks: string;
+  checksPerMinute: string;
+  checksPerHour: string;
   liveMonthlyQuota: string;
   testMonthlyQuota: string;
   ratePerMinute: string;
@@ -1838,6 +1840,8 @@ const NEW_PLAN: PlanDraft = {
   name: '',
   description: '',
   appMonthlyChecks: '100',
+  checksPerMinute: '',
+  checksPerHour: '',
   liveMonthlyQuota: '500',
   testMonthlyQuota: '1000',
   ratePerMinute: '30',
@@ -1853,6 +1857,8 @@ function draftOf(p: AdminPlan): PlanDraft {
     name: p.name,
     description: p.description ?? '',
     appMonthlyChecks: p.appMonthlyChecks === null ? '' : String(p.appMonthlyChecks),
+    checksPerMinute: p.checksPerMinute === null ? '' : String(p.checksPerMinute),
+    checksPerHour: p.checksPerHour === null ? '' : String(p.checksPerHour),
     liveMonthlyQuota: String(p.liveMonthlyQuota),
     testMonthlyQuota: String(p.testMonthlyQuota),
     ratePerMinute: String(p.ratePerMinute),
@@ -1872,6 +1878,8 @@ const ngn = (kobo: number) => `₦${(kobo / 100).toLocaleString('en-NG', { minim
 
 const PLAN_NUMBERS: Array<{ key: keyof PlanDraft; label: string; hint?: string }> = [
   { key: 'appMonthlyChecks', label: 'Checks per month in the app', hint: 'Leave empty for no limit.' },
+  { key: 'checksPerMinute', label: 'Checks per minute in the app', hint: 'Leave empty for no limit.' },
+  { key: 'checksPerHour', label: 'Checks per hour in the app', hint: 'Leave empty for no limit.' },
   { key: 'liveMonthlyQuota', label: 'Live API requests per month' },
   { key: 'testMonthlyQuota', label: 'Sandbox API requests per month' },
   { key: 'ratePerMinute', label: 'API requests per minute' },
@@ -1891,6 +1899,8 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
     name: d.name,
     description: d.description,
     appMonthlyChecks: d.appMonthlyChecks.trim() === '' ? null : Number(d.appMonthlyChecks),
+    checksPerMinute: d.checksPerMinute.trim() === '' ? null : Number(d.checksPerMinute),
+    checksPerHour: d.checksPerHour.trim() === '' ? null : Number(d.checksPerHour),
     liveMonthlyQuota: Number(d.liveMonthlyQuota),
     testMonthlyQuota: Number(d.testMonthlyQuota),
     ratePerMinute: Number(d.ratePerMinute),
@@ -1973,7 +1983,7 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
           <Textarea value={d.description} onChange={(e) => set('description', e.target.value)} maxLength={300} rows={2} />
         </Field>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {PLAN_NUMBERS.filter((f) => d.audience !== 'personal' || f.key === 'appMonthlyChecks' || f.key === 'maxUploadMb').map((f) => (
+          {PLAN_NUMBERS.filter((f) => d.audience !== 'personal' || ['appMonthlyChecks', 'checksPerMinute', 'checksPerHour', 'maxUploadMb'].includes(f.key)).map((f) => (
             <Field key={f.key} label={f.label} hint={f.hint} error={err(f.key)}>
               <Input inputMode="numeric" value={d[f.key] as string} onChange={(e) => set(f.key, e.target.value.replace(/[^\d]/g, ''))} />
             </Field>
@@ -2014,11 +2024,13 @@ function PlanRow({ p, canEdit, onEdit }: { p: AdminPlan; canEdit: boolean; onEdi
         {p.description && <p className="text-[13px] text-ink-muted mt-1">{p.description}</p>}
         <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-muted">
           <div>App checks/month: <span className="text-ink">{n(p.appMonthlyChecks)}</span></div>
+          <div>App checks/minute: <span className="text-ink">{n(p.checksPerMinute)}</span></div>
+          <div>App checks/hour: <span className="text-ink">{n(p.checksPerHour)}</span></div>
           {p.audience !== 'personal' && (
             <>
               <div>Live API/month: <span className="text-ink">{n(p.liveMonthlyQuota)}</span></div>
               <div>Sandbox/month: <span className="text-ink">{n(p.testMonthlyQuota)}</span></div>
-              <div>Per minute: <span className="text-ink">{n(p.ratePerMinute)}</span></div>
+              <div>API/minute: <span className="text-ink">{n(p.ratePerMinute)}</span></div>
               <div>Keys: <span className="text-ink">{p.maxKeys}</span></div>
               <div>Webhooks: <span className="text-ink">{p.maxWebhooks}</span></div>
             </>

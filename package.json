@@ -20,6 +20,7 @@
     "test:onboarding": "tsx scripts/onboarding-test.mts",
     "test:email": "tsx scripts/email-test.mts",
     "test:billing": "tsx scripts/billing-test.mts",
+    "test:usage": "tsx scripts/usage-test.mts",
     "test:agreements": "tsx scripts/agreements-test.mts",
     "test:issuer": "tsx scripts/issuer-test.mts",
     "test:identity": "tsx scripts/identity-test.mts",

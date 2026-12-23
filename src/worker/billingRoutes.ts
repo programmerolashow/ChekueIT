@@ -122,6 +122,8 @@ billing.get('/overview', async (c) => {
       priceMonthlyKobo: p.priceMonthlyKobo,
       priceYearlyKobo: p.priceYearlyKobo,
       appMonthlyChecks: p.appMonthlyChecks,
+      checksPerMinute: p.checksPerMinute,
+      checksPerHour: p.checksPerHour,
       // API limits only matter on organisation and developer plans.
       ...(p.audience !== 'personal' ? { liveMonthlyQuota: p.liveMonthlyQuota, ratePerMinute: p.ratePerMinute, maxKeys: p.maxKeys, maxWebhooks: p.maxWebhooks } : {}),
     })),
