@@ -168,6 +168,29 @@ export async function syncUserProfile(_user: AppUser): Promise<UserProfileDoc> {
   }
 }
 
+/** One entry in the bell (src/server/notifications.ts). */
+export interface AppNotification {
+  id: string;
+  kind: 'scam_report' | 'announcement' | 'report_update' | 'organization' | 'billing' | 'usage';
+  title: string;
+  body: string | null;
+  /** Scam alerts: the confirmed link, number or account. */
+  subject: { label: string; value: string } | null;
+  /** App page to open, or null. */
+  page: string | null;
+  unread: boolean;
+  createdAtIso: string;
+}
+
+export async function fetchNotifications(): Promise<AppNotification[]> {
+  return (await api<{ items: AppNotification[] }>('/notifications')).items;
+}
+
+/** Marks this alert and everything older as read. */
+export async function markNotificationsSeen(id: string): Promise<void> {
+  await api('/notifications/seen', { method: 'POST', body: { id } });
+}
+
 /** Save a typed phone number against the signed-in Google account. */
 export async function savePhone(phone: string): Promise<UserProfileDoc> {
   const { profile } = await api<{ profile: UserProfileDoc }>('/me/phone', { method: 'POST', body: { phone } });

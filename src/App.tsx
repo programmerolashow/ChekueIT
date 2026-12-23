@@ -24,6 +24,7 @@ import { ErrorBoundary } from './components/shell/ErrorBoundary';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import { PhoneOverlay } from './components/onboarding/PhoneOverlay';
 import { NAV, canSee } from './components/shell/nav';
+import { NotificationBell } from './components/shell/NotificationBell';
 import { BottomTabBar, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
 import { useHashRoute } from './lib/router';
 import { requestDocumentAnalysis, requestUrlAnalysis, waitingOutMinuteLimit } from './lib/analysisApi';
@@ -573,6 +574,11 @@ export default function App() {
           onSignOut={handleSignOut}
           onNavigate={setActivePage}
           onOpenPalette={() => setPaletteOpen(true)}
+          notifications={
+            profile && !onboardingRequired && !phoneRequired ? (
+              <NotificationBell uid={profile.uid} holdPopup={accountTypeChangeOpen} onOpenPage={setActivePage} />
+            ) : undefined
+          }
         />
 
         {authError && (

@@ -16,6 +16,7 @@
  */
 import crypto from 'node:crypto';
 import { db } from './db.ts';
+import { notifyUser } from './notifications.ts';
 import { getSettings } from './settings.ts';
 
 export type CheckKind = 'url' | 'qr' | 'document' | 'agreement';
@@ -117,7 +118,20 @@ export async function meterCheck(opts: { uid: string | null; isAdmin: boolean; i
     const [r] = await db()`
       SELECT outcome, month_used, EXTRACT(EPOCH FROM retry_at - clock_timestamp()) AS wait_seconds
       FROM take_app_check(${id}, ${subject}, ${opts.uid}, ${opts.kind}, ${period}, ${plan.limit}::int, ${plan.perMinute}::int, ${plan.perHour}::int)`;
-    if (r.outcome === 'ok') return { ok: true, reservation: { id, subject, period } };
+    if (r.outcome === 'ok') {
+      const used = Number(r.month_used);
+      if (plan.limit !== null && (used === plan.limit || used === Math.ceil(plan.limit * 0.8))) {
+        const all = used === plan.limit;
+        await notifyUser(opts.uid, {
+          kind: 'usage',
+          title: all ? "You've used all your checks" : "You've used 80% of your checks",
+          body: `${used} of ${plan.limit} checks used on the ${plan.planName} plan this month. They reset on ${nextMonthStart(now).toUTCString().slice(5, 16)}.`,
+          page: 'billing',
+          dedupeKey: `usage:${opts.uid}:${period}:${all ? 100 : 80}:${plan.limit}`,
+        });
+      }
+      return { ok: true, reservation: { id, subject, period } };
+    }
     if (r.outcome === 'minute' || r.outcome === 'hour') {
       const perMinute = r.outcome === 'minute';
       const limit = (perMinute ? plan.perMinute : plan.perHour) ?? 0;

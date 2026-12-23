@@ -10,6 +10,8 @@
 import crypto from 'node:crypto';
 import { profileOut } from './issuerRoutes.ts';
 import { readEvidence } from './evidenceStore.ts';
+import { REPORT_CATEGORY_LABEL } from '../types/community.ts';
+import { announceReport, deleteAnnouncement, listAnnouncements, notifyUser, sendAnnouncement } from '../server/notifications.ts';
 import { CORROBORATION_THRESHOLD, redactPII } from '../server/community/indicators.ts';
 import { ProfileValidationError, validateDefinition } from '../server/issuer/profile.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -621,6 +623,24 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
     reason,
     metadata: { name: o.name, orgType: o.org_type, from: o.verification_status, to: decision.to },
   });
+  const told: Partial<Record<string, string>> = {
+    under_review: 'is now under review',
+    verified: 'is verified',
+    rejected: 'was not verified',
+    info_requested: 'needs more information',
+    suspended: 'was suspended',
+    revoked: 'is no longer verified',
+  };
+  if (o.owner_id) {
+    const good = decision.to === 'verified' || decision.to === 'under_review';
+    await notifyUser(String(o.owner_id), {
+      kind: 'organization',
+      title: `Your organisation ${told[decision.to]}`,
+      // The owner already sees this reason on the organisation page.
+      body: good ? `${o.name} ${told[decision.to]}.` : `${o.name}: ${reason}`,
+      page: 'organization',
+    });
+  }
   return c.json({ organization: orgOut(updated[0]) });
 });
 
@@ -711,6 +731,14 @@ admin.post('/issuer-profiles/:id/review', can('organisations.review'), async (c)
     reason,
     metadata: { name: p.name, orgId: p.org_id, from: p.status, to: decision.to, version: updated[0].approved_version },
   });
+  if (p.owner_id) {
+    await notifyUser(String(p.owner_id), {
+      kind: 'organization',
+      title: `Issuer profile ${decision.to === 'rejected' ? 'not approved' : decision.to}`,
+      body: decision.to === 'approved' ? `${p.name} is approved and can now be used to verify your documents.` : `${p.name}: ${reason}`,
+      page: 'organization',
+    });
+  }
   return c.json({ profile: profileOut(updated[0]) });
 });
 
@@ -796,6 +824,14 @@ const REPORT_DECISIONS: Record<string, { to: (typeof REPORT_STATUSES)[number]; f
   escalate: { to: 'escalated', from: ['submitted', 'needs_info'] },
 };
 
+/** What the reporter is told. Escalation is internal, so it isn't listed. */
+const REPORT_OUTCOME: Record<string, { title: string; body: (what: string) => string }> = {
+  approve: { title: 'Your report was approved', body: (w) => `Thank you. Your ${w} report was approved and is now helping to warn others.` },
+  reject: { title: 'Your report was not accepted', body: (w) => `A moderator reviewed your ${w} report and did not accept it.` },
+  duplicate: { title: 'Your report was already covered', body: (w) => `Your ${w} report matches one we already have, so we joined them.` },
+  request_info: { title: 'Your report needs more information', body: (w) => `A moderator needs more details about your ${w} report.` },
+};
+
 /** Recount an indicator from its non-rejected reports (status is only raised automatically to corroborated). */
 async function recountIndicator(indicatorId: string) {
   await db()`
@@ -843,15 +879,22 @@ admin.post('/community/reports/:id/review', can('threats.manage'), async (c) => 
   const note = str(body.noteToReporter, 1000) || null;
   if (key === 'request_info' && !note) return c.json({ error: 'Tell the reporter what information you need.' }, 400);
 
-  const updated = await sql`
+  const update = sql`
     UPDATE community_reports SET status = ${decision.to}, duplicate_of = ${duplicateOf}, public_summary = ${publicSummary},
       moderator_note = ${note}, reviewed_by = ${me.uid}, reviewed_at = now(), updated_at = now()
     WHERE id = ${id} AND status = ${r.status} RETURNING id`;
+  // An approval alerts every account (notifications.ts), saved together with it.
+  const [updated, announced = []] = key === 'approve' ? await sql.transaction([update, announceReport(id)]) : [await update];
   if (!updated.length) return c.json({ error: 'This report was changed by someone else. Reload and try again.' }, 409);
   if (r.indicator_id) await recountIndicator(String(r.indicator_id));
+  const outcome = REPORT_OUTCOME[key];
+  if (outcome) {
+    const what = (REPORT_CATEGORY_LABEL[String(r.category)] ?? 'scam').toLowerCase();
+    await notifyUser(String(r.reporter_id), { kind: 'report_update', title: outcome.title, body: `${outcome.body(what)}${note ? ` Moderator: ${note}` : ''}`, page: 'community' });
+  }
   await adminAudit(c, `COMMUNITY_REPORT_${key.toUpperCase()}`, 'community_report', id, {
     reason,
-    metadata: { from: r.status, to: decision.to, category: r.category, indicatorId: r.indicator_id, duplicateOf, public: Boolean(publicSummary) },
+    metadata: { from: r.status, to: decision.to, category: r.category, indicatorId: r.indicator_id, duplicateOf, public: Boolean(publicSummary), usersNotified: announced.length > 0 },
   });
   return c.json({ ok: true, status: decision.to });
 });
@@ -1158,7 +1201,7 @@ admin.post('/users/:id/plan', can('billing.manage'), async (c) => {
   const sql = db();
   const [[user], [plan], [current]] = await Promise.all([
     sql`SELECT email FROM app_users WHERE id = ${id}`,
-    sql`SELECT id, active FROM api_plans WHERE id = ${planId}`,
+    sql`SELECT id, name, active FROM api_plans WHERE id = ${planId}`,
     sql`SELECT effective_plan_id(${id}) AS plan_id`,
   ]);
   if (!user) return c.json({ error: 'User not found.' }, 404);
@@ -1168,6 +1211,9 @@ admin.post('/users/:id/plan', can('billing.manage'), async (c) => {
     INSERT INTO api_accounts (user_id, plan_id) VALUES (${id}, ${planId})
     ON CONFLICT (user_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, updated_at = now()`;
   await adminAudit(c, 'USER_PLAN_CHANGE', 'user', id, { reason, metadata: { email: user.email, before: current?.plan_id ?? null, after: planId } });
+  if (current?.plan_id !== planId) {
+    await notifyUser(id, { kind: 'billing', title: 'Your plan was changed', body: `ChekueIT support moved your account to the ${plan.name} plan.`, page: 'billing' });
+  }
   return c.json({ ok: true, usage: await appUsageFor(id) });
 });
 
@@ -1530,6 +1576,34 @@ admin.patch('/feedback/:id', can('support.update'), async (c) => {
   if (!before) return c.json({ error: 'Not found.' }, 404);
   await sql`UPDATE feedback SET status = ${String(body.status)} WHERE id = ${id}`;
   await adminAudit(c, 'FEEDBACK_STATUS', 'feedback', id, { metadata: { from: before.status, to: body.status } });
+  return c.json({ ok: true });
+});
+
+// ─── Announcements: a notification to every account ─────────────────────────
+
+admin.get('/announcements', can('settings.manage'), async (c) => c.json({ announcements: await listAnnouncements() }));
+
+admin.post('/announcements', can('settings.manage'), async (c) => {
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  const title = str(body.title, 200);
+  const text = str(body.body, 1000);
+  if (title.length < 3 || title.length > 100) return c.json({ error: 'The title must be 3 to 100 characters.', field: 'title' }, 400);
+  if (text.length < 10 || text.length > 500) return c.json({ error: 'The message must be 10 to 500 characters.', field: 'body' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const id = await sendAnnouncement(title, text, c.get('caller')!.uid);
+  await adminAudit(c, 'ANNOUNCEMENT_SEND', 'notification', id, { reason, metadata: { title, body: text } });
+  return c.json({ id }, 201);
+});
+
+admin.delete('/announcements/:id', can('settings.manage'), async (c) => {
+  const id = c.req.param('id');
+  const reason = requireReason(await readBody(c));
+  if (!/^ntf_[a-f0-9]{20}$/.test(id)) return c.json({ error: 'Invalid id.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const title = await deleteAnnouncement(id);
+  if (title === null) return c.json({ error: 'Announcement not found.' }, 404);
+  await adminAudit(c, 'ANNOUNCEMENT_REMOVE', 'notification', id, { reason, metadata: { title } });
   return c.json({ ok: true });
 });
 

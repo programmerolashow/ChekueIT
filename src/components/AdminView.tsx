@@ -27,6 +27,7 @@ import {
   type AdminAuditLog,
   type AdminEntry,
   type AdminFeedback,
+  type AdminAnnouncement,
   type AdminNotification,
   type AdminOrg,
   type AdminOverview,
@@ -88,7 +89,7 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'users' | 'organisations' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support';
+type TabId = 'overview' | 'users' | 'organisations' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'announcements';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
@@ -96,6 +97,7 @@ const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: s
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
   { id: 'issuers', label: 'Issuer profiles', Icon: Checklist, permission: 'organisations.read' },
   { id: 'community', label: 'Community reports', Icon: Users, permission: 'threats.manage' },
+  { id: 'announcements', label: 'Announcements', Icon: Bell, permission: 'settings.manage' },
   { id: 'verifications', label: 'Verifications', Icon: ShieldCheck, permission: 'verifications.read' },
   { id: 'plans', label: 'Plans & limits', Icon: Wallet, permission: 'billing.read' },
   { id: 'billing', label: 'Billing', Icon: Chart, permission: 'billing.read' },
@@ -1333,6 +1335,7 @@ function CommunityReportCard({ r, ask, onChanged }: { r: AdminCommunityReport; a
         </div>
       )}
 
+      {open && <p className="text-[13px] text-ink-muted">Approving sends a scam alert to every ChekueIT account. The link or number is included only after you also confirm it as a scam.</p>}
       {r.moderatorNote && !open && <p className="text-[13px] text-ink-muted">Note to reporter: {r.moderatorNote}</p>}
       {r.duplicateOf && <p className="text-[13px] text-ink-muted">Duplicate of <span className="font-mono">{r.duplicateOf}</span></p>}
 
@@ -1755,6 +1758,75 @@ function SettingsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: Reaso
         )}
       </div>
     </Card>
+  );
+}
+
+/* ---------------------------------------------------------- Announcements */
+
+function AnnouncementsTab({ ask }: { ask: (r: ReasonRequest) => void }) {
+  const { data, error, loading, reload } = useLoad(() => adminApi<{ announcements: AdminAnnouncement[] }>('/announcements'), []);
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const ready = title.trim().length >= 3 && body.trim().length >= 10;
+  const send = () =>
+    ask({
+      title: 'Send this to every account?',
+      description: `“${title.trim()}” appears in everyone's notifications.`,
+      confirmLabel: 'Send to everyone',
+      run: async (reason) => {
+        await adminApi('/announcements', { method: 'POST', body: { title: title.trim(), body: body.trim(), reason } });
+        setTitle('');
+        setBody('');
+        reload();
+      },
+    });
+  const remove = (a: AdminAnnouncement) =>
+    ask({
+      title: `Remove “${a.title}”?`,
+      description: "It disappears from everyone's notifications. People who already read it won't be told.",
+      confirmLabel: 'Remove announcement',
+      tone: 'danger',
+      run: async (reason) => {
+        await adminApi(`/announcements/${a.id}`, { method: 'DELETE', body: { reason } });
+        reload();
+      },
+    });
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader title="New announcement" description="Sends a notification to every ChekueIT account." />
+        <div className="mt-4 space-y-4">
+          <Field label="Title" htmlFor="ann-title">
+            <Input id="ann-title" value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} />
+          </Field>
+          <Field label="Message" htmlFor="ann-body" hint={`${body.length} of 500 characters`}>
+            <Textarea id="ann-body" rows={4} value={body} maxLength={500} onChange={(e) => setBody(e.target.value)} />
+          </Field>
+          <Button variant="primary" disabled={!ready} onClick={send}>Send to everyone</Button>
+        </div>
+      </Card>
+      <Card>
+        <CardHeader title="Sent" />
+        {!data ? (
+          <LoadState loading={loading} error={error} onRetry={reload} />
+        ) : data.announcements.length === 0 ? (
+          <p className="text-[13px] text-ink-muted mt-3">No announcements yet.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-line">
+            {data.announcements.map((a) => (
+              <li key={a.id} className="py-3 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink wrap-anywhere">{a.title}</p>
+                  <p className="text-[13px] text-ink-muted wrap-anywhere whitespace-pre-line">{a.body}</p>
+                  <p className="text-xs text-ink-faint mt-1 wrap-anywhere">{when(a.createdAtIso)} by {a.sentBy ?? 'unknown'}</p>
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => remove(a)}>Remove</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -2815,6 +2887,7 @@ function AdminPanel({
         {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}
         {tab === 'issuers' && <IssuerProfilesTab can={can} ask={setRequest} />}
         {tab === 'community' && <CommunityTab ask={setRequest} />}
+        {tab === 'announcements' && <AnnouncementsTab ask={setRequest} />}
         {tab === 'verifications' && <VerificationsTab can={can} ask={setRequest} />}
         {tab === 'plans' && <PlansTab can={can} ask={setRequest} />}
         {tab === 'billing' && <BillingTab can={can} ask={setRequest} />}
