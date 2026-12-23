@@ -1,6 +1,6 @@
 # ChekueIT: Verify Before You Trust
 
-ChekueIT is a digital-safety and verification platform built for Nigeria. It helps people and organisations check links, QR codes, documents, receipts, senders and agreements **before** they trust them, and it explains every result in plain language.
+ChekueIT is a digital-safety and verification platform built for Nigeria, Africa, and the entire nations in general. It helps people and organisations check links, QR codes, documents, receipts, senders and agreements **before** they trust them, and it explains every result in plain language.
 
 - **Live app:** https://chekueit.olanrewajuillias.workers.dev
 - **Developer portal and API reference:** served by the same app (Developers → API portal)
