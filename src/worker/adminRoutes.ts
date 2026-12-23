@@ -153,8 +153,50 @@ admin.get('/session', async (c) => {
     unlocked: !!session,
     expiresAtIso: session?.expiresAtIso ?? null,
     credentialsConfigured: !!cred,
+    canCreateCredentials: !cred && me.adminRole !== 'SUPER_ADMIN',
     lockedUntilIso: cred?.locked_until && new Date(String(cred.locked_until)) > new Date() ? iso(cred.locked_until) : null,
   });
+});
+
+/** Opens an unlocked admin session and returns its token (shown to the browser once). */
+async function openSession(c: Context<DataEnv>, action: 'ADMIN_UNLOCK' | 'ADMIN_CREDENTIALS_CREATE'): Promise<{ token: string; expiresAtIso: string }> {
+  const me = c.get('caller')!;
+  const sql = db();
+  const token = newSessionToken();
+  const expiresAt = new Date(Date.now() + ADMIN_SESSION_MINUTES * 60_000);
+  await sql`
+    INSERT INTO admin_sessions (token_hash, user_id, ip, expires_at)
+    VALUES (${await sha256Hex(token)}, ${me.uid}, ${clientIp(c)}, ${expiresAt.toISOString()})`;
+  await sql`DELETE FROM admin_sessions WHERE user_id = ${me.uid} AND (expires_at < now() - interval '7 days')`;
+  await adminAudit(c, action, 'admin_session', me.uid, { metadata: { expiresAt: expiresAt.toISOString() } });
+  return { token, expiresAtIso: expiresAt.toISOString() };
+}
+
+/**
+ * First visit after being given a role: the admin chooses their own sign-in and
+ * is signed in at once. Only while none exists, and never for a Super admin,
+ * whose sign-in is set by the platform owner (npm run admin:credentials).
+ */
+admin.post('/session/setup', async (c) => {
+  const me = c.get('caller')!;
+  const body = await readBody(c);
+  const email = str(body.email, 254).toLowerCase();
+  if (me.adminRole === 'SUPER_ADMIN') {
+    await adminAudit(c, 'ADMIN_CREDENTIALS_CREATE', 'admin_credentials', me.uid, { result: 'denied', metadata: { why: 'super_admin' } });
+    return c.json({ error: 'A Super admin sign-in can only be set by the platform owner.' }, 403);
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return c.json({ error: 'Enter a valid email.', field: 'email' }, 400);
+  const problem = passwordProblem(body.password);
+  if (problem) return c.json({ error: problem, field: 'password' }, 400);
+  const sql = db();
+  const hash = await hashPassword(String(body.password));
+  // The role is checked again here, in case it changed while the password was being hashed.
+  const created = await sql`
+    INSERT INTO admin_credentials (user_id, login_email, password_hash, updated_by)
+    SELECT ar.user_id, ${email}, ${hash}, ar.user_id FROM admin_roles ar WHERE ar.user_id = ${me.uid} AND ar.role <> 'SUPER_ADMIN'
+    ON CONFLICT (user_id) DO NOTHING RETURNING user_id`;
+  if (!created.length) return c.json({ error: 'Your admin sign-in already exists. Sign in with it instead.', code: 'credentials_exist' }, 409);
+  return c.json(await openSession(c, 'ADMIN_CREDENTIALS_CREATE'), 201);
 });
 
 admin.post('/session', async (c) => {
@@ -183,15 +225,8 @@ admin.post('/session', async (c) => {
       lock ? 429 : 401
     );
   }
-  const token = newSessionToken();
-  const expiresAt = new Date(Date.now() + ADMIN_SESSION_MINUTES * 60_000);
   await sql`UPDATE admin_credentials SET failed_attempts = 0, locked_until = NULL WHERE user_id = ${me.uid}`;
-  await sql`
-    INSERT INTO admin_sessions (token_hash, user_id, ip, expires_at)
-    VALUES (${await sha256Hex(token)}, ${me.uid}, ${clientIp(c)}, ${expiresAt.toISOString()})`;
-  await sql`DELETE FROM admin_sessions WHERE user_id = ${me.uid} AND (expires_at < now() - interval '7 days')`;
-  await adminAudit(c, 'ADMIN_UNLOCK', 'admin_session', me.uid, { metadata: { expiresAt: expiresAt.toISOString() } });
-  return c.json({ token, expiresAtIso: expiresAt.toISOString() });
+  return c.json(await openSession(c, 'ADMIN_UNLOCK'));
 });
 
 admin.delete('/session', async (c) => {
@@ -211,9 +246,9 @@ admin.use('*', async (c, next) => {
   await next();
 });
 
-// ─── Security: own admin credentials (SUPER_ADMIN) ──────────────────────────
+// ─── Security: own admin credentials (every admin) ──────────────────────────
 
-admin.get('/security', can('settings.manage'), async (c) => {
+admin.get('/security', async (c) => {
   const me = c.get('caller')!;
   const sql = db();
   const [[cred], [sessions]] = await Promise.all([
@@ -227,7 +262,7 @@ admin.get('/security', can('settings.manage'), async (c) => {
   });
 });
 
-admin.put('/security/credentials', can('settings.manage'), async (c) => {
+admin.put('/security/credentials', async (c) => {
   const me = c.get('caller')!;
   const body = await readBody(c);
   const current = typeof body.currentPassword === 'string' ? body.currentPassword : '';
@@ -1462,8 +1497,9 @@ admin.post('/billing/subscriptions/:id/unsuspend', can('billing.manage'), async 
 admin.get('/admins', can('admins.manage'), async (c) => {
   const sql = db();
   const rows = await sql`
-    SELECT ar.user_id, ar.role, ar.granted_at, u.email, u.display_name, u.status, g.email AS granted_by_email
+    SELECT ar.user_id, ar.role, ar.granted_at, (ac.user_id IS NOT NULL) AS has_credentials, u.email, u.display_name, u.status, g.email AS granted_by_email
     FROM admin_roles ar JOIN app_users u ON u.id = ar.user_id LEFT JOIN app_users g ON g.id = ar.granted_by
+    LEFT JOIN admin_credentials ac ON ac.user_id = ar.user_id
     ORDER BY ar.granted_at`;
   return c.json({
     admins: rows.map((r) => ({
@@ -1474,6 +1510,7 @@ admin.get('/admins', can('admins.manage'), async (c) => {
       status: r.status,
       grantedBy: r.granted_by_email ?? null,
       grantedAtIso: iso(r.granted_at),
+      hasCredentials: r.has_credentials === true,
       permissions: permissionsFor(isAdminRole(r.role) ? r.role : null),
     })),
     roles: ADMIN_ROLES.map((role) => ({ role, permissions: permissionsFor(role) })),
@@ -1527,13 +1564,39 @@ admin.delete('/admins/:userId', can('admins.manage'), async (c) => {
   }
   const sql = db();
   try {
-    const rows = await sql`DELETE FROM admin_roles WHERE user_id = ${userId} RETURNING role`;
+    // Their admin sign-in goes with the role: given one again, they create a new one.
+    const [rows] = await sql.transaction([
+      sql`DELETE FROM admin_roles WHERE user_id = ${userId} RETURNING role`,
+      sql`DELETE FROM admin_credentials WHERE user_id = ${userId}`,
+      sql`DELETE FROM admin_sessions WHERE user_id = ${userId}`,
+    ]);
     if (!rows.length) return c.json({ error: 'This user has no admin role.' }, 404);
     await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, metadata: { from: rows[0].role } });
   } catch (err) {
     await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, result: 'failed', metadata: { error: String((err as Error).message).slice(0, 200) } });
     return c.json({ error: 'This change would leave the platform without a Super admin.' }, 409);
   }
+  return c.json({ ok: true });
+});
+
+/** Forgotten password: clears another admin's sign-in so they create a new one. */
+admin.delete('/admins/:userId/credentials', can('admins.manage'), async (c) => {
+  const userId = c.req.param('userId');
+  const reason = requireReason(await readBody(c));
+  if (!ID.test(userId)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const [target] = await sql`SELECT role FROM admin_roles WHERE user_id = ${userId}`;
+  if (!target) return c.json({ error: 'This user has no admin role.' }, 404);
+  if (target.role === 'SUPER_ADMIN') {
+    await adminAudit(c, 'ADMIN_CREDENTIALS_RESET', 'user', userId, { reason, result: 'denied', metadata: { why: 'super_admin' } });
+    return c.json({ error: 'A Super admin sign-in can only be reset by the platform owner.' }, 403);
+  }
+  await sql.transaction([
+    sql`DELETE FROM admin_credentials WHERE user_id = ${userId}`,
+    sql`DELETE FROM admin_sessions WHERE user_id = ${userId}`,
+  ]);
+  await adminAudit(c, 'ADMIN_CREDENTIALS_RESET', 'user', userId, { reason });
   return c.json({ ok: true });
 });
 
