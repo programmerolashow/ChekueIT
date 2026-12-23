@@ -189,6 +189,7 @@ export function TopBar({
   onSignOut,
   onNavigate,
   onOpenPalette,
+  notifications,
 }: {
   active: NavPage;
   user: ShellUser;
@@ -198,6 +199,8 @@ export function TopBar({
   onSignOut: () => void;
   onNavigate: (p: NavPage) => void;
   onOpenPalette: () => void;
+  /** The bell, for signed-in accounts. */
+  notifications?: ReactNode;
 }) {
   const item = NAV[active];
   return (
@@ -216,6 +219,7 @@ export function TopBar({
 
         <div className="flex items-center gap-1 shrink-0">
           <IconButton icon={Search} label="Search (Ctrl K)" onClick={onOpenPalette} className="lg:hidden" />
+          {notifications}
           <IconButton
             icon={theme === 'dark' ? Sun : Moon}
             label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}

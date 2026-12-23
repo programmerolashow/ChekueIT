@@ -27,6 +27,7 @@ import { sendEmail } from '../server/email.ts';
 import { welcomeEmail } from '../server/emailTemplates.ts';
 import { publicOrigin } from '../server/config.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
+import { listNotifications, markSeen } from '../server/notifications.ts';
 import { appUsageFor } from '../server/usage.ts';
 
 type Role = 'user' | 'business' | 'admin';
@@ -314,6 +315,20 @@ data.post('/me/phone/google', requireUser, async (c) => {
   if (result === 'wrong_account') return c.json({ error: 'That Google account is not the one you signed in with.' }, 403);
   if (result === 'saved') await audit(me, 'PHONE_SAVED', 'userProfile', me.uid, 'Phone number read from the linked Google account.');
   return c.json({ profile: await freshProfile(me) });
+});
+
+// ─── Notifications (the bell in the top bar) ───────────────────
+data.get('/notifications', requireUser, async (c) => {
+  c.header('Cache-Control', 'no-store');
+  return c.json(await listNotifications(c.get('caller')!.uid));
+});
+
+data.post('/notifications/seen', requireUser, async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const id = str(body?.id, 40);
+  if (!/^ntf_[a-f0-9]{20}$/.test(id)) return c.json({ error: 'Invalid notification id.' }, 400);
+  await markSeen(c.get('caller')!.uid, id);
+  return c.json({ ok: true });
 });
 
 // ─── Onboarding ─────────────────────────────────────────────────────────────

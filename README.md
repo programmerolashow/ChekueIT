@@ -114,6 +114,10 @@ Organisations teach ChekueIT how to recognise their own documents, such as recei
 - **Results:** Confirmed official, Unverified, Suspicious, or Likely impersonation, with confidence, evidence, next steps, and what the check *cannot* establish. It never claims to verify a social-media account and never calls something fraud on similarity alone.
 - Deterministic (no AI); metered as a link check. `POST /api/analyze/identity`.
 
+### Notifications
+
+The bell in the top bar shows unread notifications; the app checks every 15 seconds while it is open. A new scam alert also pops up at the top of whatever page the person is on and stays until they close it. Nothing else pops up. Everyone gets scam alerts (when a moderator approves a community report) and announcements (Administration → Announcements). Each person also gets their own: report outcomes, organisation and issuer reviews, payments and plan changes, and check limits. A scam alert shows the moderator's summary only for public reports, and the link or number only after it is confirmed as a scam.
+
 ### Community Scam Reporting Network (`#/community`)
 
 - **Report** links, websites, phone numbers, emails, accounts, payment accounts, messages, fake jobs and QR codes, with up to 3 screenshots stored in a private Cloudflare R2 bucket. Reports can be private or public. Limits: 10 reports a day, one per identifier per reporter every 30 days.
@@ -299,6 +303,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0018_extension_devices.sql` | Browser Guard device links and tokens |
 | `0019_free_plan_limits.sql` | Smaller free plans, per-minute and per-hour check limits |
 | `0020_google_phone.sql` | Phone number linked to the Google account at sign-in |
+| `0021_notifications.sql`, `0022_general_notifications.sql` | In-app notifications (the bell) |
 
 ---
 
@@ -318,6 +323,7 @@ npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating
 npm run test:onboarding      # onboarding
 npm run test:usage           # check limits (uses the database in .env)
+npm run test:notifications   # the bell, end to end (uses the database in .env)
 npm run test:phone           # phone number at Google sign-in (uses the database in .env)
 npm run test:billing         # plans and billing
 npm run test:email           # email templates

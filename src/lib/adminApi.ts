@@ -165,6 +165,15 @@ export interface AdminFeedback {
   createdAtIso: string | null;
 }
 
+/** A notification an administrator sent to every account. */
+export interface AdminAnnouncement {
+  id: string;
+  title: string;
+  body: string;
+  sentBy: string | null;
+  createdAtIso: string;
+}
+
 export interface AdminNotification {
   id: string;
   tone: 'info' | 'warning' | 'danger';

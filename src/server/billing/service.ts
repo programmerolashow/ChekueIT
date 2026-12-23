@@ -21,7 +21,8 @@ import { db } from '../db.ts';
 import { publicOrigin } from '../config.ts';
 import { getSettings } from '../settings.ts';
 import { sendEmail } from '../email.ts';
-import { receiptEmail, renewalFailedEmail, subscriptionEndedEmail } from '../emailTemplates.ts';
+import { notifyUser } from '../notifications.ts';
+import { naira, receiptEmail, renewalFailedEmail, subscriptionEndedEmail } from '../emailTemplates.ts';
 import type { Audience } from '../plans.ts';
 import { decryptSecret, encryptSecret } from '../webhooks.ts';
 import { billingProvider, ProviderError, type ProviderTransaction } from './paystack.ts';
@@ -41,6 +42,8 @@ const AUDIENCE_LABEL: Record<Audience, string> = { personal: 'Personal', organiz
 export function planLabel(p: { name: string; audience: Audience }, interval?: Interval): string {
   return `${AUDIENCE_LABEL[p.audience]} ${p.name}${interval ? ` (${interval})` : ''}`;
 }
+
+const longDay = (d: Date) => d.toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' });
 
 /* ─────────────────────────────── Arithmetic ─────────────────────────────── */
 
@@ -472,6 +475,16 @@ export async function settleByReference(reference: string, known?: ProviderTrans
   const check = (results[3] as Array<Record<string, unknown>>)[0];
   if (!check?.mine) return 'already_settled';
 
+  if (plan) {
+    await notifyUser(String(pay.user_id), {
+      kind: 'billing',
+      title: 'Payment received',
+      body: `We received ${naira(Number(pay.total_kobo))} for ${planLabel(plan, interval)}. Your plan runs until ${longDay(periodEnd)}.`,
+      page: 'billing',
+      dedupeKey: `receipt:${pay.id}`,
+    });
+  }
+
   // Receipt (best effort, deduplicated by payment id).
   try {
     const account = await loadAccount(String(pay.user_id));
@@ -499,7 +512,9 @@ export async function settleByReference(reference: string, known?: ProviderTrans
 
 /* ─────────────────────────────── Renewals ───────────────────────────────── */
 
-async function notify(uid: string, key: string, kind: string, build: (a: { name: string; appUrl: string }) => { subject: string; html: string; text: string }) {
+/** Tells the person in the app and by email. */
+async function notify(uid: string, key: string, kind: string, inApp: { title: string; body: string }, build: (a: { name: string; appUrl: string }) => { subject: string; html: string; text: string }) {
+  await notifyUser(uid, { kind: 'billing', ...inApp, page: 'billing', dedupeKey: key });
   try {
     const account = await loadAccount(uid);
     await sendEmail({ dedupeKey: key, kind, userId: uid, to: account.email, ...build({ name: account.name, appUrl: publicOrigin() }) });
@@ -527,7 +542,7 @@ async function renewOne(sub: SubRow, graceDays: number, vatRate: number): Promis
       UPDATE subscriptions SET status = 'past_due', grace_until = ${graceUntil.toISOString()}, renewal_attempts = renewal_attempts + 1, updated_at = now()
       WHERE id = ${sub.id} AND status IN ('active', 'past_due')`;
     if (sub.renewalAttempts === 0) {
-      await notify(sub.userId, `renewal_failed:${sub.id}:${sub.periodEnd.toISOString()}`, 'billing_renewal_failed', (a) =>
+      await notify(sub.userId, `renewal_failed:${sub.id}:${sub.periodEnd.toISOString()}`, 'billing_renewal_failed', { title: 'Your renewal payment failed', body: `We couldn't take ${naira(amount)} for ${planLabel(plan, interval)}. You keep the plan until ${longDay(graceUntil)}.` }, (a) =>
         renewalFailedEmail({ ...a, planLabel: planLabel(plan, interval), amountKobo: amount, graceUntilIso: graceUntil.toISOString(), reason })
       );
     }
@@ -607,7 +622,7 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
     RETURNING s.user_id, s.id, s.current_period_end, p.name, p.audience`;
   for (const r of ended) {
     bump('cancelled');
-    await notify(String(r.user_id), `sub_ended:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', (a) =>
+    await notify(String(r.user_id), `sub_ended:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', { title: 'Your paid plan has ended', body: `${planLabel({ name: String(r.name), audience: r.audience as Audience })} ended as you asked. You're now on the free plan, and your history is kept.` }, (a) =>
       subscriptionEndedEmail({ ...a, planLabel: planLabel({ name: String(r.name), audience: r.audience as Audience }), why: 'cancelled' })
     );
   }
@@ -620,7 +635,7 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
     RETURNING s.user_id, s.id, s.current_period_end, p.name, p.audience`;
   for (const r of expired) {
     bump('expired');
-    await notify(String(r.user_id), `sub_expired:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', (a) =>
+    await notify(String(r.user_id), `sub_expired:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', { title: 'Your paid plan has ended', body: `We couldn't collect the renewal for ${planLabel({ name: String(r.name), audience: r.audience as Audience })}. You're now on the free plan, and your history is kept.` }, (a) =>
       subscriptionEndedEmail({ ...a, planLabel: planLabel({ name: String(r.name), audience: r.audience as Audience }), why: 'expired' })
     );
   }
