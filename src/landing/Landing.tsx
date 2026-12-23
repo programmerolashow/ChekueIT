@@ -1515,8 +1515,8 @@ const TEAM: TeamMember[] = [
     name: 'Abdulhakeem Abdulraheem',
     role: 'Frontend Developer',
     photo: abdulhakeemPhoto,
-    eyebrow: 'ChekueIT team',
-    headline: 'Frontend Developer',
+    eyebrow: 'Frontend Developer',
+    headline: 'Web Developer',
     links: [
       { label: 'LinkedIn', href: 'https://www.linkedin.com/in/abdulhakeem-abdulraheem-321a7642b' },
       { label: 'Email', href: 'mailto:abdulhakeemabdulraheem258@gmail.com' },
