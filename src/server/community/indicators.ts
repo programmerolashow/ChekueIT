@@ -11,7 +11,7 @@ export type IndicatorKind = (typeof INDICATOR_KINDS)[number];
 
 export const REPORT_CATEGORIES = [
   'suspicious_url', 'fake_website', 'phone_number', 'scam_message', 'fake_job', 'email_address',
-  'impersonation', 'payment_request', 'qr_code', 'fake_business',
+  'impersonation', 'payment_request', 'qr_code', 'fake_business', 'fake_document',
 ] as const;
 export type ReportCategory = (typeof REPORT_CATEGORIES)[number];
 

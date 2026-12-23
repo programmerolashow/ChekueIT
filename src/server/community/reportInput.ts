@@ -21,6 +21,8 @@ const CATEGORY_KINDS: Record<string, IndicatorKind[]> = {
   impersonation: ['handle', 'url', 'email', 'phone'],
   payment_request: ['payment_account', 'phone', 'url', 'message'],
   fake_business: ['url', 'domain', 'phone', 'email', 'handle'],
+  // Who sent it. No 'message': the notes about the document must not become the indicator.
+  fake_document: ['email', 'phone', 'url', 'domain', 'handle'],
 };
 
 export class CommunityInputError extends Error {}

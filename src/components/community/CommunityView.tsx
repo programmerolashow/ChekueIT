@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { clearReportDraft, peekReportDraft, REPORT_DRAFT_EVENT } from '../../lib/reportDraft';
 import { CommunityApiError, communityApi, type NewReport } from '../../lib/communityApi';
 import {
   INDICATOR_STATUS_LABEL,
@@ -25,6 +26,7 @@ const CATEGORY_KINDS: Record<string, string[]> = {
   impersonation: ['handle', 'url', 'email', 'phone'],
   payment_request: ['payment_account', 'phone', 'url'],
   fake_business: ['url', 'phone', 'email', 'handle'],
+  fake_document: ['email', 'phone', 'url', 'handle'],
 };
 
 const SUBJECT_PLACEHOLDER: Record<string, string> = {
@@ -48,7 +50,17 @@ function toBase64(file: File): Promise<string> {
 }
 
 export function CommunityView({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => void }) {
-  const [section, setSection] = useState<Section>('dashboard');
+  const [section, setSection] = useState<Section>(() => (peekReportDraft() ? 'report' : 'dashboard'));
+  /** Bumped when a check result starts a report while this page is already open. */
+  const [formKey, setFormKey] = useState(0);
+  useEffect(() => {
+    const onDraft = () => {
+      setSection('report');
+      setFormKey((k) => k + 1);
+    };
+    window.addEventListener(REPORT_DRAFT_EVENT, onDraft);
+    return () => window.removeEventListener(REPORT_DRAFT_EVENT, onDraft);
+  }, []);
   return (
     <div className="space-y-6">
       <PageHeader
@@ -76,7 +88,7 @@ export function CommunityView({ signedIn, onSignIn }: { signedIn: boolean; onSig
           />
         </Card>
       )}
-      {section === 'report' && signedIn && <ReportForm onDone={() => setSection('mine')} />}
+      {section === 'report' && signedIn && <ReportForm key={formKey} onDone={() => setSection('mine')} />}
       {section === 'mine' && signedIn && <MyReports />}
     </div>
   );
@@ -85,19 +97,23 @@ export function CommunityView({ signedIn, onSignIn }: { signedIn: boolean; onSig
 /* ------------------------------------------------------------- Report form */
 
 function ReportForm({ onDone }: { onDone: () => void }) {
-  const [category, setCategory] = useState('suspicious_url');
+  /** Filled in from a check result, when the person came from one. */
+  const [draft] = useState(peekReportDraft);
+  useEffect(clearReportDraft, []);
+  const [category, setCategory] = useState(draft?.category ?? 'suspicious_url');
   const kinds = CATEGORY_KINDS[category];
-  const [kind, setKind] = useState(kinds[0]);
-  const [subject, setSubject] = useState('');
-  const [description, setDescription] = useState('');
-  const [evidenceText, setEvidenceText] = useState('');
+  const [kind, setKind] = useState(draft?.kind ?? kinds[0]);
+  const [subject, setSubject] = useState(draft?.subject ?? '');
+  // A message report has no separate evidence box, so its reasons go with the description.
+  const [description, setDescription] = useState(() =>
+    draft ? (draft.kind === 'message' ? `${draft.description}\n${draft.evidenceText}` : draft.description).trim().slice(0, 2000) : ''
+  );
+  const [evidenceText, setEvidenceText] = useState(draft && draft.kind !== 'message' ? draft.evidenceText : '');
   const [visibility, setVisibility] = useState<'public' | 'private'>('private');
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-
-  useEffect(() => setKind(CATEGORY_KINDS[category][0]), [category]);
 
   const pickFiles = (list: FileList | null) => {
     setError(null);
@@ -150,8 +166,12 @@ function ReportForm({ onDone }: { onDone: () => void }) {
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
       <Card>
         <form onSubmit={submit} className="space-y-4">
+          {draft && <Notice tone="neutral" icon={CheckCircle2}>We filled this in from your check. Add anything you know, then submit.</Notice>}
           <Field label="What are you reporting?" htmlFor="cr-category">
-            <Select id="cr-category" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <Select id="cr-category" value={category} onChange={(e) => {
+                setCategory(e.target.value);
+                setKind(CATEGORY_KINDS[e.target.value][0]);
+              }}>
               {Object.entries(REPORT_CATEGORY_LABEL).map(([v, l]) => (
                 <option key={v} value={v}>{l}</option>
               ))}
@@ -171,7 +191,7 @@ function ReportForm({ onDone }: { onDone: () => void }) {
               <Textarea id="cr-subject" rows={4} maxLength={4000} value={subject} onChange={(e) => setSubject(e.target.value)} />
             </Field>
           ) : (
-            <Field label={KIND_LABEL[kind]} htmlFor="cr-subject" hint="Reports about the same thing are grouped, however it is written.">
+            <Field label={category === 'fake_document' ? `${KIND_LABEL[kind]} it came from` : KIND_LABEL[kind]} htmlFor="cr-subject" optional={category === 'fake_document'} hint="Reports about the same thing are grouped, however it is written.">
               <Input id="cr-subject" value={subject} placeholder={SUBJECT_PLACEHOLDER[kind]} onChange={(e) => setSubject(e.target.value)} autoComplete="off" />
             </Field>
           )}

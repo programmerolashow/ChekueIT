@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { getAuthToken } from '../lib/auth';
+import { draftFromIdentity } from '../lib/reportDraft';
 import type { IdentityClassification, IdentityFinding, IdentityReport } from '../types/identity';
+import { ReportPrompt } from './community/ReportPrompt';
 import { AlertTriangle, CheckCircle2, Globe, HelpCircle, ShieldAlert, ShieldCheck, UserCheck, type IconComponent } from './ui/icons';
 import { Button, Card, CardHeader, cx, Field, Input, Notice, PageHeader, Textarea } from './ui/primitives';
 
@@ -142,6 +144,8 @@ function IdentityResult({ report, onReset }: { report: IdentityReport; onReset: 
             <p className="text-[13px] mt-0.5 leading-5">{report.summary}</p>
           </div>
         </div>
+
+        <ReportPrompt draft={draftFromIdentity(report)} className="mt-3" />
 
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 text-[13px]">
           <div>

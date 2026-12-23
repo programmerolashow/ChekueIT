@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { displayIndicator, guessKind, normaliseIndicator, normalisePhone, redactPII } from '../src/server/community/indicators.ts';
+import { draftFromIdentity, draftFromRecord, draftFromSentry, type ReportDraft } from '../src/lib/reportDraft.ts';
 import { CommunityInputError, parseReportInput } from '../src/server/community/reportInput.ts';
 
 let passed = 0;
@@ -66,5 +67,61 @@ test('scam message grouped by its text', () =>
 test('nothing to report refused', () => assert.throws(() => parseReportInput({ category: 'fake_job', description: 'A fake job offer reached me.' }), CommunityInputError));
 test('more than 3 files refused', () => assert.throws(() => parseReportInput({ ...base, files: [{}, {}, {}, {}] }), /at most 3/));
 test('visibility defaults to private', () => assert.equal(parseReportInput(base).visibility, 'private'));
+
+console.log('reports started from a check result');
+/** What the form sends when the person just presses Submit. */
+const submitted = (d: ReportDraft | null) => {
+  assert.ok(d);
+  const message = d.kind === 'message';
+  return parseReportInput({
+    category: d.category,
+    subjectKind: message ? undefined : d.kind,
+    subject: message ? undefined : d.subject || undefined,
+    description: d.description,
+    evidenceText: (message ? d.subject : d.evidenceText) || undefined,
+  });
+};
+const urlRecord = (over = {}, payload = {}) =>
+  ({
+    type: 'url', referenceId: 'CHK-1', riskScore: 85, riskClassification: 'Critical Risk', verificationStatus: 'HIGH RISK', summary: 'Imitates a bank.',
+    reportPayload: { payloadType: 'url', inputUrl: 'https://bit.ly/abc', destinationDomain: 'evil.example', scoreFactors: [{ factor: 'Lookalike', impact: 40, evidence: 'Copies a bank name', severity: 'high', category: 'x' }], ...payload },
+    ...over,
+  }) as unknown as Parameters<typeof draftFromRecord>[0];
+test('risky link: reports the link received, and submits as is', () => {
+  const r = submitted(draftFromRecord(urlRecord()));
+  assert.equal(r.indicator?.normalized, 'bit.ly/abc');
+  assert.match(r.evidenceText!, /Leads to: evil\.example/);
+});
+test('suspicious status is enough, even with a low score', () =>
+  assert.ok(draftFromRecord(urlRecord({ riskScore: 30, riskClassification: 'Moderate Risk', verificationStatus: 'SUSPICIOUS' }))));
+test('safe, unverified and failed results suggest nothing', () => {
+  for (const verificationStatus of ['VERIFIED', 'SAFE INDICATORS', 'UNVERIFIED', 'ANALYSIS FAILED'])
+    assert.equal(draftFromRecord(urlRecord({ riskScore: 20, riskClassification: 'Moderate Risk', verificationStatus })), null);
+});
+test('QR code with text is reported as that text', () => {
+  const r = submitted(draftFromRecord(urlRecord({ type: 'qr' }, { payloadType: 'text', inputUrl: 'Send your PIN to claim the prize' })));
+  assert.equal(r.category, 'qr_code');
+  assert.equal(r.indicator?.kind, 'message');
+});
+test('fake document submits without a sender, and its notes are not an indicator', () => {
+  const r = submitted(draftFromRecord(urlRecord({ type: 'document' }, { sha256Hash: 'a'.repeat(64), detectedCategory: 'Certificate', qrAnalyses: [] })));
+  assert.equal(r.category, 'fake_document');
+  assert.equal(r.indicator, null);
+});
+test('old saved check without newer fields can still be reported', () => {
+  const old = { ...urlRecord(), subjectTitle: 'old-scam.example', createdAtIso: '2024-01-01T00:00:00Z', reportPayload: {} } as unknown as Parameters<typeof draftFromRecord>[0];
+  assert.equal(submitted(draftFromRecord(old)).indicator?.normalized, 'old-scam.example');
+});
+const identity = (classification: string, input: object) =>
+  ({ classification, input, summary: 'Free mailbox posing as a bank.', findings: [], referenceId: 'CHK-2' }) as unknown as Parameters<typeof draftFromIdentity>[0];
+test('identity check: email taken out of the display name', () =>
+  assert.equal(submitted(draftFromIdentity(identity('suspicious', { email: 'GTBank Care <support.gtbank@gmail.com>' }))).indicator?.normalized, 'support.gtbank@gmail.com'));
+test('identity check: unverified suggests nothing', () => assert.equal(draftFromIdentity(identity('unverified', { email: 'a@b.co' })), null));
+test('Sentry: message uses the full chat text, link uses the link, low risk suggests nothing', () => {
+  const card = { tool: 'check_message', input: 'You have won…', ok: true, verdict: 'Suspicious (high confidence)', tone: 'elevated', summary: 'Asks for a fee.' } as const;
+  assert.equal(submitted(draftFromSentry(card, 'You have won N500,000, pay a fee now')).indicator?.normalized, 'you have won n500,000, pay a fee now');
+  assert.equal(submitted(draftFromSentry({ ...card, tool: 'check_link', input: 'https://evil.example/pay', tone: 'moderate', verdict: 'Suspicious destination' }, '')).indicator?.kind, 'url');
+  assert.equal(draftFromSentry({ ...card, tone: 'low', verdict: 'Confirmed official (high confidence)' }, ''), null);
+});
 
 console.log(`\n${passed} passed`);

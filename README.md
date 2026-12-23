@@ -120,6 +120,8 @@ The bell in the top bar shows unread notifications; the app checks every 15 seco
 
 ### Community Scam Reporting Network (`#/community`)
 
+A suspicious, high-risk or critical result (link, QR code, document, identity or Sentry check) shows a **Report scam** button that opens the report form already filled in (`src/lib/reportDraft.ts`). Risky checks in History have the same button, however old. Agreement checks don't: one-sided terms are not a scam.
+
 - **Report** links, websites, phone numbers, emails, accounts, payment accounts, messages, fake jobs and QR codes, with up to 3 screenshots stored in a private Cloudflare R2 bucket. Reports can be private or public. Limits: 10 reports a day, one per identifier per reporter every 30 days.
 - **Grouping:** reports about the same thing are normalised into one indicator (`0803…` = `+234803…`; `WWW.X.com/login/?utm` = `x.com/login`).
 - **No report becomes intelligence on its own:** `unreviewed` → `corroborated` (3+ distinct reporters; only raises it in the review queue) → `confirmed` (a moderator confirms after approving someone else's report). Only **confirmed** indicators feed link, QR and identity checks.
@@ -304,6 +306,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0019_free_plan_limits.sql` | Smaller free plans, per-minute and per-hour check limits |
 | `0020_google_phone.sql` | Phone number linked to the Google account at sign-in |
 | `0021_notifications.sql`, `0022_general_notifications.sql` | In-app notifications (the bell) |
+| `0023_fake_document_reports.sql` | "Fake document" scam report category |
 
 ---
 

@@ -1,5 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
+import { draftFromRecord } from '../../lib/reportDraft';
 import type { ScoreFactor, UnifiedVerificationRecord } from '../../types/security';
+import { ReportPrompt } from '../community/ReportPrompt';
 import { RiskMeterLarge, VerificationStatusBadge } from '../StatusBadge';
 import { ArrowRight, ChevronDown, RefreshCw, Upload, type IconComponent } from '../ui/icons';
 import { Button, Card, cx } from '../ui/primitives';
@@ -181,6 +183,8 @@ export function ScanResultCard({
       </div>
 
       <p className="text-sm text-ink leading-6">{record.summary}</p>
+
+      <ReportPrompt draft={draftFromRecord(record)} />
 
       {factors.length > 0 && (
         <div>

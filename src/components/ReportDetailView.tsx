@@ -17,12 +17,14 @@ import {
 import { useEffect, useState } from 'react';
 import { cleanStoredText } from '../lib/labels';
 import { exportVerificationReportToPdf } from '../lib/pdfExport';
+import { draftFromRecord } from '../lib/reportDraft';
 import { publishSharedReport } from '../lib/storageService';
 import type {
   DocumentAnalysisReport,
   UnifiedVerificationRecord,
   UrlAnalysisReport,
 } from '../types/security';
+import { ReportPrompt } from './community/ReportPrompt';
 import { RiskScorePill, VerificationStatusBadge } from './StatusBadge';
 import { IssuerEvidencePanel } from './issuer/IssuerEvidencePanel';
 
@@ -229,6 +231,8 @@ export function ReportDetailView({
           </span>
         </div>
       )}
+
+      <ReportPrompt draft={draftFromRecord(record)} className="chekueit-no-print" />
 
       {/* Top Report Header */}
       <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-6 chekueit-print-card">

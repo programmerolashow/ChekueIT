@@ -5,9 +5,11 @@
  */
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { extractQrFromImageFile } from '../../lib/clientMedia';
+import { draftFromSentry } from '../../lib/reportDraft';
 import { SentryApiError, sentryApi } from '../../lib/sentryApi';
 import type { NavPage } from '../DashboardView';
 import type { SentryConversationSummary, SentryMessage, SentryToolResult } from '../../types/assistant';
+import { ReportPrompt } from '../community/ReportPrompt';
 import { Badge, cx, IconButton, type Tone } from '../ui/primitives';
 import { ArrowRight, ArrowUp, History, Image, Plus, Trash2, X } from '../ui/icons';
 import { SentryMark } from './SentryMark';
@@ -316,7 +318,7 @@ export function SentryPanel({
                   ) : (
                     <>
                       {m.toolResults.map((r, j) => (
-                        <ResultCard key={j} r={r} onOpen={(p) => onNavigate(p as NavPage)} />
+                        <ResultCard key={j} r={r} said={messages[i - 1]?.role === 'user' ? messages[i - 1].content : ''} onOpen={(p) => onNavigate(p as NavPage)} />
                       ))}
                       <div className="text-sm text-ink whitespace-pre-wrap wrap-break-word leading-relaxed">{m.content}</div>
                       {m.aiOff && (
@@ -401,7 +403,7 @@ export function SentryPanel({
   );
 }
 
-function ResultCard({ r, onOpen }: { r: SentryToolResult; onOpen: (p: string) => void }) {
+function ResultCard({ r, said, onOpen }: { r: SentryToolResult; said: string; onOpen: (p: string) => void }) {
   if (!r.ok) {
     return (
       <div className="rounded-2xl border border-line px-3.5 py-3 text-sm">
@@ -429,6 +431,7 @@ function ResultCard({ r, onOpen }: { r: SentryToolResult; onOpen: (p: string) =>
             ))}
           </ul>
         )}
+        <ReportPrompt draft={draftFromSentry(r, said)} onStart={() => onOpen('community')} />
       </div>
       <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-sunken text-[11px] text-ink-faint">
         <span className="truncate">{r.referenceId ? `Ref ${r.referenceId}` : 'ChekueIT check'}</span>
