@@ -1674,24 +1674,48 @@ admin.delete('/announcements/:id', can('settings.manage'), async (c) => {
 
 // ─── Notifications (computed from live data, not stored) ────────────────────
 
+/**
+ * Items about things that happened. Opening their section clears them for that
+ * administrator until something newer arrives. The other items describe work or
+ * a state that still needs handling, so they stay until it is handled.
+ */
+const NEWS_ITEMS = {
+  support: { item: 'feedback_new', permission: 'support.read' },
+  audit: { item: 'denied_24h', permission: 'audit_logs.read' },
+  verifications: { item: 'high_risk_24h', permission: 'verifications.read' },
+} as const satisfies Record<string, { item: string; permission: Permission }>;
+
+admin.post('/notifications/seen', async (c) => {
+  const me = c.get('caller')!;
+  const tab = String((await readBody(c)).tab);
+  const news = Object.hasOwn(NEWS_ITEMS, tab) ? NEWS_ITEMS[tab as keyof typeof NEWS_ITEMS] : null;
+  if (!news) return c.json({ error: 'Nothing to mark as opened there.' }, 400);
+  if (!hasPermission(me.adminRole, news.permission)) return c.json({ error: 'You do not have permission to do this.', permission: news.permission }, 403);
+  await db()`INSERT INTO admin_attention_seen (user_id, item) VALUES (${me.uid}, ${news.item})
+    ON CONFLICT (user_id, item) DO UPDATE SET seen_at = now()`;
+  return c.json({ ok: true });
+});
+
 admin.get('/notifications', async (c) => {
   const me = c.get('caller')!;
   const sql = db();
+  const seenRows = await sql`SELECT item, seen_at::text AS seen_at FROM admin_attention_seen WHERE user_id = ${me.uid}`;
+  const seen = (item: string) => (seenRows.find((r) => r.item === item)?.seen_at as string | undefined) ?? '-infinity';
   const items: { id: string; tone: 'info' | 'warning' | 'danger'; title: string; detail: string; tab: string }[] = [];
   if (hasPermission(me.adminRole, 'organisations.read')) {
     const [r] = await sql`SELECT count(*)::int AS n FROM organizations WHERE verification_status IN ('pending', 'info_requested')`;
     if (r.n) items.push({ id: 'orgs_pending', tone: 'warning', title: `${r.n} organisation${r.n === 1 ? '' : 's'} awaiting review`, detail: 'Issuer records cannot confirm documents until approved.', tab: 'organisations' });
   }
   if (hasPermission(me.adminRole, 'support.read')) {
-    const [r] = await sql`SELECT count(*)::int AS n FROM feedback WHERE status = 'new'`;
+    const [r] = await sql`SELECT count(*)::int AS n FROM feedback WHERE status = 'new' AND created_at > ${seen('feedback_new')}::timestamptz`;
     if (r.n) items.push({ id: 'feedback_new', tone: 'info', title: `${r.n} new support item${r.n === 1 ? '' : 's'}`, detail: 'Bug reports and feature requests from users.', tab: 'support' });
   }
   if (hasPermission(me.adminRole, 'audit_logs.read')) {
-    const [r] = await sql`SELECT count(*)::int AS n FROM admin_audit_logs WHERE result = 'denied' AND created_at > now() - interval '24 hours'`;
+    const [r] = await sql`SELECT count(*)::int AS n FROM admin_audit_logs WHERE result = 'denied' AND created_at > GREATEST(now() - interval '24 hours', ${seen('denied_24h')}::timestamptz)`;
     if (r.n) items.push({ id: 'denied_24h', tone: 'danger', title: `${r.n} refused admin action${r.n === 1 ? '' : 's'} in 24 h`, detail: 'Attempts blocked by role permissions or safety rules.', tab: 'audit' });
   }
   if (hasPermission(me.adminRole, 'verifications.read')) {
-    const [r] = await sql`SELECT count(*)::int AS n FROM verifications WHERE verification_status = 'HIGH RISK' AND created_at > now() - interval '24 hours'`;
+    const [r] = await sql`SELECT count(*)::int AS n FROM verifications WHERE verification_status = 'HIGH RISK' AND created_at > GREATEST(now() - interval '24 hours', ${seen('high_risk_24h')}::timestamptz)`;
     if (r.n) items.push({ id: 'high_risk_24h', tone: 'danger', title: `${r.n} high-risk result${r.n === 1 ? '' : 's'} in 24 h`, detail: 'Saved verifications classified HIGH RISK.', tab: 'verifications' });
   }
   const settings = await getSettings();

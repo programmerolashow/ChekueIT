@@ -1746,8 +1746,8 @@ function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onCh
       onClick={() => onChange(!checked)}
       className="inline-flex items-center gap-2 text-[13px] text-ink disabled:opacity-60"
     >
-      <span className={cx('relative h-6 w-11 rounded-full transition-colors', checked ? 'bg-brand' : 'bg-line-strong')}>
-        <span className={cx('absolute top-0.5 size-5 rounded-full bg-white transition-transform', checked ? 'translate-x-5.5' : 'translate-x-0.5')} />
+      <span className={cx('relative inline-block shrink-0 h-6 w-11 rounded-full transition-colors', checked ? 'bg-brand' : 'bg-line-strong')}>
+        <span className={cx('absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform', checked && 'translate-x-5')} />
       </span>
       {label}
     </button>
@@ -2952,6 +2952,12 @@ function AdminPanel({
   useEffect(() => {
     if (tabs.length && !tabs.some((t) => t.id === tab)) setTab(tabs[0].id);
   }, [tabs, tab]);
+  // Opening one of these sections clears its "Needs attention" item until something newer arrives.
+  useEffect(() => {
+    if (tab === 'support' || tab === 'audit' || tab === 'verifications') {
+      adminApi('/notifications/seen', { method: 'POST', body: { tab } }).catch(() => {}); // it just stays listed
+    }
+  }, [tab]);
 
   const active = TABS.find((t) => t.id === tab);
   return (

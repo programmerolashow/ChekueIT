@@ -151,7 +151,7 @@ export function SettingsView({
           >
             <span
               className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                theme === 'dark' ? 'translate-x-6' : 'translate-x-1'
+                theme === 'dark' ? 'translate-x-5.5' : 'translate-x-1'
               }`}
             />
           </button>

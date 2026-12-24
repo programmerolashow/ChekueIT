@@ -326,6 +326,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0025_organization_workspace.sql` | Team invites, shared checks, link batches, document history, reviewer replies |
 | `0026_developer_alerts.sql` | Developer alert settings |
 | `0027_public_certificate_check.sql` | Public certificate check, off by default |
+| `0028_admin_attention_seen.sql` | Opened "Needs attention" items, per administrator |
 
 ---
 
