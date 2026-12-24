@@ -1,8 +1,8 @@
 /**
  * In-app notifications: the bell in the top bar.
  *
- * To everyone: scam alerts (a moderator approved a community report) and
- * announcements written by an administrator. To one account: report outcomes,
+ * To everyone: scam alerts (a moderator approved a community
+ * report, then again when they confirm the scam) and announcements written by an administrator. To one account: report outcomes,
  * organisation reviews, billing and plan changes, and check limits.
  *
  * What a scam alert reveals follows the reporting rules: the moderator's
@@ -34,6 +34,25 @@ export function announceReport(reportId: string) {
         WHERE n.indicator_id = r.indicator_id AND n.report_id <> r.id AND o.status = 'approved'
           AND n.created_at > now() - make_interval(days => ${REPEAT_DAYS}))
     ON CONFLICT (report_id) DO UPDATE SET created_at = now()
+    RETURNING id`;
+}
+
+/**
+ * Query that alerts everyone once more when a moderator confirms a scam, now
+ * with the link, number or account. Run it in the same transaction as the
+ * confirmation: it does nothing unless that transaction made the change. The
+ * alert people already have moves back to the top as unread, so nobody gets two
+ * entries for one scam; if there was none, a new one is made.
+ */
+export function announceConfirmedScam(indicatorId: string) {
+  return db()`
+    INSERT INTO notifications (id, kind, report_id, indicator_id)
+    SELECT ${newId()}, 'scam_report', r.id, i.id
+    FROM community_indicators i JOIN community_reports r ON r.indicator_id = i.id AND r.status = 'approved'
+    LEFT JOIN notifications n ON n.report_id = r.id
+    WHERE i.id = ${indicatorId} AND i.status = 'confirmed' AND i.reviewed_at = now()
+    ORDER BY n.created_at DESC NULLS LAST, r.visibility = 'public' DESC, r.reviewed_at DESC LIMIT 1
+    ON CONFLICT (report_id) DO UPDATE SET created_at = now(), indicator_id = EXCLUDED.indicator_id
     RETURNING id`;
 }
 
@@ -134,8 +153,8 @@ export async function listNotifications(uid: string): Promise<{ items: Notificat
       : null;
     return {
       ...base,
-      title: `Scam alert: ${(REPORT_CATEGORY_LABEL[String(r.category)] ?? 'reported scam').toLowerCase()}`,
-      body: (r.summary as string | null) ?? (subject ? null : 'Our moderators approved a report about this kind of scam. Check anything suspicious before you trust it.'),
+      title: `${subject ? 'Confirmed scam' : 'Scam alert'}: ${(REPORT_CATEGORY_LABEL[String(r.category)] ?? 'reported scam').toLowerCase()}`,
+      body: (r.summary as string | null) ?? (subject ? 'Our moderators confirmed this is a scam. Do not open it, reply to it or send money.' : 'Our moderators approved a report about this kind of scam. Check anything suspicious before you trust it.'),
       subject,
       page: 'community',
     };

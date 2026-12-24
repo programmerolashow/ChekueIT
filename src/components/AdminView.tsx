@@ -1181,7 +1181,7 @@ function CommunityReportCard({ r, canDecide, ask, onChanged }: { r: AdminCommuni
       title: `${label}: ${r.indicator.value}`,
       description:
         decision === 'confirm'
-          ? 'ChekueIT will flag this as a confirmed scam whenever anyone checks it, and list it on the public community dashboard.'
+          ? 'Every ChekueIT account gets an alert that names it. ChekueIT also flags it whenever anyone checks it, and lists it on the public community dashboard.'
           : decision === 'reject'
           ? 'It will not be used as evidence, however many people report it.'
           : undefined,
@@ -1319,7 +1319,7 @@ function CommunityReportCard({ r, canDecide, ask, onChanged }: { r: AdminCommuni
         </div>
       )}
 
-      {open && <p className="text-[13px] text-ink-muted">Approving sends a scam alert to every ChekueIT account. The link or number is included only after you also confirm it as a scam.</p>}
+      {open && <p className="text-[13px] text-ink-muted">Approving sends a scam alert to every ChekueIT account. Confirming it as a scam alerts everyone again, this time with the link or number.</p>}
       {r.moderatorNote && !open && <p className="text-[13px] text-ink-muted">Note to reporter: {r.moderatorNote}</p>}
       {r.duplicateOf && <p className="text-[13px] text-ink-muted">Duplicate of <span className="font-mono">{r.duplicateOf}</span></p>}
 

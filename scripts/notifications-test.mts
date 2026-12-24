@@ -56,11 +56,32 @@ try {
       assert.equal(item.subject, null);
     }
   });
-  await t('the link appears once a moderator confirms it as a scam', async () => {
-    const [{ indicator_id }] = await sql`SELECT indicator_id FROM community_reports WHERE id = ${publicId}`;
-    const r = await call(moderator, 'POST', `/api/admin/community/indicators/${indicator_id}/review`, { decision: 'confirm', reason: 'Automated test' });
-    assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.match((await mine(reader)).items.find((i) => i.id === firstAlert)!.subject!.value, new RegExp(host));
+  const decide = async (reportId: string, decision: string) => {
+    const [{ indicator_id }] = await sql`SELECT indicator_id FROM community_reports WHERE id = ${reportId}`;
+    return call(moderator, 'POST', `/api/admin/community/indicators/${indicator_id}/review`, { decision, reason: 'Automated test' });
+  };
+  await t('confirming the scam alerts every account again, now with the link, even if they had read it', async () => {
+    assert.equal((await call(reader, 'POST', '/api/data/notifications/seen', { id: firstAlert })).status, 200);
+    assert.equal((await mine(reader)).items.find((i) => i.id === firstAlert)!.unread, false);
+    // Two moderators at once: one confirmation counts.
+    const both = await Promise.all([decide(publicId, 'confirm'), decide(publicId, 'confirm')]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    for (const u of [reporter, second, reader, moderator]) {
+      const { items } = await mine(u);
+      const about = items.filter((i) => i.subject?.value.includes(host));
+      assert.equal(about.length, 1, 'one entry per scam');
+      assert.equal(about[0].id, firstAlert);
+      assert.equal(about[0].title, 'Confirmed scam: fake website');
+      assert.ok(about[0].unread);
+    }
+  });
+  await t('a scam confirmed without an earlier alert still reaches everyone', async () => {
+    await sql`DELETE FROM notifications WHERE report_id = ${publicId}`;
+    assert.equal((await decide(publicId, 'reopen')).status, 200);
+    assert.equal(await alertFor(publicId), undefined, 'reopening alerts nobody');
+    assert.equal((await decide(publicId, 'confirm')).status, 200);
+    firstAlert = (await alertFor(publicId))!;
+    assert.ok((await mine(reader)).items.find((i) => i.id === firstAlert)?.unread);
   });
   await t('marking read is per account', async () => {
     assert.equal((await call(reader, 'POST', '/api/data/notifications/seen', { id: firstAlert })).status, 200);

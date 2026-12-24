@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { profileOut } from './issuerRoutes.ts';
 import { readEvidence, readPrivateFile } from './evidenceStore.ts';
 import { REPORT_CATEGORY_LABEL } from '../types/community.ts';
-import { announceReport, deleteAnnouncement, listAnnouncements, notifyUser, sendAnnouncement } from '../server/notifications.ts';
+import { announceConfirmedScam, announceReport, deleteAnnouncement, listAnnouncements, notifyUser, sendAnnouncement } from '../server/notifications.ts';
 import { CORROBORATION_THRESHOLD, redactPII } from '../server/community/indicators.ts';
 import { ProfileValidationError, validateDefinition } from '../server/issuer/profile.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -1101,14 +1101,16 @@ admin.post('/community/indicators/:id/review', can('threats.manage'), async (c) 
     const [own] = await sql`SELECT 1 FROM community_reports WHERE indicator_id = ${id} AND status = 'approved' AND reporter_id <> ${me.uid} LIMIT 1`;
     if (!own) return c.json({ error: 'An indicator backed only by your own reports must be confirmed by another moderator.' }, 403);
   }
-  const updated = await sql`
+  const update = sql`
     UPDATE community_indicators SET status = ${decision.to}, review_note = ${reason}, reviewed_by = ${me.uid}, reviewed_at = now()
     WHERE id = ${id} AND status = ${i.status} RETURNING id`;
+  // A confirmed scam alerts every account, saved together with the confirmation.
+  const [updated, announced = []] = key === 'confirm' ? await sql.transaction([update, announceConfirmedScam(id)]) : [await update];
   if (!updated.length) return c.json({ error: 'This indicator was changed by someone else. Reload and try again.' }, 409);
   if (key === 'reopen') await recountIndicator(id);
   await adminAudit(c, `COMMUNITY_INDICATOR_${key.toUpperCase()}`, 'community_indicator', id, {
     reason,
-    metadata: { kind: i.kind, value: String(i.value_normalized).slice(0, 200), from: i.status, to: decision.to },
+    metadata: { kind: i.kind, value: String(i.value_normalized).slice(0, 200), from: i.status, to: decision.to, usersNotified: announced.length > 0 },
   });
   return c.json({ ok: true, status: decision.to });
 });
