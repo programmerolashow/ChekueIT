@@ -1341,6 +1341,7 @@ function Pricing({ signIn }: { signIn: SignIn }) {
                     <li className="flex gap-2">
                       <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
                       {p.appMonthlyChecks == null ? 'Unlimited checks' : `${fmt(p.appMonthlyChecks)} checks a month`}
+                      {p.audience === 'organization' && ', shared by your team'}
                     </li>
                     {p.checksPerMinute != null && p.checksPerHour != null && (
                       <li className="flex gap-2">

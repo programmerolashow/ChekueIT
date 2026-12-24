@@ -10,6 +10,7 @@ interface Plan {
   isFree: boolean;
   priceMonthlyKobo: number;
   priceYearlyKobo: number;
+  appMonthlyChecks: number | null;
   liveMonthlyQuota?: number;
   testMonthlyQuota?: number;
   ratePerMinute?: number;
@@ -30,6 +31,8 @@ const ROWS: Array<[string, (p: Plan) => string]> = [
   ['Webhook endpoints', (p) => fmt(p.maxWebhooks)],
 ];
 
+const TEAM_ROW: (typeof ROWS)[number] = ['Checks in the app a month, shared by the team', (p) => (p.appMonthlyChecks === null ? 'Unlimited' : fmt(p.appMonthlyChecks))];
+
 export function PricingPage() {
   const [data, setData] = useState<{ plans: Plan[]; vatPercent: number | null } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -48,6 +51,7 @@ export function PricingPage() {
   }, []);
 
   const plans = (data?.plans ?? []).filter((p) => p.audience === audience);
+  const rows = audience === 'organization' ? [TEAM_ROW, ...ROWS] : ROWS;
   const price = (p: Plan) => (p.isFree ? '₦0' : naira(interval === 'yearly' ? p.priceYearlyKobo : p.priceMonthlyKobo));
   const per = interval === 'yearly' ? 'a year' : 'a month';
 
@@ -93,7 +97,7 @@ export function PricingPage() {
                   {price(p)} {!p.isFree && <span className="text-[13px] font-normal text-ink-faint">{per}</span>}
                 </p>
                 <dl className="mt-4 space-y-2 text-[13px]">
-                  {ROWS.map(([label, get]) => (
+                  {rows.map(([label, get]) => (
                     <div key={label} className="flex justify-between gap-3">
                       <dt className="text-ink-muted">{label}</dt>
                       <dd className="text-ink tabular-nums">{get(p)}</dd>
@@ -118,7 +122,7 @@ export function PricingPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {ROWS.map(([label, get]) => (
+                {rows.map(([label, get]) => (
                   <tr key={label}>
                     <th scope="row" className="px-5 py-3.5 font-normal text-ink-muted">{label}</th>
                     {plans.map((p) => (

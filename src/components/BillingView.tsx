@@ -113,7 +113,7 @@ function PlanCard({
       ? [`Up to ${plan.checksPerMinute} checks a minute, ${plan.checksPerHour} an hour`]
       : [];
   // Developers buy API capacity first; everyone else buys checks first.
-  const features = plan.audience === 'developer' ? [...api, checks, ...pace] : [checks, ...pace, ...api];
+  const features = plan.audience === 'developer' ? [...api, checks, ...pace] : [checks, ...(plan.audience === 'organization' ? ['Checks shared by your whole team'] : []), ...pace, ...api];
   return (
     <div className={cx('flex flex-col rounded-2xl border p-4 sm:p-5', current ? 'border-brand bg-brand-soft/40' : 'border-line bg-surface')}>
       <div className="flex items-center justify-between gap-2">
@@ -495,8 +495,11 @@ export function BillingView({ uid }: { uid: string | null }) {
             <Card>
               <CardHeader title="This month's usage" description={`Resets on ${longDate(data.usage.resetsAtIso)}.`} />
               <div className="mt-4 space-y-5">
+                {data.usage.team && (
+                  <Meter label={`Shared with ${data.usage.team.orgName}`} used={data.usage.team.used} limit={data.usage.team.limit} note="Your checks come from here first, then from your own plan." />
+                )}
                 <Meter
-                  label="Checks"
+                  label={data.usage.team ? 'Your own checks' : 'Checks'}
                   used={data.usage.checksUsed}
                   limit={data.usage.checksLimit}
                   note={data.usage.checksLimit !== null && data.usage.checksUsed >= data.usage.checksLimit ? "You've used all your checks this month. Upgrade to keep checking now, or wait for the reset." : undefined}

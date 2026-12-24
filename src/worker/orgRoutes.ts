@@ -11,6 +11,7 @@ import { sendEmail } from '../server/email.ts';
 import { organizationInviteEmail } from '../server/emailTemplates.ts';
 import { notifyUser } from '../server/notifications.ts';
 import { LOCKED_FIELDS, LOCKED_STATUSES, REPLY_STATUSES, orgCan, validateRecord, type OrgAction, type OrgRole, type RecordInput } from '../server/org.ts';
+import { appUsageFor, monthPeriod, userSubject } from '../server/usage.ts';
 import { toCsv } from '../shared/csv.ts';
 import { optionalAuth, orgOut, requireUser, verificationOut, type Caller, type DataEnv } from './dataRoutes.ts';
 import { orgRole } from './issuerRoutes.ts';
@@ -138,19 +139,32 @@ orgData.get('/:orgId/team', async (c) => {
   const a = await access(c, 'read');
   if (a instanceof Response) return a;
   const sql = db();
-  const [members, invites] = await Promise.all([
+  const [[org], members, invites] = await Promise.all([
+    sql`SELECT o.owner_id, p.audience FROM organizations o LEFT JOIN api_plans p ON p.id = effective_plan_id(o.owner_id) WHERE o.id = ${a.orgId}`,
     sql`SELECT m.user_id, m.email, m.member_role, m.added_at, m.share_checks_since, u.display_name FROM organization_members m
         LEFT JOIN app_users u ON u.id = m.user_id WHERE m.org_id = ${a.orgId}
         ORDER BY CASE m.member_role WHEN 'owner' THEN 0 WHEN 'analyst' THEN 1 ELSE 2 END, m.added_at`,
     sql`SELECT id, email, member_role, created_at, expires_at FROM organization_invites
         WHERE org_id = ${a.orgId} AND status = 'pending' AND expires_at > now() ORDER BY created_at DESC`,
   ]);
+  const period = monthPeriod();
+  const [plan, spent] = await Promise.all([
+    appUsageFor(String(org.owner_id)),
+    // Who used how many is for the owner, who pays for them.
+    a.role === 'owner'
+      ? sql`SELECT user_id, count(*)::int AS n FROM usage_events
+            WHERE user_id = ANY(${members.map((m) => m.user_id)}) AND subject = ${userSubject(String(org.owner_id))} AND period = ${period} AND status <> 'refunded' GROUP BY user_id`
+      : null,
+  ]);
+  const used = new Map((spent ?? []).map((r) => [r.user_id, Number(r.n)]));
   return c.json({
     role: a.role,
     myUserId: a.me.uid,
     limit: MAX_TEAM,
+    checks: { shared: org.audience === 'organization', planName: plan.planName, used: plan.used, limit: plan.limit, resetsAtIso: plan.resetsAtIso },
     members: members.map((m) => ({
       userId: m.user_id, email: m.email, name: m.display_name ?? null, role: m.member_role, addedAtIso: iso(m.added_at), sharesChecks: Boolean(m.share_checks_since),
+      checksUsed: spent ? used.get(m.user_id) ?? 0 : null,
     })),
     invites: invites.map((i) => ({ id: i.id, email: i.email, role: i.member_role, createdAtIso: iso(i.created_at), expiresAtIso: iso(i.expires_at) })),
   });

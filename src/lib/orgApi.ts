@@ -40,7 +40,8 @@ export interface OrgTeam {
   role: OrgRole;
   myUserId: string;
   limit: number;
-  members: Array<{ userId: string; email: string; name: string | null; role: OrgRole; addedAtIso: string; sharesChecks: boolean }>;
+  members: Array<{ userId: string; email: string; name: string | null; role: OrgRole; addedAtIso: string; sharesChecks: boolean; checksUsed: number | null }>;
+  checks: { shared: boolean; planName: string; used: number; limit: number | null; resetsAtIso: string };
   invites: Array<{ id: string; email: string; role: OrgRole; createdAtIso: string; expiresAtIso: string }>;
 }
 

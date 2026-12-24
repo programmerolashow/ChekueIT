@@ -28,7 +28,7 @@ import { welcomeEmail } from '../server/emailTemplates.ts';
 import { publicOrigin } from '../server/config.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { listNotifications, markSeen } from '../server/notifications.ts';
-import { appUsageFor } from '../server/usage.ts';
+import { appUsageFor, teamUsageFor } from '../server/usage.ts';
 import { LOCKED_STATUSES } from '../server/org.ts';
 
 type Role = 'user' | 'business' | 'admin';
@@ -473,8 +473,8 @@ data.post('/me/onboarding', requireUser, async (c) => {
 /** In-app checks used this month against the plan's limit. Staff with any admin role are never limited (same rule as /api/analyze). */
 data.get('/me/usage', requireUser, async (c) => {
   const me = c.get('caller')!;
-  const usage = await appUsageFor(me.uid);
-  return c.json({ ...usage, unlimited: usage.limit === null || me.adminRole !== null });
+  const [usage, team] = await Promise.all([appUsageFor(me.uid), teamUsageFor(me.uid)]);
+  return c.json({ ...usage, team, unlimited: usage.limit === null || me.adminRole !== null });
 });
 
 data.post('/me/developer', requireUser, async (c) => {

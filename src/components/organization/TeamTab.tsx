@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { orgApi, orgError, type Org } from '../../lib/orgApi';
+import { orgApi, orgError, type Org, type OrgTeam } from '../../lib/orgApi';
 import { AlertCircle, CheckCircle2, Plus, Send } from '../ui/icons';
 import { Badge, Button, Card, CardHeader, ConfirmDialog, Field, Input, Notice, Select, Sheet } from '../ui/primitives';
 import { LoadGate, ROLE_TEXT, day, useLoad } from './shared';
@@ -9,6 +9,12 @@ const ROLE_HELP = [
   ['Analyst', 'Registers documents and runs link batches.'],
   ['Viewer', 'Sees everything but cannot change it.'],
 ] as const;
+
+function teamChecks(c: OrgTeam['checks']): string {
+  if (!c.shared) return "Each person uses their own plan's checks.";
+  if (c.limit === null) return `Everyone shares the unlimited checks on the ${c.planName} plan.`;
+  return `Everyone shares ${c.limit.toLocaleString('en-NG')} checks a month on the ${c.planName} plan; ${c.used.toLocaleString('en-NG')} used so far.`;
+}
 
 export function TeamTab({ org, onLeft }: { org: Org; onLeft: () => void }) {
   const { data, error, reload } = useLoad(() => orgApi.team(org.id), [org.id]);
@@ -67,7 +73,7 @@ export function TeamTab({ org, onLeft }: { org: Org; onLeft: () => void }) {
       <Card>
         <CardHeader
           title="Team"
-          description={`${data.members.length} of up to ${data.limit} people. Each person uses their own plan's checks.`}
+          description={`${data.members.length} of up to ${data.limit} people. ${teamChecks(data.checks)}`}
           action={isOwner && <Button variant="primary" size="sm" icon={Plus} onClick={() => { setFormError(null); setInviting(true); }}>Invite</Button>}
         />
         <ul className="mt-3 divide-y divide-line">
@@ -77,7 +83,7 @@ export function TeamTab({ org, onLeft }: { org: Org; onLeft: () => void }) {
               <li key={m.userId} className="py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
                 <div className="min-w-0 flex-1 basis-48">
                   <p className="text-sm font-medium text-ink wrap-anywhere">{m.name ?? m.email}{self && <span className="text-ink-faint font-normal"> (you)</span>}</p>
-                  <p className="text-xs text-ink-muted wrap-anywhere">{m.email} · joined {day(m.addedAtIso)}{m.sharesChecks ? ' · shares checks' : ''}</p>
+                  <p className="text-xs text-ink-muted wrap-anywhere">{m.email} · joined {day(m.addedAtIso)}{m.sharesChecks ? ' · shares check results' : ''}{data.checks.shared && m.checksUsed !== null ? ` · ${m.checksUsed} check${m.checksUsed === 1 ? '' : 's'} this month` : ''}</p>
                 </div>
                 {isOwner && m.role !== 'owner' ? (
                   <div className="w-32">

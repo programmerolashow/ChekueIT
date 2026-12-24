@@ -157,7 +157,7 @@ Past checks with the full detail of each signed report, PDF export, and shareabl
 
 Organisations go through admin review before they can issue documents. Institutions open on issuing, businesses on checking.
 
-- **Team:** owners invite analysts and viewers by email. The invite is answered inside the app by whoever signs in with that address. Each person uses their own plan's checks.
+- **Team:** owners invite analysts and viewers by email. The invite is answered inside the app by whoever signs in with that address. The team shares the checks on the organisation's plan, and each person's own plan is used only when those run out.
 - **Issued documents:** search, filters, export, a page per document with its history, and revoking with a reason (owner only). Import a CSV with up to 5,000 rows; files are fingerprinted in the browser and never uploaded.
 - **QR codes:** a link to the public certificate check, or a code signed in the browser with the organisation's own key. One at a time or from a CSV.
 - **Shared checks and link batches:** members choose whether to share their checks. Batches of up to 50 links are saved and can be continued.

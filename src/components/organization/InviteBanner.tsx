@@ -36,7 +36,7 @@ export function InviteBanner({ uid, onJoined }: { uid: string; onJoined: () => P
         <section key={i.id} aria-label="Team invite" className="px-4 py-3 bg-surface border border-line rounded-2xl flex flex-wrap items-center gap-3">
           <Users className="size-5 text-brand shrink-0" />
           <p className="text-sm text-ink min-w-0 flex-1 basis-60 wrap-anywhere">
-            {i.invitedBy ?? 'Someone'} invited you to join <strong>{i.organizationName}</strong>{i.organizationVerified ? '' : ' (not yet verified by ChekueIT)'} as {ROLE_TEXT[i.role].toLowerCase()}.
+            {i.invitedBy ?? 'Someone'} invited you to join <strong>{i.organizationName}</strong>{i.organizationVerified ? '' : ' (not yet verified by ChekueIT)'} as {ROLE_TEXT[i.role].toLowerCase()}. The owner sees how many of the team's checks you use, not what you check.
           </p>
           <span className="flex gap-2">
             <Button size="sm" disabled={busy !== null} loading={busy === `${i.id}decline`} onClick={() => void answer(i, 'decline')}>Decline</Button>

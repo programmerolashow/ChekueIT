@@ -3,7 +3,7 @@
  * (npm run test:org). Uses the database in .env; removes what it creates.
  */
 import assert from 'node:assert/strict';
-import { call, finish, run, sql, t, user, type User } from './lib/worker-harness.mts';
+import { call, finish, run, sql, t, user, users, type User } from './lib/worker-harness.mts';
 import { csvCell, parseCsv, toCsv } from '../src/shared/csv.ts';
 import { certificateLink, loadSigner } from '../src/lib/issuerCodes.ts';
 import { isRealDate, nameMatches, orgCan, validateRecord } from '../src/server/org.ts';
@@ -92,6 +92,46 @@ try {
     const list = (await status(200, call(vic, 'GET', '/api/data/organizations'))).organizations;
     eq(list.length, 1);
     eq(list[0].role, 'viewer');
+  });
+
+  await t("team shares the organisation's plan, then falls back to their own", async () => {
+    const { meterCheck, monthPeriod, refundCheck, teamPlanFor, usedIn, userSubject } = await import('../src/server/usage.ts');
+    const period = monthPeriod();
+    const check = (u: User) => meterCheck({ uid: u.id, isAdmin: false, ip: '192.0.2.1', secret: 'test', kind: 'url' });
+    const count = (u: User) => usedIn(userSubject(u.id), period);
+    const setUsed = (u: User, n: number) => sql`INSERT INTO usage_counters (subject, period, used) VALUES (${userSubject(u.id)}, ${period}, ${n}) ON CONFLICT (subject, period) DO UPDATE SET used = ${n}`;
+    const team = await teamPlanFor(ana.id);
+    eq(team?.ownerId, owner.id);
+    eq(await teamPlanFor(owner.id), null);
+    eq(await teamPlanFor(out.id), null);
+    const r = await check(ana);
+    if (r.ok === false) throw new Error(r.message);
+    assert.deepEqual([await count(owner), await count(ana)], [1, 0]);
+    await refundCheck(r.reservation);
+    eq(await count(owner), 0);
+    // One left: two people at once cannot both take it from the team.
+    await setUsed(owner, team!.limit! - 1);
+    const both = await Promise.all([check(ana), check(vic)]);
+    assert.deepEqual(both.map((x) => x.ok), [true, true]);
+    eq(await count(owner), team!.limit);
+    eq((await count(ana)) + (await count(vic)), 1);
+    const [n] = await sql`SELECT count(*)::int AS n FROM notifications WHERE user_id = ${owner.id} AND title = 'Your team has used all its checks'`;
+    eq(n.n, 1);
+    await setUsed(ana, 1000);
+    const none = await check(ana);
+    eq(none.ok === false && none.scope, 'plan_monthly');
+    const seen = await status(200, as(owner, 'GET', '/team'));
+    eq(seen.checks.shared, true);
+    eq(seen.members.reduce((sum: number, m: any) => sum + m.checksUsed, 0), 1);
+    eq((await status(200, as(vic, 'GET', '/team'))).members[0].checksUsed, null);
+    eq((await status(200, call(ana, 'GET', '/api/billing/overview'))).usage.team.used, team!.limit);
+    // Someone who runs their own organisation never spends another's checks; a suspended one shares nothing.
+    await sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${org}, ${out.id}, 'x@example.com', 'viewer')`;
+    eq(await teamPlanFor(out.id), null);
+    await sql`DELETE FROM organization_members WHERE org_id = ${org} AND user_id = ${out.id}`;
+    await sql`UPDATE organizations SET verification_status = 'suspended' WHERE id = ${org}`;
+    eq(await teamPlanFor(ana.id), null);
+    await sql`UPDATE organizations SET verification_status = 'verified' WHERE id = ${org}`;
   });
 
   let first = '';
@@ -216,6 +256,8 @@ try {
     for (const x of ['ORG_MEMBER_JOINED', 'ORG_RECORDS_IMPORTED', 'AUTHORITATIVE_RECORD_REVOKED', 'ORG_MEMBER_REMOVED', 'ORG_MEMBER_LEFT']) assert.ok(a.items.some((i: any) => i.action === x), x);
   });
 } finally {
+  await sql`DELETE FROM usage_events WHERE user_id = ANY(${users})`;
+  await sql`DELETE FROM usage_counters WHERE subject = ANY(${users.map((u) => `user:${u}`)})`;
   await sql`DELETE FROM email_log WHERE to_email LIKE ${`test-%-${run}@example.com`}`;
   await sql`DELETE FROM audit_logs WHERE org_id = ANY(${[org, other]})`;
   await sql`DELETE FROM organizations WHERE id = ANY(${[org, other]})`;
