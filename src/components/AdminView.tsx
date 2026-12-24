@@ -124,8 +124,7 @@ const ROLE_LABEL: Record<AdminRole, string> = {
   SUPPORT_ADMIN: 'Support admin',
   BILLING_ADMIN: 'Billing admin',
 };
-const ROLE_SUMMARY: Record<AdminRole, string> = {
-  SUPER_ADMIN: 'Full access to everything, including roles, settings and announcements.',
+const ROLE_SUMMARY: Record<Exclude<AdminRole, 'SUPER_ADMIN'>, string> = {
   ADMIN: 'Runs accounts and organisations: reviews upgrade requests, suspends users and handles support.',
   SECURITY_ADMIN: 'Handles threats: decides community reports, opens report contents and manages threat providers.',
   SUPPORT_ADMIN: 'Helps users: handles support and can look up what they need, without deciding anything else.',
@@ -794,7 +793,7 @@ function UserDetailSheet({
               {can('admins.manage') && u.adminRole !== 'SUPER_ADMIN' && (
                 <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
                   <div className="flex-1">
-                    <Field label="Admin role" hint={role && role !== 'SUPER_ADMIN' ? ROLE_SUMMARY[role as AdminRole] : 'The Super admin role can only be granted by the platform owner.'}>
+                    <Field label="Admin role" hint={role && role !== 'SUPER_ADMIN' ? ROLE_SUMMARY[role as keyof typeof ROLE_SUMMARY] : 'The Super admin role can only be granted by the platform owner.'}>
                       <Select value={role} onChange={(e) => setRole(e.target.value)}>
                         <option value="">No admin role</option>
                         {(['ADMIN', 'SECURITY_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'] as AdminRole[]).map((r) => (
@@ -2645,11 +2644,11 @@ function AdminsTab({ currentUid, ask }: { currentUid: string; ask: (r: ReasonReq
       <Card>
         <CardHeader title="Role permissions" description="Checked by the server on every request." />
         <div className="mt-3 grid gap-3 md:grid-cols-2">
-          {data.roles.map((r) => (
+          {data.roles.filter((r) => r.role !== 'SUPER_ADMIN').map((r) => (
             <div key={r.role} className="rounded-xl bg-sunken p-3">
               <p className="text-sm font-medium text-ink">{ROLE_LABEL[r.role]}</p>
-              <p className="text-[13px] text-ink-muted mt-0.5">{ROLE_SUMMARY[r.role]}</p>
-              {r.role !== 'SUPER_ADMIN' && ([['Can view', false], ['Can do', true]] as const).map(([title, act]) => (
+              <p className="text-[13px] text-ink-muted mt-0.5">{ROLE_SUMMARY[r.role as keyof typeof ROLE_SUMMARY]}</p>
+              {([['Can view', false], ['Can do', true]] as const).map(([title, act]) => (
                 <div key={title} className="mt-3">
                   <p className="text-xs font-medium text-ink-muted">{title}</p>
                   <ul className="flex flex-wrap gap-1 mt-1">
