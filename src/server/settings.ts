@@ -36,6 +36,8 @@ export interface PlatformSettings {
   phone_required_since: string;
   /** Ask Google for the phone number at sign-in. Needs our own Google app with that permission approved. */
   google_phone_enabled: boolean;
+  /** Days a person waits after a rejected organisation application before sending a new one. */
+  org_application_wait_days: number;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   billing_checkout_open: true,
   phone_required_since: '',
   google_phone_enabled: false,
+  org_application_wait_days: 0,
 };
 
 export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
@@ -112,6 +115,11 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
     description: 'Turn on only after your own Google app is set up in Neon Auth and Google has approved its phone number permission. Otherwise sign-in may show a warning or fail.',
     sensitive: true,
   },
+  org_application_wait_days: {
+    label: 'Wait after a rejected organisation application (days)',
+    description: 'How long someone waits before they can apply again (0–90). 0 means they can apply again at once.',
+    sensitive: false,
+  },
 };
 
 type Key = keyof PlatformSettings;
@@ -169,6 +177,10 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
     case 'billing_grace_days': {
       const n = Number(value);
       return Number.isInteger(n) && n >= 0 && n <= 14 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 14.' };
+    }
+    case 'org_application_wait_days': {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 0 && n <= 90 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 90.' };
     }
     case 'phone_required_since': {
       const s = typeof value === 'string' ? value.trim() : '';

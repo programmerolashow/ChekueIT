@@ -124,6 +124,46 @@ export function organizationInviteEmail(input: { organizationName: string; invit
 }
 
 /** Quota and webhook warnings, for developers who turned email alerts on. */
+export type ApplicationEmailEvent = 'received' | 'under_review' | 'more_info_required' | 'approved' | 'rejected';
+
+export function organizationApplicationEmail(i: { event: ApplicationEmailEvent; name: string; reference: string; organizationName: string; message: string | null; appUrl: string }): RenderedEmail {
+  const app = i.appUrl.replace(/\/+$/, '');
+  const org = i.organizationName;
+  const status: Block = { kind: 'button', label: 'View your application', href: `${app}/#/settings/organization` };
+  const text: Record<ApplicationEmailEvent, { subject: string; blocks: Block[] }> = {
+    received: {
+      subject: 'We received your organisation application',
+      blocks: [{ kind: 'p', text: `Your application for ${org} has been submitted. Our team will review it and tell you the result.` }, status],
+    },
+    under_review: {
+      subject: 'Your organisation application is under review',
+      blocks: [{ kind: 'p', text: `Our team is now checking the information you gave for ${org}. You don't need to do anything.` }, status],
+    },
+    more_info_required: {
+      subject: 'We need more information for your organisation application',
+      blocks: [
+        { kind: 'p', text: `Before we can decide on ${org}, we need something more from you:` },
+        { kind: 'p', text: i.message ?? '' },
+        { kind: 'p', text: 'Update your application and submit it again.' },
+        status,
+      ],
+    },
+    approved: {
+      subject: 'Your organisation account is approved',
+      blocks: [
+        { kind: 'p', text: `${org} is approved and you are its owner. You keep the same sign-in, and your personal checks and history are still there.` },
+        { kind: 'button', label: 'Open your organisation', href: `${app}/#/organization` },
+      ],
+    },
+    rejected: {
+      subject: 'Your organisation application was not approved',
+      blocks: [{ kind: 'p', text: `We could not approve the application for ${org}. The reason:` }, { kind: 'p', text: i.message ?? '' }, status],
+    },
+  };
+  const t = text[i.event];
+  return render(t.subject, `Hi ${i.name.trim() || 'there'},`, t.blocks, `Application reference: ${i.reference}. We never ask for your password by email.`);
+}
+
 export function developerAlertEmail(input: { title: string; body: string; appUrl: string }): RenderedEmail {
   return render(input.title, 'Hello,', [
     { kind: 'p', text: input.body },

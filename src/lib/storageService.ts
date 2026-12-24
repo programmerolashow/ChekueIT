@@ -35,6 +35,8 @@ export interface UserProfileDoc {
     phoneRequired: boolean;
     /** Google can be asked for the number first. */
     phoneFromGoogle: boolean;
+    /** Organisation types this account was already given; any other needs an approved application. */
+    heldOrgTypes?: Array<'business' | 'institution'>;
   };
   orgId?: string;
   retentionDays: number;
@@ -69,7 +71,7 @@ export interface AuditLogDoc {
  * Neon Auth token and enforces ownership server-side. The browser never talks
  * to the database directly.
  */
-async function api<T>(
+export async function api<T>(
   path: string,
   init: { method?: string; body?: unknown; auth?: 'required' | 'optional' } = {}
 ): Promise<T> {

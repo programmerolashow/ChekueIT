@@ -10,10 +10,22 @@ import { registerHooks } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 
-// "cloudflare:workers" only exists inside Workers; here its env has no bindings.
+delete process.env.RESEND_API_KEY; // tests never send email
+
+/** Private files, kept in memory. */
+export const files = new Map<string, { bytes: Uint8Array; type?: string }>();
+(globalThis as Record<string, unknown>).__testEnv = {
+  EVIDENCE_BUCKET: {
+    put: async (k: string, bytes: Uint8Array, o?: { httpMetadata?: { contentType?: string } }) => void files.set(k, { bytes, type: o?.httpMetadata?.contentType }),
+    get: async (k: string) => (files.has(k) ? { body: files.get(k)!.bytes, httpMetadata: { contentType: files.get(k)!.type } } : null),
+    delete: async (k: string) => void files.delete(k),
+  },
+};
+
+// "cloudflare:workers" only exists inside Workers; here its env has only the file store above.
 registerHooks({
   resolve: (specifier, context, next) =>
-    specifier === 'cloudflare:workers' ? { url: 'data:text/javascript,export const env = {}', format: 'module', shortCircuit: true } : next(specifier, context),
+    specifier === 'cloudflare:workers' ? { url: 'data:text/javascript,export const env = globalThis.__testEnv', format: 'module', shortCircuit: true } : next(specifier, context),
 });
 
 const { publicKey, privateKey } = await generateKeyPair('EdDSA');
@@ -44,8 +56,8 @@ export async function user(name: string): Promise<User> {
 }
 
 const ctx = { waitUntil: () => undefined, passThroughOnException: () => undefined, props: {} };
-export async function call(u: User | null, method: string, path: string, body?: unknown) {
-  const res = await (worker.fetch as unknown as (r: Request, e: unknown, c: unknown) => Promise<Response>)(
+export async function fetchRaw(u: User | null, method: string, path: string, body?: unknown): Promise<Response> {
+  return (worker.fetch as unknown as (r: Request, e: unknown, c: unknown) => Promise<Response>)(
     new Request(`http://localhost${path}`, {
       method,
       headers: {
@@ -55,6 +67,9 @@ export async function call(u: User | null, method: string, path: string, body?: 
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     }), {}, ctx);
+}
+export async function call(u: User | null, method: string, path: string, body?: unknown) {
+  const res = await fetchRaw(u, method, path, body);
   return { status: res.status, json: (await res.json()) as any };
 }
 /** Gives a role to an account that signed in with Google. */

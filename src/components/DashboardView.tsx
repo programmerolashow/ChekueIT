@@ -21,6 +21,7 @@ import {
   ShieldAlert,
   type IconComponent,
 } from './ui/icons';
+import { OrgApplicationCard } from './organization/OrgApplicationCard';
 import { Button, Card, CardHeader, cx, EmptyState, PageHeader, SegmentedControl } from './ui/primitives';
 
 export type NavPage =
@@ -75,6 +76,7 @@ function useChartTokens(isDark: boolean) {
 export function DashboardView({
   records,
   role,
+  personal,
   authToken,
   isDark,
   bulkJobs,
@@ -86,6 +88,8 @@ export function DashboardView({
 }: {
   records: UnifiedVerificationRecord[];
   role: UserRole;
+  /** A personal account: invite it to apply for an organisation account. */
+  personal: boolean;
   authToken: string | null;
   isDark: boolean;
   bulkJobs: BulkVerificationJob[];
@@ -147,6 +151,12 @@ export function DashboardView({
       </div>
 
       <RecentActivity records={records} onSelectReport={onSelectReport} onNavigate={onNavigate} />
+
+      {personal && (
+        <Card>
+          <OrgApplicationCard />
+        </Card>
+      )}
     </div>
   );
 }

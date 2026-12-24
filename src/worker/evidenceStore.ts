@@ -20,6 +20,22 @@ export function sniffImage(bytes: Uint8Array): (typeof EVIDENCE_MIME)[number] | 
   return null;
 }
 
+/** A file attached to an organisation application. PDFs download instead of opening in the page. */
+export async function readPrivateFile(key: string, name: string): Promise<Response | null> {
+  const bucket = evidenceBucket();
+  if (!bucket || !/^applications\/oap_[a-f0-9]{20}\/oad_[a-f0-9]{20}\.(pdf|png|jpg|webp)$/.test(key)) return null;
+  const obj = await bucket.get(key);
+  if (!obj) return null;
+  return new Response(obj.body, {
+    headers: {
+      'Content-Type': obj.httpMetadata?.contentType ?? 'application/octet-stream',
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+    },
+  });
+}
+
 export async function readEvidence(key: string): Promise<Response | null> {
   const bucket = evidenceBucket();
   if (!bucket || !/^community\/crp_[a-f0-9]{20}\/[0-2]\.(png|jpg|webp)$/.test(key)) return null;

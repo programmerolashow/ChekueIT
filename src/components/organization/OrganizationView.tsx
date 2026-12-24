@@ -37,7 +37,7 @@ const ORDER: Record<Org['accountCategory'], OrgTab[]> = {
 };
 const LAST_ORG = 'chekueit_last_org_v1';
 
-export function OrganizationView({ onCheckLink, onSelectReport }: { onCheckLink: CheckLink; onSelectReport: (r: UnifiedVerificationRecord) => void }) {
+export function OrganizationView({ canAdd, onCheckLink, onSelectReport }: { /** Only accounts approved as an organisation add more of them. */ canAdd: boolean; onCheckLink: CheckLink; onSelectReport: (r: UnifiedVerificationRecord) => void }) {
   const [segments, open] = useSection('organization');
   const [orgs, setOrgs] = useState<Org[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +68,7 @@ export function OrganizationView({ onCheckLink, onSelectReport }: { onCheckLink:
 
   const org = orgs?.find((o) => o.id === selected) ?? orgs?.[0];
   const tab: OrgTab = segments[0] && segments[0] in TABS ? (segments[0] as OrgTab) : 'home';
-  const add = <Button size="sm" icon={Plus} onClick={() => setCreating(true)}>Add organisation</Button>;
+  const add = canAdd ? <Button size="sm" icon={Plus} onClick={() => setCreating(true)}>Add organisation</Button> : null;
 
   return (
     <div className="space-y-5">

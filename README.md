@@ -35,7 +35,7 @@ ChekueIT gives them one place to ask "can I trust this?", and an answer that sho
 
 ## Who it is for
 
-Every account goes through a short onboarding and picks one of four types. Features and plans follow the account type.
+Every account goes through a short onboarding and picks one of four types. Features and plans follow the account type. Business and institution accounts need an application that an administrator approves; nobody becomes one instantly.
 
 Everyone who signs in with Google after the setting `phone_required_since` must have a phone number, stored with their Google account id. People still signed in from before are asked the next time they sign in. With `google_phone_enabled` on, the number is read from Google first; that needs our own Google OAuth app in Neon Auth with the `user.phonenumbers.read` permission approved.
 
@@ -327,6 +327,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0026_developer_alerts.sql` | Developer alert settings |
 | `0027_public_certificate_check.sql` | Public certificate check, off by default |
 | `0028_admin_attention_seen.sql` | Opened "Needs attention" items, per administrator |
+| `0029_organization_applications.sql` | Applications for organisation accounts, with files, history and notes |
 
 ---
 
@@ -354,6 +355,7 @@ npm run test:org             # organisation workspace and certificate check (use
 npm run test:developer       # developer dashboard details and alerts (uses the database in .env)
 npm run test:email           # email templates
 npm run test:retention       # report retention (uses the database in .env)
+npm run test:org-requests    # applying for an organisation account (uses the database in .env)
 ```
 
 The engine tests are deterministic and need no network or AI key.

@@ -63,9 +63,12 @@ import {
   Wallet,
   Chart,
   Checklist,
+  Diploma,
   FileText,
   type IconComponent,
 } from './ui/icons';
+import { OrgRequestsTab } from './admin/OrgRequestsTab';
+import { LoadState, Pager, useLoad, when } from './admin/shared';
 import { printInvoice, type BillingPayment, type InvoiceResponse } from '../lib/billingApi';
 import {
   Badge,
@@ -89,12 +92,13 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'users' | 'organisations' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'announcements';
+type TabId = 'overview' | 'users' | 'organisations' | 'requests' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'announcements';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string | null }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
   { id: 'users', label: 'Users', Icon: UserCheck, permission: 'users.read' },
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
+  { id: 'requests', label: 'Organization Upgrade Requests', Icon: Diploma, permission: 'organisations.review' },
   { id: 'issuers', label: 'Issuer profiles', Icon: Checklist, permission: 'organisations.read' },
   { id: 'community', label: 'Community reports', Icon: Users, permission: 'threats.manage' },
   { id: 'announcements', label: 'Announcements', Icon: Bell, permission: 'settings.manage' },
@@ -138,35 +142,6 @@ const ORG_STATUS: Record<AdminOrg['verificationStatus'], { label: string; tone: 
   rejected: { label: 'Rejected', tone: 'critical' },
   suspended: { label: 'Suspended', tone: 'high' },
 };
-
-function when(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-}
-
-/* ------------------------------------------------------------ Data hook */
-
-function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    setError(null);
-    fn()
-      .then((d) => alive && setData(d))
-      .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : 'Could not load data.'))
-      .finally(() => alive && setLoading(false));
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tick]);
-  return { data, error, loading, reload: useCallback(() => setTick((t) => t + 1), []) };
-}
 
 /* ------------------------------------------------------- Shared pieces */
 
@@ -235,43 +210,6 @@ function ReasonDialog({ request, onClose }: { request: ReasonRequest | null; onC
       </div>
     </Sheet>
   );
-}
-
-function Pager({ total, limit, offset, onChange }: { total: number; limit: number; offset: number; onChange: (o: number) => void }) {
-  if (total <= limit) return null;
-  return (
-    <div className="flex items-center justify-between gap-3 pt-4 text-[13px] text-ink-muted">
-      <span>
-        {offset + 1}–{Math.min(offset + limit, total)} of {total}
-      </span>
-      <div className="flex gap-2">
-        <Button size="sm" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - limit))}>
-          Previous
-        </Button>
-        <Button size="sm" disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>
-          Next
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function LoadState({ loading, error, onRetry }: { loading: boolean; error: string | null; onRetry: () => void }) {
-  if (error)
-    return (
-      <Notice tone="critical" icon={AlertCircle} action={<Button size="sm" onClick={onRetry}>Retry</Button>}>
-        {error}
-      </Notice>
-    );
-  if (loading)
-    return (
-      <div className="space-y-3" aria-busy="true">
-        <Skeleton className="h-14" />
-        <Skeleton className="h-14" />
-        <Skeleton className="h-14" />
-      </div>
-    );
-  return null;
 }
 
 function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
@@ -2980,6 +2918,7 @@ function AdminPanel({
         {tab === 'overview' && <OverviewTab onOpen={setTab} />}
         {tab === 'users' && <UsersTab can={can} currentUid={currentUid} ask={setRequest} />}
         {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}
+        {tab === 'requests' && <OrgRequestsTab can={can} currentUid={currentUid} />}
         {tab === 'issuers' && <IssuerProfilesTab can={can} ask={setRequest} />}
         {tab === 'community' && <CommunityTab ask={setRequest} />}
         {tab === 'announcements' && <AnnouncementsTab ask={setRequest} />}

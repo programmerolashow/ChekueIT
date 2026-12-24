@@ -1,3 +1,5 @@
+import { OrgApplicationView } from './organization/OrgApplicationView';
+import { useSection } from '../lib/router';
 import { History, LogOut, Moon, ScrollText, Shield, Sun, UserCheck } from './ui/icons';
 import { humanizeCode } from '../lib/labels';
 import { Card, ConfirmDialog, EmptyState, Select } from './ui/primitives';
@@ -32,6 +34,7 @@ export function SettingsView({
   onSignOut: () => void;
   onChangeAccountType: () => void;
 }) {
+  const [section] = useSection('settings');
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [retentionDays, setRetentionDays] = useState(profile?.retentionDays || 90);
   const [saving, setSaving] = useState(false);
@@ -88,6 +91,8 @@ export function SettingsView({
       setSaving(false);
     }
   };
+
+  if (section[0] === 'organization' && profile) return <OrgApplicationView profile={profile} onProfileUpdated={onProfileUpdated} />;
 
   return (
     <div className="space-y-6">

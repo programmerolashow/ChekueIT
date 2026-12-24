@@ -29,7 +29,7 @@ import { NotificationBell } from './components/shell/NotificationBell';
 import { SharedReportPage } from './components/SharedReportPage';
 import { Button } from './components/ui/primitives';
 import { BottomTabBar, LogoMark, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
-import { useHashRoute } from './lib/router';
+import { sectionHref, useHashRoute } from './lib/router';
 import { requestDocumentAnalysis, requestUrlAnalysis, waitingOutMinuteLimit } from './lib/analysisApi';
 import { processDocumentFile } from './lib/clientMedia';
 import { getCurrentSession, signInWithGoogle, signOutUser, type AppUser } from './lib/auth';
@@ -428,7 +428,9 @@ export default function App() {
   const handleOnboardingDone = async (next: UserProfileDoc, accountType: string) => {
     setProfile(next);
     setAccountTypeChangeOpen(false);
-    setActivePage(accountType === 'developer' ? 'integrations' : accountType === 'business' || accountType === 'institution' ? 'organization' : 'dashboard', { replace: true });
+    // Chosen at sign-up, but an administrator approves it: the application comes next.
+    if ((accountType === 'business' || accountType === 'institution') && next.accountType !== accountType) window.location.hash = sectionHref('settings', 'organization');
+    else setActivePage(accountType === 'developer' ? 'integrations' : accountType === 'business' || accountType === 'institution' ? 'organization' : 'dashboard', { replace: true });
     if (authUser) {
       try {
         setRecords(await fetchVerificationsFromFirestore(authUser.uid, next.role));
@@ -561,6 +563,7 @@ export default function App() {
               <DashboardView
                 records={records}
                 role={role}
+                personal={profile.accountType === 'personal' && role === 'user'}
                 authToken={authToken}
                 isDark={theme === 'dark'}
                 bulkJobs={bulkJobs}
@@ -627,7 +630,7 @@ export default function App() {
             )}
 
             {activePage === 'organization' && (
-              <OrganizationView onCheckLink={handleCheckLink} onSelectReport={handleSelectReport} />
+              <OrganizationView canAdd={role !== 'user'} onCheckLink={handleCheckLink} onSelectReport={handleSelectReport} />
             )}
 
             {activePage === 'integrations' && (
@@ -735,6 +738,10 @@ export default function App() {
         mode={onboardingRequired ? 'required' : 'change'}
         onDone={handleOnboardingDone}
         onCancel={() => setAccountTypeChangeOpen(false)}
+        onApply={() => {
+          setAccountTypeChangeOpen(false);
+          window.location.hash = sectionHref('settings', 'organization');
+        }}
         onSignOut={handleSignOut}
       />
     )}

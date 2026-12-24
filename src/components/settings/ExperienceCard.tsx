@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ACCOUNT_TYPES } from '../../shared/onboarding';
 import { Plug, UserCheck } from '../ui/icons';
 import { Button, Card, CardHeader, Notice } from '../ui/primitives';
+import { OrgApplicationCard } from '../organization/OrgApplicationCard';
 import { setDeveloperTools, type UserProfileDoc } from '../../lib/storageService';
 
 /**
@@ -72,6 +73,12 @@ export function ExperienceCard({
           <Button variant={devOn ? 'secondary' : 'primary'} size="sm" loading={busy} disabled={busy} onClick={toggleDev} role="switch" aria-checked={devOn}>
             {devOn ? 'Turn off' : 'Turn on'}
           </Button>
+        </div>
+      )}
+
+      {!isAdmin && profile.role !== 'business' && (
+        <div className="mt-5 pt-5 border-t border-line">
+          <OrgApplicationCard />
         </div>
       )}
 

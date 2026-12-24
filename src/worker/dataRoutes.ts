@@ -31,6 +31,7 @@ import { listNotifications, markSeen } from '../server/notifications.ts';
 import { appUsageFor, teamUsageFor } from '../server/usage.ts';
 import { reportsOlderThan } from '../server/retention.ts';
 import { LOCKED_STATUSES } from '../server/org.ts';
+import { heldOrgTypes } from '../server/orgApplications.ts';
 
 type Role = 'user' | 'business' | 'admin';
 /** isAdmin = platform-wide data access (SUPER_ADMIN / ADMIN). adminRole drives /api/admin permissions. */
@@ -194,7 +195,7 @@ export const requireUser: MiddlewareHandler<DataEnv> = async (c, next) => {
 
 const FEATURE_DENIED: Partial<Record<Feature, string>> = {
   developer: 'Developer tools are not turned on for this account. You can turn them on in Settings.',
-  organization: 'Organisation tools are for business accounts. You can switch your account type in Settings.',
+  organization: 'Organisation tools are for business accounts. You can apply for one in Settings.',
 };
 
 /** Use after requireUser: refuses callers whose account lacks the feature. */
@@ -221,6 +222,8 @@ type Onboarding = {
   prefill: { firstName: string; lastName: string; country: string | null; region: string | null; phone: string | null };
   phoneRequired: boolean;
   phoneFromGoogle: boolean;
+  /** Organisation types this account was already given. Any other one needs an approved application. */
+  heldOrgTypes: Array<'business' | 'institution'>;
 };
 
 function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboarding) {
@@ -242,12 +245,13 @@ function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboard
 
 /** Onboarding state for the profile response (sync and onboarding submit). */
 async function onboardingFor(r: Record<string, unknown>, uid: string, required: boolean): Promise<Onboarding> {
-  const phone = await syncPhone(uid);
+  const [phone, held] = await Promise.all([syncPhone(uid), heldOrgTypes(uid)]);
   let suggestedType: Onboarding['suggestedType'] = null;
   if (required) {
     const sql = db();
     const [org] = await sql`SELECT account_category FROM organizations WHERE owner_id = ${uid} ORDER BY created_at LIMIT 1`;
-    if (org) suggestedType = org.account_category === 'institution' ? 'institution' : 'business';
+    const owned = org ? (org.account_category === 'institution' ? 'institution' : 'business') : null;
+    if (owned && held.includes(owned)) suggestedType = owned;
     else if (r.developer_enabled === true) suggestedType = 'developer';
   }
   const name = String(r.display_name ?? '').trim().split(/\s+/);
@@ -264,6 +268,7 @@ async function onboardingFor(r: Record<string, unknown>, uid: string, required: 
     },
     phoneRequired: phone.required,
     phoneFromGoogle: phone.tryGoogle,
+    heldOrgTypes: held,
   };
 }
 
@@ -349,6 +354,10 @@ data.post('/me/onboarding', requireUser, async (c) => {
   const result = validateOnboarding(raw, me.email, { phoneRequired: access.phoneRequired || !!current.phone });
   if (result.ok === false) return c.json({ error: result.error, field: result.field, code: 'invalid_onboarding' }, 400);
   const v = result.value;
+  // Nobody makes themselves a business or institution: an administrator approves an application first.
+  if (v.organization && !(await heldOrgTypes(me.uid)).includes(v.organization.category)) {
+    return c.json({ error: 'An administrator must approve organisation accounts. Finish as a personal account, then apply in Settings.', field: 'accountType', code: 'approval_required' }, 403);
+  }
   let phone = v.person.phone;
   if (phone && phone !== current.phone) {
     phone = parsePhone(phone);
@@ -744,6 +753,10 @@ data.get('/organizations', requireUser, requireFeature('organization'), async (c
 
 data.post('/organizations', requireUser, requireFeature('organization'), async (c) => {
   const me = c.get('caller')!;
+  // Team members use an organisation without being one: their own needs an approved application.
+  if (!me.isAdmin && !(await db()`SELECT 1 FROM app_users WHERE id = ${me.uid} AND role = 'business'`).length) {
+    return c.json({ error: 'Apply for an organisation account in Settings first. An administrator reviews every application.', code: 'approval_required' }, 403);
+  }
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const name = str(b.name, 140);
   const domain = str(b.officialDomain, 253).toLowerCase();
@@ -768,8 +781,7 @@ data.post('/organizations', requireUser, requireFeature('organization'), async (
     sql`INSERT INTO organizations (id, name, official_domain, sector, owner_id, org_type, website, contact_email)
         VALUES (${id}, ${name}, ${domain}, ${sector}, ${me.uid}, ${orgType}, ${website}, ${contactEmail}) RETURNING *`,
     sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${id}, ${me.uid}, ${me.email}, 'owner')`,
-    sql`UPDATE app_users SET org_id = ${id}, role = CASE WHEN role = 'admin' THEN role ELSE 'business' END, updated_at = now()
-        WHERE id = ${me.uid}`,
+    sql`UPDATE app_users SET org_id = ${id}, updated_at = now() WHERE id = ${me.uid}`,
   ]);
   await audit(me, 'ORG_CREATED', 'organization', id, `Submitted organization "${name}" (${domain}) for verification.`);
   return c.json({ organization: orgOut(rows[0]) });
