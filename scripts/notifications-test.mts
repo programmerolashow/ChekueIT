@@ -38,29 +38,46 @@ try {
   await t('signed-out visitors are refused', async () => {
     assert.equal((await call(null, 'GET', '/api/data/notifications')).status, 401);
   });
-  await t('a submitted report alerts nobody until it is approved', async () => {
+  const decide = async (reportId: string, decision: string) => {
+    const [{ indicator_id }] = await sql`SELECT indicator_id FROM community_reports WHERE id = ${reportId}`;
+    return call(moderator, 'POST', `/api/admin/community/indicators/${indicator_id}/review`, { decision, reason: 'Automated test' });
+  };
+  await t('submitting and approving a report alert nobody', async () => {
     publicId = await report(reporter, { category: 'fake_website', subject: `https://${host}/login`, visibility: 'public' });
     assert.equal(await alertFor(publicId), undefined);
-  });
-  await t('approval alerts every account, unread, with the public summary but not the link', async () => {
     const r = await review(publicId, 'approve', { publicSummary: 'A copy of a bank login page asks for your PIN. Call 08031234567.' });
     assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(await alertFor(publicId), undefined);
+  });
+  await t('an alert left from when approval sent one stays hidden until the scam is confirmed', async () => {
+    const id = `ntf_${run.replace(/[^a-f0-9]/g, '').padEnd(20, '0').slice(0, 20)}`;
+    await sql`INSERT INTO notifications (id, kind, report_id) VALUES (${id}, 'scam_report', ${publicId})`;
+    assert.ok(!(await mine(reader)).items.some((i) => i.id === id));
+    await sql`DELETE FROM notifications WHERE id = ${id}`;
+  });
+  await t('confirming the scam alerts every account once, with the link and the public summary', async () => {
+    // Two moderators at once: one confirmation counts.
+    const both = await Promise.all([decide(publicId, 'confirm'), decide(publicId, 'confirm')]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
     firstAlert = (await alertFor(publicId))!;
     assert.ok(firstAlert);
     for (const u of [reporter, second, reader, moderator]) {
-      const item = (await mine(u)).items.find((i) => i.id === firstAlert);
-      assert.ok(item?.unread);
-      assert.equal(item.title, 'Scam alert: fake website');
-      assert.match(item.body!, /bank login page/);
-      assert.ok(!item.body!.includes('08031234567'), 'phone number removed');
-      assert.equal(item.subject, null);
+      const about = (await mine(u)).items.filter((i) => i.subject?.value.includes(host));
+      assert.equal(about.length, 1, 'one entry per scam');
+      assert.equal(about[0].id, firstAlert);
+      assert.ok(about[0].unread);
+      assert.equal(about[0].title, 'Confirmed scam: fake website');
+      assert.match(about[0].body!, /bank login page/);
+      assert.ok(!about[0].body!.includes('08031234567'), 'phone number removed');
     }
   });
-  await t('the link appears once a moderator confirms it as a scam', async () => {
-    const [{ indicator_id }] = await sql`SELECT indicator_id FROM community_reports WHERE id = ${publicId}`;
-    const r = await call(moderator, 'POST', `/api/admin/community/indicators/${indicator_id}/review`, { decision: 'confirm', reason: 'Automated test' });
-    assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.match((await mine(reader)).items.find((i) => i.id === firstAlert)!.subject!.value, new RegExp(host));
+  await t('reopening hides the alert; confirming again brings the same one back as unread', async () => {
+    assert.equal((await call(reader, 'POST', '/api/data/notifications/seen', { id: firstAlert })).status, 200);
+    assert.equal((await decide(publicId, 'reopen')).status, 200);
+    assert.ok(!(await mine(reader)).items.some((i) => i.id === firstAlert));
+    assert.equal((await decide(publicId, 'confirm')).status, 200);
+    assert.equal(await alertFor(publicId), firstAlert);
+    assert.ok((await mine(reader)).items.find((i) => i.id === firstAlert)?.unread);
   });
   await t('marking read is per account', async () => {
     assert.equal((await call(reader, 'POST', '/api/data/notifications/seen', { id: firstAlert })).status, 200);
@@ -73,13 +90,15 @@ try {
     assert.equal((await review(id, 'approve')).status, 200);
     assert.equal(await alertFor(id), undefined);
   });
-  await t('a private report alerts with the type of scam only', async () => {
+  await t('a confirmed scam from a private report is named, without what the reporter wrote', async () => {
     const id = await report(second, { category: 'phone_number', subject: `0803${String(parseInt(run, 16)).padStart(7, '0').slice(-7)}`, visibility: 'private' });
     assert.equal((await review(id, 'approve')).status, 200);
-    const item = (await mine(reader)).items.find((i) => i.title === 'Scam alert: scam phone number' && i.unread)!;
-    assert.equal(item.id, await alertFor(id));
-    assert.match(item.body!, /this kind of scam/);
-    assert.equal(item.subject, null);
+    assert.equal((await decide(id, 'confirm')).status, 200);
+    const alert = await alertFor(id);
+    const item = (await mine(reader)).items.find((i) => i.id === alert)!;
+    assert.equal(item.title, 'Confirmed scam: scam phone number');
+    assert.ok(item.subject?.value);
+    assert.match(item.body!, /confirmed this is a scam/);
     assert.ok(!JSON.stringify(item).includes('PIN'), 'description is not exposed');
   });
   await t('rejected reports alert nobody', async () => {
