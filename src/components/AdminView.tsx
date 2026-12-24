@@ -100,21 +100,21 @@ const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: s
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
   { id: 'users', label: 'Users', Icon: UserCheck, permission: 'users.read' },
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
-  { id: 'requests', label: 'Organization Upgrade Requests', Icon: Diploma, permission: 'organisations.review' },
+  { id: 'requests', label: 'Organization Upgrade Requests', Icon: Diploma, permission: 'org_requests.read' },
   { id: 'issuers', label: 'Issuer profiles', Icon: Checklist, permission: 'organisations.read' },
-  { id: 'community', label: 'Community reports', Icon: Users, permission: 'threats.manage' },
-  { id: 'announcements', label: 'Announcements', Icon: Bell, permission: 'settings.manage' },
+  { id: 'community', label: 'Community reports', Icon: Users, permission: 'community.read' },
+  { id: 'announcements', label: 'Announcements', Icon: Bell, permission: 'announcements.read' },
   { id: 'verifications', label: 'Verifications', Icon: ShieldCheck, permission: 'verifications.read' },
   { id: 'plans', label: 'Plans & limits', Icon: Wallet, permission: 'billing.read' },
   { id: 'billing', label: 'Billing', Icon: Chart, permission: 'billing.read' },
   { id: 'integrations', label: 'Integrations', Icon: Plug, permission: 'integrations.read' },
   { id: 'audit', label: 'Audit trail', Icon: ScrollText, permission: 'audit_logs.read' },
-  { id: 'settings', label: 'Settings', Icon: Settings, permission: 'analytics.read' },
+  { id: 'settings', label: 'Settings', Icon: Settings, permission: 'settings.read' },
   // Every admin manages their own sign-in here.
   { id: 'security', label: 'Security', Icon: Lock, permission: null },
   { id: 'admins', label: 'Admins & roles', Icon: KeyRound, permission: 'admins.manage' },
   { id: 'support', label: 'Support', Icon: MessageSquarePlus, permission: 'support.read' },
-  { id: 'experience', label: 'User feedback', Icon: Star, permission: 'support.read' },
+  { id: 'experience', label: 'User feedback', Icon: Star, permission: 'user_feedback.read' },
 ];
 
 const ROLE_LABEL: Record<AdminRole, string> = {
@@ -123,6 +123,42 @@ const ROLE_LABEL: Record<AdminRole, string> = {
   SECURITY_ADMIN: 'Security admin',
   SUPPORT_ADMIN: 'Support admin',
   BILLING_ADMIN: 'Billing admin',
+};
+const ROLE_SUMMARY: Record<Exclude<AdminRole, 'SUPER_ADMIN'>, string> = {
+  ADMIN: 'Runs accounts and organisations: reviews upgrade requests, suspends users and handles support.',
+  SECURITY_ADMIN: 'Handles threats: decides community reports, opens report contents and manages threat providers.',
+  SUPPORT_ADMIN: 'Helps users: handles support and can look up what they need, without deciding anything else.',
+  BILLING_ADMIN: 'Handles plans, subscriptions, payments and refunds.',
+};
+/** What each permission lets someone do. `act` = can change something. */
+const PERMISSION_INFO: Record<string, { label: string; act?: boolean }> = {
+  'analytics.read': { label: 'Overview' },
+  'users.read': { label: 'Users' },
+  'users.update': { label: 'Give developer access', act: true },
+  'users.suspend': { label: 'Suspend users', act: true },
+  'organisations.read': { label: 'Organisations and issuer profiles' },
+  'organisations.review': { label: 'Review organisations and upgrade requests', act: true },
+  'organisations.approve': { label: 'Approve organisations', act: true },
+  'institutions.manage': { label: 'Approve institutions', act: true },
+  'verifications.read': { label: 'Verifications' },
+  'verifications.read_content': { label: 'Open full report contents (logged)', act: true },
+  'threats.manage': { label: 'Decide community reports', act: true },
+  'integrations.read': { label: 'Integrations' },
+  'integrations.manage': { label: 'Run integration checks', act: true },
+  'billing.read': { label: 'Plans and billing' },
+  'billing.manage': { label: 'Change plans, payments and refunds', act: true },
+  'settings.read': { label: 'Settings' },
+  'settings.manage': { label: 'Change settings', act: true },
+  'admins.manage': { label: 'Manage admins and roles', act: true },
+  'audit_logs.read': { label: 'Audit trail' },
+  'support.read': { label: 'Support' },
+  'support.update': { label: 'Update support items', act: true },
+  'org_requests.read': { label: 'Organization Upgrade Requests' },
+  'community.read': { label: 'Community reports' },
+  'user_feedback.read': { label: 'User feedback' },
+  'user_feedback.manage': { label: 'Export and mark user feedback', act: true },
+  'announcements.read': { label: 'Announcements' },
+  'announcements.manage': { label: 'Send and remove announcements', act: true },
 };
 
 const ORG_TYPE_LABEL: Record<string, string> = {
@@ -307,7 +343,7 @@ function TrendChart({ data }: { data: AdminOverview['trend'] }) {
 
 /* --------------------------------------------------------------- Overview */
 
-function NotificationsPanel({ onOpen }: { onOpen: (tab: TabId) => void }) {
+function NotificationsPanel({ can, onOpen }: { can: (p: string) => boolean; onOpen: (tab: TabId) => void }) {
   const { data } = useLoad(() => adminApi<{ notifications: AdminNotification[] }>('/notifications'), []);
   const items = data?.notifications ?? [];
   if (!items.length) return null;
@@ -329,7 +365,7 @@ function NotificationsPanel({ onOpen }: { onOpen: (tab: TabId) => void }) {
               <p className="text-sm font-medium text-ink">{n.title}</p>
               <p className="text-[13px] text-ink-muted wrap-anywhere">{n.detail}</p>
             </div>
-            {TABS.some((t) => t.id === n.tab) && (
+            {TABS.some((t) => t.id === n.tab && (t.permission === null || can(t.permission))) && (
               <Button size="sm" variant="ghost" onClick={() => onOpen(n.tab as TabId)} className="shrink-0">
                 Open
               </Button>
@@ -341,7 +377,7 @@ function NotificationsPanel({ onOpen }: { onOpen: (tab: TabId) => void }) {
   );
 }
 
-function OverviewTab({ onOpen }: { onOpen: (tab: TabId) => void }) {
+function OverviewTab({ can, onOpen }: { can: (p: string) => boolean; onOpen: (tab: TabId) => void }) {
   const { data, error, loading, reload } = useLoad(() => adminApi<AdminOverview>('/overview'), []);
   if (!data) return <LoadState loading={loading} error={error} onRetry={reload} />;
   const entries = (m: Record<string, number>, labels?: Record<string, string>) =>
@@ -351,7 +387,7 @@ function OverviewTab({ onOpen }: { onOpen: (tab: TabId) => void }) {
   const verifTotal = Object.values(data.verifications.byType).reduce((a, b) => a + b, 0);
   return (
     <div className="space-y-4">
-      <NotificationsPanel onOpen={onOpen} />
+      <NotificationsPanel can={can} onOpen={onOpen} />
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat label="Users" value={data.users.total} sub={`${data.users.new_7d} new in 7 days`} />
         <Stat label="Active (30 days)" value={data.users.active_30d} sub={`${data.users.suspended} suspended`} />
@@ -375,7 +411,7 @@ function OverviewTab({ onOpen }: { onOpen: (tab: TabId) => void }) {
             <div className="flex justify-between gap-3"><dt className="text-ink-muted">Support items (new / total)</dt><dd className="tabular-nums">{data.feedback.new} / {data.feedback.total}</dd></div>
           </dl>
         </Card>
-        <BillingSummaryCard />
+        {can('billing.read') && <BillingSummaryCard />}
       </div>
       <p className="text-xs text-ink-faint">Live data, generated {when(data.generatedAt)}.</p>
     </div>
@@ -757,7 +793,7 @@ function UserDetailSheet({
               {can('admins.manage') && u.adminRole !== 'SUPER_ADMIN' && (
                 <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
                   <div className="flex-1">
-                    <Field label="Admin role" hint="The Super admin role can only be granted by the platform owner.">
+                    <Field label="Admin role" hint={role && role !== 'SUPER_ADMIN' ? ROLE_SUMMARY[role as keyof typeof ROLE_SUMMARY] : 'The Super admin role can only be granted by the platform owner.'}>
                       <Select value={role} onChange={(e) => setRole(e.target.value)}>
                         <option value="">No admin role</option>
                         {(['ADMIN', 'SECURITY_ADMIN', 'SUPPORT_ADMIN', 'BILLING_ADMIN'] as AdminRole[]).map((r) => (
@@ -1066,15 +1102,20 @@ const COMMUNITY_FILTERS = [
   { value: '', label: 'All' },
 ] as const;
 
-function CommunityTab({ ask }: { ask: (r: ReasonRequest) => void }) {
+function CommunityTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const canDecide = can('threats.manage');
   const [filter, setFilter] = useState<(typeof COMMUNITY_FILTERS)[number]['value']>('submitted');
   const { data, error, loading, reload } = useLoad(() => adminCommunityApi.list(filter || undefined), [filter]);
   return (
     <div className="space-y-4">
-      <Notice tone="neutral">
-        Approving a report does not publish the scam. Confirm the <strong>indicator</strong> (the link, number or account) separately: only confirmed
-        indicators are used to warn people. Personal details are removed from public summaries automatically.
-      </Notice>
+      {canDecide ? (
+        <Notice tone="neutral">
+          Approving a report does not publish the scam. Confirm the <strong>indicator</strong> (the link, number or account) separately: only confirmed
+          indicators are used to warn people. Personal details are removed from public summaries automatically.
+        </Notice>
+      ) : (
+        <Notice tone="neutral" icon={AlertCircle}>Read-only: security admins and super admins decide these reports.</Notice>
+      )}
       <SegmentedControl label="Report filter" value={filter} onChange={setFilter} options={COMMUNITY_FILTERS.map((f) => ({ value: f.value, label: f.label }))} />
       {data && (
         <p className="text-[13px] text-ink-muted">
@@ -1090,7 +1131,7 @@ function CommunityTab({ ask }: { ask: (r: ReasonRequest) => void }) {
       ) : (
         <div className="space-y-3">
           {data.reports.map((r) => (
-            <CommunityReportCard key={r.id} r={r} ask={ask} onChanged={reload} />
+            <CommunityReportCard key={r.id} r={r} canDecide={canDecide} ask={ask} onChanged={reload} />
           ))}
         </div>
       )}
@@ -1098,13 +1139,14 @@ function CommunityTab({ ask }: { ask: (r: ReasonRequest) => void }) {
   );
 }
 
-function CommunityReportCard({ r, ask, onChanged }: { r: AdminCommunityReport; ask: (req: ReasonRequest) => void; onChanged: () => void }) {
+function CommunityReportCard({ r, canDecide, ask, onChanged }: { r: AdminCommunityReport; canDecide: boolean; ask: (req: ReasonRequest) => void; onChanged: () => void }) {
   const [summary, setSummary] = useState(r.publicSummary ?? r.suggestedSummary);
   const [note, setNote] = useState(r.moderatorNote ?? '');
   const [dupOf, setDupOf] = useState('');
   const [images, setImages] = useState<string[] | null>(null);
   const [imgError, setImgError] = useState<string | null>(null);
-  const open = ['submitted', 'needs_info', 'escalated'].includes(r.status);
+  const pending = ['submitted', 'needs_info', 'escalated'].includes(r.status);
+  const open = canDecide && pending;
 
   const showEvidence = async () => {
     setImgError(null);
@@ -1206,7 +1248,7 @@ function CommunityReportCard({ r, ask, onChanged }: { r: AdminCommunityReport; a
           )}
           {r.evidenceFiles > 0 && (
             <div className="space-y-2">
-              {!images && <Button size="sm" variant="ghost" onClick={showEvidence}>Show {r.evidenceFiles} screenshot(s) (logged)</Button>}
+              {!canDecide ? <p className="text-xs text-ink-muted">{r.evidenceFiles} screenshot(s) attached</p> : !images && <Button size="sm" variant="ghost" onClick={showEvidence}>Show {r.evidenceFiles} screenshot(s) (logged)</Button>}
               {imgError && <p className="text-xs text-risk-critical-ink">{imgError}</p>}
               {images && (
                 <div className="flex flex-wrap gap-2">
@@ -1229,7 +1271,7 @@ function CommunityReportCard({ r, ask, onChanged }: { r: AdminCommunityReport; a
                 <p className="text-xs text-ink-muted">
                   {INDICATOR_STATUS_LABEL[r.indicator.status] ?? r.indicator.status} · {r.indicator.reports} report(s) from {r.indicator.reporters} reporter(s)
                 </p>
-                <div className="flex flex-wrap gap-2 mt-2">
+                {canDecide && <div className="flex flex-wrap gap-2 mt-2">
                   {['unreviewed', 'corroborated'].includes(r.indicator.status) && (
                     <>
                       <Button size="sm" variant="primary" onClick={() => decideIndicator('confirm', 'Confirm as scam')} disabled={r.status !== 'approved'} title={r.status !== 'approved' ? 'Approve this report first' : undefined}>
@@ -1241,7 +1283,7 @@ function CommunityReportCard({ r, ask, onChanged }: { r: AdminCommunityReport; a
                   {['confirmed', 'rejected'].includes(r.indicator.status) && (
                     <Button size="sm" variant="ghost" onClick={() => decideIndicator('reopen', 'Reopen indicator')}>Reopen</Button>
                   )}
-                </div>
+                </div>}
               </>
             ) : (
               <p className="text-xs text-ink-faint">No identifier to group or confirm.</p>
@@ -1253,13 +1295,13 @@ function CommunityReportCard({ r, ask, onChanged }: { r: AdminCommunityReport; a
             <p className="text-xs text-ink-muted">
               {r.reporter.total} report(s), {r.reporter.rejected} rejected{r.reporter.banned ? ' · restricted from reporting' : ''}
             </p>
-            <div className="mt-2">
+            {canDecide && <div className="mt-2">
               {r.reporter.banned ? (
                 <Button size="sm" variant="ghost" onClick={unban}>Lift restriction</Button>
               ) : (
                 <Button size="sm" variant="ghost" onClick={ban}>Restrict reporting</Button>
               )}
-            </div>
+            </div>}
           </div>
         </div>
       </div>
@@ -1292,7 +1334,7 @@ function CommunityReportCard({ r, ask, onChanged }: { r: AdminCommunityReport; a
             <Button size="sm" variant="ghost" onClick={() => decide('duplicate', 'Mark as duplicate')} disabled={!/^crp_[a-f0-9]{20}$/.test(dupOf.trim())}>Duplicate</Button>
           </>
         )}
-        {r.status === 'approved' && <Button size="sm" variant="ghost" onClick={() => decide('reject', 'Withdraw approval', 'danger')}>Withdraw approval</Button>}
+        {canDecide && r.status === 'approved' && <Button size="sm" variant="ghost" onClick={() => decide('reject', 'Withdraw approval', 'danger')}>Withdraw approval</Button>}
       </div>
     </Card>
   );
@@ -1719,7 +1761,8 @@ function SettingsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: Reaso
 
 /* ---------------------------------------------------------- Announcements */
 
-function AnnouncementsTab({ ask }: { ask: (r: ReasonRequest) => void }) {
+function AnnouncementsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
+  const canSend = can('announcements.manage');
   const { data, error, loading, reload } = useLoad(() => adminApi<{ announcements: AdminAnnouncement[] }>('/announcements'), []);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -1749,7 +1792,8 @@ function AnnouncementsTab({ ask }: { ask: (r: ReasonRequest) => void }) {
     });
   return (
     <div className="space-y-6">
-      <Card>
+      {!canSend && <Notice tone="neutral" icon={AlertCircle}>Read-only: only a super admin can send or remove announcements.</Notice>}
+      {canSend && <Card>
         <CardHeader title="New announcement" description="Sends a notification to every ChekueIT account." />
         <div className="mt-4 space-y-4">
           <Field label="Title" htmlFor="ann-title">
@@ -1760,7 +1804,7 @@ function AnnouncementsTab({ ask }: { ask: (r: ReasonRequest) => void }) {
           </Field>
           <Button variant="primary" disabled={!ready} onClick={send}>Send to everyone</Button>
         </div>
-      </Card>
+      </Card>}
       <Card>
         <CardHeader title="Sent" />
         {!data ? (
@@ -1776,7 +1820,7 @@ function AnnouncementsTab({ ask }: { ask: (r: ReasonRequest) => void }) {
                   <p className="text-[13px] text-ink-muted wrap-anywhere whitespace-pre-line">{a.body}</p>
                   <p className="text-xs text-ink-faint mt-1 wrap-anywhere">{when(a.createdAtIso)} by {a.sentBy ?? 'unknown'}</p>
                 </div>
-                <Button size="sm" variant="ghost" onClick={() => remove(a)}>Remove</Button>
+                {canSend && <Button size="sm" variant="ghost" onClick={() => remove(a)}>Remove</Button>}
               </li>
             ))}
           </ul>
@@ -2598,16 +2642,22 @@ function AdminsTab({ currentUid, ask }: { currentUid: string; ask: (r: ReasonReq
         </ul>
       </Card>
       <Card>
-        <CardHeader title="Role permissions" description="Defined in code and enforced on every admin request." />
+        <CardHeader title="Role permissions" description="Checked by the server on every request." />
         <div className="mt-3 grid gap-3 md:grid-cols-2">
-          {data.roles.map((r) => (
+          {data.roles.filter((r) => r.role !== 'SUPER_ADMIN').map((r) => (
             <div key={r.role} className="rounded-xl bg-sunken p-3">
               <p className="text-sm font-medium text-ink">{ROLE_LABEL[r.role]}</p>
-              <div className="flex flex-wrap gap-1 mt-2">
-                {r.permissions.map((p) => (
-                  <span key={p} className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-surface text-ink-muted">{p}</span>
-                ))}
-              </div>
+              <p className="text-[13px] text-ink-muted mt-0.5">{ROLE_SUMMARY[r.role as keyof typeof ROLE_SUMMARY]}</p>
+              {([['Can view', false], ['Can do', true]] as const).map(([title, act]) => (
+                <div key={title} className="mt-3">
+                  <p className="text-xs font-medium text-ink-muted">{title}</p>
+                  <ul className="flex flex-wrap gap-1 mt-1">
+                    {r.permissions.filter((p) => !!PERMISSION_INFO[p]?.act === act).map((p) => (
+                      <li key={p} className="text-xs px-2 py-0.5 rounded-full bg-surface text-ink">{PERMISSION_INFO[p]?.label ?? p}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
           ))}
         </div>
@@ -2918,13 +2968,13 @@ function AdminPanel({
         <SegmentedControl label="Admin sections" value={tab} onChange={setTab} options={tabs.map((t) => ({ value: t.id, label: t.label, icon: t.Icon }))} />
       </div>
       <section aria-label={active?.label}>
-        {tab === 'overview' && <OverviewTab onOpen={setTab} />}
+        {tab === 'overview' && <OverviewTab can={can} onOpen={setTab} />}
         {tab === 'users' && <UsersTab can={can} currentUid={currentUid} ask={setRequest} />}
         {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}
         {tab === 'requests' && <OrgRequestsTab can={can} currentUid={currentUid} />}
         {tab === 'issuers' && <IssuerProfilesTab can={can} ask={setRequest} />}
-        {tab === 'community' && <CommunityTab ask={setRequest} />}
-        {tab === 'announcements' && <AnnouncementsTab ask={setRequest} />}
+        {tab === 'community' && <CommunityTab can={can} ask={setRequest} />}
+        {tab === 'announcements' && <AnnouncementsTab can={can} ask={setRequest} />}
         {tab === 'verifications' && <VerificationsTab can={can} ask={setRequest} />}
         {tab === 'plans' && <PlansTab can={can} ask={setRequest} />}
         {tab === 'billing' && <BillingTab can={can} ask={setRequest} />}

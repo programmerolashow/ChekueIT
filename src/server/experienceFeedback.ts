@@ -1,7 +1,7 @@
 /**
  * Ratings and feedback about ChekueIT itself (bug reports and support requests
  * use the older `feedback` table). People see only their own; administrators
- * with support.read see all of them.
+ * with user_feedback.read see all of them.
  */
 import crypto from 'node:crypto';
 import type { AccountType } from '../shared/onboarding.ts';

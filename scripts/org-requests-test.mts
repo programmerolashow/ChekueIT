@@ -92,7 +92,11 @@ try {
   await t('only reviewers see requests; search and filters work', async () => {
     const a = await latest(ada);
     await status(404, call(ada, 'GET', ADMIN));
-    await status(403, call(support, 'GET', ADMIN));
+    assert.equal((await status(200, call(support, 'GET', `${ADMIN}?q=${run}`))).total, 1, 'support can follow requests');
+    await status(201, call(boss, 'POST', `${ADMIN}/${a.id}/notes`, { note: 'Reviewers only' }));
+    assert.equal((await status(200, call(boss, 'GET', `${ADMIN}/${a.id}`))).request.notes.length, 1);
+    assert.equal((await status(200, call(support, 'GET', `${ADMIN}/${a.id}`))).request.notes.length, 0, 'but not internal notes');
+    await status(403, call(support, 'POST', `${ADMIN}/${a.id}/notes`, { note: 'No' }));
     await status(403, call(support, 'GET', `${ADMIN}/${a.id}/documents/${a.documents[0].id}`));
     await status(403, decide(support, ada, { decision: 'approve' }));
     const total = async (q: string) => (await status(200, call(boss, 'GET', `${ADMIN}?${q}`))).total;

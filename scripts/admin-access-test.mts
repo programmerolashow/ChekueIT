@@ -13,7 +13,7 @@ const email = `admin-${run}@example.com`;
 const reason = 'Automated test';
 const setup = (u: User, body: object = { email, password }) => call(u, 'POST', '/api/admin/session/setup', body);
 
-const [boss, owner, fresh, plain, racer] = await Promise.all(['boss', 'owner', 'fresh', 'plain', 'racer'].map(user));
+const [boss, owner, fresh, plain, racer, manager, support, security, billing] = await Promise.all(['boss', 'owner', 'fresh', 'plain', 'racer', 'manager', 'support', 'security', 'billing'].map(user));
 try {
   await makeAdmin(boss, 'SUPER_ADMIN');
   await giveRole(owner, 'SUPER_ADMIN');
@@ -81,8 +81,13 @@ try {
     assert.equal((await open(boss, 'support')).status, 200);
     assert.ok(!(await ids(boss)).includes('feedback_new'));
     assert.ok((await ids(boss)).includes('denied_24h'));
-    assert.equal((await open(boss, 'audit')).status, 200);
-    assert.ok(!(await ids(boss)).includes('denied_24h'));
+    // Suites running at the same time add refused actions of their own, so allow a few tries.
+    let cleared = false;
+    for (let i = 0; i < 5 && !cleared; i++) {
+      assert.equal((await open(boss, 'audit')).status, 200);
+      cleared = !(await ids(boss)).includes('denied_24h');
+    }
+    assert.ok(cleared);
     assert.ok((await ids(fresh)).includes('feedback_new'), 'another admin still sees it');
     assert.equal((await open(fresh, 'audit')).status, 403);
     assert.equal((await open(boss, 'constructor')).status, 400);
@@ -90,6 +95,38 @@ try {
     await refused();
     assert.ok((await ids(boss)).includes('feedback_new') && (await ids(boss)).includes('denied_24h'));
     await sql`DELETE FROM feedback WHERE submitter_id = ${plain.id}`;
+  });
+  await t('each role opens what its job needs, and reading never allows deciding', async () => {
+    await Promise.all([makeAdmin(manager, 'ADMIN'), makeAdmin(support, 'SUPPORT_ADMIN'), makeAdmin(security, 'SECURITY_ADMIN'), makeAdmin(billing, 'BILLING_ADMIN')]);
+    const none = 'x'.repeat(4);
+    const ids = { app: `oap_${'0'.repeat(20)}`, crp: `crp_${'0'.repeat(20)}`, ntf: `ntf_${'0'.repeat(20)}`, xfb: `xfb_${'0'.repeat(20)}` };
+    // Who may use each endpoint. The super admin always may.
+    const rules: Array<[string, string, User[]]> = [
+      ['GET', '/overview', [manager, support, security, billing]],
+      ['GET', '/announcements', [manager, support, security, billing]],
+      ['GET', '/organization-requests', [manager, support]],
+      ['GET', '/experience', [manager, support]],
+      ['GET', '/experience/summary', [manager, support]],
+      ['GET', '/community/reports', [manager, support, security]],
+      ['GET', '/settings', [manager, security, billing]],
+      ['GET', '/billing/overview', [manager, billing]],
+      ['POST', '/announcements', []],
+      ['DELETE', `/announcements/${ids.ntf}`, []],
+      ['PATCH', `/experience/${ids.xfb}`, []],
+      ['POST', `/organization-requests/${ids.app}/decision`, [manager]],
+      ['GET', `/organization-requests/${ids.app}/documents/${none}`, [manager]],
+      ['POST', `/community/reports/${ids.crp}/review`, [security]],
+      ['GET', `/community/reports/${ids.crp}/evidence/0`, [security]],
+      ['PUT', '/settings/upload_max_mb', []],
+      ['GET', '/admins', []],
+    ];
+    // Allowed calls carry an empty body or an unknown id, so nothing is changed.
+    const wrong: string[] = [];
+    for (const [method, path, allowed] of rules) {
+      const got = await Promise.all([boss, manager, support, security, billing].map(async (u) => ({ u, status: (await call(u, method, `/api/admin${path}`, method === 'GET' ? undefined : {})).status })));
+      for (const { u, status } of got) if ((status !== 403) !== (u === boss || allowed.includes(u))) wrong.push(`${method} ${path} ${u.id}: ${status}`);
+    }
+    assert.deepEqual(wrong, []);
   });
   await t('removing the role deletes the sign-in; a new role starts fresh', async () => {
     const entry = (await call(boss, 'GET', '/api/admin/admins')).json.admins.find((a: { userId: string }) => a.userId === fresh.id);

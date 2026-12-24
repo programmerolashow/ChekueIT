@@ -7,7 +7,7 @@
  *   POST /api/data/experience/result/asked   closed that question without answering
  *   POST /api/data/experience/prompt   the rating question was shown, or answered with "Not Now"
  *
- * Reading everyone's feedback is in adminRoutes.ts (support.read).
+ * Reading everyone's feedback is in adminRoutes.ts (user_feedback.read).
  */
 import { Hono } from 'hono';
 import { looksSecret, parseFeedback } from '../shared/experienceFeedback.ts';
