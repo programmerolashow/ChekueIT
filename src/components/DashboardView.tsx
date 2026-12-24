@@ -75,7 +75,6 @@ function useChartTokens(isDark: boolean) {
 export function DashboardView({
   records,
   role,
-  isSignedIn,
   authToken,
   isDark,
   bulkJobs,
@@ -84,11 +83,9 @@ export function DashboardView({
   onSelectReport,
   onSaveReport,
   onStartBulkDocumentUpload,
-  onSignIn,
 }: {
   records: UnifiedVerificationRecord[];
   role: UserRole;
-  isSignedIn: boolean;
   authToken: string | null;
   isDark: boolean;
   bulkJobs: BulkVerificationJob[];
@@ -97,7 +94,6 @@ export function DashboardView({
   onSelectReport: (record: UnifiedVerificationRecord) => void;
   onSaveReport: SaveReportFn;
   onStartBulkDocumentUpload: (files: File[], options?: DocumentContext) => void;
-  onSignIn: () => void;
 }) {
   const stats = useMemo(() => {
     const weekAgo = Date.now() - 7 * 86400_000;
@@ -123,23 +119,9 @@ export function DashboardView({
       <PageHeader
         title="Overview"
         description={
-          isSignedIn
-            ? `Verification activity for your ${role === 'business' ? 'organisation' : role === 'admin' ? 'platform' : 'account'}.`
-            : 'Check documents, QR codes and links for fraud before you trust them.'
+          `Verification activity for your ${role === 'business' ? 'organisation' : role === 'admin' ? 'platform' : 'account'}.`
         }
       />
-
-      {!isSignedIn && (
-        <Card className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 bg-brand-soft border-brand/30">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-ink">You're in guest mode</p>
-            <p className="text-[13px] text-ink-muted mt-0.5">Your last 30 checks stay in this browser only. Sign in to keep history across devices and share reports.</p>
-          </div>
-          <Button variant="primary" icon={LogIn} onClick={onSignIn} className="shrink-0">
-            Sign in
-          </Button>
-        </Card>
-      )}
 
       <QuickActions onNavigate={onNavigate} />
 
@@ -164,7 +146,7 @@ export function DashboardView({
         <TrendChart records={records} isDark={isDark} />
       </div>
 
-      <RecentActivity records={records} isSignedIn={isSignedIn} onSelectReport={onSelectReport} onNavigate={onNavigate} />
+      <RecentActivity records={records} onSelectReport={onSelectReport} onNavigate={onNavigate} />
     </div>
   );
 }
@@ -432,12 +414,10 @@ function TrendTooltip({
 
 function RecentActivity({
   records,
-  isSignedIn,
   onSelectReport,
   onNavigate,
 }: {
   records: UnifiedVerificationRecord[];
-  isSignedIn: boolean;
   onSelectReport: (r: UnifiedVerificationRecord) => void;
   onNavigate: (p: NavPage) => void;
 }) {
@@ -447,7 +427,7 @@ function RecentActivity({
       <div className="p-4 sm:p-5">
         <CardHeader
           title="Recent activity"
-          description={isSignedIn ? 'Synced to your account' : 'Stored in this browser only'}
+          description="Saved to your account"
           action={
             records.length > 0 ? (
               <Button size="sm" variant="ghost" iconRight={ChevronRight} onClick={() => onNavigate('history')}>

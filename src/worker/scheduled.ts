@@ -4,10 +4,12 @@
  * - runs queued async document jobs and fails jobs stuck past their timeout;
  * - every 15 minutes, records service health for /status;
  * - prunes expired idempotency keys and old health rows;
+ * - hourly, deletes reports past their owner's retention period, after a week's notice;
  * - every 5 minutes, runs the billing cycle (renewals, cancellations, expiries).
  */
 import { db, isDbConfigured } from '../server/db.ts';
 import { recordServiceHealth } from '../server/serviceHealth.ts';
+import { deleteExpiredReports, warnBeforeDeletion } from '../server/retention.ts';
 import { processDueDeliveries } from '../server/webhooks.ts';
 import { processQueuedJobs } from './publicApi.ts';
 import { runBillingCycle } from '../server/billing/service.ts';
@@ -35,6 +37,12 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
   if (now.getUTCMinutes() === 0) {
     tasks.push(sql`DELETE FROM api_idempotency WHERE created_at < now() - interval '24 hours'`);
     tasks.push(sql`DELETE FROM service_checks WHERE checked_at < now() - interval '90 days'`);
+    tasks.push(warnBeforeDeletion());
+    tasks.push(
+      deleteExpiredReports().then((n) => {
+        if (n.reports || n.agreements) console.log('[cron] retention:', JSON.stringify(n));
+      })
+    );
   }
   const results = await Promise.allSettled(tasks);
   for (const r of results) if (r.status === 'rejected') console.error('[cron] task failed:', r.reason);

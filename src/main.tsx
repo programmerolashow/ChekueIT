@@ -9,6 +9,11 @@ import { mountInstallBanner } from './components/shell/InstallBanner';
 captureShareTarget();
 registerServiceWorker();
 captureInstallPrompt();
+try {
+  localStorage.removeItem('chekueit_guest_verifications_v1'); // left by the removed guest mode
+} catch {
+  // storage blocked
+}
 // The developer portal and status page are reference pages; don't nag there.
 if (!isPortalPath(window.location.pathname)) mountInstallBanner();
 

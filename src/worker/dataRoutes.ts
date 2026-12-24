@@ -29,6 +29,7 @@ import { publicOrigin } from '../server/config.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { listNotifications, markSeen } from '../server/notifications.ts';
 import { appUsageFor, teamUsageFor } from '../server/usage.ts';
+import { reportsOlderThan } from '../server/retention.ts';
 import { LOCKED_STATUSES } from '../server/org.ts';
 
 type Role = 'user' | 'business' | 'admin';
@@ -475,6 +476,13 @@ data.get('/me/usage', requireUser, async (c) => {
   const me = c.get('caller')!;
   const [usage, team] = await Promise.all([appUsageFor(me.uid), teamUsageFor(me.uid)]);
   return c.json({ ...usage, team, unlimited: usage.limit === null || me.adminRole !== null });
+});
+
+/** Asked before someone shortens how long their reports are kept. */
+data.get('/me/reports-older-than', requireUser, async (c) => {
+  const days = Number(c.req.query('days'));
+  if (!Number.isInteger(days) || days < 1 || days > 3650) return c.json({ error: 'days must be 1-3650.' }, 400);
+  return c.json({ count: await reportsOlderThan(c.get('caller')!.uid, days) });
 });
 
 data.post('/me/developer', requireUser, async (c) => {

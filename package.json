@@ -27,6 +27,7 @@
     "test:agreements": "tsx scripts/agreements-test.mts",
     "test:issuer": "tsx scripts/issuer-test.mts",
     "test:org": "tsx scripts/org-test.mts",
+    "test:retention": "tsx scripts/retention-test.mts",
     "test:developer": "tsx scripts/developer-test.mts",
     "test:identity": "tsx scripts/identity-test.mts",
     "test:qr": "tsx scripts/qr-payload-test.mts",

@@ -153,6 +153,8 @@ Source in `extensions/browser-guard/`; linking page at `#/extension`.
 
 Past checks with the full detail of each signed report, PDF export, and shareable report links.
 
+Reports are kept for the period chosen in Settings (90 days by default). An hourly job deletes older ones, after an in-app notice a week before (`src/server/retention.ts`).
+
 ### Organisations and institutions (`#/organization`)
 
 Organisations go through admin review before they can issue documents. Institutions open on issuing, businesses on checking.
@@ -350,6 +352,7 @@ npm run test:billing         # plans and billing
 npm run test:org             # organisation workspace and certificate check (uses the database in .env)
 npm run test:developer       # developer dashboard details and alerts (uses the database in .env)
 npm run test:email           # email templates
+npm run test:retention       # report retention (uses the database in .env)
 ```
 
 The engine tests are deterministic and need no network or AI key.

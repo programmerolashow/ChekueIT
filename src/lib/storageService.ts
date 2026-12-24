@@ -9,7 +9,6 @@ import type {
 import { getAuthToken, getGoogleAccessToken, type AppUser } from './auth';
 import type { AdminRole } from './adminApi';
 
-const GUEST_STORAGE_KEY = 'chekueit_guest_verifications_v1';
 
 export interface UserProfileDoc {
   uid: string;
@@ -63,38 +62,6 @@ export interface AuditLogDoc {
   targetId: string;
   details: string;
   createdAtIso: string;
-}
-
-export function loadGuestVerifications(): UnifiedVerificationRecord[] {
-  try {
-    const raw = localStorage.getItem(GUEST_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as UnifiedVerificationRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveGuestVerification(record: UnifiedVerificationRecord): UnifiedVerificationRecord[] {
-  const existing = loadGuestVerifications();
-  const updated = [record, ...existing].slice(0, 30);
-  try {
-    localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(updated));
-  } catch {
-    // ignore storage quota errors
-  }
-  return updated;
-}
-
-export function deleteGuestVerification(id: string): UnifiedVerificationRecord[] {
-  const updated = loadGuestVerifications().filter((r) => r.id !== id);
-  try {
-    localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(updated));
-  } catch {
-    // ignore
-  }
-  return updated;
 }
 
 /**
@@ -192,6 +159,10 @@ export async function updateUserProfileSettings(
   actorEmail?: string
 ): Promise<void> {
   await api('/me', { method: 'PATCH', body: { ...updates, audit: Boolean(actorEmail) } });
+}
+
+export async function countReportsOlderThan(days: number): Promise<number> {
+  return (await api<{ count: number }>(`/me/reports-older-than?days=${days}`)).count;
 }
 
 export async function writeAuditLog(params: {

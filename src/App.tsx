@@ -26,18 +26,17 @@ import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import { PhoneOverlay } from './components/onboarding/PhoneOverlay';
 import { NAV, canSee } from './components/shell/nav';
 import { NotificationBell } from './components/shell/NotificationBell';
-import { BottomTabBar, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
+import { SharedReportPage } from './components/SharedReportPage';
+import { Button } from './components/ui/primitives';
+import { BottomTabBar, LogoMark, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
 import { useHashRoute } from './lib/router';
 import { requestDocumentAnalysis, requestUrlAnalysis, waitingOutMinuteLimit } from './lib/analysisApi';
 import { processDocumentFile } from './lib/clientMedia';
 import { getCurrentSession, signInWithGoogle, signOutUser, type AppUser } from './lib/auth';
 import {
-  deleteGuestVerification,
   deleteVerificationFromFirestore,
   fetchSharedReport,
   fetchVerificationsFromFirestore,
-  loadGuestVerifications,
-  saveGuestVerification,
   saveVerificationToFirestore,
   syncUserProfile,
   writeAuditLog,
@@ -96,12 +95,12 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
-  /** True once the stored session has been checked, so guests aren't prompted mid-restore. */
+  /** True once the stored session has been checked, so nobody is sent away mid-restore. */
   const [authResolved, setAuthResolved] = useState(false);
   /** Settings → "Change account type" opens the onboarding wizard in its cancellable mode. */
   const [accountTypeChangeOpen, setAccountTypeChangeOpen] = useState(false);
 
-  const [records, setRecords] = useState<UnifiedVerificationRecord[]>(() => loadGuestVerifications());
+  const [records, setRecords] = useState<UnifiedVerificationRecord[]>([]);
   const [selectedReport, setSelectedReport] = useState<UnifiedVerificationRecord | null>(null);
   const [riskAlerts, setRiskAlerts] = useState<RiskAlertItem[]>([]);
   const [sharedReportLoading, setSharedReportLoading] = useState(false);
@@ -115,8 +114,8 @@ export default function App() {
     }
   });
 
-  const role: UserRole = profile ? profile.role : 'guest';
-  /** Server-computed account features; guests have none beyond the public checks. */
+  const role: UserRole = profile?.role ?? 'user';
+  /** Server-computed account features. */
   const features = useMemo<readonly string[]>(() => profile?.features ?? [], [profile]);
 
   useEffect(() => {
@@ -192,7 +191,7 @@ export default function App() {
       if (!session || !user) {
         setAuthToken(null);
         setProfile(null);
-        setRecords(loadGuestVerifications());
+        setRecords([]);
         return;
       }
 
@@ -272,7 +271,7 @@ export default function App() {
     setAuthUser(null);
     setAuthToken(null);
     setProfile(null);
-    setRecords(loadGuestVerifications());
+    setRecords([]);
     setSelectedReport(null);
     if (activePage === 'audit') {
       setActivePage('dashboard');
@@ -297,39 +296,19 @@ export default function App() {
       options?: { selectAfterSave?: boolean }
     ): Promise<UnifiedVerificationRecord> => {
       const shouldSelect = options?.selectAfterSave !== false;
-      if (authUser && profile) {
-        const saved = await saveVerificationToFirestore({
-          ownerUid: authUser.uid,
-          ownerEmail: profile.email,
-          orgId: profile.orgId,
-          type,
-          subjectTitle,
-          report,
-        });
-        setRecords((prev) => [saved, ...prev]);
-        if (shouldSelect) setSelectedReport(saved);
-        triggerRiskAlertIfNeeded(saved);
-        return saved;
-      }
-
-      const guestRecord: UnifiedVerificationRecord = {
-        id: `guest_${crypto.randomUUID().slice(0, 12)}`,
-        referenceId: report.referenceId,
-        ownerUid: 'guest',
+      if (!authUser || !profile) throw new Error('Sign in to run and save checks.');
+      const saved = await saveVerificationToFirestore({
+        ownerUid: authUser.uid,
+        ownerEmail: profile.email,
+        orgId: profile.orgId,
         type,
         subjectTitle,
-        riskScore: report.riskScore,
-        riskClassification: report.riskClassification,
-        verificationStatus: report.verificationStatus,
-        summary: report.summary,
-        reportPayload: report,
-        createdAtIso: report.timestamp,
-      };
-      const updated = saveGuestVerification(guestRecord);
-      setRecords(updated);
-      if (shouldSelect) setSelectedReport(guestRecord);
-      triggerRiskAlertIfNeeded(guestRecord);
-      return guestRecord;
+        report,
+      });
+      setRecords((prev) => [saved, ...prev]);
+      if (shouldSelect) setSelectedReport(saved);
+      triggerRiskAlertIfNeeded(saved);
+      return saved;
     },
     [authUser, profile, triggerRiskAlertIfNeeded]
   );
@@ -432,12 +411,8 @@ export default function App() {
   );
 
   const handleDeleteRecord = async (id: string) => {
-    if (authUser) {
-      await deleteVerificationFromFirestore(id);
-      setRecords((prev) => prev.filter((r) => r.id !== id));
-    } else {
-      setRecords(deleteGuestVerification(id));
-    }
+    await deleteVerificationFromFirestore(id);
+    setRecords((prev) => prev.filter((r) => r.id !== id));
     if (selectedReport?.id === id) {
       setSelectedReport(null);
     }
@@ -446,14 +421,6 @@ export default function App() {
   const handleSelectReport = (record: UnifiedVerificationRecord) => {
     setSelectedReport(record);
     setActivePage('reports');
-  };
-
-  const handleClearGuestCache = () => {
-    localStorage.removeItem('chekueit_guest_verifications_v1');
-    if (!authUser) {
-      setRecords([]);
-      setSelectedReport(null);
-    }
   };
 
   const onboardingRequired = profile?.onboarding?.required === true;
@@ -485,7 +452,7 @@ export default function App() {
   const activeNav = NAV[activePage];
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   const shellUser = {
-    displayName: profile?.displayName || authUser?.displayName || authUser?.email || 'Guest',
+    displayName: profile?.displayName || authUser?.displayName || authUser?.email || '',
     email: profile?.email || authUser?.email || null,
     role,
     signedIn: Boolean(authUser),
@@ -499,6 +466,30 @@ export default function App() {
     if (!authResolved || signedInButLoading) return;
     if (!canSee(activeNav, features)) setActivePage('dashboard', { replace: true });
   }, [activeNav, features, authResolved, authUser, profile, authError, setActivePage]);
+
+  // Without an account there is no app: only a shared report, or a moment's
+  // wait before the landing page (see the redirect above).
+  if (authResolved && !authUser && isShareView) {
+    return <SharedReportPage record={selectedReport} loading={sharedReportLoading} error={authError} onSignIn={handleSignIn} />;
+  }
+  if (!authUser || !profile) {
+    return (
+      <main className="min-h-dvh flex flex-col items-center justify-center gap-4 p-6 bg-canvas text-ink text-center">
+        <LogoMark className="size-10" />
+        {authUser && authError ? (
+          <>
+            <p role="alert" className="text-sm text-ink-muted max-w-md">{authError}</p>
+            <div className="flex gap-2">
+              <Button variant="primary" onClick={() => window.location.reload()}>Try again</Button>
+              <Button onClick={handleSignOut}>Sign out</Button>
+            </div>
+          </>
+        ) : (
+          <p role="status" className="text-sm text-ink-muted">Loading your account…</p>
+        )}
+      </main>
+    );
+  }
 
   return (
     <>
@@ -570,7 +561,6 @@ export default function App() {
               <DashboardView
                 records={records}
                 role={role}
-                isSignedIn={Boolean(authUser)}
                 authToken={authToken}
                 isDark={theme === 'dark'}
                 bulkJobs={bulkJobs}
@@ -579,7 +569,6 @@ export default function App() {
                 onSelectReport={handleSelectReport}
                 onSaveReport={(type, title, rep) => handleSaveReport(type, title, rep)}
                 onStartBulkDocumentUpload={handleStartBulkDocumentUpload}
-                onSignIn={handleSignIn}
               />
             )}
 
@@ -664,15 +653,13 @@ export default function App() {
 
             {activePage === 'billing' && <BillingView uid={authUser?.uid ?? null} />}
 
-            {activePage === 'settings' && (
+            {activePage === 'settings' && profile && (
               <SettingsView
                 profile={profile}
                 role={role}
                 theme={theme}
                 onThemeChange={setTheme}
                 onProfileUpdated={setProfile}
-                onClearGuestHistory={handleClearGuestCache}
-                onSignIn={handleSignIn}
                 onSignOut={handleSignOut}
                 onChangeAccountType={() => setAccountTypeChangeOpen(true)}
               />
