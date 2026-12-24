@@ -12,7 +12,7 @@ import {
   type DevWebhook,
   type ScopeInfo,
 } from '../lib/developerApi';
-import { fetchUserOrganizations, type OrganizationDoc } from '../lib/storageService';
+import { orgApi, type Org } from '../lib/orgApi';
 import type { UserRole } from '../types/security';
 import {
   AlertTriangle,
@@ -708,7 +708,7 @@ function CreateKeySheet({
   const [picked, setPicked] = useState<string[]>([]);
   const [expiry, setExpiry] = useState('');
   const [orgId, setOrgId] = useState('');
-  const [orgs, setOrgs] = useState<OrganizationDoc[]>([]);
+  const [orgs, setOrgs] = useState<Org[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -720,8 +720,9 @@ function CreateKeySheet({
     setOrgId('');
     setError(null);
     setPicked(scopes.map((s) => s.id));
-    fetchUserOrganizations(uid, 'user')
-      .then(setOrgs)
+    orgApi
+      .mine()
+      .then((all) => setOrgs(all.filter((o) => o.role === 'owner')))
       .catch(() => setOrgs([]));
   }, [open, uid, scopes]);
 

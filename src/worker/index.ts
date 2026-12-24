@@ -24,6 +24,7 @@ import { communityData, communityPublic } from './communityRoutes.ts';
 import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
 import { sentryTurn } from '../server/assistant/sentry.ts';
 import { extensionAuth, extensionData, extensionPublic } from './extensionRoutes.ts';
+import { orgData } from './orgRoutes.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
@@ -225,6 +226,7 @@ app.use('/data/*', apiLimit, bodyLimit);
 // Registered before /data so these handlers answer /data/agreements/*.
 app.route('/data/agreements', agreementsData);
 app.route('/data/issuer', issuerData);
+app.route('/data/org', orgData);
 app.route('/data/community', communityData);
 app.route('/data/assistant', assistantData);
 app.route('/data/extension', extensionData);

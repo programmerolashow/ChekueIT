@@ -29,6 +29,7 @@ import { publicOrigin } from '../server/config.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { listNotifications, markSeen } from '../server/notifications.ts';
 import { appUsageFor } from '../server/usage.ts';
+import { LOCKED_STATUSES } from '../server/org.ts';
 
 type Role = 'user' | 'business' | 'admin';
 /** isAdmin = platform-wide data access (SUPER_ADMIN / ADMIN). adminRole drives /api/admin permissions. */
@@ -387,12 +388,15 @@ data.post('/me/onboarding', requireUser, async (c) => {
     // An existing organisation this user owns, of the same category, is completed
     // in place (keeps its records and review status) instead of duplicated.
     const [existing] = await sql`
-      SELECT id, name, registration_number, verification_status FROM organizations
+      SELECT id, name, display_name, official_domain, registration_number, verification_status FROM organizations
       WHERE owner_id = ${me.uid} AND account_category = ${o.category} ORDER BY created_at LIMIT 1`;
-    if (existing && existing.verification_status === 'verified' &&
-        (existing.name !== o.legalName || (existing.registration_number && existing.registration_number !== o.registrationNumber))) {
+    if (existing && LOCKED_STATUSES.includes(String(existing.verification_status)) &&
+        (existing.name !== o.legalName ||
+          (existing.registration_number && existing.registration_number !== o.registrationNumber) ||
+          (existing.display_name && existing.display_name !== o.displayName) ||
+          (existing.official_domain && o.officialDomain && existing.official_domain !== o.officialDomain))) {
       return c.json({
-        error: 'This organisation is already verified. Its legal name and registration number can only be changed by ChekueIT support.',
+        error: 'ChekueIT has already reviewed this organisation. Its names, official domain and registration number can only be changed by ChekueIT support.',
         field: 'organization.legalName',
         code: 'verified_details_locked',
       }, 409);
@@ -592,7 +596,7 @@ data.get('/audit-logs', requireUser, async (c) => {
 
 // ─── Verifications ──────────────────────────────────────────────────────────
 
-function verificationOut(r: Record<string, unknown>) {
+export function verificationOut(r: Record<string, unknown>) {
   return {
     id: r.id,
     referenceId: r.reference_id,
@@ -720,9 +724,13 @@ export function orgOut(r: Record<string, unknown>) {
 data.get('/organizations', requireUser, requireFeature('organization'), async (c) => {
   const me = c.get('caller')!;
   const sql = db();
-  // Own organisations only; admins review everyone's in the Administration panel.
-  const rows = await sql`SELECT * FROM organizations WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 25`;
-  return c.json({ organizations: rows.map(orgOut) });
+  // Organisations the caller owns or belongs to; admins review everyone's in the Administration panel.
+  const rows = await sql`
+    SELECT o.*, CASE WHEN o.owner_id = ${me.uid} THEN 'owner' ELSE m.member_role END AS my_role
+    FROM organizations o LEFT JOIN organization_members m ON m.org_id = o.id AND m.user_id = ${me.uid}
+    WHERE o.owner_id = ${me.uid} OR m.user_id IS NOT NULL
+    ORDER BY (o.owner_id = ${me.uid}) DESC, o.created_at DESC LIMIT 25`;
+  return c.json({ organizations: rows.map((r) => ({ ...orgOut(r), role: r.my_role })) });
 });
 
 data.post('/organizations', requireUser, requireFeature('organization'), async (c) => {
@@ -758,100 +766,7 @@ data.post('/organizations', requireUser, requireFeature('organization'), async (
   return c.json({ organization: orgOut(rows[0]) });
 });
 
-async function orgAccess(orgId: string, me: Caller): Promise<{ member: boolean; owner: boolean }> {
-  if (me.isAdmin) return { member: true, owner: true };
-  const sql = db();
-  const rows = await sql`
-    SELECT o.owner_id, m.user_id FROM organizations o
-    LEFT JOIN organization_members m ON m.org_id = o.id AND m.user_id = ${me.uid}
-    WHERE o.id = ${orgId}`;
-  if (!rows.length) return { member: false, owner: false };
-  const owner = rows[0].owner_id === me.uid;
-  return { owner, member: owner || Boolean(rows[0].user_id) };
-}
-
-function recordOut(r: Record<string, unknown>) {
-  return {
-    id: r.id,
-    orgId: r.org_id,
-    referenceNumber: r.reference_number,
-    sha256Hash: r.sha256_hash,
-    documentCategory: r.document_category,
-    recipientName: r.recipient_name,
-    issuedDate: r.issued_date,
-    status: r.status,
-    createdByUid: r.created_by,
-    createdAtIso: iso(r.created_at),
-  };
-}
-
-data.get('/organizations/:orgId/records', requireUser, requireFeature('organization'), async (c) => {
-  const me = c.get('caller')!;
-  const orgId = c.req.param('orgId');
-  if (!ID.test(orgId)) return c.json({ error: 'Invalid id.' }, 400);
-  if (!(await orgAccess(orgId, me)).member) return c.json({ error: 'Forbidden.' }, 403);
-  const sql = db();
-  const rows = await sql`SELECT * FROM authoritative_records WHERE org_id = ${orgId} AND created_by = ${me.uid}
-                ORDER BY created_at DESC LIMIT 100`;
-  return c.json({ records: rows.map(recordOut) });
-});
-
-data.post('/organizations/:orgId/records', requireUser, requireFeature('organization'), async (c) => {
-  const me = c.get('caller')!;
-  const orgId = c.req.param('orgId');
-  if (!ID.test(orgId)) return c.json({ error: 'Invalid id.' }, 400);
-  if (!(await orgAccess(orgId, me)).member) return c.json({ error: 'Forbidden.' }, 403);
-  {
-    const sqlCheck = db();
-    const [org] = await sqlCheck`SELECT verification_status FROM organizations WHERE id = ${orgId}`;
-    if (org?.verification_status !== 'verified') {
-      return c.json(
-        { error: 'This organisation has not been verified by ChekueIT yet. Records can be registered once verification is approved.' },
-        403
-      );
-    }
-  }
-  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-  const ref = str(b.referenceNumber, 128);
-  const hash = str(b.sha256Hash, 64).toLowerCase();
-  const cat = str(b.documentCategory, 100);
-  const recipient = str(b.recipientName, 140);
-  const issued = str(b.issuedDate, 40);
-  if (!len(ref, 2, 128) || !HASH.test(hash) || !len(cat, 2, 100) || !recipient || !len(issued, 4, 40)) {
-    return c.json({ error: 'Record fields are invalid (SHA-256 must be 64 hex characters).' }, 400);
-  }
-  const id = makeId('rec');
-  const sql = db();
-  const [row] = await sql`
-    INSERT INTO authoritative_records (id, org_id, reference_number, sha256_hash, document_category,
-      recipient_name, issued_date, created_by)
-    VALUES (${id}, ${orgId}, ${ref}, ${hash}, ${cat}, ${recipient}, ${issued}, ${me.uid})
-    ON CONFLICT (org_id, sha256_hash) DO NOTHING RETURNING *`;
-  if (!row) return c.json({ error: 'This document hash is already registered for this organisation.' }, 409);
-  await audit(me, 'AUTHORITATIVE_RECORD_REGISTERED', 'authoritativeRecord', id, `Registered authoritative ${cat} (${ref}).`);
-  return c.json({ record: recordOut(row) });
-});
-
-data.patch('/organizations/:orgId/records/:recordId', requireUser, requireFeature('organization'), async (c) => {
-  const me = c.get('caller')!;
-  const { orgId, recordId } = c.req.param();
-  if (!ID.test(orgId) || !ID.test(recordId)) return c.json({ error: 'Invalid id.' }, 400);
-  if (!(await orgAccess(orgId, me)).owner) return c.json({ error: 'Only the organization owner can change records.' }, 403);
-  const b = (await c.req.json().catch(() => ({}))) as { status?: string };
-  if (b.status !== 'active' && b.status !== 'revoked') return c.json({ error: 'Invalid status.' }, 400);
-  const sql = db();
-  const rows = await sql`UPDATE authoritative_records SET status = ${b.status}
-    WHERE id = ${recordId} AND org_id = ${orgId} RETURNING reference_number`;
-  if (!rows.length) return c.json({ error: 'Not found.' }, 404);
-  await audit(
-    me,
-    b.status === 'revoked' ? 'AUTHORITATIVE_RECORD_REVOKED' : 'AUTHORITATIVE_RECORD_RESTORED',
-    'authoritativeRecord',
-    recordId,
-    `${b.status === 'revoked' ? 'Revoked' : 'Restored'} authoritative record ${rows[0].reference_number} in org ${orgId}.`
-  );
-  return c.json({ ok: true });
-});
+// Issued documents, team, settings, activity and batches: orgRoutes.ts.
 
 // ─── Developer API keys ─────────────────────────────────────────────────────
 // Keys belong to a user, optionally on behalf of an organisation they own.

@@ -49,28 +49,28 @@ records, issuer profiles with signing keys and activity, and a bulk check of up 
 
 ### Fix first
 
-- [ ] **Team members cannot use the portal.** Owner, analyst and viewer roles exist, but nobody can be invited,
+- [x] **Team members cannot use the portal.** Owner, analyst and viewer roles exist, but nobody can be invited,
       and `GET /organizations` returns only organizations the caller owns.
-- [ ] **Viewers could register official documents.** `POST /organizations/:orgId/records` checks membership, not
+- [x] **Viewers could register official documents.** `POST /organizations/:orgId/records` checks membership, not
       role. Must be fixed before invites ship.
-- [ ] **Older records become unreachable.** The page shows only the caller's own latest 100 records, with no
+- [x] **Older records become unreachable.** The page shows only the caller's own latest 100 records, with no
       search or paging, so an older one cannot be found and revoked.
-- [ ] **Revoking a record is too easy.** One click, no confirmation or reason, and a failure shows no error.
+- [x] **Revoking a record is too easy.** One click, no confirmation or reason, and a failure shows no error.
 
 ### First: make it usable for a real school or company
 
-- [ ] **Team invites and roles** (medium, both). Include member removal and an organization activity log.
+- [x] **Team invites and roles** (medium, both). Include member removal and an organization activity log.
       _Needs a decision:_ plans belong to a person, not an organization. Should members share the owner's
       monthly checks (recommended) or use their own?
-- [ ] **Records manager** (small to medium, institution). Search, filters, export, and revocation with a reason.
+- [x] **Records manager** (small to medium, institution). Search, filters, export, and revocation with a reason.
 
 ### Second
 
-- [ ] **Bulk record upload** (medium, institution). Many files or a CSV. Records are added one at a time today.
+- [x] **Bulk record upload** (medium, institution). Many files or a CSV. Records are added one at a time today.
 
 ### Third
 
-- [ ] **Separate home pages** (medium, both). Issuing for institutions, checking for businesses. Move "Register
+- [x] **Separate home pages** (medium, both). Issuing for institutions, checking for businesses. Move "Register
       New Organization" off the main view.
 
 ### Then
@@ -91,7 +91,7 @@ documents, then developer pages, then public issuer and certificate pages.
 
 ### Shared
 
-- [ ] **Must: a web address for each section.** Dashboard tabs cannot be linked to, and a refresh resets them.
+- [x] **Must: a web address for each section.** Dashboard tabs cannot be linked to, and a refresh resets them.
 - [x] **Must: Terms and Privacy pages.** Drafts need a lawyer's review (including Nigeria's NDPA).
 
 ### Developer portal
@@ -106,19 +106,19 @@ documents, then developer pages, then public issuer and certificate pages.
 
 ### Organization portal (business)
 
-- [ ] **Must: Organization home.** Status, recent activity, next steps.
-- [ ] **Must: Team.** Invite, remove and set roles.
-- [ ] **Must: Organization settings.** Edit details and reply to a reviewer.
-- [ ] **Should: Shared checks.** The whole team's results.
-- [ ] **Should: Activity log.** Who did what in the organization.
-- [ ] **Should: Bulk jobs.** Upload, progress, past batches, export.
+- [x] **Must: Organization home.** Status, recent activity, next steps.
+- [x] **Must: Team.** Invite, remove and set roles.
+- [x] **Must: Organization settings.** Edit details and reply to a reviewer.
+- [x] **Should: Shared checks.** The whole team's results.
+- [x] **Should: Activity log.** Who did what in the organization.
+- [x] **Should: Bulk jobs.** Upload, progress, past batches, export.
 - [ ] Later: Case queue. Assign and approve checks.
 
 ### Institution portal
 
-- [ ] **Must: Issued documents.** Full list with search, filters and export.
-- [ ] **Must: Document details.** One record, its history, and revocation with a reason.
-- [ ] **Must: Bulk import.** CSV or many files, with an error report.
+- [x] **Must: Issued documents.** Full list with search, filters and export.
+- [x] **Must: Document details.** One record, its history, and revocation with a reason.
+- [x] **Must: Bulk import.** CSV or many files, with an error report.
 - [ ] **Should: Public issuer page.** Confirms an institution is verified.
 - [ ] **Should: Public certificate check.** By reference or QR code, showing minimal personal data.
 - [ ] **Should: QR code creator.** Signed codes for certificates.

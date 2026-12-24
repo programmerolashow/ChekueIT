@@ -583,18 +583,20 @@ admin.get('/organizations/:id', can('organisations.read'), async (c) => {
   const sql = db();
   const [o] = await sql`SELECT o.*, u.email AS owner_email FROM organizations o LEFT JOIN app_users u ON u.id = o.owner_id WHERE o.id = ${id}`;
   if (!o) return c.json({ error: 'Organisation not found.' }, 404);
-  const [members, records, history, reps, inst] = await Promise.all([
+  const [members, records, history, reps, inst, replies] = await Promise.all([
     sql`SELECT user_id, email, member_role, added_at FROM organization_members WHERE org_id = ${id} ORDER BY added_at`,
     sql`SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'revoked')::int AS revoked FROM authoritative_records WHERE org_id = ${id}`,
     sql`SELECT action, actor_email, actor_role, reason, metadata, result, created_at FROM admin_audit_logs
         WHERE target_type = 'organization' AND target_id = ${id} ORDER BY created_at DESC LIMIT 20`,
     sql`SELECT full_name, job_title, email, phone FROM organization_representatives WHERE org_id = ${id}`,
     sql`SELECT category, accreditation_number, accreditation_authority, official_email_domain FROM institution_profiles WHERE org_id = ${id}`,
+    sql`SELECT id, message, created_at FROM organization_review_replies WHERE org_id = ${id} ORDER BY created_at DESC LIMIT 20`,
   ]);
   return c.json({
     organization: { ...orgOut(o), ownerEmail: o.owner_email ?? null },
     members: members.map((m) => ({ userId: m.user_id, email: m.email, memberRole: m.member_role, addedAtIso: iso(m.added_at) })),
     records: records[0],
+    replies: replies.map((r) => ({ id: String(r.id), message: r.message, createdAtIso: iso(r.created_at) })),
     reviewHistory: history.map((h) => ({ ...h, createdAtIso: iso(h.created_at), created_at: undefined })),
     representative: reps[0]
       ? { fullName: reps[0].full_name, jobTitle: reps[0].job_title, email: reps[0].email, phone: reps[0].phone }

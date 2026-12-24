@@ -1,0 +1,158 @@
+import { useState, type FormEvent } from 'react';
+import { orgApi, orgError, type Org } from '../../lib/orgApi';
+import { AlertCircle, CheckCircle2, Plus, Send } from '../ui/icons';
+import { Badge, Button, Card, CardHeader, ConfirmDialog, Field, Input, Notice, Select, Sheet } from '../ui/primitives';
+import { LoadGate, ROLE_TEXT, day, useLoad } from './shared';
+
+const ROLE_HELP = [
+  ['Owner', 'Everything, including the team, settings and revoking documents.'],
+  ['Analyst', 'Registers documents and runs link batches.'],
+  ['Viewer', 'Sees everything but cannot change it.'],
+] as const;
+
+export function TeamTab({ org, onLeft }: { org: Org; onLeft: () => void }) {
+  const { data, error, reload } = useLoad(() => orgApi.team(org.id), [org.id]);
+  const [inviting, setInviting] = useState(false);
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState('analyst');
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'low' | 'critical'; text: string } | null>(null);
+  const [remove, setRemove] = useState<{ userId: string; email: string; self: boolean } | null>(null);
+
+  if (!data) return <LoadGate error={error} onRetry={reload} />;
+  const isOwner = data.role === 'owner';
+
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      await fn();
+      setNotice({ tone: 'low', text: done });
+      reload();
+      return true;
+    } catch (e) {
+      setNotice({ tone: 'critical', text: orgError(e) });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const invite = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setFormError(null);
+    try {
+      const r = await orgApi.invite(org.id, { email: email.trim(), role });
+      setNotice({
+        tone: 'low',
+        text: r.emailSent
+          ? `Invite sent to ${email.trim()}.`
+          : `Invite created, but no email could be sent. Ask ${email.trim()} to sign in to ChekueIT with that address; the invite is waiting there.`,
+      });
+      setInviting(false);
+      setEmail('');
+      reload();
+    } catch (err) {
+      setFormError(orgError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {notice && <Notice tone={notice.tone} icon={notice.tone === 'low' ? CheckCircle2 : AlertCircle}>{notice.text}</Notice>}
+      <Card>
+        <CardHeader
+          title="Team"
+          description={`${data.members.length} of up to ${data.limit} people. Each person uses their own plan's checks.`}
+          action={isOwner && <Button variant="primary" size="sm" icon={Plus} onClick={() => { setFormError(null); setInviting(true); }}>Invite</Button>}
+        />
+        <ul className="mt-3 divide-y divide-line">
+          {data.members.map((m) => {
+            const self = m.userId === data.myUserId;
+            return (
+              <li key={m.userId} className="py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="min-w-0 flex-1 basis-48">
+                  <p className="text-sm font-medium text-ink wrap-anywhere">{m.name ?? m.email}{self && <span className="text-ink-faint font-normal"> (you)</span>}</p>
+                  <p className="text-xs text-ink-muted wrap-anywhere">{m.email} · joined {day(m.addedAtIso)}{m.sharesChecks ? ' · shares checks' : ''}</p>
+                </div>
+                {isOwner && m.role !== 'owner' ? (
+                  <div className="w-32">
+                    <Select aria-label={`Role of ${m.email}`} value={m.role} disabled={busy} onChange={(e) => void act(() => orgApi.setRole(org.id, m.userId, e.target.value), `${m.email} is now ${e.target.value === 'analyst' ? 'an analyst' : 'a viewer'}.`)}>
+                      <option value="analyst">Analyst</option>
+                      <option value="viewer">Viewer</option>
+                    </Select>
+                  </div>
+                ) : (
+                  <Badge tone={m.role === 'owner' ? 'brand' : 'neutral'}>{ROLE_TEXT[m.role]}</Badge>
+                )}
+                {m.role !== 'owner' && (isOwner || self) && (
+                  <Button size="sm" variant="ghost" onClick={() => setRemove({ userId: m.userId, email: m.email, self })}>{self ? 'Leave' : 'Remove'}</Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+
+      {data.invites.length > 0 && (
+        <Card>
+          <CardHeader title="Waiting for an answer" />
+          <ul className="mt-3 divide-y divide-line">
+            {data.invites.map((i) => (
+              <li key={i.id} className="py-3 flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm text-ink wrap-anywhere">{i.email}</p>
+                  <p className="text-xs text-ink-muted">{ROLE_TEXT[i.role]} · expires {day(i.expiresAtIso)}</p>
+                </div>
+                {isOwner && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => orgApi.cancelInvite(org.id, i.id), `Invite for ${i.email} cancelled.`)}>Cancel invite</Button>}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader title="What each role can do" />
+        <dl className="mt-3 space-y-2 text-[13px]">
+          {ROLE_HELP.map(([name, text]) => (
+            <div key={name} className="flex gap-3"><dt className="w-16 shrink-0 font-medium text-ink">{name}</dt><dd className="text-ink-muted">{text}</dd></div>
+          ))}
+        </dl>
+      </Card>
+
+      <Sheet open={inviting} onClose={() => setInviting(false)} title="Invite someone" description="They join after signing in with this email address.">
+        <form onSubmit={invite} className="space-y-4">
+          <Field label="Email address" htmlFor="inv-email">
+            <Input id="inv-email" type="email" required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+          <Field label="Role" htmlFor="inv-role" hint={role === 'analyst' ? ROLE_HELP[1][1] : ROLE_HELP[2][1]}>
+            <Select id="inv-role" value={role} onChange={(e) => setRole(e.target.value)}>
+              <option value="analyst">Analyst</option>
+              <option value="viewer">Viewer</option>
+            </Select>
+          </Field>
+          {formError && <Notice tone="critical" icon={AlertCircle}>{formError}</Notice>}
+          <Button type="submit" variant="primary" icon={Send} loading={busy} block>Send invite</Button>
+        </form>
+      </Sheet>
+      <ConfirmDialog
+        open={remove !== null}
+        title={remove?.self ? 'Leave this organisation?' : `Remove ${remove?.email}?`}
+        description={remove?.self ? 'You will lose access straight away. The owner can invite you again.' : 'They lose access straight away. Documents they registered stay.'}
+        confirmLabel={remove?.self ? 'Leave' : 'Remove'}
+        busy={busy}
+        onCancel={() => setRemove(null)}
+        onConfirm={async () => {
+          const r = remove!;
+          const ok = await act(() => orgApi.removeMember(org.id, r.userId), r.self ? 'You left the organisation.' : `${r.email} was removed.`);
+          setRemove(null);
+          if (ok && r.self) onLeft();
+        }}
+      />
+    </div>
+  );
+}

@@ -1363,6 +1363,7 @@ function OrgApplication({ org }: { org: AdminOrg }) {
   const [detail, setDetail] = useState<{
     representative: { fullName: string; jobTitle: string; email: string; phone: string } | null;
     institution: { category: string; accreditationNumber: string | null; accreditationAuthority: string | null; officialEmailDomain: string | null } | null;
+    replies: Array<{ id: string; message: string; createdAtIso: string }>;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const toggle = () => {
@@ -1399,6 +1400,19 @@ function OrgApplication({ org }: { org: AdminOrg }) {
               <Row k="Representative" v={detail.representative ? `${detail.representative.fullName}, ${detail.representative.jobTitle}` : '—'} />
               <Row k="Representative contact" v={<span className="wrap-anywhere">{detail.representative ? `${detail.representative.email} · ${detail.representative.phone}` : '—'}</span>} />
             </dl>
+          )}
+          {detail && detail.replies.length > 0 && (
+            <div>
+              <p className="font-medium text-ink">Replies from the organisation</p>
+              <ul className="mt-1 space-y-2">
+                {detail.replies.map((r) => (
+                  <li key={r.id}>
+                    <p className="text-ink wrap-anywhere whitespace-pre-line">{r.message}</p>
+                    <p className="text-xs text-ink-faint">{when(r.createdAtIso)}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           <p className="text-ink-faint">Supporting documents can't be uploaded yet; ask for them through "Request info" if needed.</p>
         </div>
