@@ -1520,6 +1520,8 @@ const TEAM: TeamMember[] = [
     headline: 'Web Developer',
     links: [
       { label: 'LinkedIn', href: 'https://www.linkedin.com/in/abdulhakeem-abdulraheem-321a7642b' },
+      { label: 'GitHub', href: 'https://github.com/keemdev123' },
+      { label: 'X (Twitter)', href: 'https://x.com/dev_keem' },
       { label: 'Email', href: 'mailto:abdulhakeemabdulraheem258@gmail.com' },
     ],
     mark: ['bg-risk-low', 'bg-risk-low/60'],
