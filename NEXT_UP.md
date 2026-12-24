@@ -39,3 +39,45 @@ Main gap: the public API offers less than the app can do.
 ### Not now
 
 More SDK languages, OAuth apps, a developer forum and GraphQL. They add upkeep before there is demand.
+
+## Organization portal (business and institution accounts)
+
+Suggested on 2026-12-24 from a read of the code (the live pages were not walked through).
+
+Business and institution accounts share one Organization page: profile and review status, issued-document
+records, issuer profiles with signing keys and activity, and a bulk check of up to 10 links.
+
+### Fix first
+
+- [ ] **Team members cannot use the portal.** Owner, analyst and viewer roles exist, but nobody can be invited,
+      and `GET /organizations` returns only organizations the caller owns.
+- [ ] **Viewers could register official documents.** `POST /organizations/:orgId/records` checks membership, not
+      role. Must be fixed before invites ship.
+- [ ] **Older records become unreachable.** The page shows only the caller's own latest 100 records, with no
+      search or paging, so an older one cannot be found and revoked.
+- [ ] **Revoking a record is too easy.** One click, no confirmation or reason, and a failure shows no error.
+
+### First: make it usable for a real school or company
+
+- [ ] **Team invites and roles** (medium, both). Include member removal and an organization activity log.
+      _Needs a decision:_ plans belong to a person, not an organization. Should members share the owner's
+      monthly checks (recommended) or use their own?
+- [ ] **Records manager** (small to medium, institution). Search, filters, export, and revocation with a reason.
+
+### Second
+
+- [ ] **Bulk record upload** (medium, institution). Many files or a CSV. Records are added one at a time today.
+
+### Third
+
+- [ ] **Separate home pages** (medium, both). Issuing for institutions, checking for businesses. Move "Register
+      New Organization" off the main view.
+
+### Then
+
+- [ ] **Domain ownership proof** (small to medium, both). A DNS record check, to speed up manual reviews.
+- [ ] **Ready-made QR codes for certificates** (medium to large, institution). Issuers can register signing keys,
+      but the portal has no tool to create the codes.
+- [ ] **Bulk document checks** (medium to large, business). For HR and customer onboarding.
+- [ ] **Shared case queue** (large, business). Assign, comment on, and approve or reject checked documents.
+      Depends on team invites.
