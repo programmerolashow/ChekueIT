@@ -26,6 +26,7 @@ export function OrgRequestsTab({ can, currentUid }: { can: (p: string) => boolea
   const { data, error, loading, reload } = useLoad(() => adminOrgRequestApi.list({ ...f, limit: 25, offset }), [f, offset]);
   return (
     <div className="space-y-4">
+      {!can('organisations.review') && <Notice tone="neutral" icon={AlertCircle}>Read-only: admins and super admins decide these requests. Files and internal notes are only for them.</Notice>}
       <Card>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Field label="Search" htmlFor="req-q"><Input id="req-q" leadingIcon={Search} placeholder="Name, email or reference" value={typed} onChange={(e) => setTyped(e.target.value)} /></Field>
@@ -117,7 +118,8 @@ function RequestSheet({ id, can, currentUid, onClose }: { id: string; can: (p: s
 
   const own = r?.userId === currentUid;
   const mayApprove = !!r && can('organisations.approve') && (!isInstitutionCategory(r.category) || can('institutions.manage'));
-  const actions: RequestDecision[] = !r || own ? [] : r.status === 'pending_review' ? ['start_review', 'request_info', 'reject', 'approve'] : r.status === 'under_review' ? ['request_info', 'reject', 'approve'] : r.status === 'more_info_required' ? ['reject'] : [];
+  const reviewer = can('organisations.review');
+  const actions: RequestDecision[] = !r || own || !reviewer ? [] : r.status === 'pending_review' ? ['start_review', 'request_info', 'reject', 'approve'] : r.status === 'under_review' ? ['request_info', 'reject', 'approve'] : r.status === 'more_info_required' ? ['reject'] : [];
   const needsText = pending === 'request_info' || pending === 'reject';
 
   return (
@@ -188,19 +190,19 @@ function RequestSheet({ id, can, currentUid, onClose }: { id: string; can: (p: s
                   <li key={d.id} className="px-4 py-2.5 flex items-center gap-3 text-[13px]">
                     <FileText className="size-4.5 text-ink-faint shrink-0" />
                     <span className="min-w-0 flex-1"><span className="block text-ink truncate">{d.name}</span><span className="text-ink-faint">{label(DOCUMENT_KINDS, d.kind)}</span></span>
-                    <Button size="sm" onClick={() => adminOrgRequestApi.openDocument(id, d.id, d.name).catch((e) => setProblem(message(e)))}>Download</Button>
+                    {reviewer && <Button size="sm" onClick={() => adminOrgRequestApi.openDocument(id, d.id, d.name).catch((e) => setProblem(message(e)))}>Download</Button>}
                   </li>
                 ))}
               </ul>
             )}
           </section>
-          <section>
+          {reviewer && <section>
             <Heading>Internal notes</Heading>
             <p className="text-[13px] text-ink-muted mb-2">Only administrators see these.</p>
             {r.notes.length > 0 && <ul className="mb-3 divide-y divide-line">{r.notes.map((n) => <li key={n.id} className="py-2 text-[13px]"><p className="text-ink whitespace-pre-line wrap-anywhere">{n.note}</p><p className="text-xs text-ink-faint">{n.author ?? 'Unknown'} · {when(n.createdAtIso)}</p></li>)}</ul>}
             <Textarea aria-label="New internal note" rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
             <Button size="sm" className="mt-2" disabled={busy || note.trim().length < 2} onClick={() => act(() => adminOrgRequestApi.note(id, note.trim()), () => setNote(''))}>Add note</Button>
-          </section>
+          </section>}
           <section>
             <Heading>History</Heading>
             <ol className="divide-y divide-line">{r.history.map((h, i) => <li key={i} className="py-2 text-[13px]"><p className="text-ink">{APPLICATION_STATUS[h.status].label} <span className="text-ink-faint">· {h.byAdmin ? h.actorEmail ?? 'Administrator' : 'Applicant'} · {when(h.atIso)}</span></p>{h.message && <p className="text-ink-muted wrap-anywhere whitespace-pre-line">{h.message}</p>}</li>)}</ol>

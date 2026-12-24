@@ -186,6 +186,16 @@ Google sign-in plus a step-up password. Covers role-based access control, users,
 
 An admin given any other role creates their own admin email and password the first time they open Administration, and is signed in at once. They change it in the Security tab. A super admin can reset it (Admins & roles → Reset sign-in), and removing a role deletes it. A Super Admin's sign-in is only ever set with `npm run admin:credentials`.
 
+| Role | Can view | Can do |
+|---|---|---|
+| Super admin | Everything | Everything |
+| Admin | Everything except Admins & roles and full report contents | Review and approve organisations and upgrade requests, suspend users, update support items |
+| Support admin | Overview, users, organisations, verifications, support, upgrade requests, community reports, user feedback, announcements | Update support items |
+| Security admin | Overview, users, organisations, verifications, community reports, integrations, audit trail, announcements, settings | Decide community reports, open full report contents, manage integrations, suspend users |
+| Billing admin | Overview, users, organisations, plans and billing, announcements, settings | Change plans, payments and refunds |
+
+Attached files and internal notes on upgrade requests are for reviewers only, and report screenshots for moderators only. Permissions are in `src/server/rbac.ts`.
+
 ### Feedback
 
 Give Feedback opens a questionnaire over the current screen, with questions for the person's account type. After someone has finished using 3 different features (2 or 3, a platform setting), a star rating question appears at a quiet moment. Not Now asks again after 6, 24, then 48 hours. The server works out usage from completed work, in `src/server/feedbackEngagement.ts`. Results are in Administration → User feedback.

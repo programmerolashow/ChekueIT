@@ -28,6 +28,14 @@ export const PERMISSIONS = [
   'audit_logs.read',
   'support.read',
   'support.update',
+  // Reading and acting are separate, so a role can follow the work without deciding it.
+  'org_requests.read',
+  'community.read',
+  'user_feedback.read',
+  'user_feedback.manage',
+  'announcements.read',
+  'announcements.manage',
+  'settings.read',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -48,6 +56,11 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'audit_logs.read',
     'support.read',
     'support.update',
+    'org_requests.read',
+    'community.read',
+    'user_feedback.read',
+    'announcements.read',
+    'settings.read',
   ],
   SECURITY_ADMIN: [
     'analytics.read',
@@ -60,9 +73,23 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'integrations.read',
     'integrations.manage',
     'audit_logs.read',
+    'community.read',
+    'announcements.read',
+    'settings.read',
   ],
-  SUPPORT_ADMIN: ['users.read', 'organisations.read', 'verifications.read', 'support.read', 'support.update'],
-  BILLING_ADMIN: ['analytics.read', 'users.read', 'organisations.read', 'billing.read', 'billing.manage'],
+  SUPPORT_ADMIN: [
+    'analytics.read',
+    'users.read',
+    'organisations.read',
+    'verifications.read',
+    'support.read',
+    'support.update',
+    'org_requests.read',
+    'community.read',
+    'user_feedback.read',
+    'announcements.read',
+  ],
+  BILLING_ADMIN: ['analytics.read', 'users.read', 'organisations.read', 'billing.read', 'billing.manage', 'announcements.read', 'settings.read'],
 };
 
 export function isAdminRole(v: unknown): v is AdminRole {

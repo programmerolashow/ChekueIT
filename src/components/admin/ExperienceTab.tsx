@@ -87,8 +87,9 @@ export function ExperienceTab({ can }: { can: (p: string) => boolean }) {
           <Field label="From" htmlFor="xf-from"><Input id="xf-from" type="date" value={f.from} max={f.to || undefined} onChange={(e) => change({ from: e.target.value })} /></Field>
           <Field label="To" htmlFor="xf-to"><Input id="xf-to" type="date" value={f.to} min={f.from || undefined} onChange={(e) => change({ to: e.target.value })} /></Field>
         </div>
-        {can('support.update') && !!list.data?.total && <div className="mt-4 flex justify-end"><Button size="sm" icon={Download} loading={busy} onClick={() => act(() => adminExperienceApi.export(f))}>Export CSV</Button></div>}
+        {can('user_feedback.manage') && !!list.data?.total && <div className="mt-4 flex justify-end"><Button size="sm" icon={Download} loading={busy} onClick={() => act(() => adminExperienceApi.export(f))}>Export CSV</Button></div>}
       </Card>
+      {!can('user_feedback.manage') && <Notice tone="neutral" icon={AlertCircle}>Read-only: only a super admin can export feedback or mark it as reviewed.</Notice>}
       {problem && <Notice tone="critical" icon={AlertCircle}>{problem}</Notice>}
 
       {!s || stats.error ? <LoadState loading={stats.loading} error={stats.error} onRetry={stats.reload} /> : s.total === 0 ? (
@@ -156,7 +157,7 @@ export function ExperienceTab({ can }: { can: (p: string) => boolean }) {
           <CardHeader title="Responses" />
           <ul className="mt-2 divide-y divide-line">
             {list.data.feedback.map((r) => (
-              <Entry key={r.id} r={r} action={can('support.update') && (
+              <Entry key={r.id} r={r} action={can('user_feedback.manage') && (
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(async () => { await adminExperienceApi.setStatus(r.id, r.status === 'new' ? 'reviewed' : 'new'); list.reload(); })}>{r.status === 'new' ? 'Mark reviewed' : 'Mark new'}</Button>
               )} />
             ))}

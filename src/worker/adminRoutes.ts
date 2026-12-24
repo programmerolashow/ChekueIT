@@ -695,7 +695,7 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
 const REQUEST_STATUSES = ['pending_review', 'under_review', 'more_info_required', 'approved', 'rejected', 'withdrawn'];
 const day = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
-admin.get('/organization-requests', can('organisations.review'), async (c) => {
+admin.get('/organization-requests', can('org_requests.read'), async (c) => {
   const { limit, offset } = page(c);
   const status = c.req.query('status') ?? '';
   const st = REQUEST_STATUSES.includes(status) ? [status] : status === 'queue' ? ['pending_review', 'under_review'] : REQUEST_STATUSES;
@@ -744,10 +744,13 @@ async function requestDetail(id: string) {
   };
 }
 
-admin.get('/organization-requests/:id', can('organisations.review'), async (c) => {
+admin.get('/organization-requests/:id', can('org_requests.read'), async (c) => {
   const id = c.req.param('id');
   const d = APPLICATION_ID.test(id) ? await requestDetail(id) : null;
-  return d ? c.json({ request: d.request }) : c.json({ error: 'Application not found.' }, 404);
+  if (!d) return c.json({ error: 'Application not found.' }, 404);
+  // Internal notes and the files themselves are for the people who decide.
+  const reviewer = hasPermission(c.get('caller')!.adminRole, 'organisations.review');
+  return c.json({ request: reviewer ? d.request : { ...d.request, notes: [] } });
 });
 
 admin.get('/organization-requests/:id/documents/:doc', can('organisations.review'), async (c) => {
@@ -920,7 +923,7 @@ admin.post('/issuer-profiles/:id/review', can('organisations.review'), async (c)
 
 const REPORT_STATUSES = ['submitted', 'needs_info', 'approved', 'rejected', 'duplicate', 'escalated'] as const;
 
-admin.get('/community/reports', can('threats.manage'), async (c) => {
+admin.get('/community/reports', can('community.read'), async (c) => {
   const status = c.req.query('status');
   const st = (REPORT_STATUSES as readonly string[]).includes(status ?? '') ? status! : null;
   const sql = db();
@@ -1257,7 +1260,7 @@ admin.get('/integrations', can('integrations.read'), async (c) => {
 
 // ─── Settings ───────────────────────────────────────────────────────────────
 
-admin.get('/settings', can('analytics.read'), async (c) => {
+admin.get('/settings', can('settings.read'), async (c) => {
   const sql = db();
   const [values, rows] = await Promise.all([
     getSettings(),
@@ -1796,19 +1799,19 @@ function feedbackFilter(c: Context): FeedbackFilter {
   };
 }
 
-admin.get('/experience', can('support.read'), async (c) => {
+admin.get('/experience', can('user_feedback.read'), async (c) => {
   const { limit, offset } = page(c);
   const { rows, total } = await listFeedback(feedbackFilter(c), limit, offset);
   return c.json({ feedback: rows.map(feedbackOut), total, limit, offset });
 });
 
-admin.get('/experience/summary', can('support.read'), async (c) => {
+admin.get('/experience/summary', can('user_feedback.read'), async (c) => {
   const f = feedbackFilter(c);
   const [{ rows, total }, results, prompts] = await Promise.all([listFeedback(f, ANALYSED_MAX, 0), resultFeedback(f.from, f.to), promptStats()]);
   return c.json({ summary: summarise(rows.map(feedbackOut)), matching: total, results, prompts });
 });
 
-admin.get('/experience/export', can('support.update'), async (c) => {
+admin.get('/experience/export', can('user_feedback.manage'), async (c) => {
   const { rows } = await listFeedback(feedbackFilter(c), ANALYSED_MAX, 0);
   await adminAudit(c, 'EXPERIENCE_FEEDBACK_EXPORT', 'experience_feedback', '-', { metadata: { rows: rows.length } });
   // No names or email addresses in the file.
@@ -1822,7 +1825,7 @@ admin.get('/experience/export', can('support.update'), async (c) => {
   return new Response(csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="feedback.csv"', 'Cache-Control': 'private, no-store' } });
 });
 
-admin.patch('/experience/:id', can('support.update'), async (c) => {
+admin.patch('/experience/:id', can('user_feedback.manage'), async (c) => {
   const id = c.req.param('id');
   const { status } = await readBody(c);
   if (status !== 'new' && status !== 'reviewed') return c.json({ error: 'Invalid status.' }, 400);
@@ -1834,9 +1837,9 @@ admin.patch('/experience/:id', can('support.update'), async (c) => {
 
 // ─── Announcements: a notification to every account ─────────────────────────
 
-admin.get('/announcements', can('settings.manage'), async (c) => c.json({ announcements: await listAnnouncements() }));
+admin.get('/announcements', can('announcements.read'), async (c) => c.json({ announcements: await listAnnouncements() }));
 
-admin.post('/announcements', can('settings.manage'), async (c) => {
+admin.post('/announcements', can('announcements.manage'), async (c) => {
   const body = await readBody(c);
   const reason = requireReason(body);
   const title = str(body.title, 200);
@@ -1849,7 +1852,7 @@ admin.post('/announcements', can('settings.manage'), async (c) => {
   return c.json({ id }, 201);
 });
 
-admin.delete('/announcements/:id', can('settings.manage'), async (c) => {
+admin.delete('/announcements/:id', can('announcements.manage'), async (c) => {
   const id = c.req.param('id');
   const reason = requireReason(await readBody(c));
   if (!/^ntf_[a-f0-9]{20}$/.test(id)) return c.json({ error: 'Invalid id.' }, 400);
@@ -1894,9 +1897,13 @@ admin.get('/notifications', async (c) => {
     const [r] = await sql`SELECT count(*)::int AS n FROM organizations WHERE verification_status IN ('pending', 'info_requested')`;
     if (r.n) items.push({ id: 'orgs_pending', tone: 'warning', title: `${r.n} organisation${r.n === 1 ? '' : 's'} awaiting review`, detail: 'Issuer records cannot confirm documents until approved.', tab: 'organisations' });
   }
-  if (hasPermission(me.adminRole, 'organisations.review')) {
+  if (hasPermission(me.adminRole, 'org_requests.read')) {
     const [r] = await sql`SELECT count(*)::int AS n FROM organization_applications WHERE status IN ('pending_review', 'under_review')`;
     if (r.n) items.push({ id: 'org_requests', tone: 'warning', title: `${r.n} organisation upgrade request${r.n === 1 ? '' : 's'} to review`, detail: 'People asking for a business or institution account.', tab: 'requests' });
+  }
+  if (hasPermission(me.adminRole, 'community.read')) {
+    const [r] = await sql`SELECT count(*)::int AS n FROM community_reports WHERE status IN ('submitted', 'escalated')`;
+    if (r.n) items.push({ id: 'community_pending', tone: 'warning', title: `${r.n} community report${r.n === 1 ? '' : 's'} to review`, detail: 'Scam reports waiting for a moderator.', tab: 'community' });
   }
   if (hasPermission(me.adminRole, 'support.read')) {
     const [r] = await sql`SELECT count(*)::int AS n FROM feedback WHERE status = 'new' AND created_at > ${seen('feedback_new')}::timestamptz`;

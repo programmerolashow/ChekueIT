@@ -58,13 +58,13 @@ await t('themes: grouped by keyword, once per person', async () => {
 
 const { recordFeature, shouldAsk } = await import('../src/server/feedbackEngagement.ts');
 const { validateSetting } = await import('../src/server/settings.ts');
-const [ada, dev, eve, nia, oba, support, security] = await Promise.all(['ada', 'dev', 'eve', 'nia', 'oba', 'support', 'security'].map(user));
+const [ada, dev, eve, nia, oba, support, security, boss] = await Promise.all(['ada', 'dev', 'eve', 'nia', 'oba', 'support', 'security', 'boss'].map(user));
 const check = (u: User, n: number) => sql`
   INSERT INTO verifications (id, reference_id, owner_id, type, subject_title, risk_score, risk_classification, verification_status, summary, report_payload)
   VALUES (${`ver_${run}_${u.id.slice(0, 8)}_${n}`}, ${`REF-${run}`}, ${u.id}, 'url', 'x', 1, 'Low Risk', 'SAFE INDICATORS', '-', '{}'::jsonb)`;
 const checkId = (u: User, n: number) => `ver_${run}_${u.id.slice(0, 8)}_${n}`;
 try {
-  await Promise.all([makeAdmin(support, 'SUPPORT_ADMIN'), makeAdmin(security, 'SECURITY_ADMIN')]);
+  await Promise.all([makeAdmin(support, 'SUPPORT_ADMIN'), makeAdmin(security, 'SECURITY_ADMIN'), makeAdmin(boss, 'SUPER_ADMIN')]);
   await sql`UPDATE app_users SET account_type = 'personal' WHERE id = ${ada.id}`;
   await sql`UPDATE app_users SET account_type = 'developer' WHERE id = ${dev.id}`;
 
@@ -100,14 +100,16 @@ try {
     const s = await status(200, call(support, 'GET', `${ADMIN}/summary?q=${run}`));
     assert.equal(s.summary.total, 2);
     assert.equal(s.summary.satisfied.percent, null);
-    const csv = await fetchRaw(support, 'GET', `${ADMIN}/export?q=${run}`);
+    const csv = await fetchRaw(boss, 'GET', `${ADMIN}/export?q=${run}`);
     const text = await csv.text();
     assert.match(csv.headers.get('content-type') ?? '', /text\/csv/);
     assert.ok(text.includes(`'=Go SDK ${run}`) && !text.includes('@example.com'), 'formulas are neutralised and no emails');
     const { id } = (await list('&rating=low')).feedback[0];
-    await status(200, call(support, 'PATCH', `${ADMIN}/${id}`, { status: 'reviewed' }));
+    await status(403, call(support, 'PATCH', `${ADMIN}/${id}`, { status: 'reviewed' }));
+    await status(403, call(support, 'GET', `${ADMIN}/export`));
+    await status(200, call(boss, 'PATCH', `${ADMIN}/${id}`, { status: 'reviewed' }));
     assert.equal((await list('&status=new')).total, 1);
-    await status(400, call(support, 'PATCH', `${ADMIN}/${id}`, { status: 'deleted' }));
+    await status(400, call(boss, 'PATCH', `${ADMIN}/${id}`, { status: 'deleted' }));
   });
   await t('"Was this result helpful?" works only on your own check and is asked rarely', async () => {
     await check(eve, 1);
