@@ -11,6 +11,8 @@ const KNOWN: Record<string, string> = {
   API_KEY_EXPIRED: 'API key expired',
   INVALID_API_KEY: 'Invalid API key',
   WEBHOOK_CREATED: 'Notification endpoint added',
+  WEBHOOK_UPDATED: 'Notification endpoint changed',
+  WEBHOOK_SECRET_REPLACED: 'Notification endpoint secret replaced',
   WEBHOOK_DELETED: 'Notification endpoint removed',
   INSUFFICIENT_PERMISSIONS: 'Key lacks permission',
   RATE_LIMIT_EXCEEDED: 'Too many requests',

@@ -24,6 +24,9 @@ import { communityData, communityPublic } from './communityRoutes.ts';
 import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
 import { sentryTurn } from '../server/assistant/sentry.ts';
 import { extensionAuth, extensionData, extensionPublic } from './extensionRoutes.ts';
+import { orgData } from './orgRoutes.ts';
+import { developerData } from './developerRoutes.ts';
+import { issuersPublic } from './issuerPublicRoutes.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
@@ -207,7 +210,16 @@ app.get('/public-plans', apiLimit, async (c) => {
       appMonthlyChecks: p.appMonthlyChecks,
       checksPerMinute: p.checksPerMinute,
       checksPerHour: p.checksPerHour,
-      ...(p.audience !== 'personal' ? { liveMonthlyQuota: p.liveMonthlyQuota } : {}),
+      ...(p.audience !== 'personal'
+        ? {
+            liveMonthlyQuota: p.liveMonthlyQuota,
+            testMonthlyQuota: p.testMonthlyQuota,
+            ratePerMinute: p.ratePerMinute,
+            maxUploadMb: Number(rows.find((r) => r.id === p.id)?.max_upload_mb),
+            maxKeys: p.maxKeys,
+            maxWebhooks: p.maxWebhooks,
+          }
+        : {}),
     })),
   });
 });
@@ -216,6 +228,12 @@ app.use('/data/*', apiLimit, bodyLimit);
 // Registered before /data so these handlers answer /data/agreements/*.
 app.route('/data/agreements', agreementsData);
 app.route('/data/issuer', issuerData);
+// Public issuer pages; the check itself has the lower limit, against guessing references.
+app.use('/issuers/*', apiLimit, bodyLimit);
+app.use('/issuers/:id/check', analysisLimit);
+app.route('/issuers', issuersPublic);
+app.route('/data/org', orgData);
+app.route('/data/developer', developerData);
 app.route('/data/community', communityData);
 app.route('/data/assistant', assistantData);
 app.route('/data/extension', extensionData);

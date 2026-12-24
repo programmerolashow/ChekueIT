@@ -45,10 +45,10 @@ export async function orgRole(orgId: string, me: Caller): Promise<{ role: OrgRol
   return { role, status: String(r.verification_status), name: String(r.name) };
 }
 
-async function audit(me: Caller, action: string, targetType: string, targetId: string, details: string) {
-  await db()`INSERT INTO audit_logs (id, actor_id, actor_email, action, target_type, target_id, details)
+async function audit(me: Caller, orgId: string, action: string, targetType: string, targetId: string, details: string) {
+  await db()`INSERT INTO audit_logs (id, actor_id, actor_email, action, target_type, target_id, details, org_id)
     VALUES (${`log_${crypto.randomBytes(10).toString('hex')}`}, ${me.uid}, ${me.email.slice(0, 254)}, ${action},
-            ${targetType}, ${targetId.slice(0, 128)}, ${details.slice(0, 600) || '-'})`;
+            ${targetType}, ${targetId.slice(0, 128)}, ${details.slice(0, 600) || '-'}, ${orgId})`;
 }
 
 export function profileOut(r: Record<string, unknown>): IssuerProfileRow {
@@ -140,7 +140,7 @@ issuerData.post('/orgs/:orgId/profiles', async (c) => {
   const [row] = await db()`
     INSERT INTO issuer_profiles (id, org_id, name, document_category, definition, created_by)
     VALUES (${id}, ${orgId}, ${p.name}, ${p.documentCategory}, ${JSON.stringify(p.definition)}::jsonb, ${me.uid}) RETURNING *`;
-  await audit(me, 'ISSUER_PROFILE_CREATED', 'issuerProfile', id, `Created issuer profile "${p.name}" for org ${orgId}.`);
+  await audit(me, orgId, 'ISSUER_PROFILE_CREATED', 'issuerProfile', id, `Created issuer profile "${p.name}" for org ${orgId}.`);
   return c.json({ profile: profileOut(row) });
 });
 
@@ -165,7 +165,7 @@ issuerData.put('/orgs/:orgId/profiles/:id', async (c) => {
       updated_at = now()
     WHERE id = ${id} AND org_id = ${orgId} RETURNING *`;
   if (!row) return c.json({ error: 'Not found.' }, 404);
-  await audit(me, 'ISSUER_PROFILE_UPDATED', 'issuerProfile', id, `Edited issuer profile "${p.name}" (draft).`);
+  await audit(me, orgId, 'ISSUER_PROFILE_UPDATED', 'issuerProfile', id, `Edited issuer profile "${p.name}" (draft).`);
   return c.json({ profile: profileOut(row) });
 });
 
@@ -190,7 +190,7 @@ issuerData.post('/orgs/:orgId/profiles/:id/submit', async (c) => {
     UPDATE issuer_profiles SET status = 'submitted', submitted_at = now(), updated_at = now()
     WHERE id = ${id} AND org_id = ${orgId} AND status IN ('draft', 'rejected', 'approved') RETURNING *`;
   if (!row) return c.json({ error: 'This profile cannot be submitted in its current state.' }, 409);
-  await audit(me, 'ISSUER_PROFILE_SUBMITTED', 'issuerProfile', id, `Submitted issuer profile "${row.name}" for review.`);
+  await audit(me, orgId, 'ISSUER_PROFILE_SUBMITTED', 'issuerProfile', id, `Submitted issuer profile "${row.name}" for review.`);
   return c.json({ profile: profileOut(row) });
 });
 
@@ -200,7 +200,7 @@ issuerData.delete('/orgs/:orgId/profiles/:id', async (c) => {
   if ((await orgRole(orgId, me)).role !== 'owner') return c.json({ error: 'Only the organisation owner can delete profiles.' }, 403);
   const rows = await db()`DELETE FROM issuer_profiles WHERE id = ${id} AND org_id = ${orgId} RETURNING name`;
   if (!rows.length) return c.json({ error: 'Not found.' }, 404);
-  await audit(me, 'ISSUER_PROFILE_DELETED', 'issuerProfile', id, `Deleted issuer profile "${rows[0].name}".`);
+  await audit(me, orgId, 'ISSUER_PROFILE_DELETED', 'issuerProfile', id, `Deleted issuer profile "${rows[0].name}".`);
   return c.json({ ok: true });
 });
 
@@ -247,7 +247,7 @@ issuerData.post('/orgs/:orgId/keys', async (c) => {
   const [row] = await sql`
     INSERT INTO issuer_signing_keys (id, org_id, kid, alg, public_jwk, fingerprint, label, created_by)
     VALUES (${id}, ${orgId}, ${kid}, ${parsed.alg}, ${JSON.stringify(parsed.jwk)}::jsonb, ${fingerprint}, ${label}, ${me.uid}) RETURNING *`;
-  await audit(me, 'ISSUER_KEY_REGISTERED', 'issuerSigningKey', id, `Registered public signing key ${kid} (${parsed.alg}).`);
+  await audit(me, orgId, 'ISSUER_KEY_REGISTERED', 'issuerSigningKey', id, `Registered public signing key ${kid} (${parsed.alg}).`);
   return c.json({ key: keyOut(row) });
 });
 
@@ -258,6 +258,6 @@ issuerData.patch('/orgs/:orgId/keys/:id', async (c) => {
   const rows = await db()`UPDATE issuer_signing_keys SET status = 'revoked', revoked_at = now()
     WHERE id = ${id} AND org_id = ${orgId} AND status = 'active' RETURNING kid`;
   if (!rows.length) return c.json({ error: 'Not found or already revoked.' }, 404);
-  await audit(me, 'ISSUER_KEY_REVOKED', 'issuerSigningKey', id, `Revoked signing key ${rows[0].kid}.`);
+  await audit(me, orgId, 'ISSUER_KEY_REVOKED', 'issuerSigningKey', id, `Revoked signing key ${rows[0].kid}.`);
   return c.json({ ok: true });
 });

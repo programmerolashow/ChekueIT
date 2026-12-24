@@ -44,7 +44,7 @@ export const NAV: Record<NavPage, NavItem> = {
   agreements: { id: 'agreements', label: 'Agreements', short: 'Agreement', description: 'Terms, privacy policies and contracts in plain English', Icon: Agreement, requires: 'verify' },
   history: { id: 'history', label: 'History', short: 'History', description: 'Your past checks', Icon: ClipboardList },
   reports: { id: 'reports', label: 'Results', short: 'Result', description: 'Full details of one check', Icon: FileText },
-  organization: { id: 'organization', label: 'Organization', short: 'Org', description: 'Issued documents and bulk link checks', Icon: Building2, requires: 'organization' },
+  organization: { id: 'organization', label: 'Organization', short: 'Org', description: 'Team, issued documents and shared checks', Icon: Building2, requires: 'organization' },
   integrations: { id: 'integrations', label: 'Developers', short: 'API', description: 'API keys, usage, webhooks and playground', Icon: Plug, requires: 'developer' },
   audit: { id: 'audit', label: 'Audit log', short: 'Audit', description: 'Platform-wide security events', Icon: ScrollText, requires: 'admin' },
   admin: { id: 'admin', label: 'Administration', short: 'Admin', description: 'Users, organisations, settings and roles', Icon: Shield, requires: 'admin' },

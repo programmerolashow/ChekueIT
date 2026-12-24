@@ -7,7 +7,8 @@ import { DashboardView, type NavPage } from './components/DashboardView';
 import { DocumentVerificationView } from './components/DocumentVerificationView';
 import { HistoryView } from './components/HistoryView';
 import { IntegrationsView } from './components/IntegrationsView';
-import { OrganizationView } from './components/OrganizationView';
+import { InviteBanner } from './components/organization/InviteBanner';
+import { OrganizationView } from './components/organization/OrganizationView';
 import { QrScannerView } from './components/QrScannerView';
 import { QuickFeedbackModal } from './components/QuickFeedbackModal';
 import { ReportDetailView } from './components/ReportDetailView';
@@ -421,57 +422,13 @@ export default function App() {
     [authToken, finalizeBulkJob, handleSaveReport, updateBulkJobItem]
   );
 
-  const handleStartBulkUrlJob = useCallback(
-    async (
-      urls: string[],
-      options?: { intendedPurpose?: string; expectedDomain?: string }
-    ): Promise<UnifiedVerificationRecord[]> => {
-      const batch = urls.slice(0, 10);
-      if (batch.length === 0) return [];
-
-      const jobId = `job_url_${crypto.randomUUID().slice(0, 8)}`;
-      const items: BulkVerificationItem[] = batch.map((url, idx) => ({
-        id: `${jobId}_item_${idx}`,
-        title: url,
-        kind: 'url',
-        status: 'pending',
-      }));
-
-      const newJob: BulkVerificationJob = {
-        id: jobId,
-        label: `URL Batch (${batch.length} links)`,
-        kind: 'url',
-        startedAtIso: new Date().toISOString(),
-        status: 'running',
-        items,
-      };
-
-      setBulkJobs((prev) => [newJob, ...prev].slice(0, 5));
-
-      const completedRecords: UnifiedVerificationRecord[] = [];
-      for (let i = 0; i < batch.length; i++) {
-        const line = batch[i];
-        const itemId = items[i].id;
-        updateBulkJobItem(jobId, itemId, { status: 'processing' });
-        try {
-          const report = await waitingOutMinuteLimit(() => requestUrlAnalysis(line, options ?? {}, authToken));
-          const saved = await handleSaveReport('url', report.destinationDomain || line, report, {
-            selectAfterSave: false,
-          });
-          completedRecords.push(saved);
-          updateBulkJobItem(jobId, itemId, { status: 'completed', record: saved });
-        } catch (err) {
-          updateBulkJobItem(jobId, itemId, {
-            status: 'failed',
-            error: err instanceof Error ? err.message : 'URL verification failed.',
-          });
-        }
-      }
-
-      finalizeBulkJob(jobId);
-      return completedRecords;
+  /** One link of an organisation batch: checked, metered and saved like any other. */
+  const handleCheckLink = useCallback(
+    async (url: string): Promise<UnifiedVerificationRecord> => {
+      const report = await waitingOutMinuteLimit(() => requestUrlAnalysis(url, {}, authToken));
+      return handleSaveReport('url', report.destinationDomain || url, report, { selectAfterSave: false });
     },
-    [authToken, finalizeBulkJob, handleSaveReport, updateBulkJobItem]
+    [authToken, handleSaveReport]
   );
 
   const handleDeleteRecord = async (id: string) => {
@@ -593,6 +550,16 @@ export default function App() {
           </div>
         )}
 
+        {profile && !onboardingRequired && !phoneRequired && (
+          <InviteBanner
+            uid={profile.uid}
+            onJoined={async () => {
+              if (authUser) setProfile(await syncUserProfile(authUser));
+              setActivePage('organization');
+            }}
+          />
+        )}
+
         <main
           id="main"
           tabIndex={-1}
@@ -671,16 +638,7 @@ export default function App() {
             )}
 
             {activePage === 'organization' && (
-              <OrganizationView
-                uid={authUser?.uid || null}
-                email={profile?.email || authUser?.email || null}
-                role={role}
-                authToken={authToken}
-                onSignIn={handleSignIn}
-                onSaveUrlReport={(type, title, rep) => handleSaveReport(type, title, rep)}
-                onStartBulkUrlJob={handleStartBulkUrlJob}
-                onSelectReport={handleSelectReport}
-              />
+              <OrganizationView onCheckLink={handleCheckLink} onSelectReport={handleSelectReport} />
             )}
 
             {activePage === 'integrations' && (

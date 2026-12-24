@@ -41,35 +41,6 @@ export interface UserProfileDoc {
   retentionDays: number;
 }
 
-export interface OrganizationDoc {
-  id: string;
-  name: string;
-  officialDomain: string;
-  sector: string;
-  orgType?: string;
-  /** Records only confirm documents once ChekueIT has verified the organisation. */
-  verificationStatus?: 'pending' | 'under_review' | 'info_requested' | 'verified' | 'rejected' | 'suspended' | 'revoked';
-  website?: string;
-  contactEmail?: string;
-  reviewReason?: string;
-  reviewedAtIso?: string;
-  ownerUid: string;
-  createdAtIso: string;
-}
-
-export interface AuthoritativeRecordDoc {
-  id: string;
-  orgId: string;
-  referenceNumber: string;
-  sha256Hash: string;
-  documentCategory: string;
-  recipientName: string;
-  issuedDate: string;
-  status: 'active' | 'revoked';
-  createdByUid: string;
-  createdAtIso: string;
-}
-
 export interface ApiKeyDoc {
   id: string;
   ownerUid: string;
@@ -260,84 +231,6 @@ export async function fetchVerificationsFromFirestore(_uid: string, _role: UserR
 
 export async function deleteVerificationFromFirestore(id: string): Promise<void> {
   await api(`/verifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
-}
-
-export async function createOrganization(params: {
-  ownerUid: string;
-  ownerEmail: string;
-  name: string;
-  officialDomain: string;
-  sector: string;
-  orgType?: string;
-  website?: string;
-  contactEmail?: string;
-}): Promise<OrganizationDoc> {
-  const { organization } = await api<{ organization: OrganizationDoc }>('/organizations', {
-    method: 'POST',
-    body: {
-      name: params.name,
-      officialDomain: params.officialDomain,
-      sector: params.sector,
-      orgType: params.orgType,
-      website: params.website || undefined,
-      contactEmail: params.contactEmail || undefined,
-    },
-  });
-  return organization;
-}
-
-export async function fetchUserOrganizations(_uid: string, _role: UserRole): Promise<OrganizationDoc[]> {
-  const { organizations } = await api<{ organizations: OrganizationDoc[] }>('/organizations');
-  return organizations;
-}
-
-export async function createAuthoritativeRecord(params: {
-  orgId: string;
-  createdByUid: string;
-  actorEmail: string;
-  referenceNumber: string;
-  sha256Hash: string;
-  documentCategory: string;
-  recipientName: string;
-  issuedDate: string;
-}): Promise<AuthoritativeRecordDoc> {
-  const { record } = await api<{ record: AuthoritativeRecordDoc }>(
-    `/organizations/${encodeURIComponent(params.orgId)}/records`,
-    {
-      method: 'POST',
-      body: {
-        referenceNumber: params.referenceNumber,
-        sha256Hash: params.sha256Hash,
-        documentCategory: params.documentCategory,
-        recipientName: params.recipientName,
-        issuedDate: params.issuedDate,
-      },
-    }
-  );
-  return record;
-}
-
-export async function fetchAuthoritativeRecords(
-  orgId: string,
-  _uid: string,
-  _role: UserRole
-): Promise<AuthoritativeRecordDoc[]> {
-  const { records } = await api<{ records: AuthoritativeRecordDoc[] }>(
-    `/organizations/${encodeURIComponent(orgId)}/records`
-  );
-  return records;
-}
-
-export async function toggleAuthoritativeRecordStatus(
-  orgId: string,
-  recordId: string,
-  nextStatus: 'active' | 'revoked',
-  _actor?: { uid: string; email: string; referenceNumber?: string }
-): Promise<void> {
-  await api(`/organizations/${encodeURIComponent(orgId)}/records/${encodeURIComponent(recordId)}`, {
-    method: 'PATCH',
-    body: { status: nextStatus },
-  });
 }
 
 export async function createDeveloperApiKey(params: {

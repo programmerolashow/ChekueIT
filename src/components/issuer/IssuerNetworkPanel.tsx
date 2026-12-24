@@ -20,7 +20,8 @@ import { Badge, Button, Card, CardHeader, EmptyState, Field, Input, Notice, Segm
 import { Chart, Checklist, Download, FileSearch, KeyRound, Layers, Plus, Send, ShieldCheck, Trash2, Upload } from '../ui/icons';
 import { IssuerEvidencePanel } from './IssuerEvidencePanel';
 
-type Tab = 'overview' | 'profiles' | 'keys' | 'activity';
+const PANEL_TABS = ['overview', 'profiles', 'keys', 'activity'] as const;
+type Tab = (typeof PANEL_TABS)[number];
 
 const PROFILE_STATUS: Record<IssuerProfileRow['status'], { label: string; tone: Tone }> = {
   draft: { label: 'Draft', tone: 'neutral' },
@@ -419,10 +420,10 @@ function SigningKeys({ data, orgId, onChange }: { data: IssuerPortalData; orgId:
 
 /* ------------------------------------------------------------------ main */
 
-export function IssuerNetworkPanel({ orgId }: { orgId: string }) {
+export function IssuerNetworkPanel({ orgId, section, onSection }: { orgId: string; section?: string; onSection: (s: string) => void }) {
   const [data, setData] = useState<IssuerPortalData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('overview');
+  const tab: Tab = PANEL_TABS.find((t) => t === section) ?? 'overview';
   const [editing, setEditing] = useState<IssuerProfileRow | 'new' | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -468,7 +469,7 @@ export function IssuerNetworkPanel({ orgId }: { orgId: string }) {
         <SegmentedControl<Tab>
           label="Issuer network sections"
           value={tab}
-          onChange={(v) => { setTab(v); setEditing(null); }}
+          onChange={(v) => { onSection(v); setEditing(null); }}
           options={[
             { value: 'overview', label: 'Overview', icon: ShieldCheck },
             { value: 'profiles', label: 'Profiles & rules', icon: Checklist },

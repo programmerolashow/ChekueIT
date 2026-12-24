@@ -1,0 +1,144 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { OrgApiError, orgApi, orgError, type Org } from '../../lib/orgApi';
+import { AlertCircle, CheckCircle2, Lock, Send } from '../ui/icons';
+import { Button, Card, CardHeader, Field, Input, Notice, Textarea } from '../ui/primitives';
+import { LoadGate, STATUS_TEXT, StatusBadge, dayTime, useLoad } from './shared';
+
+const FIELDS: Array<{ key: keyof Org & string; label: string; max: number; type?: string; hint?: string }> = [
+  { key: 'name', label: 'Legal name', max: 140 },
+  { key: 'displayName', label: 'Display name', max: 140, hint: 'The name people see.' },
+  { key: 'officialDomain', label: 'Official domain', max: 253, hint: 'For example, college.edu.ng' },
+  { key: 'website', label: 'Website', max: 253, type: 'url' },
+  { key: 'registrationNumber', label: 'Registration or accreditation number', max: 40 },
+  { key: 'sector', label: 'Sector', max: 80 },
+  { key: 'contactEmail', label: 'Contact email', max: 254, type: 'email' },
+  { key: 'region', label: 'State or region', max: 80 },
+  { key: 'address', label: 'Address', max: 300 },
+];
+
+export function SettingsTab({ org, onChanged }: { org: Org; onChanged: () => void }) {
+  const { data, error, reload } = useLoad(() => orgApi.settings(org.id), [org.id]);
+  const [form, setForm] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<'save' | 'reply' | 'public' | null>(null);
+  const [problem, setProblem] = useState<{ field?: string; text: string } | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    if (data) setForm(Object.fromEntries(FIELDS.map((f) => [f.key, String(data.organization[f.key] ?? '')])));
+  }, [data]);
+
+  if (!data) return <LoadGate error={error} onRetry={reload} />;
+  const o = data.organization;
+  const canEdit = o.role === 'owner';
+  const dirty = FIELDS.some((f) => (form[f.key] ?? '') !== String(o[f.key] ?? ''));
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy('save');
+    setProblem(null);
+    setSaved(null);
+    try {
+      await orgApi.saveSettings(org.id, form);
+      setSaved('Details saved.');
+      reload();
+      onChanged();
+    } catch (err) {
+      setProblem({ field: err instanceof OrgApiError ? err.field : undefined, text: orgError(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const reply = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy('reply');
+    setProblem(null);
+    try {
+      await orgApi.replyToReviewer(org.id, message);
+      setMessage('');
+      setSaved('Reply sent. Your organisation is back in the review queue.');
+      reload();
+      onChanged();
+    } catch (err) {
+      setProblem({ text: orgError(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const togglePublic = async () => {
+    setBusy('public');
+    setProblem(null);
+    setSaved(null);
+    try {
+      await orgApi.setPublicCheck(org.id, !o.publicCheck);
+      reload();
+      onChanged();
+    } catch (err) {
+      setProblem({ text: orgError(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {saved && <Notice tone="low" icon={CheckCircle2}>{saved}</Notice>}
+      {problem && !problem.field && <Notice tone="critical" icon={AlertCircle}>{problem.text}</Notice>}
+      <Card>
+        <CardHeader title="Review" description={STATUS_TEXT[o.verificationStatus].text} action={<StatusBadge status={o.verificationStatus} />} />
+        {o.reviewReason && o.verificationStatus !== 'verified' && <p className="mt-3 text-sm text-ink wrap-anywhere">Reviewer: {o.reviewReason}</p>}
+        {data.canReply && (
+          <form onSubmit={reply} className="mt-4 space-y-3">
+            <Field label="Your reply" htmlFor="org-reply" hint="Correct your details below first if the reviewer asked for that.">
+              <Textarea id="org-reply" rows={4} required minLength={10} maxLength={2000} value={message} onChange={(e) => setMessage(e.target.value)} />
+            </Field>
+            <Button type="submit" variant="primary" icon={Send} loading={busy === 'reply'}>Send and ask for another review</Button>
+          </form>
+        )}
+        {data.replies.length > 0 && (
+          <ul className="mt-4 divide-y divide-line border-t border-line">
+            {data.replies.map((r) => (
+              <li key={r.id} className="py-3 text-[13px]">
+                <p className="text-ink wrap-anywhere whitespace-pre-line">{r.message}</p>
+                <p className="text-xs text-ink-faint mt-1">You replied {dayTime(r.createdAtIso)}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card>
+        <CardHeader
+          title="Public page"
+          description={o.verificationStatus === 'verified' ? 'Shows that ChekueIT has verified your organisation.' : 'Appears once your organisation is verified.'}
+          action={o.verificationStatus === 'verified' && <a className="text-[13px] font-medium text-brand hover:underline whitespace-nowrap" href={`/issuers/${encodeURIComponent(o.id)}`} target="_blank" rel="noreferrer">View page</a>}
+        />
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[13px] text-ink-muted min-w-0 flex-1 basis-64">
+            <strong className="text-ink">Certificate checks are {o.publicCheck ? 'on' : 'off'}.</strong> When on, anyone can enter a reference number and see whether it is genuine, its type and its date. Names are never shown.
+          </p>
+          {canEdit && <Button size="sm" variant={o.publicCheck ? 'secondary' : 'primary'} loading={busy === 'public'} onClick={() => void togglePublic()}>{o.publicCheck ? 'Turn off' : 'Turn on'}</Button>}
+        </div>
+      </Card>
+      <Card>
+        <CardHeader title="Details" description={canEdit ? undefined : 'Only the owner can change these.'} />
+        {canEdit && data.lockedFields.length > 0 && (
+          <Notice tone="neutral" icon={Lock} className="mt-3">
+            Details ChekueIT has reviewed are locked. <a className="underline" href="/developers/support">Contact support</a> to change them.
+          </Notice>
+        )}
+        <form onSubmit={save} className="mt-4 space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            {FIELDS.map((f) => (
+              <Field key={f.key} label={f.label} hint={f.hint} htmlFor={`org-${f.key}`} error={problem?.field === f.key ? problem.text : undefined}>
+                <Input id={`org-${f.key}`} type={f.type ?? 'text'} maxLength={f.max} disabled={!canEdit || data.lockedFields.includes(f.key)} value={form[f.key] ?? ''} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} />
+              </Field>
+            ))}
+          </div>
+          {canEdit && <Button type="submit" variant="primary" loading={busy === 'save'} disabled={!dirty}>Save changes</Button>}
+        </form>
+      </Card>
+    </div>
+  );
+}

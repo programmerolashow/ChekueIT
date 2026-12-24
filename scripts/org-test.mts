@@ -1,0 +1,265 @@
+/**
+ * Organisation workspace: rules, then the real routes with throwaway accounts
+ * (npm run test:org). Uses the database in .env; removes what it creates.
+ */
+import assert from 'node:assert/strict';
+import { call, finish, run, sql, t, user, users, type User } from './lib/worker-harness.mts';
+import { csvCell, parseCsv, toCsv } from '../src/shared/csv.ts';
+import { certificateLink, loadSigner } from '../src/lib/issuerCodes.ts';
+import { isRealDate, nameMatches, orgCan, validateRecord } from '../src/server/org.ts';
+
+delete process.env.RESEND_API_KEY; // never email from a test
+
+const eq: typeof assert.equal = assert.equal;
+const hash = (n: number) => n.toString(16).padStart(64, '0');
+const rec = (n: number, extra = {}) => ({ referenceNumber: `T-${run}-${n}`, sha256Hash: hash(n), documentCategory: 'Certificate', recipientName: `Ada Obi ${n}`, issuedDate: '2026-07-01', ...extra });
+
+await t('csv: quotes, newlines, BOM, semicolons, formula cells', async () => {
+  assert.deepEqual(parseCsv('\uFEFFa,b\r\n"x, ""y""","1\n2"\r\n\r\n'), [['a', 'b'], ['x, "y"', '1\n2']]);
+  assert.deepEqual(parseCsv('a;b\n1;2'), [['a', 'b'], ['1', '2']]);
+  eq(csvCell('=HYPERLINK("x")'), `"'=HYPERLINK(""x"")"`);
+  assert.deepEqual(parseCsv(toCsv([['a,b', 'c"d']])), [['a,b', 'c"d']]);
+});
+await t('rules: dates, records, roles, names', async () => {
+  eq(isRealDate('2026-02-30'), false);
+  eq(isRealDate('2028-02-29'), true);
+  eq(validateRecord(rec(1, { sha256Hash: 'zz' })).ok, false);
+  eq(validateRecord(rec(1, { issuedDate: '01/07/2026' })).ok, false);
+  eq(orgCan('viewer', 'register'), false);
+  eq(orgCan('analyst', 'revoke'), false);
+  eq(orgCan('admin', 'revoke'), false);
+  eq(nameMatches('obi ada', 'Ada Ngozi Obi'), true);
+  eq(nameMatches('Obi', 'Ada Ngozi Obi'), false);
+  eq(nameMatches('Ada Bello', 'Ada Ngozi Obi'), false);
+});
+
+const [owner, ana, vic, out] = await Promise.all([user('owner'), user('ana'), user('vic'), user('out')]);
+const org = `org_test${run}`;
+const other = `org_other${run}`;
+await sql`INSERT INTO organizations (id, name, official_domain, sector, owner_id, verification_status) VALUES (${org}, 'Test College', 'college.example', 'Education', ${owner.id}, 'pending'), (${other}, 'Other Org', 'other.example', 'Education', ${out.id}, 'verified')`;
+await sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${org}, ${owner.id}, 'o@example.com', 'owner'), (${other}, ${out.id}, 'x@example.com', 'owner')`;
+const base = `/api/data/org/${org}`;
+const as = (u: User | null, m: string, p: string, b?: unknown) => call(u, m, `${base}${p}`, b);
+const status = async (want: number, r: Promise<{ status: number; json: any }>) => {
+  const x = await r;
+  eq(x.status, want, `${x.status} ${JSON.stringify(x.json)}`);
+  return x.json;
+};
+
+try {
+  await t('outsiders and guests see nothing', async () => {
+    const pages = ['/home', '/team', '/records', '/activity', '/checks', '/batches', '/settings'];
+    await Promise.all(pages.flatMap((p) => [status(404, as(out, 'GET', p)), status(401, as(null, 'GET', p))]));
+  });
+
+  await t('unverified organisation cannot register documents', async () => {
+    eq((await status(403, as(owner, 'POST', '/records', rec(1)))).code, 'org_not_verified');
+    await status(403, as(owner, 'POST', '/records/import', { rows: [rec(1)] }));
+  });
+
+  await t('settings: edit, reply to reviewer, then locked once verified', async () => {
+    await status(400, as(owner, 'PATCH', '/settings', { officialDomain: 'nope' }));
+    eq((await status(200, as(owner, 'PATCH', '/settings', { address: '1 Test Road, Ilorin' }))).organization.address, '1 Test Road, Ilorin');
+    await status(409, as(owner, 'POST', '/review-reply', { message: 'Nobody asked me anything.' }));
+    await sql`UPDATE organizations SET verification_status = 'info_requested', review_reason = 'Send your licence' WHERE id = ${org}`;
+    eq((await status(200, as(owner, 'GET', '/settings'))).canReply, true);
+    await status(200, as(owner, 'POST', '/review-reply', { message: 'Our licence number is 1234.' }));
+    const s = await status(200, as(owner, 'GET', '/settings'));
+    eq(s.organization.verificationStatus, 'pending');
+    eq(s.replies.length, 1);
+    await sql`UPDATE organizations SET verification_status = 'verified' WHERE id = ${org}`;
+    eq((await status(409, as(owner, 'PATCH', '/settings', { displayName: 'First Bank' }))).code, 'verified_details_locked');
+    await status(200, as(owner, 'PATCH', '/settings', { contactEmail: 'office@college.example' }));
+  });
+
+  await t('invites: only the invited email can accept, once', async () => {
+    const mail = (n: string) => `test-${n}-${run}@example.com`;
+    await status(400, as(owner, 'POST', '/invites', { email: 'bad', role: 'viewer' }));
+    await status(400, as(owner, 'POST', '/invites', { email: mail('ana'), role: 'owner' }));
+    const a = await status(201, as(owner, 'POST', '/invites', { email: mail('ANA').toUpperCase(), role: 'analyst' }));
+    eq(a.emailSent, false);
+    await status(409, as(owner, 'POST', '/invites', { email: mail('ana'), role: 'viewer' }));
+    await status(404, call(vic, 'POST', `/api/data/org/invites/${a.id}/accept`));
+    eq((await status(200, call(ana, 'GET', '/api/data/org/invites'))).invites.length, 1);
+    await status(200, call(ana, 'POST', `/api/data/org/invites/${a.id}/accept`));
+    await status(404, call(ana, 'POST', `/api/data/org/invites/${a.id}/accept`));
+    await status(409, as(owner, 'POST', '/invites', { email: mail('ana'), role: 'viewer' }));
+    const v = await status(201, as(owner, 'POST', '/invites', { email: mail('vic'), role: 'viewer' }));
+    await sql`UPDATE organization_invites SET expires_at = now() - interval '1 minute' WHERE id = ${v.id}`;
+    await status(404, call(vic, 'POST', `/api/data/org/invites/${v.id}/accept`));
+    const v2 = await status(201, as(owner, 'POST', '/invites', { email: mail('vic'), role: 'viewer' }));
+    await status(200, call(vic, 'POST', `/api/data/org/invites/${v2.id}/accept`));
+    const list = (await status(200, call(vic, 'GET', '/api/data/organizations'))).organizations;
+    eq(list.length, 1);
+    eq(list[0].role, 'viewer');
+  });
+
+  await t("team shares the organisation's plan, then falls back to their own", async () => {
+    const { meterCheck, monthPeriod, refundCheck, teamPlanFor, usedIn, userSubject } = await import('../src/server/usage.ts');
+    const period = monthPeriod();
+    const check = (u: User) => meterCheck({ uid: u.id, isAdmin: false, ip: '192.0.2.1', secret: 'test', kind: 'url' });
+    const count = (u: User) => usedIn(userSubject(u.id), period);
+    const setUsed = (u: User, n: number) => sql`INSERT INTO usage_counters (subject, period, used) VALUES (${userSubject(u.id)}, ${period}, ${n}) ON CONFLICT (subject, period) DO UPDATE SET used = ${n}`;
+    const team = await teamPlanFor(ana.id);
+    eq(team?.ownerId, owner.id);
+    eq(await teamPlanFor(owner.id), null);
+    eq(await teamPlanFor(out.id), null);
+    const r = await check(ana);
+    if (r.ok === false) throw new Error(r.message);
+    assert.deepEqual([await count(owner), await count(ana)], [1, 0]);
+    await refundCheck(r.reservation);
+    eq(await count(owner), 0);
+    // One left: two people at once cannot both take it from the team.
+    await setUsed(owner, team!.limit! - 1);
+    const both = await Promise.all([check(ana), check(vic)]);
+    assert.deepEqual(both.map((x) => x.ok), [true, true]);
+    eq(await count(owner), team!.limit);
+    eq((await count(ana)) + (await count(vic)), 1);
+    const [n] = await sql`SELECT count(*)::int AS n FROM notifications WHERE user_id = ${owner.id} AND title = 'Your team has used all its checks'`;
+    eq(n.n, 1);
+    await setUsed(ana, 1000);
+    const none = await check(ana);
+    eq(none.ok === false && none.scope, 'plan_monthly');
+    const seen = await status(200, as(owner, 'GET', '/team'));
+    eq(seen.checks.shared, true);
+    eq(seen.members.reduce((sum: number, m: any) => sum + m.checksUsed, 0), 1);
+    eq((await status(200, as(vic, 'GET', '/team'))).members[0].checksUsed, null);
+    eq((await status(200, call(ana, 'GET', '/api/billing/overview'))).usage.team.used, team!.limit);
+    // Someone who runs their own organisation never spends another's checks; a suspended one shares nothing.
+    await sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${org}, ${out.id}, 'x@example.com', 'viewer')`;
+    eq(await teamPlanFor(out.id), null);
+    await sql`DELETE FROM organization_members WHERE org_id = ${org} AND user_id = ${out.id}`;
+    await sql`UPDATE organizations SET verification_status = 'suspended' WHERE id = ${org}`;
+    eq(await teamPlanFor(ana.id), null);
+    await sql`UPDATE organizations SET verification_status = 'verified' WHERE id = ${org}`;
+  });
+
+  let first = '';
+  await t('documents: roles, duplicates, import report', async () => {
+    await status(403, as(vic, 'POST', '/records', rec(1)));
+    await status(403, as(vic, 'POST', '/records/import', { rows: [rec(1)] }));
+    first = (await status(201, as(ana, 'POST', '/records', rec(1)))).id;
+    await status(409, as(owner, 'POST', '/records', rec(1)));
+    const r = await status(200, as(ana, 'POST', '/records/import', { rows: [rec(1), rec(2), rec(2), rec(3, { issuedDate: '2026-13-01' }), rec(4, { recipientName: '100%_Real' })] }));
+    assert.deepEqual(r.results.map((x: any) => x.status), ['duplicate', 'added', 'duplicate', 'invalid', 'added']);
+    eq(r.added, 2);
+    await status(400, as(ana, 'POST', '/records/import', { rows: Array.from({ length: 201 }, (_, i) => rec(i)) }));
+  });
+
+  await t('documents: whole team sees them; search treats % and _ literally', async () => {
+    eq((await status(200, as(vic, 'GET', '/records'))).total, 3);
+    eq((await status(200, as(vic, 'GET', `/records?q=${encodeURIComponent('100%_')}`))).total, 1);
+    eq((await status(200, as(vic, 'GET', `/records?q=${encodeURIComponent('%')}`))).total, 1);
+    eq((await status(200, as(vic, 'GET', `/records?q=${hash(2)}`))).total, 1);
+    await status(404, call(out, 'GET', `/api/data/org/${other}/records/${first}`));
+  });
+
+  await t('revoking needs the owner and a reason, and is recorded', async () => {
+    await status(403, as(ana, 'PATCH', `/records/${first}`, { status: 'revoked', reason: 'Issued in error' }));
+    await status(400, as(owner, 'PATCH', `/records/${first}`, { status: 'revoked' }));
+    await status(200, as(owner, 'PATCH', `/records/${first}`, { status: 'revoked', reason: 'Issued in error' }));
+    await status(409, as(owner, 'PATCH', `/records/${first}`, { status: 'revoked', reason: 'Issued in error' }));
+    const d = await status(200, as(vic, 'GET', `/records/${first}`));
+    eq(d.record.revokeReason, 'Issued in error');
+    eq(d.history.length, 2);
+    eq((await status(200, as(vic, 'GET', '/records?status=revoked'))).total, 1);
+  });
+
+  await t('shared checks: only after opting in, only newer ones', async () => {
+    const add = (id: string) => sql`INSERT INTO verifications (id, reference_id, owner_id, org_id, type, subject_title, risk_score, risk_classification, verification_status, summary, report_payload)
+      VALUES (${id}, 'REF-TEST', ${ana.id}, ${org}, 'url', 'example.com', 80, 'Critical Risk', 'HIGH RISK', 'x', '{}'::jsonb)`;
+    await add(`ver_a${run}`);
+    eq((await status(200, as(owner, 'GET', '/checks'))).total, 0);
+    await status(404, as(owner, 'GET', `/checks/ver_a${run}`));
+    await status(200, as(ana, 'PUT', '/sharing', { enabled: true }));
+    eq((await status(200, as(owner, 'GET', '/checks'))).total, 0);
+    await add(`ver_b${run}`);
+    eq((await status(200, as(owner, 'GET', '/checks'))).total, 1);
+    await status(404, as(owner, 'GET', `/checks/ver_a${run}`));
+    await status(200, as(vic, 'GET', `/checks/ver_b${run}`));
+    await status(200, as(ana, 'PUT', '/sharing', { enabled: false }));
+    eq((await status(200, as(owner, 'GET', '/checks'))).total, 0);
+  });
+
+  await t('batches: starter only, results copied from the stored check', async () => {
+    await status(403, as(vic, 'POST', '/batches', { urls: ['https://example.com'] }));
+    await status(400, as(ana, 'POST', '/batches', { urls: Array.from({ length: 51 }, (_, i) => `https://e${i}.com`) }));
+    const { id } = await status(201, as(ana, 'POST', '/batches', { urls: ['https://example.com', 'https://example.com', 'https://b.example'] }));
+    eq((await status(200, as(vic, 'GET', `/batches/${id}`))).items.length, 2);
+    await status(409, as(owner, 'PATCH', `/batches/${id}/items/1`, { verificationId: `ver_b${run}` }));
+    await status(200, as(ana, 'PATCH', `/batches/${id}/items/1`, { verificationId: `ver_b${run}`, riskScore: 1 }));
+    await status(200, as(ana, 'PATCH', `/batches/${id}/items/2`, { error: 'Timed out' }));
+    const b = (await status(200, as(owner, 'GET', '/batches'))).batches[0];
+    assert.deepEqual([b.total, b.done, b.failed, b.risky], [2, 1, 1, 1]);
+  });
+
+  await t('public page and certificate check: verified only, off by default, never a name', async () => {
+    const pub = (m: string, p: string, b?: unknown) => call(null, m, `/api/issuers${p}`, b);
+    await status(404, pub('GET', '/org_does_not_exist'));
+    const page = await status(200, pub('GET', `/${org}`));
+    assert.ok(!JSON.stringify(page).includes('@'), 'no email on the public page');
+    await status(400, pub('GET', '?q=te'));
+    assert.ok((await status(200, pub('GET', '?q=college.example'))).issuers.some((o: any) => o.id === org));
+    const [live] = await sql`SELECT reference_number, recipient_name FROM authoritative_records WHERE org_id = ${org} AND status = 'active' LIMIT 1`;
+    const [dead] = await sql`SELECT reference_number FROM authoritative_records WHERE org_id = ${org} AND status = 'revoked' LIMIT 1`;
+    const ask = (reference: string, recipientName?: string) => pub('POST', `/${org}/check`, { reference, recipientName });
+    eq((await status(403, ask(live.reference_number))).code, 'check_off');
+    await status(403, as(ana, 'PUT', '/public-check', { enabled: true }));
+    await status(200, as(owner, 'PUT', '/public-check', { enabled: true }));
+    const found = await status(200, ask(live.reference_number.toLowerCase()));
+    assert.deepEqual([found.result, found.nameMatch], ['active', null]);
+    assert.ok(!JSON.stringify(found).includes('Obi'), 'the registered name must not be returned');
+    eq((await status(200, ask(live.reference_number, live.recipient_name))).nameMatch, true);
+    eq((await status(200, ask(live.reference_number, 'Musa Bello'))).nameMatch, false);
+    eq((await status(200, ask(dead.reference_number))).result, 'revoked');
+    eq((await status(200, ask('nothing-here'))).result, 'not_found');
+    await sql`UPDATE organizations SET verification_status = 'suspended' WHERE id = ${org}`;
+    await status(404, ask(live.reference_number));
+    await sql`UPDATE organizations SET verification_status = 'verified' WHERE id = ${org}`;
+  });
+
+  await t('signed QR codes: only a registered, active key; altered codes fail', async () => {
+    const pair = async () => {
+      const k = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+      return { pub: (await crypto.subtle.exportKey('jwk', k.publicKey)) as JsonWebKey, priv: (await crypto.subtle.exportKey('jwk', k.privateKey)) as JsonWebKey };
+    };
+    const [mine, stranger] = await Promise.all([pair(), pair()]);
+    const { key } = await status(200, call(owner, 'POST', `/api/data/issuer/orgs/${org}/keys`, { publicJwk: { kty: mine.pub.kty, crv: mine.pub.crv, x: mine.pub.x } }));
+    await assert.rejects(loadSigner(JSON.stringify(stranger.priv), [key]), /not registered/);
+    await assert.rejects(loadSigner(JSON.stringify(mine.pub), [key]), /no private key/);
+    await assert.rejects(loadSigner(JSON.stringify(mine.priv), [{ ...key, status: 'revoked' }]), /revoked/);
+    const code = await (await loadSigner(JSON.stringify(mine.priv), [key])).sign({ typ: 'Certificate', ref: 'C-1' });
+    const check = async (payload: string) => (await status(200, call(null, 'POST', '/api/analyze/issuer-code', { payload }))).result;
+    const good = await check(code);
+    assert.deepEqual([good.status, good.claims.ref], ['valid', 'C-1']);
+    const [h, , sig] = code.split('.');
+    eq((await check(`${h}.${Buffer.from('{"ref":"C-2"}').toString('base64url')}.${sig}`)).status, 'invalid');
+    eq(certificateLink('https://x.test', 'org_1', 'A/1 #2'), 'https://x.test/issuers/org_1#ref=A%2F1%20%232');
+  });
+
+  await t('team: role change, removal, leaving, owner protected', async () => {
+    await status(403, as(ana, 'PATCH', `/members/${vic.id}`, { role: 'analyst' }));
+    await status(200, as(owner, 'PATCH', `/members/${vic.id}`, { role: 'analyst' }));
+    await status(409, as(owner, 'PATCH', `/members/${owner.id}`, { role: 'viewer' }));
+    await status(409, as(owner, 'DELETE', `/members/${owner.id}`));
+    await status(403, as(ana, 'DELETE', `/members/${vic.id}`));
+    await status(200, as(owner, 'DELETE', `/members/${vic.id}`));
+    await status(404, as(vic, 'GET', '/records'));
+    await status(200, as(ana, 'DELETE', `/members/${ana.id}`));
+    await status(404, as(ana, 'GET', '/home'));
+  });
+
+  await t('home and activity reflect what happened', async () => {
+    const h = await status(200, as(owner, 'GET', '/home'));
+    assert.deepEqual([h.counts.activeRecords, h.counts.revokedRecords, h.counts.members], [2, 1, 1]);
+    const a = await status(200, as(owner, 'GET', '/activity'));
+    for (const x of ['ORG_MEMBER_JOINED', 'ORG_RECORDS_IMPORTED', 'AUTHORITATIVE_RECORD_REVOKED', 'ORG_MEMBER_REMOVED', 'ORG_MEMBER_LEFT']) assert.ok(a.items.some((i: any) => i.action === x), x);
+  });
+} finally {
+  await sql`DELETE FROM usage_events WHERE user_id = ANY(${users})`;
+  await sql`DELETE FROM usage_counters WHERE subject = ANY(${users.map((u) => `user:${u}`)})`;
+  await sql`DELETE FROM email_log WHERE to_email LIKE ${`test-%-${run}@example.com`}`;
+  await sql`DELETE FROM audit_logs WHERE org_id = ANY(${[org, other]})`;
+  await sql`DELETE FROM organizations WHERE id = ANY(${[org, other]})`;
+}
+await finish();

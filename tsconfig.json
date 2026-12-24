@@ -25,5 +25,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "worker-configuration.d.ts", "src/worker", "scripts/contract-test.mts", "scripts/notifications-test.mts", "scripts/admin-access-test.mts", "scripts/lib/worker-harness.mts", "sdks", "extensions", "scripts/extension-test.mts", "node_modules"]
+  "exclude": ["dist", "worker-configuration.d.ts", "src/worker", "scripts/contract-test.mts", "scripts/notifications-test.mts", "scripts/admin-access-test.mts", "scripts/org-test.mts", "scripts/developer-test.mts", "scripts/lib/worker-harness.mts", "sdks", "extensions", "scripts/extension-test.mts", "node_modules"]
 }

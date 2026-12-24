@@ -113,6 +113,24 @@ export function welcomeEmail(input: WelcomeInput): RenderedEmail {
   }
 }
 
+/** Invite to join an organisation. The invited person answers inside the app, after signing in with this address. */
+export function organizationInviteEmail(input: { organizationName: string; inviterName: string; role: 'analyst' | 'viewer'; appUrl: string }): RenderedEmail {
+  const can = input.role === 'analyst' ? 'view everything, register issued documents and run bulk checks' : 'view the organisation’s documents, checks and activity';
+  return render(`Join ${input.organizationName} on ChekueIT`, 'Hello,', [
+    { kind: 'p', text: `${input.inviterName} invited you to join ${input.organizationName} on ChekueIT as ${input.role === 'analyst' ? 'an analyst' : 'a viewer'}. You will be able to ${can}.` },
+    { kind: 'p', text: 'Sign in with this email address to accept or decline. The invite expires in 14 days.' },
+    { kind: 'button', label: 'Open ChekueIT', href: `${input.appUrl.replace(/\/+$/, '')}/#/dashboard` },
+  ], 'If you do not know this person or organisation, ignore this email. Nothing happens unless you accept.');
+}
+
+/** Quota and webhook warnings, for developers who turned email alerts on. */
+export function developerAlertEmail(input: { title: string; body: string; appUrl: string }): RenderedEmail {
+  return render(input.title, 'Hello,', [
+    { kind: 'p', text: input.body },
+    { kind: 'button', label: 'Open the developer dashboard', href: `${input.appUrl.replace(/\/+$/, '')}/#/integrations` },
+  ], 'You get this because email alerts are on. Change this under Developers, Alerts.');
+}
+
 /* ───────────────────────────── Billing emails ───────────────────────────── */
 
 export function naira(kobo: number): string {

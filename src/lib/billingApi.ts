@@ -51,7 +51,7 @@ export interface BillingOverview {
   complimentary: boolean;
   plans: BillingPlan[];
   subscription: BillingSubscription | null;
-  usage: { checksUsed: number; checksLimit: number | null; resetsAtIso: string; apiLiveUsed?: number; apiLiveLimit?: number };
+  usage: { checksUsed: number; checksLimit: number | null; resetsAtIso: string; team: { orgName: string; planName: string; limit: number | null; used: number } | null; apiLiveUsed?: number; apiLiveLimit?: number };
   vatPercent: number;
   graceDays: number;
   checkoutOpen: boolean;

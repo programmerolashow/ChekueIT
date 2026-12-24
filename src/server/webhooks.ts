@@ -7,6 +7,7 @@
  */
 import crypto from 'node:crypto';
 import { db } from './db.ts';
+import { alertDeliveryFailed, alertEndpointDisabled } from './developerAlerts.ts';
 import { validateUrlForSsrf } from './ssrf.ts';
 import type { ApiEnvironment } from './apiPlatform.ts';
 
@@ -130,7 +131,7 @@ export async function enqueueEvent(
 export async function deliver(deliveryId: string): Promise<{ status: 'succeeded' | 'pending' | 'failed'; statusCode: number | null }> {
   const sql = db();
   const [d] = await sql`
-    SELECT d.id, d.payload, d.attempts, d.status, e.id AS endpoint_id, e.url, e.secret_encrypted, e.status AS endpoint_status
+    SELECT d.id, d.owner_id, d.event, d.payload, d.attempts, d.status, e.id AS endpoint_id, e.url, e.secret_encrypted, e.status AS endpoint_status
     FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id WHERE d.id = ${deliveryId}`;
   if (!d || d.status !== 'pending') return { status: (d?.status as 'succeeded' | 'failed') ?? 'failed', statusCode: null };
   if (d.endpoint_status !== 'active') {
@@ -179,8 +180,11 @@ export async function deliver(deliveryId: string): Promise<{ status: 'succeeded'
             last_error = ${error}, last_duration_ms = ${duration}, next_attempt_at = ${next} WHERE id = ${deliveryId}`;
   const [ep] = await sql`UPDATE webhook_endpoints SET consecutive_failures = consecutive_failures + 1 WHERE id = ${d.endpoint_id} RETURNING consecutive_failures`;
   if (Number(ep?.consecutive_failures) >= DISABLE_AFTER_CONSECUTIVE_FAILURES) {
-    await sql`UPDATE webhook_endpoints SET status = 'disabled', disabled_reason = 'Disabled automatically after repeated delivery failures.', updated_at = now()
-              WHERE id = ${d.endpoint_id} AND status = 'active'`;
+    const off = await sql`UPDATE webhook_endpoints SET status = 'disabled', disabled_reason = 'Disabled automatically after repeated delivery failures.', updated_at = now()
+              WHERE id = ${d.endpoint_id} AND status = 'active' RETURNING id`;
+    if (off.length) await alertEndpointDisabled(String(d.owner_id), String(d.endpoint_id), String(d.url));
+  } else if (exhausted) {
+    await alertDeliveryFailed(String(d.owner_id), String(d.endpoint_id), String(d.url), String(d.event), attempts);
   }
   return { status: exhausted ? 'failed' : 'pending', statusCode };
 }

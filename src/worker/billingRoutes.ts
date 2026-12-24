@@ -13,7 +13,7 @@ import { db } from '../server/db.ts';
 import { publicOrigin } from '../server/config.ts';
 import { getSettings } from '../server/settings.ts';
 import type { Audience } from '../server/plans.ts';
-import { appUsageFor } from '../server/usage.ts';
+import { appUsageFor, teamUsageFor } from '../server/usage.ts';
 import { usedThisPeriod } from '../server/apiPlatform.ts';
 import { hasGlobalDataAccess } from '../server/rbac.ts';
 import { billingProvider } from '../server/billing/paystack.ts';
@@ -89,12 +89,13 @@ billing.use('*', async (c, next) => {
 billing.get('/overview', async (c) => {
   const me = c.get('caller')!;
   const sql = db();
-  const [[u], settings, sub, usage, liveUsed] = await Promise.all([
+  const [[u], settings, sub, usage, liveUsed, team] = await Promise.all([
     sql`SELECT plan_audience_of(id) AS audience, developer_enabled FROM app_users WHERE id = ${me.uid}`,
     getSettings(),
     loadSubscription(me.uid),
     appUsageFor(me.uid),
     usedThisPeriod(me.uid, 'live').catch(() => 0),
+    teamUsageFor(me.uid),
   ]);
   const audience = (u?.audience ?? 'personal') as Audience;
   // Only the plans this account can buy (plus its current plan, e.g. one an admin gave it).
@@ -132,6 +133,7 @@ billing.get('/overview', async (c) => {
       checksUsed: usage.used,
       checksLimit: me.adminRole ? null : usage.limit,
       resetsAtIso: usage.resetsAtIso,
+      team,
       ...(showApi && effective ? { apiLiveUsed: liveUsed, apiLiveLimit: effective.liveMonthlyQuota } : {}),
     },
     vatPercent: settings.vat_percent,

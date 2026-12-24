@@ -5,6 +5,9 @@
  *   NULL = unlimited). Platform administrators are never limited.
  *   Plans can also cap checks per rolling minute and hour, per account
  *   (checks_per_minute, checks_per_hour; NULL = no cap).
+ * - Team members draw on their organisation's plan first (the owner's), then on
+ *   their own, so joining a team never leaves anyone with fewer checks.
+ *   Per-minute and per-hour caps always count one person's checks.
  * - Guests: daily limit per IP address (setting guest_daily_checks). The IP is
  *   stored only as a keyed hash.
  * - Enforcement is atomic (take_app_check() for accounts, one conditional upsert
@@ -70,6 +73,35 @@ export interface AppLimits {
   perHour: number | null;
 }
 
+export interface TeamPlan extends AppLimits {
+  orgId: string;
+  orgName: string;
+  ownerId: string;
+}
+
+/**
+ * The organisation plan a member shares: the first organisation they joined
+ * whose owner is on an organisation plan. Owners use their own plan, so someone
+ * who runs one organisation and helps another never spends the other's checks.
+ */
+export async function teamPlanFor(uid: string): Promise<TeamPlan | null> {
+  const [r] = await db()`
+    SELECT o.id AS org_id, o.name AS org_name, o.owner_id, p.id, p.name, p.app_monthly_checks, p.checks_per_minute, p.checks_per_hour
+    FROM organization_members m
+    JOIN organizations o ON o.id = m.org_id
+    JOIN api_plans p ON p.id = effective_plan_id(o.owner_id) AND p.audience = 'organization'
+    WHERE m.user_id = ${uid} AND m.member_role <> 'owner'
+      AND o.verification_status NOT IN ('rejected', 'suspended', 'revoked')
+      AND NOT EXISTS (SELECT 1 FROM organizations mine WHERE mine.owner_id = ${uid})
+    ORDER BY m.added_at, o.id LIMIT 1`;
+  return r ? { ...limitsOf(r), orgId: String(r.org_id), orgName: String(r.org_name), ownerId: String(r.owner_id) } : null;
+}
+
+const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+const limitsOf = (r: Record<string, unknown>): AppLimits => ({
+  planId: String(r.id), planName: String(r.name), limit: num(r.app_monthly_checks), perMinute: num(r.checks_per_minute), perHour: num(r.checks_per_hour),
+});
+
 /** The in-app limits for a user: their plan, else the default plan. null = unlimited. */
 export async function appLimitFor(uid: string): Promise<AppLimits> {
   const sql = db();
@@ -77,8 +109,7 @@ export async function appLimitFor(uid: string): Promise<AppLimits> {
     SELECT p.id, p.name, p.app_monthly_checks, p.checks_per_minute, p.checks_per_hour FROM api_plans p
     WHERE p.id = effective_plan_id(${uid})`;
   if (!r) return { planId: 'none', planName: 'No plan', limit: null, perMinute: null, perHour: null };
-  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-  return { planId: String(r.id), planName: String(r.name), limit: num(r.app_monthly_checks), perMinute: num(r.checks_per_minute), perHour: num(r.checks_per_hour) };
+  return limitsOf(r);
 }
 
 export async function usedIn(subject: string, period: string): Promise<number> {
@@ -106,58 +137,75 @@ async function takeGuest(subject: string, period: string, limit: number, kind: C
 
 const eventId = () => `use_${crypto.randomBytes(12).toString('hex')}`;
 
+/** Takes one check for `uid` from the plan of `payer` (the same person, or their organisation's owner). */
+async function takeFromPlan(uid: string, kind: CheckKind, plan: AppLimits, payer: string, orgName: string | null, now: Date): Promise<MeterResult> {
+  const subject = userSubject(payer);
+  const period = monthPeriod(now);
+  const id = eventId();
+  const [r] = await db()`
+    SELECT outcome, month_used, EXTRACT(EPOCH FROM retry_at - clock_timestamp()) AS wait_seconds
+    FROM take_app_check(${id}, ${subject}, ${uid}, ${kind}, ${period}, ${plan.limit}::int, ${plan.perMinute}::int, ${plan.perHour}::int)`;
+  if (r.outcome === 'ok') {
+    const used = Number(r.month_used);
+    if (plan.limit !== null && (used === plan.limit || used === Math.ceil(plan.limit * 0.8))) {
+      const all = used === plan.limit;
+      const [who, whose] = orgName ? ['Your team has', 'its'] : ["You've", 'your'];
+      // Goes to whoever holds the plan: only they can change it.
+      await notifyUser(payer, {
+        kind: 'usage',
+        title: all ? `${who} used all ${whose} checks` : `${who} used 80% of ${whose} checks`,
+        body: `${used} of ${plan.limit} checks used on the ${plan.planName} plan this month. They reset on ${nextMonthStart(now).toUTCString().slice(5, 16)}.`,
+        page: 'billing',
+        dedupeKey: `usage:${payer}:${period}:${all ? 100 : 80}:${plan.limit}`,
+      });
+    }
+    return { ok: true, reservation: { id, subject, period } };
+  }
+  if (r.outcome === 'minute' || r.outcome === 'hour') {
+    const perMinute = r.outcome === 'minute';
+    const limit = (perMinute ? plan.perMinute : plan.perHour) ?? 0;
+    // Measured by the database clock alone: this server's clock may differ from it.
+    const seconds = Math.max(1, Math.ceil(Number(r.wait_seconds)));
+    const minutes = Math.ceil(seconds / 60);
+    const wait = perMinute ? `${seconds} second${seconds === 1 ? '' : 's'}` : `${minutes} minute${minutes === 1 ? '' : 's'}`;
+    return {
+      ok: false,
+      scope: perMinute ? 'plan_minute' : 'plan_hour',
+      limit,
+      used: limit,
+      resetsAtIso: new Date(Date.now() + seconds * 1000).toISOString(),
+      retryAfterSeconds: seconds,
+      message: `The ${plan.planName} plan allows ${limit} checks ${perMinute ? 'a minute' : 'an hour'}. Try again in ${wait}.`,
+    };
+  }
+  const resets = nextMonthStart(now);
+  return {
+    ok: false,
+    scope: 'plan_monthly',
+    limit: plan.limit ?? 0,
+    used: Number(r.month_used),
+    resetsAtIso: resets.toISOString(),
+    message: `You've used all ${plan.limit ?? 0} checks on the ${plan.planName} plan this month. Your checks reset on ${resets.toUTCString().slice(5, 16)}.`,
+  };
+}
+
 export async function meterCheck(opts: { uid: string | null; isAdmin: boolean; ip: string; secret: string; kind: CheckKind }): Promise<MeterResult> {
   if (opts.isAdmin) return { ok: true, reservation: null };
   const now = new Date();
 
   if (opts.uid) {
-    const plan = await appLimitFor(opts.uid);
-    const subject = userSubject(opts.uid);
-    const period = monthPeriod(now);
-    const id = eventId();
-    const [r] = await db()`
-      SELECT outcome, month_used, EXTRACT(EPOCH FROM retry_at - clock_timestamp()) AS wait_seconds
-      FROM take_app_check(${id}, ${subject}, ${opts.uid}, ${opts.kind}, ${period}, ${plan.limit}::int, ${plan.perMinute}::int, ${plan.perHour}::int)`;
-    if (r.outcome === 'ok') {
-      const used = Number(r.month_used);
-      if (plan.limit !== null && (used === plan.limit || used === Math.ceil(plan.limit * 0.8))) {
-        const all = used === plan.limit;
-        await notifyUser(opts.uid, {
-          kind: 'usage',
-          title: all ? "You've used all your checks" : "You've used 80% of your checks",
-          body: `${used} of ${plan.limit} checks used on the ${plan.planName} plan this month. They reset on ${nextMonthStart(now).toUTCString().slice(5, 16)}.`,
-          page: 'billing',
-          dedupeKey: `usage:${opts.uid}:${period}:${all ? 100 : 80}:${plan.limit}`,
-        });
-      }
-      return { ok: true, reservation: { id, subject, period } };
+    const { uid, kind } = opts;
+    const [team, own] = await Promise.all([teamPlanFor(uid), appLimitFor(uid)]);
+    if (!team) return takeFromPlan(uid, kind, own, uid, null, now);
+    const shared = await takeFromPlan(uid, kind, team, team.ownerId, team.orgName, now);
+    if (shared.ok === true) return shared;
+    const mine = await takeFromPlan(uid, kind, own, uid, null, now);
+    if (mine.ok === true) return mine;
+    if (shared.scope === 'plan_monthly' && mine.scope === 'plan_monthly') {
+      return { ...mine, message: `${team.orgName}'s shared checks and your own are used up for this month. They reset on ${nextMonthStart(now).toUTCString().slice(5, 16)}.` };
     }
-    if (r.outcome === 'minute' || r.outcome === 'hour') {
-      const perMinute = r.outcome === 'minute';
-      const limit = (perMinute ? plan.perMinute : plan.perHour) ?? 0;
-      // Measured by the database clock alone: this server's clock may differ from it.
-      const seconds = Math.max(1, Math.ceil(Number(r.wait_seconds)));
-      const minutes = Math.ceil(seconds / 60);
-      const wait = perMinute ? `${seconds} second${seconds === 1 ? '' : 's'}` : `${minutes} minute${minutes === 1 ? '' : 's'}`;
-      return {
-        ok: false,
-        scope: perMinute ? 'plan_minute' : 'plan_hour',
-        limit,
-        used: limit,
-        resetsAtIso: new Date(Date.now() + seconds * 1000).toISOString(),
-        retryAfterSeconds: seconds,
-        message: `The ${plan.planName} plan allows ${limit} checks ${perMinute ? 'a minute' : 'an hour'}. Try again in ${wait}.`,
-      };
-    }
-    const resets = nextMonthStart(now);
-    return {
-      ok: false,
-      scope: 'plan_monthly',
-      limit: plan.limit ?? 0,
-      used: Number(r.month_used),
-      resetsAtIso: resets.toISOString(),
-      message: `You've used all ${plan.limit ?? 0} checks on the ${plan.planName} plan this month. Your checks reset on ${resets.toUTCString().slice(5, 16)}.`,
-    };
+    // Whichever frees up first is the useful answer.
+    return shared.resetsAtIso <= mine.resetsAtIso ? shared : mine;
   }
 
   const { guest_daily_checks } = await getSettings();
@@ -205,4 +253,11 @@ export async function appUsageFor(uid: string): Promise<AppLimits & { used: numb
     periodStartIso: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString(),
     resetsAtIso: nextMonthStart(now).toISOString(),
   };
+}
+
+/** What a member shares with their team this month, or null when they only have their own plan. */
+export async function teamUsageFor(uid: string): Promise<{ orgName: string; planName: string; limit: number | null; used: number } | null> {
+  const team = await teamPlanFor(uid);
+  if (!team) return null;
+  return { orgName: team.orgName, planName: team.planName, limit: team.limit, used: await usedIn(userSubject(team.ownerId), monthPeriod()) };
 }

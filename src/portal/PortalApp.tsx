@@ -9,9 +9,23 @@ import { cx } from '../components/ui/primitives';
 import { ChevronDown } from '../components/ui/icons';
 import { ApiReference } from './ApiReference';
 import { DOC_PAGES, DocPage, DevelopersHome } from './docs';
+import { IssuerPage, IssuerSearchPage } from './IssuerPages';
 import { Link } from './Link';
 import { usePathname } from './router';
+import { PrivacyPage, TermsPage } from './LegalPages';
+import { PricingPage } from './PricingPage';
 import { StatusPage } from './StatusPage';
+import { SupportPage } from './SupportPage';
+
+/** Standalone pages (everything that is not a documentation article). */
+const PAGES: Record<string, { title: string; render: () => ReactNode }> = {
+  '/status': { title: 'Status', render: () => <StatusPage /> },
+  '/developers/pricing': { title: 'Pricing and limits', render: () => <PricingPage /> },
+  '/developers/support': { title: 'Support', render: () => <SupportPage /> },
+  '/issuers': { title: 'Check a certificate', render: () => <IssuerSearchPage /> },
+  '/terms': { title: 'Terms of service', render: () => <TermsPage /> },
+  '/privacy': { title: 'Privacy policy', render: () => <PrivacyPage /> },
+};
 
 const SECTIONS: Array<{ title: string; slugs: string[] }> = [
   { title: 'Getting started', slugs: ['quickstart', 'authentication', 'environments'] },
@@ -23,6 +37,8 @@ function TopBar({ path }: { path: string }) {
   const items: Array<[string, string, boolean]> = [
     ['/developers/docs/quickstart', 'Docs', path.startsWith('/developers/docs') && path !== '/developers/docs/api-reference'],
     ['/developers/docs/api-reference', 'API reference', path === '/developers/docs/api-reference'],
+    ['/developers/pricing', 'Pricing', path === '/developers/pricing'],
+    ['/developers/support', 'Support', path === '/developers/support'],
     ['/status', 'Status', path === '/status'],
   ];
   const item = ([href, label, active]: [string, string, boolean], mobile = false) => (
@@ -57,9 +73,24 @@ function TopBar({ path }: { path: string }) {
           Dashboard
         </a>
       </div>
-      <nav className="sm:hidden flex items-center gap-1 px-2 pb-2" aria-label="Portal">
+      <nav className="sm:hidden flex items-center gap-1 px-2 pb-2 overflow-x-auto scrollbar-none" aria-label="Portal">
         {items.map((i) => item(i, true))}
       </nav>
+    </header>
+  );
+}
+
+/** Header for pages meant for the public, not developers. */
+function PublicBar() {
+  return (
+    <header className="sticky top-0 z-20 bg-canvas/95 backdrop-blur border-b border-line pt-[env(safe-area-inset-top)]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center gap-2">
+        <a href="/" className="flex items-center gap-2 shrink-0">
+          <img src="/favicon.svg" alt="" className="size-7" />
+          <span className="font-semibold text-ink">ChekueIT</span>
+        </a>
+        <Link href="/issuers" className="ml-auto h-9 px-3.5 rounded-full text-[13px] font-medium text-ink-muted hover:text-ink inline-flex items-center">Find an issuer</Link>
+      </div>
     </header>
   );
 }
@@ -95,26 +126,42 @@ function Footer() {
         <span>© {new Date().getFullYear()} ChekueIT</span>
         <Link href="/developers/docs/quickstart" className="hover:text-ink">Docs</Link>
         <a href="/api/v1/openapi.json" className="hover:text-ink">OpenAPI spec</a>
+        <Link href="/developers/pricing" className="hover:text-ink">Pricing</Link>
+        <Link href="/developers/support" className="hover:text-ink">Support</Link>
         <Link href="/status" className="hover:text-ink">Status</Link>
         <Link href="/developers/docs/changelog" className="hover:text-ink">Changelog</Link>
+        <Link href="/terms" className="hover:text-ink">Terms</Link>
+        <Link href="/privacy" className="hover:text-ink">Privacy</Link>
+        <Link href="/issuers" className="hover:text-ink">Check a certificate</Link>
         <a href="/" className="hover:text-ink">Verify something</a>
       </div>
     </footer>
   );
 }
 
+function decodeURIComponentSafe(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 export default function PortalApp() {
-  const path = usePathname();
+  const path = usePathname().replace(/(.)\/$/, '$1');
+  const issuerId = path.startsWith('/issuers/') ? decodeURIComponentSafe(path.slice('/issuers/'.length)) : null;
   const docSlug = path.startsWith('/developers/docs') ? path.replace(/^\/developers\/docs\/?/, '').replace(/\/$/, '') || 'quickstart' : null;
 
   useEffect(() => {
+    if (issuerId) return; // the issuer page sets its own title
     const title =
-      path === '/status' ? 'Status' : docSlug ? (DOC_PAGES[docSlug]?.title ?? 'Not found') : 'Developers';
+      PAGES[path] ? PAGES[path].title : docSlug ? (DOC_PAGES[docSlug]?.title ?? 'Not found') : 'Developers';
     document.title = `${title} · ChekueIT`;
-  }, [path, docSlug]);
+  }, [path, docSlug, issuerId]);
 
   let body: ReactNode;
-  if (path === '/status') body = <StatusPage />;
+  if (PAGES[path]) body = PAGES[path].render();
+  else if (issuerId) body = <IssuerPage key={issuerId} id={issuerId} />;
   else if (docSlug === null) body = <DevelopersHome />;
   else
     body = (
@@ -139,7 +186,7 @@ export default function PortalApp() {
 
   return (
     <div className="min-h-dvh bg-canvas text-ink flex flex-col">
-      <TopBar path={path} />
+      {path === '/issuers' || issuerId ? <PublicBar /> : <TopBar path={path} />}
       <div className="flex-1">{body}</div>
       <Footer />
     </div>
