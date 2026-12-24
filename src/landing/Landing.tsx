@@ -1501,10 +1501,10 @@ const TEAM: TeamMember[] = [
   },
   {
     name: 'Mustapha Ololade Firdauz',
-    role: 'Ambassador & Security Awareness Specialist',
+    role: 'Ambassador & Content Creator',
     photo: firdauzPhoto,
-    eyebrow: 'Security Awareness Specialist',
-    headline: 'Strategic communicator, public speaker and community builder',
+    eyebrow: 'Content Creator',
+    headline: 'Security Awareness Specialist',
     links: [
       { label: 'Email', href: 'mailto:lolade617@gmail.com' },
       { label: 'X (Twitter)', href: 'https://x.com/Firdauz_001' },
