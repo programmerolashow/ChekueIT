@@ -186,6 +186,10 @@ Google sign-in plus a step-up password. Covers role-based access control, users,
 
 An admin given any other role creates their own admin email and password the first time they open Administration, and is signed in at once. They change it in the Security tab. A super admin can reset it (Admins & roles → Reset sign-in), and removing a role deletes it. A Super Admin's sign-in is only ever set with `npm run admin:credentials`.
 
+### Feedback
+
+Give Feedback opens a questionnaire over the current screen, with questions for the person's account type. After someone has finished using 3 different features (2 or 3, a platform setting), a star rating question appears at a quiet moment. Not Now asks again after 6, 24, then 48 hours. The server works out usage from completed work, in `src/server/feedbackEngagement.ts`. Results are in Administration → User feedback.
+
 ### Email
 
 Welcome emails after onboarding, sent through Resend and logged. The sender address is a database setting.
@@ -328,6 +332,8 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0027_public_certificate_check.sql` | Public certificate check, off by default |
 | `0028_admin_attention_seen.sql` | Opened "Needs attention" items, per administrator |
 | `0029_organization_applications.sql` | Applications for organisation accounts, with files, history and notes |
+| `0030_experience_feedback.sql` | Star ratings, feedback answers and "Was this result helpful?" |
+| `0031_feedback_engagement.sql` | When to ask for feedback: features used, reminders, answers |
 
 ---
 
@@ -356,6 +362,7 @@ npm run test:developer       # developer dashboard details and alerts (uses the 
 npm run test:email           # email templates
 npm run test:retention       # report retention (uses the database in .env)
 npm run test:org-requests    # applying for an organisation account (uses the database in .env)
+npm run test:experience      # ratings and feedback (uses the database in .env)
 ```
 
 The engine tests are deterministic and need no network or AI key.

@@ -1,3 +1,4 @@
+import { ResultPrompt } from '../feedback/prompts';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { draftFromRecord } from '../../lib/reportDraft';
 import type { ScoreFactor, UnifiedVerificationRecord } from '../../types/security';
@@ -214,6 +215,9 @@ export function ScanResultCard({
           </ul>
         </div>
       )}
+
+      <span hidden data-result-ready />
+      <ResultPrompt verificationId={record.id} />
 
       {(onOpenReport || onReset) && (
         <div className="flex flex-col-reverse sm:flex-row gap-2 sm:justify-end">

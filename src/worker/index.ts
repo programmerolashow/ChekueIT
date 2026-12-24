@@ -25,6 +25,8 @@ import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
 import { sentryTurn } from '../server/assistant/sentry.ts';
 import { extensionAuth, extensionData, extensionPublic } from './extensionRoutes.ts';
 import { orgData } from './orgRoutes.ts';
+import { recordFeature } from '../server/feedbackEngagement.ts';
+import { experienceData } from './experienceRoutes.ts';
 import { orgApplicationData } from './orgApplicationRoutes.ts';
 import { developerData } from './developerRoutes.ts';
 import { issuersPublic } from './issuerPublicRoutes.ts';
@@ -233,6 +235,7 @@ app.route('/data/issuer', issuerData);
 app.use('/issuers/*', apiLimit, bodyLimit);
 app.use('/issuers/:id/check', analysisLimit);
 app.route('/issuers', issuersPublic);
+app.route('/data/experience', experienceData);
 app.route('/data/organization-application', orgApplicationData);
 app.route('/data/org', orgData);
 app.route('/data/developer', developerData);
@@ -364,6 +367,8 @@ app.post('/analyze/identity', analysisLimit, bodyLimit, optionalAuth, maintenanc
     const settings = await getSettings();
     const report = await checkIdentity({ ...input, disabledProviders: settings.providers_disabled });
     await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
+    const u = c.get('authUser');
+    if (u?.emailVerified) await recordFeature(u.uid, 'identity_check').catch((e) => console.error('[feedback] could not note usage:', e));
     return c.json({ report });
   } catch (err) {
     await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));

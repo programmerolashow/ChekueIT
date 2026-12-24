@@ -3,6 +3,8 @@ import { AuditLogsView } from './components/AuditLogsView';
 import { AdminView } from './components/AdminView';
 import { AgreementsView } from './components/agreements/AgreementsView';
 import { BillingView } from './components/BillingView';
+import { FeedbackDialog } from './components/feedback/FeedbackDialog';
+import { FeedbackPrompt } from './components/feedback/FeedbackPrompt';
 import { DashboardView, type NavPage } from './components/DashboardView';
 import { DocumentVerificationView } from './components/DocumentVerificationView';
 import { HistoryView } from './components/HistoryView';
@@ -106,6 +108,9 @@ export default function App() {
   const [sharedReportLoading, setSharedReportLoading] = useState(false);
   const [bulkJobs, setBulkJobs] = useState<BulkVerificationJob[]>([]);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  /** The rating questionnaire, with the stars already picked in the prompt. */
+  const [rating, setRating] = useState<{ open: boolean; stars: number | null }>({ open: false, stars: null });
+  const giveFeedback = (stars: number | null = null) => setRating({ open: true, stars });
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
       return localStorage.getItem('chekueit_theme_v1') === 'dark' ? 'dark' : 'light';
@@ -511,6 +516,7 @@ export default function App() {
         user={shellUser}
         onNavigate={setActivePage}
         onOpenFeedback={() => setFeedbackOpen(true)}
+        onGiveFeedback={() => giveFeedback()}
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
@@ -664,6 +670,7 @@ export default function App() {
                 onThemeChange={setTheme}
                 onProfileUpdated={setProfile}
                 onSignOut={handleSignOut}
+                onGiveFeedback={() => giveFeedback()}
                 onChangeAccountType={() => setAccountTypeChangeOpen(true)}
               />
             )}
@@ -697,6 +704,7 @@ export default function App() {
         onClose={() => setMoreSheetOpen(false)}
         onNavigate={setActivePage}
         onOpenFeedback={() => setFeedbackOpen(true)}
+        onGiveFeedback={() => giveFeedback()}
       />
       <CommandPalette
         open={paletteOpen}
@@ -709,6 +717,7 @@ export default function App() {
         onOpenRecord={handleSelectReport}
         onToggleTheme={toggleTheme}
         onOpenFeedback={() => setFeedbackOpen(true)}
+        onGiveFeedback={() => giveFeedback()}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
       />
@@ -723,6 +732,18 @@ export default function App() {
         onDismiss={handleDismissRiskAlert}
       />
 
+      {!onboardingRequired && !phoneRequired && (
+        <>
+          <FeedbackPrompt
+            page={activePage}
+            activity={records.length}
+            busy={rating.open || feedbackOpen || accountTypeChangeOpen || riskAlerts.length > 0 || bulkJobs.some((j) => j.status === 'running')}
+            chatOpen={sentryOpen}
+            onGiveFeedback={giveFeedback}
+          />
+          <FeedbackDialog open={rating.open} startRating={rating.stars} onClose={() => setRating({ open: false, stars: null })} />
+        </>
+      )}
       <QuickFeedbackModal
         open={feedbackOpen}
         onClose={() => setFeedbackOpen(false)}

@@ -9,6 +9,7 @@ import {
   LogIn,
   LogOut,
   MessageSquarePlus,
+  Star,
   Moon,
   MoreHorizontal,
   Scan,
@@ -82,6 +83,7 @@ export function Sidebar({
   user,
   onNavigate,
   onOpenFeedback,
+  onGiveFeedback,
   onOpenPalette,
 }: {
   active: NavPage;
@@ -90,6 +92,7 @@ export function Sidebar({
   user: ShellUser;
   onNavigate: (p: NavPage) => void;
   onOpenFeedback: () => void;
+  onGiveFeedback: () => void;
   onOpenPalette: () => void;
 }) {
   return (
@@ -151,11 +154,19 @@ export function Sidebar({
       <div className="px-3 py-3 border-t border-nav-line space-y-0.5">
         <button
           type="button"
+          onClick={onGiveFeedback}
+          className="w-full h-10 flex items-center gap-3 px-3.5 rounded-full text-sm text-nav-ink hover:text-nav-ink-active hover:bg-nav-active/60 transition-colors"
+        >
+          <Star className="size-4.5 shrink-0" />
+          <span>Give Feedback</span>
+        </button>
+        <button
+          type="button"
           onClick={onOpenFeedback}
           className="w-full h-10 flex items-center gap-3 px-3.5 rounded-full text-sm text-nav-ink hover:text-nav-ink-active hover:bg-nav-active/60 transition-colors"
         >
           <MessageSquarePlus className="size-4.5 shrink-0" />
-          <span>Send feedback</span>
+          <span>Report a problem</span>
         </button>
         <button
           type="button"
@@ -486,6 +497,7 @@ export function MoreSheet({
   onClose,
   onNavigate,
   onOpenFeedback,
+  onGiveFeedback,
   children,
 }: {
   open: boolean;
@@ -494,6 +506,7 @@ export function MoreSheet({
   onClose: () => void;
   onNavigate: (p: NavPage) => void;
   onOpenFeedback: () => void;
+  onGiveFeedback: () => void;
   children?: ReactNode;
 }) {
   const pages: NavPage[] = ['reports', 'organization', 'integrations', 'audit', 'billing', 'settings'];
@@ -518,8 +531,17 @@ export function MoreSheet({
             />
           ))}
         <SheetLink
+          icon={Star}
+          title="Give Feedback"
+          description="Rate ChekueIT and tell us what to improve"
+          onClick={() => {
+            onClose();
+            onGiveFeedback();
+          }}
+        />
+        <SheetLink
           icon={MessageSquarePlus}
-          title="Send feedback"
+          title="Report a problem"
           description="Report a bug or request a feature"
           onClick={() => {
             onClose();

@@ -1,3 +1,4 @@
+import { FeedbackSettingsCard } from './feedback/prompts';
 import { OrgApplicationView } from './organization/OrgApplicationView';
 import { useSection } from '../lib/router';
 import { History, LogOut, Moon, ScrollText, Shield, Sun, UserCheck } from './ui/icons';
@@ -25,6 +26,7 @@ export function SettingsView({
   onProfileUpdated,
   onSignOut,
   onChangeAccountType,
+  onGiveFeedback,
 }: {
   profile: UserProfileDoc | null;
   role: UserRole;
@@ -33,6 +35,7 @@ export function SettingsView({
   onProfileUpdated: (next: UserProfileDoc) => void;
   onSignOut: () => void;
   onChangeAccountType: () => void;
+  onGiveFeedback: () => void;
 }) {
   const [section] = useSection('settings');
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
@@ -164,6 +167,8 @@ export function SettingsView({
       </div>
 
       {profile && <ExperienceCard profile={profile} onProfileUpdated={onProfileUpdated} onChangeAccountType={onChangeAccountType} />}
+
+      <FeedbackSettingsCard onOpen={onGiveFeedback} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Account & Role Panel */}

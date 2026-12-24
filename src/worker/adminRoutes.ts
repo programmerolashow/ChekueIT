@@ -8,6 +8,10 @@
  * placeholder data: every number comes from the database.
  */
 import { values } from '../shared/onboarding.ts';
+import { CATEGORY_QUESTIONS, summarise } from '../shared/experienceFeedback.ts';
+import { toCsv } from '../shared/csv.ts';
+import { promptStats } from '../server/feedbackEngagement.ts';
+import { FEEDBACK_ID, feedbackOut, listFeedback, resultFeedback, type FeedbackFilter } from '../server/experienceFeedback.ts';
 import { APPLICATION_CATEGORIES, isInstitutionCategory } from '../shared/orgApplication.ts';
 import { APPLICATION_ID, applicationOut, decide, DECISIONS as REQUEST_DECISIONS, DOCUMENT_ID, isDecision, tellApplicant } from '../server/orgApplications.ts';
 import { publicOrigin } from '../server/config.ts';
@@ -1771,6 +1775,60 @@ admin.patch('/feedback/:id', can('support.update'), async (c) => {
   if (!before) return c.json({ error: 'Not found.' }, 404);
   await sql`UPDATE feedback SET status = ${String(body.status)} WHERE id = ${id}`;
   await adminAudit(c, 'FEEDBACK_STATUS', 'feedback', id, { metadata: { from: before.status, to: body.status } });
+  return c.json({ ok: true });
+});
+
+// ─── Experience feedback (ratings) ─────────────────────────────────────────
+
+const ANALYSED_MAX = 5000;
+const RATING_GROUPS: Record<string, number[]> = { low: [1, 2], positive: [4, 5], '1': [1], '2': [2], '3': [3], '4': [4], '5': [5] };
+function feedbackFilter(c: Context): FeedbackFilter {
+  const type = c.req.query('type') ?? '';
+  const rating = c.req.query('rating') ?? '';
+  const status = c.req.query('status') ?? '';
+  const q = str(c.req.query('q'), 120).toLowerCase();
+  return {
+    type: Object.hasOwn(CATEGORY_QUESTIONS, type) ? type : null,
+    ratings: Object.hasOwn(RATING_GROUPS, rating) ? RATING_GROUPS[rating] : [1, 2, 3, 4, 5],
+    status: status === 'new' || status === 'reviewed' ? status : null,
+    from: day(c.req.query('from')), to: day(c.req.query('to')),
+    like: q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null,
+  };
+}
+
+admin.get('/experience', can('support.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const { rows, total } = await listFeedback(feedbackFilter(c), limit, offset);
+  return c.json({ feedback: rows.map(feedbackOut), total, limit, offset });
+});
+
+admin.get('/experience/summary', can('support.read'), async (c) => {
+  const f = feedbackFilter(c);
+  const [{ rows, total }, results, prompts] = await Promise.all([listFeedback(f, ANALYSED_MAX, 0), resultFeedback(f.from, f.to), promptStats()]);
+  return c.json({ summary: summarise(rows.map(feedbackOut)), matching: total, results, prompts });
+});
+
+admin.get('/experience/export', can('support.update'), async (c) => {
+  const { rows } = await listFeedback(feedbackFilter(c), ANALYSED_MAX, 0);
+  await adminAudit(c, 'EXPERIENCE_FEEDBACK_EXPORT', 'experience_feedback', '-', { metadata: { rows: rows.length } });
+  // No names or email addresses in the file.
+  const csv = toCsv([
+    ['Date', 'Account type', 'Rating', 'Expectations', 'Ease of use', 'Helpfulness', 'Recommend', 'Likes most', 'Could improve', 'Wants next', 'Comments', 'Account type answers'],
+    ...rows.map(feedbackOut).map((r) => [
+      r.createdAtIso, r.accountType, r.overallRating, r.expectationLevel, r.easeOfUse, r.helpfulness, r.recommendation, r.favouriteFeatures, r.improvementSuggestions, r.requestedFeatures, r.additionalComments,
+      CATEGORY_QUESTIONS[r.accountType].filter((q) => r.categoryResponses[q.id] !== undefined).map((q) => `${q.label} ${r.categoryResponses[q.id]}`).join('\n'),
+    ]),
+  ]);
+  return new Response(csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="feedback.csv"', 'Cache-Control': 'private, no-store' } });
+});
+
+admin.patch('/experience/:id', can('support.update'), async (c) => {
+  const id = c.req.param('id');
+  const { status } = await readBody(c);
+  if (status !== 'new' && status !== 'reviewed') return c.json({ error: 'Invalid status.' }, 400);
+  const rows = FEEDBACK_ID.test(id) ? await db()`UPDATE experience_feedback SET status = ${status}, updated_at = now() WHERE id = ${id} RETURNING id` : [];
+  if (!rows.length) return c.json({ error: 'Not found.' }, 404);
+  await adminAudit(c, 'EXPERIENCE_FEEDBACK_STATUS', 'experience_feedback', id, { metadata: { to: status } });
   return c.json({ ok: true });
 });
 

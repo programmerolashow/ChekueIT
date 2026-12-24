@@ -28,6 +28,8 @@ async function download(path: string, name: string, headers: Record<string, stri
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+export const downloadAsAdmin = (path: string, name: string) => download(path, name, { 'X-Admin-Session': adminSession.get() ?? '' });
+
 export const orgApplicationApi = {
   mine: () => api<MyApplications>(BASE),
   saveDraft: (form: ApplicationForm) => api<MyApplications>(`${BASE}/draft`, { method: 'PUT', body: form }),
@@ -58,5 +60,5 @@ export const adminOrgRequestApi = {
   decide: (id: string, body: { decision: RequestDecision; version: number; message?: string; verified?: boolean }) =>
     adminApi<{ request: OrgRequest }>(`/organization-requests/${id}/decision`, { method: 'POST', body }),
   note: (id: string, note: string) => adminApi<{ request: OrgRequest }>(`/organization-requests/${id}/notes`, { method: 'POST', body: { note } }),
-  openDocument: (id: string, doc: string, name: string) => download(`/api/admin/organization-requests/${id}/documents/${doc}`, name, { 'X-Admin-Session': adminSession.get() ?? '' }),
+  openDocument: (id: string, doc: string, name: string) => downloadAsAdmin(`/api/admin/organization-requests/${id}/documents/${doc}`, name),
 };

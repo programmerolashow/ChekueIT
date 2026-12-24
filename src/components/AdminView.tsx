@@ -64,9 +64,11 @@ import {
   Chart,
   Checklist,
   Diploma,
+  Star,
   FileText,
   type IconComponent,
 } from './ui/icons';
+import { ExperienceTab } from './admin/ExperienceTab';
 import { OrgRequestsTab } from './admin/OrgRequestsTab';
 import { LoadState, Pager, useLoad, when } from './admin/shared';
 import { printInvoice, type BillingPayment, type InvoiceResponse } from '../lib/billingApi';
@@ -92,7 +94,7 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'users' | 'organisations' | 'requests' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'announcements';
+type TabId = 'overview' | 'users' | 'organisations' | 'requests' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'experience' | 'announcements';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string | null }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
@@ -112,6 +114,7 @@ const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: s
   { id: 'security', label: 'Security', Icon: Lock, permission: null },
   { id: 'admins', label: 'Admins & roles', Icon: KeyRound, permission: 'admins.manage' },
   { id: 'support', label: 'Support', Icon: MessageSquarePlus, permission: 'support.read' },
+  { id: 'experience', label: 'User feedback', Icon: Star, permission: 'support.read' },
 ];
 
 const ROLE_LABEL: Record<AdminRole, string> = {
@@ -2931,6 +2934,7 @@ function AdminPanel({
         {tab === 'security' && <SecurityTab />}
         {tab === 'admins' && <AdminsTab currentUid={currentUid} ask={setRequest} />}
         {tab === 'support' && <SupportTab can={can} />}
+        {tab === 'experience' && <ExperienceTab can={can} />}
       </section>
       <ReasonDialog request={request} onClose={() => setRequest(null)} />
     </div>
