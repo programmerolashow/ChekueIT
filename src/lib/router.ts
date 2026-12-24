@@ -60,3 +60,32 @@ export function useHashRoute(initial?: NavPage): [NavPage, (page: NavPage, opts?
 
   return [page, navigate];
 }
+
+/** Path segments after the page: #/integrations/webhooks/whk_1 gives ['webhooks', 'whk_1']. */
+function readSegments(page: NavPage): string[] {
+  const [first, ...rest] = window.location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
+  return first === page ? rest.filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } }) : [];
+}
+
+/** Address of a section inside a page, for links and copy buttons. */
+export function sectionHref(page: NavPage, ...segments: string[]): string {
+  return `#/${[page, ...segments.map(encodeURIComponent)].join('/')}`;
+}
+
+/**
+ * Section inside a page (#/organization/team). Every section is linkable,
+ * survives a refresh and works with the back button.
+ */
+export function useSection(page: NavPage): [string[], (...segments: string[]) => void] {
+  const [segments, setSegments] = useState<string[]>(() => readSegments(page));
+  useEffect(() => {
+    const onHash = () => setSegments(readSegments(page));
+    window.addEventListener('hashchange', onHash);
+    onHash();
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [page]);
+  const open = useCallback((...next: string[]) => {
+    window.location.hash = sectionHref(page, ...next);
+  }, [page]);
+  return [segments, open];
+}

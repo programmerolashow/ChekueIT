@@ -1195,12 +1195,16 @@ data.post('/feedback', async (c) => {
   const page = str(b.pageContext, 60) || 'dashboard';
   const email = str(b.contactEmail, 254) || null;
   if (
-    !['feature_request', 'bug_report'].includes(category) ||
+    !['feature_request', 'bug_report', 'support_request'].includes(category) ||
     !['low', 'medium', 'high'].includes(priority) ||
     !len(subject, 3, 140) ||
     !len(message, 10, 2000)
   ) {
     return c.json({ error: 'Feedback fields are invalid.' }, 400);
+  }
+  // Without an address nobody could answer a support request.
+  if (category === 'support_request' && !u?.email && !(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    return c.json({ error: 'Enter an email address so we can reply.' }, 400);
   }
   const id = makeId('fbk');
   const sql = db();

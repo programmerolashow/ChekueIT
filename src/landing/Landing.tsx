@@ -1632,6 +1632,9 @@ function Footer() {
         ['Security', '/developers/docs/security'],
         ['Changelog', '/developers/docs/changelog'],
         ['System status', '/status'],
+        ['Support', '/developers/support'],
+        ['Terms', '/terms'],
+        ['Privacy', '/privacy'],
       ],
     },
   ];

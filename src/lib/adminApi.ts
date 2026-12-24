@@ -156,7 +156,7 @@ export interface AdminEntry {
 
 export interface AdminFeedback {
   id: string;
-  category: 'feature_request' | 'bug_report';
+  category: 'feature_request' | 'bug_report' | 'support_request';
   priority: 'low' | 'medium' | 'high';
   subject: string;
   message: string;

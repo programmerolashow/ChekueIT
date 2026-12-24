@@ -244,7 +244,7 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
         <H1 lead="Make your first verification in about five minutes.">Quickstart</H1>
         <H2>1. Create a test key</H2>
         <P>
-          Sign in, open <a className="text-brand underline" href="/#/integrations">Developers → API keys</a> and create a <strong>test</strong> key. It starts with{' '}
+          Sign in, open <a className="text-brand underline" href="/#/integrations/keys">Developers → API keys</a> and create a <strong>test</strong> key. It starts with{' '}
           <C>chk_test_</C> and is shown once. Keep it in your server’s secret settings (the examples read it as <C>CHEKUEIT_API_KEY</C>); never put it in browser or mobile code.
         </P>
         <H2>2. Verify a URL</H2>
@@ -281,7 +281,7 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
             Safe retries: add an <Link className="text-brand underline" href="/developers/docs/async-and-idempotency">Idempotency-Key</Link>.
           </li>
           <li>
-            Try requests in the <a className="text-brand underline" href="/#/integrations">dashboard playground</a> with your test key.
+            Try requests in the <a className="text-brand underline" href="/#/integrations/playground">dashboard playground</a> with your test key.
           </li>
         </UL>
       </>

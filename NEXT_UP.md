@@ -92,12 +92,12 @@ documents, then developer pages, then public issuer and certificate pages.
 ### Shared
 
 - [ ] **Must: a web address for each section.** Dashboard tabs cannot be linked to, and a refresh resets them.
-- [ ] **Must: Terms and Privacy pages.** Drafts need a lawyer's review (including Nigeria's NDPA).
+- [x] **Must: Terms and Privacy pages.** Drafts need a lawyer's review (including Nigeria's NDPA).
 
 ### Developer portal
 
-- [ ] **Must: Pricing and limits.** Compare developer plans without signing in.
-- [ ] **Must: Support.** Contact route that takes a request ID.
+- [x] **Must: Pricing and limits.** Compare developer plans without signing in.
+- [x] **Must: Support.** Contact route that takes a request ID.
 - [ ] **Should: Request details.** Error, timing and linked check for one request.
 - [ ] **Should: Verifications.** Browse API check results, not just request logs.
 - [ ] **Should: Webhook details.** Settings, payloads and delivery history for one endpoint.

@@ -11,7 +11,19 @@ import { ApiReference } from './ApiReference';
 import { DOC_PAGES, DocPage, DevelopersHome } from './docs';
 import { Link } from './Link';
 import { usePathname } from './router';
+import { PrivacyPage, TermsPage } from './LegalPages';
+import { PricingPage } from './PricingPage';
 import { StatusPage } from './StatusPage';
+import { SupportPage } from './SupportPage';
+
+/** Standalone pages (everything that is not a documentation article). */
+const PAGES: Record<string, { title: string; render: () => ReactNode }> = {
+  '/status': { title: 'Status', render: () => <StatusPage /> },
+  '/developers/pricing': { title: 'Pricing and limits', render: () => <PricingPage /> },
+  '/developers/support': { title: 'Support', render: () => <SupportPage /> },
+  '/terms': { title: 'Terms of service', render: () => <TermsPage /> },
+  '/privacy': { title: 'Privacy policy', render: () => <PrivacyPage /> },
+};
 
 const SECTIONS: Array<{ title: string; slugs: string[] }> = [
   { title: 'Getting started', slugs: ['quickstart', 'authentication', 'environments'] },
@@ -23,6 +35,8 @@ function TopBar({ path }: { path: string }) {
   const items: Array<[string, string, boolean]> = [
     ['/developers/docs/quickstart', 'Docs', path.startsWith('/developers/docs') && path !== '/developers/docs/api-reference'],
     ['/developers/docs/api-reference', 'API reference', path === '/developers/docs/api-reference'],
+    ['/developers/pricing', 'Pricing', path === '/developers/pricing'],
+    ['/developers/support', 'Support', path === '/developers/support'],
     ['/status', 'Status', path === '/status'],
   ];
   const item = ([href, label, active]: [string, string, boolean], mobile = false) => (
@@ -57,7 +71,7 @@ function TopBar({ path }: { path: string }) {
           Dashboard
         </a>
       </div>
-      <nav className="sm:hidden flex items-center gap-1 px-2 pb-2" aria-label="Portal">
+      <nav className="sm:hidden flex items-center gap-1 px-2 pb-2 overflow-x-auto scrollbar-none" aria-label="Portal">
         {items.map((i) => item(i, true))}
       </nav>
     </header>
@@ -95,8 +109,12 @@ function Footer() {
         <span>© {new Date().getFullYear()} ChekueIT</span>
         <Link href="/developers/docs/quickstart" className="hover:text-ink">Docs</Link>
         <a href="/api/v1/openapi.json" className="hover:text-ink">OpenAPI spec</a>
+        <Link href="/developers/pricing" className="hover:text-ink">Pricing</Link>
+        <Link href="/developers/support" className="hover:text-ink">Support</Link>
         <Link href="/status" className="hover:text-ink">Status</Link>
         <Link href="/developers/docs/changelog" className="hover:text-ink">Changelog</Link>
+        <Link href="/terms" className="hover:text-ink">Terms</Link>
+        <Link href="/privacy" className="hover:text-ink">Privacy</Link>
         <a href="/" className="hover:text-ink">Verify something</a>
       </div>
     </footer>
@@ -104,17 +122,17 @@ function Footer() {
 }
 
 export default function PortalApp() {
-  const path = usePathname();
+  const path = usePathname().replace(/(.)\/$/, '$1');
   const docSlug = path.startsWith('/developers/docs') ? path.replace(/^\/developers\/docs\/?/, '').replace(/\/$/, '') || 'quickstart' : null;
 
   useEffect(() => {
     const title =
-      path === '/status' ? 'Status' : docSlug ? (DOC_PAGES[docSlug]?.title ?? 'Not found') : 'Developers';
+      PAGES[path] ? PAGES[path].title : docSlug ? (DOC_PAGES[docSlug]?.title ?? 'Not found') : 'Developers';
     document.title = `${title} · ChekueIT`;
   }, [path, docSlug]);
 
   let body: ReactNode;
-  if (path === '/status') body = <StatusPage />;
+  if (PAGES[path]) body = PAGES[path].render();
   else if (docSlug === null) body = <DevelopersHome />;
   else
     body = (

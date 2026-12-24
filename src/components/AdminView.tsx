@@ -2715,7 +2715,7 @@ function SupportTab({ can }: { can: (p: string) => boolean }) {
               {data.feedback.map((f) => (
                 <li key={f.id} className="py-3 text-[13px]">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={f.category === 'bug_report' ? 'elevated' : 'brand'}>{f.category === 'bug_report' ? 'Bug' : 'Feature'}</Badge>
+                    <Badge tone={f.category === 'bug_report' ? 'elevated' : 'brand'}>{f.category === 'bug_report' ? 'Bug' : f.category === 'support_request' ? 'Support' : 'Feature'}</Badge>
                     <Badge tone={f.priority === 'high' ? 'critical' : f.priority === 'medium' ? 'moderate' : 'neutral'}>{humanizeCode(f.priority)}</Badge>
                     <span className="text-ink-faint ml-auto whitespace-nowrap">{when(f.createdAtIso)}</span>
                   </div>

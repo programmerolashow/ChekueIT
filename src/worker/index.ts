@@ -207,7 +207,16 @@ app.get('/public-plans', apiLimit, async (c) => {
       appMonthlyChecks: p.appMonthlyChecks,
       checksPerMinute: p.checksPerMinute,
       checksPerHour: p.checksPerHour,
-      ...(p.audience !== 'personal' ? { liveMonthlyQuota: p.liveMonthlyQuota } : {}),
+      ...(p.audience !== 'personal'
+        ? {
+            liveMonthlyQuota: p.liveMonthlyQuota,
+            testMonthlyQuota: p.testMonthlyQuota,
+            ratePerMinute: p.ratePerMinute,
+            maxUploadMb: Number(rows.find((r) => r.id === p.id)?.max_upload_mb),
+            maxKeys: p.maxKeys,
+            maxWebhooks: p.maxWebhooks,
+          }
+        : {}),
     })),
   });
 });

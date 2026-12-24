@@ -1,3 +1,4 @@
+import { useSection } from '../lib/router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { copyText, relativeTime } from '../lib/clipboard';
 import { humanizeCode } from '../lib/labels';
@@ -112,7 +113,9 @@ export function IntegrationsView({
   role: UserRole;
   onSignIn: () => void;
 }) {
-  const [tab, setTab] = useState<TabId>('overview');
+  const [segments, openSection] = useSection('integrations');
+  const tab: TabId = TABS.find((t) => t.value === segments[0])?.value ?? 'overview';
+  const setTab = (t: TabId) => openSection(t);
   const [env, setEnv] = useState<ApiEnvironment>('test');
   // A test key issued in this session, offered to the playground. Memory only, never persisted.
   const [playgroundKey, setPlaygroundKey] = useState('');
