@@ -19,6 +19,8 @@ export interface Org {
   region?: string;
   address?: string;
   registrationNumber?: string;
+  /** Anyone can check a reference number on the public page. */
+  publicCheck?: boolean;
   createdAtIso: string;
   role: OrgRole;
 }
@@ -116,6 +118,7 @@ export const orgApi = {
   removeMember: (o: string, uid: string) => call(`${base(o)}/members/${encodeURIComponent(uid)}`, 'DELETE'),
   settings: (o: string) => call<{ organization: Org; lockedFields: string[]; canReply: boolean; replies: Array<{ id: string; message: string; createdAtIso: string }> }>(`${base(o)}/settings`),
   saveSettings: (o: string, b: Record<string, string>) => call<{ organization: Org }>(`${base(o)}/settings`, 'PATCH', b),
+  setPublicCheck: (o: string, enabled: boolean) => call(`${base(o)}/public-check`, 'PUT', { enabled }),
   replyToReviewer: (o: string, message: string) => call(`${base(o)}/review-reply`, 'POST', { message }),
   activity: (o: string, page: number) => call<{ items: OrgActivity[]; total: number; pageSize: number }>(`${base(o)}/activity${query({ page })}`),
   checks: (o: string, q: { page: number; type?: string }) => call<{ sharing: boolean | null; total: number; pageSize: number; checks: SharedCheck[] }>(`${base(o)}/checks${query(q)}`),

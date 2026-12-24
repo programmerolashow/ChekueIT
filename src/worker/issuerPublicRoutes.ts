@@ -1,0 +1,63 @@
+/**
+ * Public issuer pages (/api/issuers/*), no sign-in. Only organisations
+ * ChekueIT has verified appear, with reviewed details only. A certificate check
+ * never returns a name: the visitor types one and gets a yes or no.
+ */
+import { Hono } from 'hono';
+import { db } from '../server/db.ts';
+import { nameMatches } from '../server/org.ts';
+
+export const issuersPublic = new Hono();
+const ID = /^[a-zA-Z0-9_-]{1,128}$/;
+
+const publicOrg = (r: Record<string, unknown>) => ({
+  id: r.id, name: r.display_name || r.name, legalName: r.name, officialDomain: r.official_domain ?? null, category: r.account_category ?? 'business',
+  region: r.region ?? null, certificateCheck: r.public_check === true,
+});
+
+issuersPublic.get('/', async (c) => {
+  const q = (c.req.query('q') ?? '').trim().slice(0, 80);
+  if (q.length < 3) return c.json({ error: 'Type at least 3 characters.' }, 400);
+  const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+  const rows = await db()`SELECT * FROM organizations WHERE verification_status = 'verified'
+      AND (name ILIKE ${like} OR display_name ILIKE ${like} OR official_domain ILIKE ${like})
+    ORDER BY COALESCE(display_name, name), id LIMIT 10`;
+  return c.json({ issuers: rows.map(publicOrg) });
+});
+
+async function verifiedOrg(id: string) {
+  if (!ID.test(id)) return null;
+  const [r] = await db()`SELECT * FROM organizations WHERE id = ${id} AND verification_status = 'verified'`;
+  return r ?? null;
+}
+const NOT_VERIFIED = { error: 'ChekueIT has no verified organisation at this address.', code: 'not_verified' };
+
+issuersPublic.get('/:id', async (c) => {
+  const o = await verifiedOrg(c.req.param('id'));
+  if (!o) return c.json(NOT_VERIFIED, 404);
+  const types = await db()`SELECT DISTINCT document_category FROM issuer_profiles WHERE org_id = ${o.id} AND status = 'approved' ORDER BY 1 LIMIT 20`;
+  return c.json({ issuer: publicOrg(o), documentTypes: types.map((t) => t.document_category) });
+});
+
+issuersPublic.post('/:id/check', async (c) => {
+  const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  const reference = typeof b.reference === 'string' ? b.reference.trim().slice(0, 128) : '';
+  const name = typeof b.recipientName === 'string' ? b.recipientName.trim().slice(0, 140) : '';
+  if (reference.length < 2) return c.json({ error: 'Enter the reference number printed on the certificate.' }, 400);
+  const o = await verifiedOrg(c.req.param('id'));
+  if (!o) return c.json(NOT_VERIFIED, 404);
+  if (o.public_check !== true) return c.json({ error: 'This organisation does not offer certificate checks by reference.', code: 'check_off' }, 403);
+  const rows = await db()`SELECT document_category, recipient_name, issued_date, status, revoked_at FROM authoritative_records
+    WHERE org_id = ${o.id} AND lower(reference_number) = lower(${reference}) ORDER BY (status = 'active') DESC, created_at DESC LIMIT 20`;
+  if (!rows.length) return c.json({ result: 'not_found' });
+  // One reference can cover several files. With a name, the record for that person answers.
+  const named = name ? rows.find((r) => nameMatches(name, String(r.recipient_name))) : undefined;
+  const r = named ?? rows[0];
+  return c.json({
+    result: r.status === 'active' ? 'active' : 'revoked',
+    documentType: r.document_category,
+    issuedDate: r.issued_date,
+    revokedOn: r.revoked_at ? new Date(r.revoked_at as string).toISOString().slice(0, 10) : null,
+    nameMatch: name ? Boolean(named) : null,
+  });
+});

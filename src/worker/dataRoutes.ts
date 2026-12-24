@@ -718,6 +718,7 @@ export function orgOut(r: Record<string, unknown>) {
     registrationNumber: (r.registration_number as string | null) ?? undefined,
     taxId: (r.tax_id as string | null) ?? undefined,
     intendedUses: (r.intended_uses as string[] | null) ?? [],
+    publicCheck: r.public_check === true,
   };
 }
 

@@ -155,12 +155,23 @@ Past checks with the full detail of each signed report, PDF export, and shareabl
 
 ### Organisations and institutions (`#/organization`)
 
-Organisations go through admin review before they can issue documents. Once approved they can register authoritative document records, build issuer profiles and run bulk link checks. Members have owner, analyst or viewer roles.
+Organisations go through admin review before they can issue documents. Institutions open on issuing, businesses on checking.
+
+- **Team:** owners invite analysts and viewers by email. The invite is answered inside the app by whoever signs in with that address. Each person uses their own plan's checks.
+- **Issued documents:** search, filters, export, a page per document with its history, and revoking with a reason (owner only). Import a CSV with up to 5,000 rows; files are fingerprinted in the browser and never uploaded.
+- **QR codes:** a link to the public certificate check, or a code signed in the browser with the organisation's own key. One at a time or from a CSV.
+- **Shared checks and link batches:** members choose whether to share their checks. Batches of up to 50 links are saved and can be continued.
+- **Activity and settings:** who changed what, editable details, and replies to the reviewer. Reviewed details stay locked.
+
+### Check a certificate (`/issuers`)
+
+A public page for every verified organisation. If the owner turns it on, anyone can check a reference number and see its document type, date and whether it was revoked. The registered name is never shown: a visitor types a name and is told whether it matches.
 
 ### Developers
 
 - Versioned public API `v1` with API keys, scopes, quotas and signed webhooks; OpenAPI 3.1 spec as the source of truth (`src/shared/openapi.ts`) with contract tests.
-- Developer dashboard: keys, usage, a playground, the API portal and a status page.
+- Developer dashboard: keys, usage, a searchable request log, verification results, webhook settings with payloads and retries, alerts for quota and webhook failures, and a playground.
+- Public portal: documentation, pricing and limits, support, and a status page.
 - SDKs for JavaScript/TypeScript and Python in [`sdks/`](sdks/README.md) (not yet published).
 
 ### Plans and billing (`#/billing`)
@@ -309,6 +320,10 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0020_google_phone.sql` | Phone number linked to the Google account at sign-in |
 | `0021_notifications.sql`, `0022_general_notifications.sql` | In-app notifications (the bell) |
 | `0023_fake_document_reports.sql` | "Fake document" scam report category |
+| `0024_support_requests.sql` | Support requests from the portal |
+| `0025_organization_workspace.sql` | Team invites, shared checks, link batches, document history, reviewer replies |
+| `0026_developer_alerts.sql` | Developer alert settings |
+| `0027_public_certificate_check.sql` | Public certificate check, off by default |
 
 ---
 
@@ -332,6 +347,8 @@ npm run test:admin-access    # admin sign-in, end to end (uses the database in .
 npm run test:notifications   # the bell, end to end (uses the database in .env)
 npm run test:phone           # phone number at Google sign-in (uses the database in .env)
 npm run test:billing         # plans and billing
+npm run test:org             # organisation workspace and certificate check (uses the database in .env)
+npm run test:developer       # developer dashboard details and alerts (uses the database in .env)
 npm run test:email           # email templates
 ```
 

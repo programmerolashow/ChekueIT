@@ -100,7 +100,7 @@ export function OrganizationView({ onCheckLink, onSelectReport }: { onCheckLink:
           <SegmentedControl<OrgTab> label="Organisation sections" value={tab} onChange={(t) => open(t)} options={ORDER[org.accountCategory].map((t) => ({ value: t, ...TABS[t] }))} />
           <div key={org.id}>
             {tab === 'home' && <HomeTab org={org} onOpen={(t) => open(t)} />}
-            {tab === 'documents' && <DocumentsTab org={org} view={segments[1]} onOpen={(v) => (v ? open('documents', v) : open('documents'))} />}
+            {tab === 'documents' && <DocumentsTab org={org} view={segments[1]} onOpen={(v) => (v ? open('documents', v) : open('documents'))} onChanged={load} />}
             {tab === 'recognition' && <IssuerNetworkPanel orgId={org.id} section={segments[1]} onSection={(v) => open('recognition', v)} />}
             {tab === 'checks' && <ChecksTab org={org} onOpenReport={onSelectReport} />}
             {tab === 'links' && <LinksTab org={org} batchId={segments[1]} onOpen={(v) => (v ? open('links', v) : open('links'))} onCheckLink={onCheckLink} />}

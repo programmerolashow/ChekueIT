@@ -76,7 +76,7 @@ records, issuer profiles with signing keys and activity, and a bulk check of up 
 ### Then
 
 - [ ] **Domain ownership proof** (small to medium, both). A DNS record check, to speed up manual reviews.
-- [ ] **Ready-made QR codes for certificates** (medium to large, institution). Issuers can register signing keys,
+- [x] **Ready-made QR codes for certificates** (medium to large, institution). Issuers can register signing keys,
       but the portal has no tool to create the codes.
 - [ ] **Bulk document checks** (medium to large, business). For HR and customer onboarding.
 - [ ] **Shared case queue** (large, business). Assign, comment on, and approve or reject checked documents.
@@ -119,6 +119,6 @@ documents, then developer pages, then public issuer and certificate pages.
 - [x] **Must: Issued documents.** Full list with search, filters and export.
 - [x] **Must: Document details.** One record, its history, and revocation with a reason.
 - [x] **Must: Bulk import.** CSV or many files, with an error report.
-- [ ] **Should: Public issuer page.** Confirms an institution is verified.
-- [ ] **Should: Public certificate check.** By reference or QR code, showing minimal personal data.
-- [ ] **Should: QR code creator.** Signed codes for certificates.
+- [x] **Should: Public issuer page.** Confirms an institution is verified.
+- [x] **Should: Public certificate check.** By reference or QR code, showing minimal personal data.
+- [x] **Should: QR code creator.** Signed codes for certificates.

@@ -19,7 +19,7 @@ const FIELDS: Array<{ key: keyof Org & string; label: string; max: number; type?
 export function SettingsTab({ org, onChanged }: { org: Org; onChanged: () => void }) {
   const { data, error, reload } = useLoad(() => orgApi.settings(org.id), [org.id]);
   const [form, setForm] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState<'save' | 'reply' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'reply' | 'public' | null>(null);
   const [problem, setProblem] = useState<{ field?: string; text: string } | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [message, setMessage] = useState('');
@@ -67,6 +67,21 @@ export function SettingsTab({ org, onChanged }: { org: Org; onChanged: () => voi
     }
   };
 
+  const togglePublic = async () => {
+    setBusy('public');
+    setProblem(null);
+    setSaved(null);
+    try {
+      await orgApi.setPublicCheck(org.id, !o.publicCheck);
+      reload();
+      onChanged();
+    } catch (err) {
+      setProblem({ text: orgError(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {saved && <Notice tone="low" icon={CheckCircle2}>{saved}</Notice>}
@@ -92,6 +107,19 @@ export function SettingsTab({ org, onChanged }: { org: Org; onChanged: () => voi
             ))}
           </ul>
         )}
+      </Card>
+      <Card>
+        <CardHeader
+          title="Public page"
+          description={o.verificationStatus === 'verified' ? 'Shows that ChekueIT has verified your organisation.' : 'Appears once your organisation is verified.'}
+          action={o.verificationStatus === 'verified' && <a className="text-[13px] font-medium text-brand hover:underline whitespace-nowrap" href={`/issuers/${encodeURIComponent(o.id)}`} target="_blank" rel="noreferrer">View page</a>}
+        />
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[13px] text-ink-muted min-w-0 flex-1 basis-64">
+            <strong className="text-ink">Certificate checks are {o.publicCheck ? 'on' : 'off'}.</strong> When on, anyone can enter a reference number and see whether it is genuine, its type and its date. Names are never shown.
+          </p>
+          {canEdit && <Button size="sm" variant={o.publicCheck ? 'secondary' : 'primary'} loading={busy === 'public'} onClick={() => void togglePublic()}>{o.publicCheck ? 'Turn off' : 'Turn on'}</Button>}
+        </div>
       </Card>
       <Card>
         <CardHeader title="Details" description={canEdit ? undefined : 'Only the owner can change these.'} />

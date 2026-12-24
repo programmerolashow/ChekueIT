@@ -252,6 +252,16 @@ orgData.get('/:orgId/settings', async (c) => {
   });
 });
 
+orgData.put('/:orgId/public-check', async (c) => {
+  const a = await access(c, 'edit_settings');
+  if (a instanceof Response) return a;
+  const { enabled } = await body(c);
+  if (typeof enabled !== 'boolean') return c.json({ error: 'Send enabled: true or false.' }, 400);
+  const rows = await db()`UPDATE organizations SET public_check = ${enabled}, updated_at = now() WHERE id = ${a.orgId} AND public_check <> ${enabled} RETURNING id`;
+  if (rows.length) await orgAudit(a.me, a.orgId, enabled ? 'ORG_PUBLIC_CHECK_ENABLED' : 'ORG_PUBLIC_CHECK_DISABLED', 'organization', a.orgId, enabled ? 'Anyone can now check a reference number on the public page.' : 'Reference numbers can no longer be checked on the public page.');
+  return c.json({ ok: true });
+});
+
 orgData.patch('/:orgId/settings', async (c) => {
   const a = await access(c, 'edit_settings');
   if (a instanceof Response) return a;

@@ -3,14 +3,16 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { computeSha256Hex } from '../../lib/clientMedia';
 import { downloadBlob, orgApi, orgError, type ImportResult, type Org, type RecordInput } from '../../lib/orgApi';
 import { parseCsv, toCsv } from '../../shared/csv';
-import { AlertCircle, ArrowLeft, CheckCircle2, Diploma, Download, FileUp, Plus, Search, Upload } from '../ui/icons';
+import { AlertCircle, ArrowLeft, CheckCircle2, Diploma, Download, FileUp, Plus, QrCode, Search, Upload } from '../ui/icons';
 import { Badge, Button, Card, CardHeader, EmptyState, Field, Input, Notice, Select, Sheet, Textarea } from '../ui/primitives';
+import { QrPage } from './QrPage';
 import { ActivityList, Fact, LoadGate, Pager, day, dayTime, useLoad } from './shared';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-export function DocumentsTab({ org, view, onOpen }: { org: Org; view?: string; onOpen: (view?: string) => void }) {
+export function DocumentsTab({ org, view, onOpen, onChanged }: { org: Org; view?: string; onOpen: (view?: string) => void; onChanged: () => void }) {
   if (view === 'import') return <ImportPage org={org} onDone={() => onOpen()} />;
+  if (view === 'qr') return <QrPage org={org} onBack={() => onOpen()} onChanged={onChanged} />;
   if (view) return <DocumentPage key={view} org={org} id={view} onBack={() => onOpen()} />;
   return <DocumentList org={org} onOpen={onOpen} />;
 }
@@ -64,6 +66,7 @@ function DocumentList({ org, onOpen }: { org: Org; onOpen: (view: string) => voi
         <div className="mt-4 flex flex-wrap gap-2">
           {canAdd && <Button variant="primary" size="sm" icon={Plus} onClick={() => setAdding(true)}>Register one</Button>}
           {canAdd && <Button size="sm" icon={Upload} onClick={() => onOpen('import')}>Import many</Button>}
+          <Button size="sm" icon={QrCode} onClick={() => onOpen('qr')}>QR codes</Button>
           <Button size="sm" icon={Download} loading={exporting} disabled={data.total === 0} onClick={() => void exportCsv()}>Export</Button>
         </div>
         <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_10rem_12rem]">

@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { call, finish, run, sql, t, user, type User } from './lib/worker-harness.mts';
 import { csvCell, parseCsv, toCsv } from '../src/shared/csv.ts';
+import { certificateLink, loadSigner } from '../src/lib/issuerCodes.ts';
 import { isRealDate, nameMatches, orgCan, validateRecord } from '../src/server/org.ts';
 
 delete process.env.RESEND_API_KEY; // never email from a test
@@ -150,6 +151,50 @@ try {
     await status(200, as(ana, 'PATCH', `/batches/${id}/items/2`, { error: 'Timed out' }));
     const b = (await status(200, as(owner, 'GET', '/batches'))).batches[0];
     assert.deepEqual([b.total, b.done, b.failed, b.risky], [2, 1, 1, 1]);
+  });
+
+  await t('public page and certificate check: verified only, off by default, never a name', async () => {
+    const pub = (m: string, p: string, b?: unknown) => call(null, m, `/api/issuers${p}`, b);
+    await status(404, pub('GET', '/org_does_not_exist'));
+    const page = await status(200, pub('GET', `/${org}`));
+    assert.ok(!JSON.stringify(page).includes('@'), 'no email on the public page');
+    await status(400, pub('GET', '?q=te'));
+    assert.ok((await status(200, pub('GET', '?q=college.example'))).issuers.some((o: any) => o.id === org));
+    const [live] = await sql`SELECT reference_number, recipient_name FROM authoritative_records WHERE org_id = ${org} AND status = 'active' LIMIT 1`;
+    const [dead] = await sql`SELECT reference_number FROM authoritative_records WHERE org_id = ${org} AND status = 'revoked' LIMIT 1`;
+    const ask = (reference: string, recipientName?: string) => pub('POST', `/${org}/check`, { reference, recipientName });
+    eq((await status(403, ask(live.reference_number))).code, 'check_off');
+    await status(403, as(ana, 'PUT', '/public-check', { enabled: true }));
+    await status(200, as(owner, 'PUT', '/public-check', { enabled: true }));
+    const found = await status(200, ask(live.reference_number.toLowerCase()));
+    assert.deepEqual([found.result, found.nameMatch], ['active', null]);
+    assert.ok(!JSON.stringify(found).includes('Obi'), 'the registered name must not be returned');
+    eq((await status(200, ask(live.reference_number, live.recipient_name))).nameMatch, true);
+    eq((await status(200, ask(live.reference_number, 'Musa Bello'))).nameMatch, false);
+    eq((await status(200, ask(dead.reference_number))).result, 'revoked');
+    eq((await status(200, ask('nothing-here'))).result, 'not_found');
+    await sql`UPDATE organizations SET verification_status = 'suspended' WHERE id = ${org}`;
+    await status(404, ask(live.reference_number));
+    await sql`UPDATE organizations SET verification_status = 'verified' WHERE id = ${org}`;
+  });
+
+  await t('signed QR codes: only a registered, active key; altered codes fail', async () => {
+    const pair = async () => {
+      const k = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+      return { pub: (await crypto.subtle.exportKey('jwk', k.publicKey)) as JsonWebKey, priv: (await crypto.subtle.exportKey('jwk', k.privateKey)) as JsonWebKey };
+    };
+    const [mine, stranger] = await Promise.all([pair(), pair()]);
+    const { key } = await status(200, call(owner, 'POST', `/api/data/issuer/orgs/${org}/keys`, { publicJwk: { kty: mine.pub.kty, crv: mine.pub.crv, x: mine.pub.x } }));
+    await assert.rejects(loadSigner(JSON.stringify(stranger.priv), [key]), /not registered/);
+    await assert.rejects(loadSigner(JSON.stringify(mine.pub), [key]), /no private key/);
+    await assert.rejects(loadSigner(JSON.stringify(mine.priv), [{ ...key, status: 'revoked' }]), /revoked/);
+    const code = await (await loadSigner(JSON.stringify(mine.priv), [key])).sign({ typ: 'Certificate', ref: 'C-1' });
+    const check = async (payload: string) => (await status(200, call(null, 'POST', '/api/analyze/issuer-code', { payload }))).result;
+    const good = await check(code);
+    assert.deepEqual([good.status, good.claims.ref], ['valid', 'C-1']);
+    const [h, , sig] = code.split('.');
+    eq((await check(`${h}.${Buffer.from('{"ref":"C-2"}').toString('base64url')}.${sig}`)).status, 'invalid');
+    eq(certificateLink('https://x.test', 'org_1', 'A/1 #2'), 'https://x.test/issuers/org_1#ref=A%2F1%20%232');
   });
 
   await t('team: role change, removal, leaving, owner protected', async () => {

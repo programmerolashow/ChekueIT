@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-/** Path-based routing for the public portal (/developers/*, /status, /terms, /privacy). */
+/** Path-based routing for the public portal (/developers/*, /issuers/*, /status, /terms, /privacy). */
 export function usePathname(): string {
   const [path, setPath] = useState(window.location.pathname);
   useEffect(() => {
@@ -22,5 +22,5 @@ export function go(href: string) {
 }
 
 export function isPortalPath(pathname: string): boolean {
-  return pathname === '/developers' || pathname.startsWith('/developers/') || ['/status', '/terms', '/privacy'].includes(pathname);
+  return pathname === '/developers' || pathname.startsWith('/developers/') || pathname.startsWith('/issuers/') || ['/issuers', '/status', '/terms', '/privacy'].includes(pathname);
 }

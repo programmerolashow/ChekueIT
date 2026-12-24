@@ -295,8 +295,15 @@ export function SegmentedControl<T extends string>({
   fill?: boolean;
   label: string;
 }) {
+  const barRef = useRef<HTMLDivElement>(null);
+  // On narrow screens the bar scrolls: keep the selected option in view.
+  useEffect(() => {
+    const bar = barRef.current;
+    const tab = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (bar && tab && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = tab.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2;
+  }, [value]);
   return (
-    <div role="tablist" aria-label={label} className={cx('relative flex p-1 bg-sunken rounded-full overflow-x-auto scrollbar-none', fill ? 'w-full' : 'w-full sm:w-auto')}>
+    <div ref={barRef} role="tablist" aria-label={label} className={cx('relative flex p-1 bg-sunken rounded-full overflow-x-auto scrollbar-none', fill ? 'w-full' : 'w-full sm:w-auto')}>
       {options.map((opt) => {
         const active = opt.value === value;
         const Icon = opt.icon;
