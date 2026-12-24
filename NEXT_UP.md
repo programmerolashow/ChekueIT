@@ -19,7 +19,7 @@ Main gap: the public API offers less than the app can do.
       reserved inputs would be simulated.
 - [ ] **Publish the SDKs to npm and PyPI** (small). The JavaScript and Python clients exist in `sdks/`, but
       developers must copy the source. _Needs:_ npm and PyPI accounts.
-- [ ] **API quota alerts at 80% and 100%** (small). Warn developers before a live integration stops. First
+- [x] **API quota alerts at 80% and 100%** (small). Warn developers before a live integration stops. First
       check what the existing usage notifications cover.
 
 ### Second: give people more reason to pay
@@ -31,7 +31,7 @@ Main gap: the public API offers less than the app can do.
 
 ### Then
 
-- [ ] **Better request debugging** (small to medium). The log shows only the 50 most recent requests. Add
+- [ ] **Better request debugging** (small to medium). Search, filters and details are done; CSV export is not. Add
       search, filters, a detail view and CSV export, without storing sensitive request bodies.
 - [ ] **Bulk URL checks** (medium). For platforms that screen many links at once.
 - [ ] **Team access to keys and webhooks** (large). Wait until a company asks for it.
@@ -98,10 +98,10 @@ documents, then developer pages, then public issuer and certificate pages.
 
 - [x] **Must: Pricing and limits.** Compare developer plans without signing in.
 - [x] **Must: Support.** Contact route that takes a request ID.
-- [ ] **Should: Request details.** Error, timing and linked check for one request.
-- [ ] **Should: Verifications.** Browse API check results, not just request logs.
-- [ ] **Should: Webhook details.** Settings, payloads and delivery history for one endpoint.
-- [ ] **Should: Alerts.** Choose quota and webhook-failure warnings.
+- [x] **Should: Request details.** Error, timing and linked check for one request.
+- [x] **Should: Verifications.** Browse API check results, not just request logs.
+- [x] **Should: Webhook details.** Settings, payloads and delivery history for one endpoint.
+- [x] **Should: Alerts.** Choose quota and webhook-failure warnings.
 - [ ] Later: Apps/projects. Group keys by product.
 
 ### Organization portal (business)

@@ -123,6 +123,14 @@ export function organizationInviteEmail(input: { organizationName: string; invit
   ], 'If you do not know this person or organisation, ignore this email. Nothing happens unless you accept.');
 }
 
+/** Quota and webhook warnings, for developers who turned email alerts on. */
+export function developerAlertEmail(input: { title: string; body: string; appUrl: string }): RenderedEmail {
+  return render(input.title, 'Hello,', [
+    { kind: 'p', text: input.body },
+    { kind: 'button', label: 'Open the developer dashboard', href: `${input.appUrl.replace(/\/+$/, '')}/#/integrations` },
+  ], 'You get this because email alerts are on. Change this under Developers, Alerts.');
+}
+
 /* ───────────────────────────── Billing emails ───────────────────────────── */
 
 export function naira(kobo: number): string {

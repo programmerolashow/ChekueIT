@@ -13,10 +13,15 @@ import {
   type ScopeInfo,
 } from '../lib/developerApi';
 import { orgApi, type Org } from '../lib/orgApi';
+import { AlertsTab } from './developer/AlertsTab';
+import { RequestsTab } from './developer/RequestsTab';
+import { VerificationsTab } from './developer/VerificationsTab';
+import { WebhookPage } from './developer/WebhookPage';
 import type { UserRole } from '../types/security';
 import {
   AlertTriangle,
   ArrowUpRight,
+  Bell,
   Chart,
   Check,
   Copy,
@@ -91,17 +96,19 @@ function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[]) {
 const fmt = (n: number) => n.toLocaleString('en-US');
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
 
-type TabId = 'overview' | 'keys' | 'requests' | 'webhooks' | 'playground';
+type TabId = 'overview' | 'keys' | 'requests' | 'verifications' | 'webhooks' | 'alerts' | 'playground';
 
 const TABS: Array<{ value: TabId; label: string; icon: typeof Chart }> = [
   { value: 'overview', label: 'Overview', icon: Chart },
   { value: 'keys', label: 'API keys', icon: KeyRound },
   { value: 'requests', label: 'Requests', icon: Terminal },
+  { value: 'verifications', label: 'Verifications', icon: ShieldCheck },
   { value: 'webhooks', label: 'Webhooks', icon: Link2 },
+  { value: 'alerts', label: 'Alerts', icon: Bell },
   { value: 'playground', label: 'Playground', icon: Send },
 ];
 
-const SIGNED_IN_TABS: TabId[] = ['overview', 'keys', 'requests', 'webhooks'];
+const SIGNED_IN_TABS: TabId[] = ['overview', 'keys', 'requests', 'verifications', 'webhooks', 'alerts'];
 
 export function IntegrationsView({
   uid,
@@ -137,7 +144,8 @@ export function IntegrationsView({
       />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <SegmentedControl label="Developer sections" value={tab} onChange={setTab} options={TABS} />
-        {SIGNED_IN_TABS.includes(tab) && (
+        {/* Alerts cover both environments; a single item belongs to one already. */}
+        {SIGNED_IN_TABS.includes(tab) && tab !== 'alerts' && !segments[1] && (
           <SegmentedControl
             label="Environment"
             value={env}
@@ -174,8 +182,14 @@ export function IntegrationsView({
               }}
             />
           )}
-          {tab === 'requests' && <RequestsTab env={env} />}
-          {tab === 'webhooks' && <WebhooksTab env={env} />}
+          {tab === 'requests' && (
+            <RequestsTab env={env} id={segments[1]} onOpen={(id) => (id ? openSection('requests', id) : openSection('requests'))} onOpenVerification={(id) => openSection('verifications', id)} />
+          )}
+          {tab === 'verifications' && (
+            <VerificationsTab env={env} id={segments[1]} onOpen={(id) => (id ? openSection('verifications', id) : openSection('verifications'))} onOpenRequest={(id) => openSection('requests', id)} />
+          )}
+          {tab === 'webhooks' && <WebhooksTab env={env} id={segments[1]} onOpen={(id) => (id ? openSection('webhooks', id) : openSection('webhooks'))} />}
+          {tab === 'alerts' && <AlertsTab />}
           {tab === 'playground' && <PlaygroundTab apiKey={playgroundKey} onKeyChange={setPlaygroundKey} />}
         </>
       )}
@@ -817,101 +831,29 @@ function CreateKeySheet({
 
 /* --------------------------------------------------------------- Requests */
 
-function RequestsTab({ env }: { env: ApiEnvironment }) {
-  const { data, error, loading, reload } = useLoad(() => developerApi.overview(env), [env]);
-  const [filter, setFilter] = useState<'all' | 'ok' | 'errors'>('all');
-  const { copiedKey, copy } = useCopy();
-  const rows: DevRequest[] = useMemo(() => {
-    const all = data?.recent ?? [];
-    if (filter === 'ok') return all.filter((r) => r.statusCode < 400);
-    if (filter === 'errors') return all.filter((r) => r.statusCode >= 400);
-    return all;
-  }, [data, filter]);
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <SegmentedControl
-          label="Filter requests"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'all', label: 'All' },
-            { value: 'ok', label: 'Succeeded' },
-            { value: 'errors', label: 'Errors' },
-          ]}
-        />
-        <Button size="sm" icon={RefreshCw} loading={loading} onClick={reload}>
-          Refresh
-        </Button>
-      </div>
-      {error && <ErrorNotice error={error} onRetry={reload} />}
-      {!data && loading ? (
-        <Skeleton className="h-64 rounded-2xl" />
-      ) : rows.length === 0 ? (
-        <EmptyState icon={Terminal} title="No requests" description={`The 50 most recent ${env} requests appear here.`} />
-      ) : (
-        <Card padded={false} className="overflow-x-auto">
-          <table className="w-full text-[13px] min-w-[720px]">
-            <thead>
-              <tr className="text-left text-ink-faint border-b border-line">
-                <th className="font-medium px-4 py-2.5">Time</th>
-                <th className="font-medium px-4 py-2.5">Request</th>
-                <th className="font-medium px-4 py-2.5">Status</th>
-                <th className="font-medium px-4 py-2.5 text-right">Duration</th>
-                <th className="font-medium px-4 py-2.5">Key</th>
-                <th className="font-medium px-4 py-2.5">Request ID</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className="border-b border-line last:border-0 align-top">
-                  <td className="px-4 py-2.5 text-ink-muted whitespace-nowrap" title={new Date(r.createdAtIso).toLocaleString()}>
-                    {relativeTime(r.createdAtIso)}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <code className="font-mono text-[12.5px] text-ink">
-                      {r.method} {r.endpoint}
-                    </code>
-                    {r.verificationId && <div className="text-xs text-ink-faint font-mono">{r.verificationId}</div>}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <StatusCode code={r.statusCode} />
-                      {r.errorCode && <span className="text-xs text-ink-muted" title={r.errorCode}>{humanizeCode(r.errorCode)}</span>}
-                    </div>
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-ink-muted">{r.durationMs !== null ? `${fmt(r.durationMs)} ms` : '–'}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">{r.keyPrefix ?? '–'}</td>
-                  <td className="px-4 py-2.5">
-                    <button
-                      type="button"
-                      onClick={() => copy(r.id, r.id)}
-                      className="inline-flex items-center gap-1 font-mono text-xs text-ink-muted hover:text-ink"
-                      title="Copy request ID"
-                    >
-                      {r.id.slice(0, 14)}…{copiedKey === r.id ? <Check weight="bold" className="size-3.5" /> : <Copy className="size-3.5" />}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
-      <p className="text-xs text-ink-faint">Request bodies, files and API keys are never stored in the log. Quote the request ID when contacting support.</p>
-    </div>
-  );
-}
-
 /* --------------------------------------------------------------- Webhooks */
 
 const DELIVERY_TONE: Record<DevDelivery['status'], Tone> = { succeeded: 'low', pending: 'elevated', failed: 'critical' };
 
-function WebhooksTab({ env }: { env: ApiEnvironment }) {
+function WebhooksTab({ env, id, onOpen }: { env: ApiEnvironment; id?: string; onOpen: (id?: string) => void }) {
+  const [secret, setSecret] = useState<string | null>(null);
+  return (
+    <>
+      {id ? <WebhookPage key={id} id={id} onBack={() => onOpen()} onSecret={setSecret} /> : <WebhookList env={env} onOpen={onOpen} onSecret={setSecret} />}
+      <SecretSheet
+        open={!!secret}
+        title="Endpoint signing secret"
+        secret={secret ?? ''}
+        note="Use this secret to verify the ChekueIT-Signature header on every delivery. It is shown only once; ChekueIT stores it encrypted and cannot display it again."
+        onClose={() => setSecret(null)}
+      />
+    </>
+  );
+}
+
+function WebhookList({ env, onOpen, onSecret }: { env: ApiEnvironment; onOpen: (id: string) => void; onSecret: (secret: string) => void }) {
   const { data, error, loading, reload } = useLoad(() => developerApi.webhooks(), []);
   const [creating, setCreating] = useState(false);
-  const [secret, setSecret] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DevWebhook | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: 'low' | 'critical'; text: string } | null>(null);
@@ -977,6 +919,9 @@ function WebhooksTab({ env }: { env: ApiEnvironment }) {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => onOpen(e.id)}>
+                    Details
+                  </Button>
                   <Button
                     size="sm"
                     icon={Send}
@@ -1080,16 +1025,9 @@ function WebhooksTab({ env }: { env: ApiEnvironment }) {
         onClose={() => setCreating(false)}
         onCreated={(s) => {
           setCreating(false);
-          setSecret(s);
+          onSecret(s);
           reload();
         }}
-      />
-      <SecretSheet
-        open={!!secret}
-        title="Endpoint signing secret"
-        secret={secret ?? ''}
-        note="Use this secret to verify the ChekueIT-Signature header on every delivery. It is shown only once; ChekueIT stores it encrypted and cannot display it again."
-        onClose={() => setSecret(null)}
       />
       <ConfirmDialog
         open={!!confirmDelete}

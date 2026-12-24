@@ -32,6 +32,7 @@ import {
 } from '../server/apiPlatform.ts';
 import { documentResult, urlResult, type PublicResult } from '../server/apiResults.ts';
 import { db } from '../server/db.ts';
+import { alertQuota } from '../server/developerAlerts.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
 import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime } from '../server/documentPipeline.ts';
 import { QrDecodeError, decodeQrImage } from '../server/qrDecode.ts';
@@ -216,6 +217,8 @@ const acceptVerification: MiddlewareHandler<V1Env> = async (c, next) => {
     });
   }
   await next();
+  // Idempotent replays set no billable flag, so they never count here.
+  if (c.get('billable') === true && c.res.status < 300) background(c, alertQuota(key.ownerId, key.environment, used + 1, quota, periodEnd()));
 };
 
 v1.use('/verify/*', authenticate);

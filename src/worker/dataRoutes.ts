@@ -132,7 +132,7 @@ async function permittedOrgId(caller: Caller, raw: unknown): Promise<string | nu
   return rows.length ? orgId : null;
 }
 
-async function audit(caller: Caller, action: string, targetType: string, targetId: string, details: string) {
+export async function audit(caller: Caller, action: string, targetType: string, targetId: string, details: string) {
   const sql = db();
   await sql`INSERT INTO audit_logs (id, actor_id, actor_email, action, target_type, target_id, details)
     VALUES (${makeId('log')}, ${caller.uid}, ${caller.email.slice(0, 254)}, ${action.slice(0, 100)},
@@ -955,7 +955,23 @@ data.get('/developer/overview', requireUser, requireFeature('developer'), async 
   });
 });
 
-function webhookOut(r: Record<string, unknown>) {
+export function deliveryOut(d: Record<string, unknown>) {
+  return {
+    id: d.id,
+    endpointId: d.endpoint_id,
+    event: d.event,
+    status: d.status,
+    attempts: d.attempts,
+    lastStatusCode: d.last_status_code,
+    lastError: d.last_error,
+    lastDurationMs: d.last_duration_ms,
+    nextAttemptAtIso: d.next_attempt_at ? iso(d.next_attempt_at) : null,
+    createdAtIso: iso(d.created_at),
+    deliveredAtIso: d.delivered_at ? iso(d.delivered_at) : null,
+  };
+}
+
+export function webhookOut(r: Record<string, unknown>) {
   return {
     id: r.id,
     url: r.url,
@@ -980,19 +996,7 @@ data.get('/developer/webhooks', requireUser, requireFeature('developer'), async 
   ]);
   return c.json({
     endpoints: endpoints.map(webhookOut),
-    deliveries: deliveries.map((d) => ({
-      id: d.id,
-      endpointId: d.endpoint_id,
-      event: d.event,
-      status: d.status,
-      attempts: d.attempts,
-      lastStatusCode: d.last_status_code,
-      lastError: d.last_error,
-      lastDurationMs: d.last_duration_ms,
-      nextAttemptAtIso: d.next_attempt_at ? iso(d.next_attempt_at) : null,
-      createdAtIso: iso(d.created_at),
-      deliveredAtIso: d.delivered_at ? iso(d.delivered_at) : null,
-    })),
+    deliveries: deliveries.map(deliveryOut),
     events: WEBHOOK_EVENTS.map((e) => ({ id: e, description: EVENT_DESCRIPTIONS[e] })),
   });
 });

@@ -129,3 +129,39 @@ export const developerApi = {
   retryDelivery: (id: string) =>
     call<{ status: string; responseStatus: number | null }>(`/developer/deliveries/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
 };
+
+// ─── Details ────────────────────────────────────────────────────────────────
+
+export interface DevRequestRow extends DevRequest { keyName: string | null; billable: boolean; environment: ApiEnvironment }
+export interface DevVerification {
+  id: string;
+  type: 'url' | 'qr' | 'document' | 'issuer_document';
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  environment: ApiEnvironment;
+  input: Record<string, unknown>;
+  verdict: string | null;
+  riskScore: number | null;
+  errorCode: string | null;
+  keyPrefix: string | null;
+  createdAtIso: string;
+  completedAtIso: string | null;
+}
+export interface DevAlerts { quotaApp: boolean; quotaEmail: boolean; webhookApp: boolean; webhookEmail: boolean }
+
+const params = (q: Record<string, string | number>) => new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '').map(([k, v]) => [k, String(v)])).toString();
+const at = (path: string, id: string) => `/developer/${path}/${encodeURIComponent(id)}`;
+
+export const developerDetails = {
+  requests: (q: { environment: ApiEnvironment; result: string; q: string; page: number }) => call<{ requests: DevRequestRow[]; hasMore: boolean }>(`/developer/requests?${params(q)}`),
+  request: (id: string) => call<{ request: DevRequestRow; verification: DevVerification | null }>(at('requests', id)),
+  verifications: (q: { environment: ApiEnvironment; type: string; status: string; q: string; page: number }) =>
+    call<{ verifications: DevVerification[]; hasMore: boolean }>(`/developer/verifications?${params(q)}`),
+  verification: (id: string) =>
+    call<{ verification: DevVerification & { metadata: Record<string, string>; result: unknown; errorMessage: string | null }; requests: DevRequestRow[] }>(at('verifications', id)),
+  webhook: (id: string, page: number) => call<{ endpoint: DevWebhook; deliveries: DevDelivery[]; hasMore: boolean; events: ScopeInfo[] }>(`${at('webhooks', id)}?page=${page}`),
+  updateWebhook: (id: string, body: { url: string; description: string; events: string[] }) => call<{ endpoint: DevWebhook }>(at('webhooks', id), { method: 'PATCH', body }),
+  rollSecret: (id: string) => call<{ endpoint: DevWebhook; secret: string }>(`${at('webhooks', id)}/roll-secret`, { method: 'POST' }),
+  delivery: (id: string) => call<{ delivery: DevDelivery; payload: unknown }>(at('deliveries', id)),
+  alerts: () => call<{ alerts: DevAlerts }>('/developer/alerts').then((d) => d.alerts),
+  saveAlerts: (body: DevAlerts) => call<{ alerts: DevAlerts }>('/developer/alerts', { method: 'PUT', body }).then((d) => d.alerts),
+};
