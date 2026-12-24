@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { profileOut } from './issuerRoutes.ts';
 import { readEvidence, readPrivateFile } from './evidenceStore.ts';
 import { REPORT_CATEGORY_LABEL } from '../types/community.ts';
-import { announceConfirmedScam, announceReport, deleteAnnouncement, listAnnouncements, notifyUser, sendAnnouncement } from '../server/notifications.ts';
+import { announceConfirmedScam, deleteAnnouncement, listAnnouncements, notifyUser, sendAnnouncement } from '../server/notifications.ts';
 import { CORROBORATION_THRESHOLD, redactPII } from '../server/community/indicators.ts';
 import { ProfileValidationError, validateDefinition } from '../server/issuer/profile.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -1000,7 +1000,7 @@ const REPORT_DECISIONS: Record<string, { to: (typeof REPORT_STATUSES)[number]; f
 
 /** What the reporter is told. Escalation is internal, so it isn't listed. */
 const REPORT_OUTCOME: Record<string, { title: string; body: (what: string) => string }> = {
-  approve: { title: 'Your report was approved', body: (w) => `Thank you. Your ${w} report was approved and is now helping to warn others.` },
+  approve: { title: 'Your report was approved', body: (w) => `Thank you. Your ${w} report was approved by our moderators.` },
   reject: { title: 'Your report was not accepted', body: (w) => `A moderator reviewed your ${w} report and did not accept it.` },
   duplicate: { title: 'Your report was already covered', body: (w) => `Your ${w} report matches one we already have, so we joined them.` },
   request_info: { title: 'Your report needs more information', body: (w) => `A moderator needs more details about your ${w} report.` },
@@ -1053,12 +1053,10 @@ admin.post('/community/reports/:id/review', can('threats.manage'), async (c) => 
   const note = str(body.noteToReporter, 1000) || null;
   if (key === 'request_info' && !note) return c.json({ error: 'Tell the reporter what information you need.' }, 400);
 
-  const update = sql`
+  const updated = await sql`
     UPDATE community_reports SET status = ${decision.to}, duplicate_of = ${duplicateOf}, public_summary = ${publicSummary},
       moderator_note = ${note}, reviewed_by = ${me.uid}, reviewed_at = now(), updated_at = now()
     WHERE id = ${id} AND status = ${r.status} RETURNING id`;
-  // An approval alerts every account (notifications.ts), saved together with it.
-  const [updated, announced = []] = key === 'approve' ? await sql.transaction([update, announceReport(id)]) : [await update];
   if (!updated.length) return c.json({ error: 'This report was changed by someone else. Reload and try again.' }, 409);
   if (r.indicator_id) await recountIndicator(String(r.indicator_id));
   const outcome = REPORT_OUTCOME[key];
@@ -1068,7 +1066,7 @@ admin.post('/community/reports/:id/review', can('threats.manage'), async (c) => 
   }
   await adminAudit(c, `COMMUNITY_REPORT_${key.toUpperCase()}`, 'community_report', id, {
     reason,
-    metadata: { from: r.status, to: decision.to, category: r.category, indicatorId: r.indicator_id, duplicateOf, public: Boolean(publicSummary), usersNotified: announced.length > 0 },
+    metadata: { from: r.status, to: decision.to, category: r.category, indicatorId: r.indicator_id, duplicateOf, public: Boolean(publicSummary) },
   });
   return c.json({ ok: true, status: decision.to });
 });

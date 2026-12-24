@@ -116,7 +116,7 @@ Organisations teach ChekueIT how to recognise their own documents, such as recei
 
 ### Notifications
 
-The bell in the top bar shows unread notifications; the app checks every 15 seconds while it is open. Everyone is alerted when a report is approved, and again when the scam is confirmed, this time with the link, number or account. A new scam alert also pops up at the top of whatever page the person is on and stays until they close it. Nothing else pops up. Everyone gets scam alerts (when a moderator approves a community report) and announcements (Administration → Announcements). Each person also gets their own: report outcomes, organisation and issuer reviews, payments and plan changes, and check limits. A scam alert shows the moderator's summary only for public reports, and the link or number only after it is confirmed as a scam.
+The bell in the top bar shows unread notifications; the app checks every 15 seconds while it is open. A new scam alert also pops up at the top of whatever page the person is on and stays until they close it. Nothing else pops up. Everyone gets scam alerts (only when a moderator confirms a scam; approving a report alerts nobody) and announcements (Administration → Announcements). Each person also gets their own: report outcomes, organisation and issuer reviews, payments and plan changes, and check limits. A scam alert names the confirmed link, number or account, and shows the moderator's summary only for public reports.
 
 ### Community Scam Reporting Network (`#/community`)
 

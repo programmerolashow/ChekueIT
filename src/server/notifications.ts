@@ -1,15 +1,14 @@
 /**
  * In-app notifications: the bell in the top bar.
  *
- * To everyone: scam alerts (a moderator approved a community
- * report, then again when they confirm the scam) and announcements written by an administrator. To one account: report outcomes,
- * organisation reviews, billing and plan changes, and check limits.
+ * To everyone: scam alerts, sent only when a moderator confirms a scam (approving
+ * a report alerts nobody), and announcements written by an administrator. To one
+ * account: report outcomes, organisation reviews, billing and plan changes, and
+ * check limits.
  *
- * What a scam alert reveals follows the reporting rules: the moderator's
- * redacted summary only for reports the reporter made public, and the link,
- * number or account only once a moderator has confirmed it as a scam.
- * Otherwise it names the type of scam and nothing else. The reporter is never
- * mentioned.
+ * A scam alert names the confirmed link, number or account, with the moderator's
+ * redacted summary only for reports the reporter made public. The reporter is
+ * never mentioned.
  */
 import crypto from 'node:crypto';
 import { KIND_LABEL, REPORT_CATEGORY_LABEL } from '../types/community.ts';
@@ -18,31 +17,14 @@ import { db } from './db.ts';
 
 const newId = () => `ntf_${crypto.randomBytes(10).toString('hex')}`;
 
-/** Several people reporting the same scam produce one alert in this period, not one each. */
-const REPEAT_DAYS = 7;
 const LIST_DAYS = 30;
 const LIST_LIMIT = 30;
 
-/** Query that announces an approved report; run it in the same transaction as the approval. Does nothing if the report isn't approved. */
-export function announceReport(reportId: string) {
-  return db()`
-    INSERT INTO notifications (id, kind, report_id, indicator_id)
-    SELECT ${newId()}, 'scam_report', r.id, r.indicator_id FROM community_reports r
-    WHERE r.id = ${reportId} AND r.status = 'approved'
-      AND NOT EXISTS (
-        SELECT 1 FROM notifications n JOIN community_reports o ON o.id = n.report_id
-        WHERE n.indicator_id = r.indicator_id AND n.report_id <> r.id AND o.status = 'approved'
-          AND n.created_at > now() - make_interval(days => ${REPEAT_DAYS}))
-    ON CONFLICT (report_id) DO UPDATE SET created_at = now()
-    RETURNING id`;
-}
-
 /**
- * Query that alerts everyone once more when a moderator confirms a scam, now
- * with the link, number or account. Run it in the same transaction as the
- * confirmation: it does nothing unless that transaction made the change. The
- * alert people already have moves back to the top as unread, so nobody gets two
- * entries for one scam; if there was none, a new one is made.
+ * Query that alerts every account when a moderator confirms a scam. Run it in
+ * the same transaction as the confirmation: it does nothing unless that
+ * transaction made the change. Confirming the same scam again moves its alert
+ * back to the top as unread instead of adding a second one.
  */
 export function announceConfirmedScam(indicatorId: string) {
   return db()`
@@ -122,7 +104,7 @@ export interface NotificationOut {
   kind: 'scam_report' | 'announcement' | PersonalKind;
   title: string;
   body: string | null;
-  /** Scam alerts: the confirmed link, number or account; null until a moderator confirms it. */
+  /** Scam alerts only: the confirmed link, number or account. */
   subject: { label: string; value: string } | null;
   page: string | null;
   unread: boolean;
@@ -138,7 +120,7 @@ export async function listNotifications(uid: string): Promise<{ items: Notificat
     JOIN notifications n ON (n.user_id IS NULL OR n.user_id = u.id) AND n.created_at > now() - make_interval(days => ${LIST_DAYS})
     LEFT JOIN community_reports r ON r.id = n.report_id
     LEFT JOIN community_indicators i ON i.id = r.indicator_id AND i.status = 'confirmed'
-    WHERE u.id = ${uid} AND (n.kind <> 'scam_report' OR r.status = 'approved')
+    WHERE u.id = ${uid} AND (n.kind <> 'scam_report' OR (r.status = 'approved' AND i.id IS NOT NULL))
     ORDER BY n.created_at DESC LIMIT ${LIST_LIMIT}`;
   const items = rows.map((r): NotificationOut => {
     const base = {
@@ -148,14 +130,11 @@ export async function listNotifications(uid: string): Promise<{ items: Notificat
       createdAtIso: new Date(r.created_at as string).toISOString(),
     };
     if (r.kind !== 'scam_report') return { ...base, title: String(r.title), body: String(r.body), subject: null, page: (r.page as string | null) ?? null };
-    const subject = r.subject_kind
-      ? { label: KIND_LABEL[String(r.subject_kind)] ?? 'Reported', value: displayIndicator(r.subject_kind as IndicatorKind, String(r.value_normalized)) }
-      : null;
     return {
       ...base,
-      title: `${subject ? 'Confirmed scam' : 'Scam alert'}: ${(REPORT_CATEGORY_LABEL[String(r.category)] ?? 'reported scam').toLowerCase()}`,
-      body: (r.summary as string | null) ?? (subject ? 'Our moderators confirmed this is a scam. Do not open it, reply to it or send money.' : 'Our moderators approved a report about this kind of scam. Check anything suspicious before you trust it.'),
-      subject,
+      title: `Confirmed scam: ${(REPORT_CATEGORY_LABEL[String(r.category)] ?? 'reported scam').toLowerCase()}`,
+      body: (r.summary as string | null) ?? 'Our moderators confirmed this is a scam. Do not open it, reply to it or send money.',
+      subject: { label: KIND_LABEL[String(r.subject_kind)] ?? 'Reported', value: displayIndicator(r.subject_kind as IndicatorKind, String(r.value_normalized)) },
       page: 'community',
     };
   });

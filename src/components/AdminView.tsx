@@ -1319,7 +1319,7 @@ function CommunityReportCard({ r, canDecide, ask, onChanged }: { r: AdminCommuni
         </div>
       )}
 
-      {open && <p className="text-[13px] text-ink-muted">Approving sends a scam alert to every ChekueIT account. Confirming it as a scam alerts everyone again, this time with the link or number.</p>}
+      {open && <p className="text-[13px] text-ink-muted">Approving alerts nobody. Every ChekueIT account is alerted only when you confirm it as a scam.</p>}
       {r.moderatorNote && !open && <p className="text-[13px] text-ink-muted">Note to reporter: {r.moderatorNote}</p>}
       {r.duplicateOf && <p className="text-[13px] text-ink-muted">Duplicate of <span className="font-mono">{r.duplicateOf}</span></p>}
 
