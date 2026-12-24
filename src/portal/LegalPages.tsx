@@ -93,12 +93,12 @@ export function PrivacyPage() {
       <P>These providers may process data outside Nigeria.</P>
       <H2>How long we keep it</H2>
       <UL>
-        <li>Saved reports stay in your account until you delete them.</li>
+        <li>Saved reports and agreement analyses are kept for the period you choose in Settings (90 days unless you change it), then deleted. We tell you in the app a week before. You can delete them sooner.</li>
         <li>Account, billing and security records are kept while your account is open and for as long as the law requires.</li>
       </UL>
       <H2>Sharing you control</H2>
       <P>
-        A report becomes viewable by others only when you create a share link. Anyone with that link can open the report.
+        A report becomes viewable by others only when you create a share link. Anyone with that link can open the report, even after your own copy is deleted.
       </P>
       <H2>Your rights</H2>
       <P>
@@ -107,7 +107,7 @@ export function PrivacyPage() {
       </P>
       <H2>On your device</H2>
       <P>
-        We use sign-in cookies and browser storage for your session, theme and checks made without an account. Keys such as <C>chekueit_theme_v1</C> hold
+        We use sign-in cookies and browser storage for your session and theme. Keys such as <C>chekueit_theme_v1</C> hold
         preferences only.
       </P>
     </Legal>

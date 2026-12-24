@@ -1,8 +1,12 @@
-import { History, LogOut, Moon, ScrollText, Shield, Sun, Trash2, UserCheck } from './ui/icons';
+import { FeedbackSettingsCard } from './feedback/prompts';
+import { OrgApplicationView } from './organization/OrgApplicationView';
+import { useSection } from '../lib/router';
+import { History, LogOut, Moon, ScrollText, Shield, Sun, UserCheck } from './ui/icons';
 import { humanizeCode } from '../lib/labels';
-import { Select, Card, EmptyState } from './ui/primitives';
+import { Card, ConfirmDialog, EmptyState, Select } from './ui/primitives';
 import { useEffect, useState } from 'react';
 import {
+  countReportsOlderThan,
   fetchAuditLogs,
   updateUserProfileSettings,
   type AuditLogDoc,
@@ -20,24 +24,26 @@ export function SettingsView({
   theme,
   onThemeChange,
   onProfileUpdated,
-  onClearGuestHistory,
-  onSignIn,
   onSignOut,
   onChangeAccountType,
+  onGiveFeedback,
 }: {
   profile: UserProfileDoc | null;
   role: UserRole;
   theme: ThemeMode;
   onThemeChange: (nextTheme: ThemeMode) => void;
   onProfileUpdated: (next: UserProfileDoc) => void;
-  onClearGuestHistory: () => void;
-  onSignIn: () => void;
   onSignOut: () => void;
   onChangeAccountType: () => void;
+  onGiveFeedback: () => void;
 }) {
+  const [section] = useSection('settings');
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [retentionDays, setRetentionDays] = useState(profile?.retentionDays || 90);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  /** Reports a shorter period would delete, waiting for the user's yes. */
+  const [toDelete, setToDelete] = useState<number | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogDoc[]>([]);
 
@@ -53,11 +59,20 @@ export function SettingsView({
     }
   }, [profile, role]);
 
-  const handleSaveSettings = async () => {
+  const handleSaveSettings = async (confirmed = false) => {
     if (!profile) return;
     setSaving(true);
     setSavedNotice(null);
+    setSaveError(null);
     try {
+      if (!confirmed && retentionDays < profile.retentionDays) {
+        const n = await countReportsOlderThan(retentionDays);
+        if (n > 0) {
+          setToDelete(n);
+          return;
+        }
+      }
+      setToDelete(null);
       await updateUserProfileSettings(
         profile.uid,
         {
@@ -72,10 +87,15 @@ export function SettingsView({
         retentionDays,
       });
       setSavedNotice('Settings saved.');
+    } catch (e) {
+      setToDelete(null);
+      setSaveError(e instanceof Error ? e.message : 'Settings could not be saved. Try again.');
     } finally {
       setSaving(false);
     }
   };
+
+  if (section[0] === 'organization' && profile) return <OrgApplicationView profile={profile} onProfileUpdated={onProfileUpdated} />;
 
   return (
     <div className="space-y-6">
@@ -139,7 +159,7 @@ export function SettingsView({
           >
             <span
               className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                theme === 'dark' ? 'translate-x-6' : 'translate-x-1'
+                theme === 'dark' ? 'translate-x-5.5' : 'translate-x-1'
               }`}
             />
           </button>
@@ -147,6 +167,8 @@ export function SettingsView({
       </div>
 
       {profile && <ExperienceCard profile={profile} onProfileUpdated={onProfileUpdated} onChangeAccountType={onChangeAccountType} />}
+
+      <FeedbackSettingsCard onOpen={onGiveFeedback} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Account & Role Panel */}
@@ -156,20 +178,7 @@ export function SettingsView({
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Account & Role Access</h2>
           </div>
 
-          {!profile ? (
-            <div className="space-y-4">
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                You are currently operating in <strong>Guest</strong> mode. Scans run against the live security engine and store temporarily in your browser session. Sign in with Google to keep your results and see them on any device.
-              </p>
-              <button
-                type="button"
-                onClick={onSignIn}
-                className="px-4 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-blue-700 rounded-md hover:bg-slate-800 dark:hover:bg-blue-600 transition-colors"
-              >
-                Sign In with Google
-              </button>
-            </div>
-          ) : (
+          {profile && (
             <div className="space-y-4">
               <dl className="grid grid-cols-2 gap-3 text-xs p-3 bg-slate-50 dark:bg-[#11192C] border border-slate-200 dark:border-slate-800 rounded-md">
                 <div>
@@ -195,7 +204,7 @@ export function SettingsView({
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="button"
-                  onClick={handleSaveSettings}
+                  onClick={() => void handleSaveSettings()}
                   disabled={saving}
                   className="px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50"
                 >
@@ -211,6 +220,7 @@ export function SettingsView({
                 </button>
               </div>
               {savedNotice && <div className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">{savedNotice}</div>}
+              {saveError && <div role="alert" className="text-xs text-red-700 dark:text-red-400 font-medium">{saveError}</div>}
             </div>
           )}
         </div>
@@ -226,8 +236,9 @@ export function SettingsView({
           </p>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Report Retention Window</label>
+            <label htmlFor="retention" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Keep saved reports for</label>
             <Select
+              id="retention"
               value={retentionDays}
               onChange={(e) => setRetentionDays(Number(e.target.value))}
               disabled={!profile}
@@ -238,21 +249,23 @@ export function SettingsView({
               <option value={180}>180 Days</option>
               <option value={365}>365 Days</option>
             </Select>
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400">
+              Older reports and agreement analyses are deleted for good. We tell you in the app a week before. Links you shared keep working. Press Save Account Settings to apply a change.
+            </p>
           </div>
 
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-            <span className="text-xs text-slate-600 dark:text-slate-400">Remove browser-local guest verification cache</span>
-            <button
-              type="button"
-              onClick={onClearGuestHistory}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 rounded-md hover:bg-red-100 dark:hover:bg-red-950 whitespace-nowrap shrink-0"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Clear Guest Cache</span>
-            </button>
-          </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={toDelete !== null}
+        title={`Delete ${toDelete ?? 0} old report${toDelete === 1 ? '' : 's'}?`}
+        description={`They are older than ${retentionDays} days and will be deleted within the hour. This cannot be undone.`}
+        confirmLabel="Save and delete"
+        busy={saving}
+        onCancel={() => setToDelete(null)}
+        onConfirm={() => void handleSaveSettings(true)}
+      />
 
       {/* Audit trail */}
       <Card padded={false} className="overflow-hidden">

@@ -7,9 +7,17 @@
  * admin_audit_logs, including refused attempts. Nothing here returns sample or
  * placeholder data: every number comes from the database.
  */
+import { values } from '../shared/onboarding.ts';
+import { CATEGORY_QUESTIONS, summarise } from '../shared/experienceFeedback.ts';
+import { toCsv } from '../shared/csv.ts';
+import { promptStats } from '../server/feedbackEngagement.ts';
+import { FEEDBACK_ID, feedbackOut, listFeedback, resultFeedback, type FeedbackFilter } from '../server/experienceFeedback.ts';
+import { APPLICATION_CATEGORIES, isInstitutionCategory } from '../shared/orgApplication.ts';
+import { APPLICATION_ID, applicationOut, decide, DECISIONS as REQUEST_DECISIONS, DOCUMENT_ID, isDecision, tellApplicant } from '../server/orgApplications.ts';
+import { publicOrigin } from '../server/config.ts';
 import crypto from 'node:crypto';
 import { profileOut } from './issuerRoutes.ts';
-import { readEvidence } from './evidenceStore.ts';
+import { readEvidence, readPrivateFile } from './evidenceStore.ts';
 import { REPORT_CATEGORY_LABEL } from '../types/community.ts';
 import { announceReport, deleteAnnouncement, listAnnouncements, notifyUser, sendAnnouncement } from '../server/notifications.ts';
 import { CORROBORATION_THRESHOLD, redactPII } from '../server/community/indicators.ts';
@@ -679,6 +687,132 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
     });
   }
   return c.json({ organization: orgOut(updated[0]) });
+});
+
+// ─── Organization Upgrade Requests ──────────────────────────────────────────
+// Applications hold identity documents, so every route needs organisations.review.
+
+const REQUEST_STATUSES = ['pending_review', 'under_review', 'more_info_required', 'approved', 'rejected', 'withdrawn'];
+const day = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
+
+admin.get('/organization-requests', can('organisations.review'), async (c) => {
+  const { limit, offset } = page(c);
+  const status = c.req.query('status') ?? '';
+  const st = REQUEST_STATUSES.includes(status) ? [status] : status === 'queue' ? ['pending_review', 'under_review'] : REQUEST_STATUSES;
+  const category = c.req.query('category') ?? '';
+  const cat = values(APPLICATION_CATEGORIES).includes(category as never) ? category : null;
+  const [from, to] = [day(c.req.query('from')), day(c.req.query('to'))];
+  const q = str(c.req.query('q'), 120).toLowerCase();
+  const like = q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
+  const rows = await db()`
+    SELECT a.id, a.reference, a.status, a.category, a.legal_name, a.full_name, a.country, a.region, a.submitted_at, a.updated_at, u.email AS applicant_email, count(*) OVER() AS total
+    FROM organization_applications a JOIN app_users u ON u.id = a.user_id
+    WHERE a.submitted_at IS NOT NULL AND a.status = ANY(${st})
+      AND (${cat}::text IS NULL OR a.category = ${cat})
+      AND (${from}::date IS NULL OR a.submitted_at >= ${from}::date)
+      AND (${to}::date IS NULL OR a.submitted_at < ${to}::date + 1)
+      AND (${like}::text IS NULL OR lower(a.legal_name) LIKE ${like} OR lower(a.full_name) LIKE ${like} OR lower(u.email) LIKE ${like} OR lower(a.reference) LIKE ${like})
+    ORDER BY (a.status IN ('pending_review', 'under_review')) DESC, a.submitted_at DESC LIMIT ${limit} OFFSET ${offset}`;
+  return c.json({
+    requests: rows.map((r) => ({
+      id: r.id, reference: r.reference, status: r.status, category: r.category, legalName: r.legal_name, fullName: r.full_name, applicantEmail: r.applicant_email,
+      country: r.country, region: r.region, submittedAtIso: iso(r.submitted_at), updatedAtIso: iso(r.updated_at),
+    })),
+    total: rows.length ? Number(rows[0].total) : 0, limit, offset,
+  });
+});
+
+async function requestDetail(id: string) {
+  const sql = db();
+  const [[a], docs, events, notes] = await Promise.all([
+    sql`SELECT a.*, u.email AS applicant_email, u.created_at AS account_created_at, u.status AS account_status, r.email AS reviewer_email
+        FROM organization_applications a JOIN app_users u ON u.id = a.user_id LEFT JOIN app_users r ON r.id = a.reviewed_by
+        WHERE a.id = ${id} AND a.submitted_at IS NOT NULL`,
+    sql`SELECT * FROM organization_application_documents WHERE application_id = ${id} ORDER BY created_at`,
+    sql`SELECT e.*, u.email AS actor_email FROM organization_application_events e LEFT JOIN app_users u ON u.id = e.actor_id WHERE e.application_id = ${id} ORDER BY e.id`,
+    sql`SELECT n.id, n.note, n.created_at, u.email FROM organization_application_notes n LEFT JOIN app_users u ON u.id = n.author_id WHERE n.application_id = ${id} ORDER BY n.id`,
+  ]);
+  if (!a) return null;
+  return {
+    row: a,
+    request: {
+      ...applicationOut(a, docs, events),
+      userId: a.user_id, applicantEmail: a.applicant_email, accountCreatedAtIso: iso(a.account_created_at), accountSuspended: a.account_status === 'suspended', reviewedBy: a.reviewer_email ?? null,
+      history: events.map((e) => ({ status: e.status, message: e.message ?? null, atIso: iso(e.created_at), byAdmin: e.by_admin === true, actorEmail: e.actor_email ?? null })),
+      notes: notes.map((n) => ({ id: String(n.id), note: n.note, author: n.email ?? null, createdAtIso: iso(n.created_at) })),
+    },
+  };
+}
+
+admin.get('/organization-requests/:id', can('organisations.review'), async (c) => {
+  const id = c.req.param('id');
+  const d = APPLICATION_ID.test(id) ? await requestDetail(id) : null;
+  return d ? c.json({ request: d.request }) : c.json({ error: 'Application not found.' }, 404);
+});
+
+admin.get('/organization-requests/:id/documents/:doc', can('organisations.review'), async (c) => {
+  const [id, doc] = [c.req.param('id'), c.req.param('doc')];
+  if (!APPLICATION_ID.test(id) || !DOCUMENT_ID.test(doc)) return c.json({ error: 'Not found.' }, 404);
+  const [d] = await db()`SELECT d.storage_key, d.name FROM organization_application_documents d JOIN organization_applications a ON a.id = d.application_id
+    WHERE d.id = ${doc} AND a.id = ${id} AND a.submitted_at IS NOT NULL`;
+  const res = d ? await readPrivateFile(String(d.storage_key), String(d.name)) : null;
+  if (!res) return c.json({ error: 'Not found.' }, 404);
+  await adminAudit(c, 'ORG_REQUEST_DOCUMENT_VIEW', 'organization_application', id, { metadata: { document: doc } });
+  return res;
+});
+
+admin.post('/organization-requests/:id/notes', can('organisations.review'), async (c) => {
+  const id = c.req.param('id');
+  const note = str((await readBody(c)).note, 1000);
+  if (note.length < 2) return c.json({ error: 'Write a note first.' }, 400);
+  if (!APPLICATION_ID.test(id) || !(await requestDetail(id))) return c.json({ error: 'Application not found.' }, 404);
+  await db()`INSERT INTO organization_application_notes (application_id, author_id, note) VALUES (${id}, ${c.get('caller')!.uid}, ${note})`;
+  await adminAudit(c, 'ORG_REQUEST_NOTE', 'organization_application', id);
+  return c.json({ request: (await requestDetail(id))!.request }, 201);
+});
+
+admin.post('/organization-requests/:id/decision', can('organisations.review'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const name = body.decision;
+  if (!isDecision(name)) return c.json({ error: 'Choose a valid decision.' }, 400);
+  const decision = REQUEST_DECISIONS[name];
+  const message = str(body.message, 1000);
+  if (decision.message && message.length < 5) return c.json({ error: 'Write a message for the applicant, at least 5 characters.', field: 'message' }, 400);
+  const d = APPLICATION_ID.test(id) ? await requestDetail(id) : null;
+  if (!d) return c.json({ error: 'Application not found.' }, 404);
+  const a = d.row;
+  const action = `ORG_REQUEST_${name.toUpperCase()}`;
+  const refuse = async (error: string, metadata: Record<string, unknown>) => {
+    await adminAudit(c, action, 'organization_application', id, { result: 'denied', metadata });
+    return c.json({ error }, 403);
+  };
+  if (a.user_id === me.uid) return refuse('You cannot review your own application. Another administrator must do it.', { why: 'own_application' });
+  if (name === 'approve') {
+    const needed: Permission[] = ['organisations.approve', ...(isInstitutionCategory(String(a.category)) ? (['institutions.manage'] as const) : [])];
+    const missing = needed.find((p) => !hasPermission(me.adminRole, p));
+    if (missing) return refuse('You do not have permission to make this decision.', { permission: missing });
+  }
+  if (!(decision.from as readonly string[]).includes(String(a.status))) return c.json({ error: `This application is ${String(a.status).replaceAll('_', ' ')}, so that is not possible.` }, 409);
+  if (Number(body.version) !== Number(a.version)) return c.json({ error: 'This application changed since you opened it. Reload and read it again.', code: 'changed' }, 409);
+  const verified = name === 'approve' && body.verified === true;
+  const { ok, orgId } = await decide(a, name, me.uid, message || null, verified);
+  if (!ok) return c.json({ error: 'This application changed since you opened it. Reload and read it again.', code: 'changed' }, 409);
+  await adminAudit(c, action, 'organization_application', id, {
+    reason: message || null,
+    metadata: { reference: a.reference, name: a.legal_name, from: a.status, to: decision.to, ...(orgId ? { orgId, verified } : {}) },
+  });
+  const tell = tellApplicant({
+    uid: String(a.user_id), to: String(a.applicant_email), name: String(a.full_name), event: decision.to, reference: String(a.reference),
+    legalName: String(a.legal_name), message: message || null, version: Number(a.version) + 1, appUrl: publicOrigin(c.req.url),
+  });
+  try {
+    c.executionCtx.waitUntil(tell);
+  } catch {
+    await tell; // no execution context (local tooling)
+  }
+  return c.json({ request: (await requestDetail(id))!.request });
 });
 
 // ─── Issuer verification profiles ───────────────────────────────────────────
@@ -1644,6 +1778,60 @@ admin.patch('/feedback/:id', can('support.update'), async (c) => {
   return c.json({ ok: true });
 });
 
+// ─── Experience feedback (ratings) ─────────────────────────────────────────
+
+const ANALYSED_MAX = 5000;
+const RATING_GROUPS: Record<string, number[]> = { low: [1, 2], positive: [4, 5], '1': [1], '2': [2], '3': [3], '4': [4], '5': [5] };
+function feedbackFilter(c: Context): FeedbackFilter {
+  const type = c.req.query('type') ?? '';
+  const rating = c.req.query('rating') ?? '';
+  const status = c.req.query('status') ?? '';
+  const q = str(c.req.query('q'), 120).toLowerCase();
+  return {
+    type: Object.hasOwn(CATEGORY_QUESTIONS, type) ? type : null,
+    ratings: Object.hasOwn(RATING_GROUPS, rating) ? RATING_GROUPS[rating] : [1, 2, 3, 4, 5],
+    status: status === 'new' || status === 'reviewed' ? status : null,
+    from: day(c.req.query('from')), to: day(c.req.query('to')),
+    like: q ? `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null,
+  };
+}
+
+admin.get('/experience', can('support.read'), async (c) => {
+  const { limit, offset } = page(c);
+  const { rows, total } = await listFeedback(feedbackFilter(c), limit, offset);
+  return c.json({ feedback: rows.map(feedbackOut), total, limit, offset });
+});
+
+admin.get('/experience/summary', can('support.read'), async (c) => {
+  const f = feedbackFilter(c);
+  const [{ rows, total }, results, prompts] = await Promise.all([listFeedback(f, ANALYSED_MAX, 0), resultFeedback(f.from, f.to), promptStats()]);
+  return c.json({ summary: summarise(rows.map(feedbackOut)), matching: total, results, prompts });
+});
+
+admin.get('/experience/export', can('support.update'), async (c) => {
+  const { rows } = await listFeedback(feedbackFilter(c), ANALYSED_MAX, 0);
+  await adminAudit(c, 'EXPERIENCE_FEEDBACK_EXPORT', 'experience_feedback', '-', { metadata: { rows: rows.length } });
+  // No names or email addresses in the file.
+  const csv = toCsv([
+    ['Date', 'Account type', 'Rating', 'Expectations', 'Ease of use', 'Helpfulness', 'Recommend', 'Likes most', 'Could improve', 'Wants next', 'Comments', 'Account type answers'],
+    ...rows.map(feedbackOut).map((r) => [
+      r.createdAtIso, r.accountType, r.overallRating, r.expectationLevel, r.easeOfUse, r.helpfulness, r.recommendation, r.favouriteFeatures, r.improvementSuggestions, r.requestedFeatures, r.additionalComments,
+      CATEGORY_QUESTIONS[r.accountType].filter((q) => r.categoryResponses[q.id] !== undefined).map((q) => `${q.label} ${r.categoryResponses[q.id]}`).join('\n'),
+    ]),
+  ]);
+  return new Response(csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="feedback.csv"', 'Cache-Control': 'private, no-store' } });
+});
+
+admin.patch('/experience/:id', can('support.update'), async (c) => {
+  const id = c.req.param('id');
+  const { status } = await readBody(c);
+  if (status !== 'new' && status !== 'reviewed') return c.json({ error: 'Invalid status.' }, 400);
+  const rows = FEEDBACK_ID.test(id) ? await db()`UPDATE experience_feedback SET status = ${status}, updated_at = now() WHERE id = ${id} RETURNING id` : [];
+  if (!rows.length) return c.json({ error: 'Not found.' }, 404);
+  await adminAudit(c, 'EXPERIENCE_FEEDBACK_STATUS', 'experience_feedback', id, { metadata: { to: status } });
+  return c.json({ ok: true });
+});
+
 // ─── Announcements: a notification to every account ─────────────────────────
 
 admin.get('/announcements', can('settings.manage'), async (c) => c.json({ announcements: await listAnnouncements() }));
@@ -1674,24 +1862,52 @@ admin.delete('/announcements/:id', can('settings.manage'), async (c) => {
 
 // ─── Notifications (computed from live data, not stored) ────────────────────
 
+/**
+ * Items about things that happened. Opening their section clears them for that
+ * administrator until something newer arrives. The other items describe work or
+ * a state that still needs handling, so they stay until it is handled.
+ */
+const NEWS_ITEMS = {
+  support: { item: 'feedback_new', permission: 'support.read' },
+  audit: { item: 'denied_24h', permission: 'audit_logs.read' },
+  verifications: { item: 'high_risk_24h', permission: 'verifications.read' },
+} as const satisfies Record<string, { item: string; permission: Permission }>;
+
+admin.post('/notifications/seen', async (c) => {
+  const me = c.get('caller')!;
+  const tab = String((await readBody(c)).tab);
+  const news = Object.hasOwn(NEWS_ITEMS, tab) ? NEWS_ITEMS[tab as keyof typeof NEWS_ITEMS] : null;
+  if (!news) return c.json({ error: 'Nothing to mark as opened there.' }, 400);
+  if (!hasPermission(me.adminRole, news.permission)) return c.json({ error: 'You do not have permission to do this.', permission: news.permission }, 403);
+  await db()`INSERT INTO admin_attention_seen (user_id, item) VALUES (${me.uid}, ${news.item})
+    ON CONFLICT (user_id, item) DO UPDATE SET seen_at = now()`;
+  return c.json({ ok: true });
+});
+
 admin.get('/notifications', async (c) => {
   const me = c.get('caller')!;
   const sql = db();
+  const seenRows = await sql`SELECT item, seen_at::text AS seen_at FROM admin_attention_seen WHERE user_id = ${me.uid}`;
+  const seen = (item: string) => (seenRows.find((r) => r.item === item)?.seen_at as string | undefined) ?? '-infinity';
   const items: { id: string; tone: 'info' | 'warning' | 'danger'; title: string; detail: string; tab: string }[] = [];
   if (hasPermission(me.adminRole, 'organisations.read')) {
     const [r] = await sql`SELECT count(*)::int AS n FROM organizations WHERE verification_status IN ('pending', 'info_requested')`;
     if (r.n) items.push({ id: 'orgs_pending', tone: 'warning', title: `${r.n} organisation${r.n === 1 ? '' : 's'} awaiting review`, detail: 'Issuer records cannot confirm documents until approved.', tab: 'organisations' });
   }
+  if (hasPermission(me.adminRole, 'organisations.review')) {
+    const [r] = await sql`SELECT count(*)::int AS n FROM organization_applications WHERE status IN ('pending_review', 'under_review')`;
+    if (r.n) items.push({ id: 'org_requests', tone: 'warning', title: `${r.n} organisation upgrade request${r.n === 1 ? '' : 's'} to review`, detail: 'People asking for a business or institution account.', tab: 'requests' });
+  }
   if (hasPermission(me.adminRole, 'support.read')) {
-    const [r] = await sql`SELECT count(*)::int AS n FROM feedback WHERE status = 'new'`;
+    const [r] = await sql`SELECT count(*)::int AS n FROM feedback WHERE status = 'new' AND created_at > ${seen('feedback_new')}::timestamptz`;
     if (r.n) items.push({ id: 'feedback_new', tone: 'info', title: `${r.n} new support item${r.n === 1 ? '' : 's'}`, detail: 'Bug reports and feature requests from users.', tab: 'support' });
   }
   if (hasPermission(me.adminRole, 'audit_logs.read')) {
-    const [r] = await sql`SELECT count(*)::int AS n FROM admin_audit_logs WHERE result = 'denied' AND created_at > now() - interval '24 hours'`;
+    const [r] = await sql`SELECT count(*)::int AS n FROM admin_audit_logs WHERE result = 'denied' AND created_at > GREATEST(now() - interval '24 hours', ${seen('denied_24h')}::timestamptz)`;
     if (r.n) items.push({ id: 'denied_24h', tone: 'danger', title: `${r.n} refused admin action${r.n === 1 ? '' : 's'} in 24 h`, detail: 'Attempts blocked by role permissions or safety rules.', tab: 'audit' });
   }
   if (hasPermission(me.adminRole, 'verifications.read')) {
-    const [r] = await sql`SELECT count(*)::int AS n FROM verifications WHERE verification_status = 'HIGH RISK' AND created_at > now() - interval '24 hours'`;
+    const [r] = await sql`SELECT count(*)::int AS n FROM verifications WHERE verification_status = 'HIGH RISK' AND created_at > GREATEST(now() - interval '24 hours', ${seen('high_risk_24h')}::timestamptz)`;
     if (r.n) items.push({ id: 'high_risk_24h', tone: 'danger', title: `${r.n} high-risk result${r.n === 1 ? '' : 's'} in 24 h`, detail: 'Saved verifications classified HIGH RISK.', tab: 'verifications' });
   }
   const settings = await getSettings();

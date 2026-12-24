@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { UnifiedVerificationRecord } from '../../types/security';
 import type { NavPage } from '../DashboardView';
 import { RiskScorePill } from '../StatusBadge';
-import { LogIn, LogOut, MessageSquarePlus, Moon, Search, Sun, type IconComponent } from '../ui/icons';
+import { LogIn, LogOut, MessageSquarePlus, Star, Moon, Search, Sun, type IconComponent } from '../ui/icons';
 import { cx } from '../ui/primitives';
 import { canSee, NAV } from './nav';
 
@@ -28,6 +28,7 @@ export function CommandPalette({
   onOpenRecord,
   onToggleTheme,
   onOpenFeedback,
+  onGiveFeedback,
   onSignIn,
   onSignOut,
 }: {
@@ -41,6 +42,7 @@ export function CommandPalette({
   onOpenRecord: (r: UnifiedVerificationRecord) => void;
   onToggleTheme: () => void;
   onOpenFeedback: () => void;
+  onGiveFeedback: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
 }) {
@@ -83,7 +85,8 @@ export function CommandPalette({
           Icon: theme === 'dark' ? Sun : Moon,
           run: done(onToggleTheme),
         },
-        { kind: 'action', id: 'act:feedback', label: 'Send feedback', hint: 'Bug report or feature request', Icon: MessageSquarePlus, run: done(onOpenFeedback) },
+        ...(signedIn ? [{ kind: 'action', id: 'act:rate', label: 'Give Feedback', hint: 'Rate ChekueIT', Icon: Star, run: done(onGiveFeedback) }] : []),
+        { kind: 'action', id: 'act:feedback', label: 'Report a problem', hint: 'Bug report or feature request', Icon: MessageSquarePlus, run: done(onOpenFeedback) },
         signedIn
           ? { kind: 'action', id: 'act:signout', label: 'Sign out', hint: 'End this session', Icon: LogOut, run: done(onSignOut) }
           : { kind: 'action', id: 'act:signin', label: 'Sign in with Google', hint: 'Sync history across devices', Icon: LogIn, run: done(onSignIn) },
@@ -105,7 +108,7 @@ export function CommandPalette({
       : [];
 
     return [...recs, ...pages, ...actions];
-  }, [query, features, records, theme, signedIn, onClose, onNavigate, onOpenRecord, onToggleTheme, onOpenFeedback, onSignIn, onSignOut]);
+  }, [query, features, records, theme, signedIn, onClose, onNavigate, onOpenRecord, onToggleTheme, onOpenFeedback, onGiveFeedback, onSignIn, onSignOut]);
 
   useEffect(() => {
     setCursor((c) => Math.min(c, Math.max(0, items.length - 1)));

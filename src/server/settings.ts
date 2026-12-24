@@ -36,6 +36,12 @@ export interface PlatformSettings {
   phone_required_since: string;
   /** Ask Google for the phone number at sign-in. Needs our own Google app with that permission approved. */
   google_phone_enabled: boolean;
+  /** Days a person waits after a rejected organisation application before sending a new one. */
+  org_application_wait_days: number;
+  /** Different features someone uses before we ask for feedback (2 or 3). */
+  feedback_prompt_features: number;
+  /** Hours before asking again after each "Not Now"; the last one repeats. */
+  feedback_reminder_hours: string;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -52,6 +58,9 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   billing_checkout_open: true,
   phone_required_since: '',
   google_phone_enabled: false,
+  org_application_wait_days: 0,
+  feedback_prompt_features: 3,
+  feedback_reminder_hours: '6, 24, 48',
 };
 
 export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
@@ -112,7 +121,25 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
     description: 'Turn on only after your own Google app is set up in Neon Auth and Google has approved its phone number permission. Otherwise sign-in may show a warning or fail.',
     sensitive: true,
   },
+  org_application_wait_days: {
+    label: 'Wait after a rejected organisation application (days)',
+    description: 'How long someone waits before they can apply again (0–90). 0 means they can apply again at once.',
+    sensitive: false,
+  },
+  feedback_prompt_features: {
+    label: 'Features used before asking for feedback',
+    description: 'How many different features someone must finish using before the star rating question appears (2 or 3).',
+    sensitive: false,
+  },
+  feedback_reminder_hours: {
+    label: 'Feedback reminders (hours)',
+    description: 'How long to wait after each "Not Now", separated by commas, e.g. 6, 24, 48. The last number repeats.',
+    sensitive: false,
+  },
 };
+
+/** '6, 24, 48' → [6, 24, 48] */
+export const reminderHours = (s: string): number[] => s.split(',').map((x) => Number(x.trim()));
 
 type Key = keyof PlatformSettings;
 
@@ -169,6 +196,21 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
     case 'billing_grace_days': {
       const n = Number(value);
       return Number.isInteger(n) && n >= 0 && n <= 14 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 14.' };
+    }
+    case 'org_application_wait_days': {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 0 && n <= 90 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 90.' };
+    }
+    case 'feedback_prompt_features': {
+      const n = Number(value);
+      return n === 2 || n === 3 ? { ok: true, value: n } : { ok: false, error: 'Must be 2 or 3.' };
+    }
+    case 'feedback_reminder_hours': {
+      const s = typeof value === 'string' ? value.trim() : '';
+      const n = reminderHours(s);
+      return /^\d+(\s*,\s*\d+){0,4}$/.test(s) && n.every((h) => h >= 1 && h <= 720)
+        ? { ok: true, value: n.join(', ') }
+        : { ok: false, error: 'Use 1 to 5 whole numbers from 1 to 720, separated by commas, e.g. 6, 24, 48.' };
     }
     case 'phone_required_since': {
       const s = typeof value === 'string' ? value.trim() : '';

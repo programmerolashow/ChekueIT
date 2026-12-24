@@ -73,7 +73,6 @@ export function canSee(item: NavItem, features: readonly string[]): boolean {
 }
 
 export const ROLE_LABEL: Record<UserRole, string> = {
-  guest: 'Guest',
   user: 'Personal',
   business: 'Business',
   admin: 'Administrator',

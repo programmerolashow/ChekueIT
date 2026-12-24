@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ACCOUNT_TYPES,
   BUSINESS_USES,
@@ -9,7 +9,6 @@ import {
   INSTITUTION_CATEGORIES,
   INSTITUTION_USES,
   LEGAL_FORMS,
-  NIGERIAN_STATES,
   REGISTRATION_SCHEMES,
   TECHNOLOGIES,
   type AccountType,
@@ -20,6 +19,7 @@ import { submitOnboarding, type UserProfileDoc } from '../../lib/storageService'
 import { AlertCircle, ArrowLeft, ArrowRight, Building2, CheckCircle2, Diploma, Terminal, UserCheck, type IconComponent } from '../ui/icons';
 import { Button, cx, Field, Input, Notice, Select } from '../ui/primitives';
 import { LogoMark } from '../shell/Shell';
+import { Chips, Choice, Grid, Region, Section, Text, useCountries, type Errors } from './fields';
 
 /**
  * Account setup. In "required" mode it covers the whole app, can't be closed,
@@ -29,7 +29,6 @@ import { LogoMark } from '../shell/Shell';
  */
 
 type Step = 'type' | 'details' | 'review';
-type Errors = Record<string, string>;
 
 const TYPE_TEXT: Record<AccountType, { title: string; text: string; Icon: IconComponent }> = {
   personal: {
@@ -54,32 +53,6 @@ const TYPE_TEXT: Record<AccountType, { title: string; text: string; Icon: IconCo
   },
 };
 
-/** Countries from the browser's own region names (ISO 3166-1 alpha-2), Nigeria first. */
-function useCountries(): Option[] {
-  return useMemo(() => {
-    const names = new Intl.DisplayNames(['en'], { type: 'region' });
-    const skip = new Set(['EU', 'EZ', 'UN', 'QO', 'XA', 'XB', 'ZZ']);
-    const out: Option[] = [];
-    for (let a = 65; a <= 90; a++) {
-      for (let b = 65; b <= 90; b++) {
-        const code = String.fromCharCode(a, b);
-        if (skip.has(code)) continue;
-        let name: string | undefined;
-        try {
-          name = names.of(code);
-        } catch {
-          name = undefined;
-        }
-        if (name && name !== code) out.push({ value: code, label: name });
-      }
-    }
-    out.sort((x, y) => x.label.localeCompare(y.label));
-    const ng = out.findIndex((o) => o.value === 'NG');
-    if (ng > 0) out.unshift(...out.splice(ng, 1));
-    return out;
-  }, []);
-}
-
 const labelOf = (list: Option[], v?: string) => list.find((o) => o.value === v)?.label ?? '—';
 
 export function OnboardingOverlay({
@@ -87,12 +60,15 @@ export function OnboardingOverlay({
   mode,
   onDone,
   onCancel,
+  onApply,
   onSignOut,
 }: {
   profile: UserProfileDoc;
   mode: 'required' | 'change';
   onDone: (next: UserProfileDoc, accountType: AccountType) => void;
   onCancel?: () => void;
+  /** Change mode: open the application for an organisation account. */
+  onApply?: () => void;
   /** Required mode can't be closed, but the user can always sign out. */
   onSignOut?: () => void;
 }) {
@@ -150,7 +126,10 @@ export function OnboardingOverlay({
 
   // Once a number is on file it can be changed here but not removed.
   const phoneRequired = accountType === 'developer' || profile.onboarding?.phoneRequired === true || !!pre?.phone;
-  const isOrg = accountType === 'business' || accountType === 'institution';
+  const wantsOrg = accountType === 'business' || accountType === 'institution';
+  // An administrator approves organisation accounts. Until then this account is personal.
+  const needsApproval = wantsOrg && !profile.onboarding?.heldOrgTypes?.includes(accountType);
+  const isOrg = wantsOrg && !needsApproval;
   const isInstitution = accountType === 'institution';
 
   // Keep focus inside the dialog; in required mode Escape does nothing.
@@ -218,7 +197,7 @@ export function OnboardingOverlay({
   };
 
   const payload = (): OnboardingSubmission => ({
-    accountType: accountType!,
+    accountType: needsApproval ? 'personal' : accountType!,
     person: { ...person, region: person.region || undefined, phone: person.phone || undefined },
     developer: accountType === 'developer' ? developer : undefined,
     organization: isOrg
@@ -345,15 +324,16 @@ export function OnboardingOverlay({
                 })}
               </div>
               {errors.accountType && <Notice tone="critical" icon={AlertCircle} className="mt-4">{errors.accountType}</Notice>}
-              {accountType && isOrg && (
+              {needsApproval && (
                 <p className="text-[13px] text-ink-muted mt-4 leading-5">
-                  Creating {accountType === 'business' ? 'a business' : 'an institution'} account doesn't make it verified. ChekueIT reviews organisations before they get a verified status
-                  {accountType === 'institution' ? ' or can confirm the documents they issue' : ''}.
+                  {mode === 'required'
+                    ? `You start with a personal account, then apply for ${accountType === 'business' ? 'a business' : 'an institution'} account. An administrator reviews every application.`
+                    : `You need to apply for ${accountType === 'business' ? 'a business' : 'an institution'} account. An administrator reviews every application, and your account stays as it is until then.`}
                 </p>
               )}
               <div className="mt-6 flex justify-end">
-                <Button variant="primary" iconRight={ArrowRight} disabled={!accountType} onClick={() => setStep('details')}>
-                  Continue
+                <Button variant="primary" iconRight={ArrowRight} disabled={!accountType} onClick={() => (needsApproval && mode === 'change' ? onApply?.() : setStep('details'))}>
+                  {needsApproval && mode === 'change' ? 'Apply' : 'Continue'}
                 </Button>
               </div>
             </>
@@ -361,7 +341,7 @@ export function OnboardingOverlay({
 
           {step === 'details' && accountType && (
             <>
-              <h2 id="ob-title" className="text-xl font-semibold text-ink">{TYPE_TEXT[accountType].title}</h2>
+              <h2 id="ob-title" className="text-xl font-semibold text-ink">{needsApproval ? 'First, about you' : TYPE_TEXT[accountType].title}</h2>
               <p className="text-sm text-ink-muted mt-1">Fields marked Optional can be left empty.</p>
 
               <Section title="About you">
@@ -513,7 +493,7 @@ export function OnboardingOverlay({
               <p className="text-sm text-ink-muted mt-1">You can go back and change anything before saving.</p>
               <Summary
                 rows={[
-                  ['Account type', TYPE_TEXT[accountType].title],
+                  ['Account type', needsApproval ? 'Personal use, until your application is approved' : TYPE_TEXT[accountType].title],
                   ['Name', `${person.firstName} ${person.lastName}`],
                   ['Display name', person.displayName],
                   ['Email', profile.email],
@@ -560,8 +540,8 @@ export function OnboardingOverlay({
               <Notice tone="neutral" icon={CheckCircle2} className="mt-5">
                 {accountType === 'personal' && 'You will get the verification tools: documents, QR codes and links.'}
                 {accountType === 'developer' && 'Developer tools will be turned on: API keys, test (sandbox) keys and usage, within the free developer plan.'}
-                {accountType === 'business' && 'Your organisation will be created and sent for review. Business tools are available now; a verified badge comes only after review.'}
-                {accountType === 'institution' && 'Your institution will be created and sent for review. Documents you register only count as issuer-confirmed after ChekueIT verifies the institution.'}
+                {needsApproval && 'Next, you fill in the application for your organisation. You can use the personal tools while we review it.'}
+                {isOrg && 'Your organisation keeps its records and review status.'}
               </Notice>
               {submitError && <Notice tone="critical" icon={AlertCircle} className="mt-4">{submitError}</Notice>}
               <div className="mt-6 flex justify-between gap-3">
@@ -577,124 +557,6 @@ export function OnboardingOverlay({
         </div>
       </div>
     </div>
-  );
-}
-
-/* ------------------------------------------------------------- Pieces */
-
-function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
-  return (
-    <fieldset className="mt-6 space-y-4">
-      <legend className="text-[15px] font-semibold text-ink">{title}</legend>
-      {description && <p className="text-[13px] text-ink-muted -mt-2">{description}</p>}
-      {children}
-    </fieldset>
-  );
-}
-
-function Grid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{children}</div>;
-}
-
-function Text({
-  id,
-  label,
-  value,
-  onChange,
-  errors,
-  optional,
-  hint,
-  type = 'text',
-  placeholder,
-  autoComplete,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  errors: Errors;
-  optional?: boolean;
-  hint?: string;
-  type?: string;
-  placeholder?: string;
-  autoComplete?: string;
-}) {
-  return (
-    <Field label={label} htmlFor={`ob-${id}`} optional={optional} hint={hint} error={errors[id]}>
-      <Input
-        id={`ob-${id}`}
-        type={type}
-        value={value}
-        placeholder={placeholder}
-        autoComplete={autoComplete}
-        aria-invalid={errors[id] ? true : undefined}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </Field>
-  );
-}
-
-function Choice({
-  id,
-  label,
-  value,
-  options,
-  onChange,
-  errors,
-  optional,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  options: Option[];
-  onChange: (v: string) => void;
-  errors: Errors;
-  optional?: boolean;
-}) {
-  return (
-    <Field label={label} htmlFor={`ob-${id}`} optional={optional} error={errors[id]}>
-      <Select id={`ob-${id}`} value={value} aria-invalid={errors[id] ? true : undefined} onChange={(e) => onChange(e.target.value)}>
-        <option value="">Choose…</option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </Select>
-    </Field>
-  );
-}
-
-function Region(props: { id: string; country: string; value: string; onChange: (v: string) => void; errors: Errors; optional?: boolean }) {
-  if (props.country === 'NG') {
-    return <Choice {...props} label="State" optional={false} options={NIGERIAN_STATES.map((s) => ({ value: s, label: s }))} />;
-  }
-  return <Text {...props} label="State / region" optional={props.optional} autoComplete="address-level1" />;
-}
-
-function Chips({ id, label, options, value, onChange, errors }: { id: string; label: string; options: Option[]; value: string[]; onChange: (v: string[]) => void; errors: Errors }) {
-  return (
-    <Field label={label} hint="Choose all that apply." error={errors[id]}>
-      <div id={`ob-${id}`} tabIndex={-1} role="group" aria-label={label} className="flex flex-wrap gap-2 outline-none">
-        {options.map((o) => {
-          const on = value.includes(o.value);
-          return (
-            <button
-              key={o.value}
-              type="button"
-              aria-pressed={on}
-              onClick={() => onChange(on ? value.filter((x) => x !== o.value) : [...value, o.value])}
-              className={cx(
-                'h-9 px-3.5 rounded-full border text-[13px] transition-colors',
-                on ? 'bg-brand text-brand-ink border-brand' : 'bg-surface text-ink border-line-strong hover:border-ink-faint'
-              )}
-            >
-              {o.label}
-            </button>
-          );
-        })}
-      </div>
-    </Field>
   );
 }
 

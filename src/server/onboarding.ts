@@ -78,7 +78,7 @@ export interface CleanOnboarding {
 
 export type OnboardingResult = { ok: true; value: CleanOnboarding } | { ok: false; field: string; error: string };
 
-class Invalid extends Error {
+export class Invalid extends Error {
   constructor(public field: string, message: string) {
     super(message);
   }
@@ -91,19 +91,19 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
-function text(o: Record<string, unknown>, key: string, field: string, min: number, max: number, label: string): string {
+export function text(o: Record<string, unknown>, key: string, field: string, min: number, max: number, label: string): string {
   const v = typeof o[key] === 'string' ? (o[key] as string).trim().replace(/\s+/g, ' ') : '';
   if (v.length < min) throw new Invalid(field, `${label} is required.`);
   if (v.length > max) throw new Invalid(field, `${label} must be at most ${max} characters.`);
   return v;
 }
-function optText(o: Record<string, unknown>, key: string, field: string, max: number, label: string): string | null {
+export function optText(o: Record<string, unknown>, key: string, field: string, max: number, label: string): string | null {
   const v = typeof o[key] === 'string' ? (o[key] as string).trim() : '';
   if (!v) return null;
   if (v.length > max) throw new Invalid(field, `${label} must be at most ${max} characters.`);
   return v;
 }
-function oneOf(o: Record<string, unknown>, key: string, field: string, allowed: string[], label: string): string {
+export function oneOf(o: Record<string, unknown>, key: string, field: string, allowed: string[], label: string): string {
   const v = o[key];
   if (typeof v !== 'string' || !allowed.includes(v)) throw new Invalid(field, `Choose ${label}.`);
   return v;
@@ -115,12 +115,12 @@ function manyOf(o: Record<string, unknown>, key: string, field: string, allowed:
   if (out.length !== v.length || out.some((x) => !allowed.includes(x))) throw new Invalid(field, `Invalid ${label}.`);
   return out;
 }
-function country(o: Record<string, unknown>, field: string): string {
+export function country(o: Record<string, unknown>, field: string): string {
   const v = typeof o.country === 'string' ? o.country.trim().toUpperCase() : '';
   if (!/^[A-Z]{2}$/.test(v)) throw new Invalid(field, 'Choose a country.');
   return v;
 }
-function region(o: Record<string, unknown>, field: string, countryCode: string, required: boolean): string | null {
+export function region(o: Record<string, unknown>, field: string, countryCode: string, required: boolean): string | null {
   const v = optText(o, 'region', field, 80, 'State / region');
   if (countryCode === 'NG') {
     if (!v) throw new Invalid(field, 'Choose a state.');
@@ -130,7 +130,7 @@ function region(o: Record<string, unknown>, field: string, countryCode: string, 
   }
   return v;
 }
-function phone(o: Record<string, unknown>, key: string, field: string, required: boolean): string | null {
+export function phone(o: Record<string, unknown>, key: string, field: string, required: boolean): string | null {
   const v = typeof o[key] === 'string' ? (o[key] as string).trim() : '';
   if (!v) {
     if (required) throw new Invalid(field, 'Phone number is required.');
@@ -139,7 +139,7 @@ function phone(o: Record<string, unknown>, key: string, field: string, required:
   if (!PHONE.test(v)) throw new Invalid(field, 'Enter a valid phone number, e.g. +234 803 000 0000.');
   return v;
 }
-function url(o: Record<string, unknown>, key: string, field: string, label: string): string | null {
+export function url(o: Record<string, unknown>, key: string, field: string, label: string): string | null {
   let v = typeof o[key] === 'string' ? (o[key] as string).trim() : '';
   if (!v) return null;
   if (!/^https?:\/\//i.test(v)) v = `https://${v}`;
@@ -153,7 +153,7 @@ function url(o: Record<string, unknown>, key: string, field: string, label: stri
 }
 
 /** CAC numbers are normalised to "RC 123456" / "BN 1234567" / "IT 12345". */
-function registration(o: Record<string, unknown>, prefix: string): { scheme: string | null; number: string | null } {
+export function registration(o: Record<string, unknown>, prefix: string): { scheme: string | null; number: string | null } {
   const scheme = o.registrationScheme === undefined || o.registrationScheme === '' ? null : oneOf(o, 'registrationScheme', `${prefix}.registrationScheme`, values(REGISTRATION_SCHEMES), 'a registration type');
   const raw = typeof o.registrationNumber === 'string' ? o.registrationNumber.trim().toUpperCase().replace(/\s+/g, ' ') : '';
   if (!scheme || scheme === 'none') return { scheme, number: null };
@@ -171,7 +171,7 @@ function registration(o: Record<string, unknown>, prefix: string): { scheme: str
   return { scheme, number: raw };
 }
 
-const ORG_TYPE_FOR_INSTITUTION: Record<string, string> = {
+export const ORG_TYPE_FOR_INSTITUTION: Record<string, string> = {
   university: 'educational_institution',
   polytechnic: 'educational_institution',
   college: 'educational_institution',

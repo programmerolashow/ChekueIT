@@ -462,7 +462,7 @@ export function Sheet({
           <IconButton icon={X} label="Close" onClick={onClose} size="sm" className="-mr-1.5" />
         </div>
         <div className="px-5 pb-5 overflow-y-auto overscroll-contain">{children}</div>
-        {footer && <div className="px-5 py-4 border-t border-line pb-safe flex flex-col-reverse sm:flex-row sm:justify-end gap-2">{footer}</div>}
+        {footer && <div className="px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-line flex flex-col-reverse sm:flex-row sm:justify-end gap-2">{footer}</div>}
       </div>
     </div>,
     document.body

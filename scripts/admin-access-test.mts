@@ -69,6 +69,28 @@ try {
     assert.equal(r.status, 201);
     fresh.session = r.json.token;
   });
+  await t('opening a "Needs attention" item clears it for that admin until something newer arrives', async () => {
+    const ids = async (u: User) => (await call(u, 'GET', '/api/admin/notifications')).json.notifications.map((n: { id: string }) => n.id);
+    const open = (u: User, tab: string) => call(u, 'POST', '/api/admin/notifications/seen', { tab });
+    const refused = () => sql`INSERT INTO admin_audit_logs (id, actor_id, actor_email, actor_role, action, target_type, target_id, metadata, result)
+      VALUES (${`aal_${crypto.randomBytes(8).toString('hex')}`}, ${plain.id}, 'test@example.com', 'NONE', 'TEST_REFUSED', 'route', '-', '{}'::jsonb, 'denied')`;
+    const support = () => call(plain, 'POST', '/api/data/feedback', { category: 'bug_report', severityOrPriority: 'low', subject: `Test ${run}`, message: 'Automated test, safe to ignore.' });
+    await support();
+    await refused();
+    assert.ok((await ids(boss)).includes('feedback_new') && (await ids(boss)).includes('denied_24h'));
+    assert.equal((await open(boss, 'support')).status, 200);
+    assert.ok(!(await ids(boss)).includes('feedback_new'));
+    assert.ok((await ids(boss)).includes('denied_24h'));
+    assert.equal((await open(boss, 'audit')).status, 200);
+    assert.ok(!(await ids(boss)).includes('denied_24h'));
+    assert.ok((await ids(fresh)).includes('feedback_new'), 'another admin still sees it');
+    assert.equal((await open(fresh, 'audit')).status, 403);
+    assert.equal((await open(boss, 'constructor')).status, 400);
+    await support();
+    await refused();
+    assert.ok((await ids(boss)).includes('feedback_new') && (await ids(boss)).includes('denied_24h'));
+    await sql`DELETE FROM feedback WHERE submitter_id = ${plain.id}`;
+  });
   await t('removing the role deletes the sign-in; a new role starts fresh', async () => {
     const entry = (await call(boss, 'GET', '/api/admin/admins')).json.admins.find((a: { userId: string }) => a.userId === fresh.id);
     assert.equal(entry.hasCredentials, true);

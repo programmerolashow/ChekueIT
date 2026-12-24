@@ -14,7 +14,7 @@ export type VerificationStatus =
   | 'UNVERIFIED'
   | 'ANALYSIS FAILED';
 
-export type UserRole = 'guest' | 'user' | 'business' | 'admin';
+export type UserRole = 'user' | 'business' | 'admin';
 
 export type VerificationType = 'document' | 'qr' | 'url';
 

@@ -103,6 +103,7 @@ export const CameraOff = icon('CameraMinimalisticIcon', 'CameraOff');
 export const Link2 = icon('LinkMinimalistic2Icon', 'Link2');
 export const History = icon('HistoryIcon', 'History');
 export const Layers = icon('LayersMinimalisticIcon', 'Layers');
+export const Star = icon('StarIcon', 'Star');
 export const Lightbulb = icon('LightbulbIcon', 'Lightbulb');
 export const Bug = icon('BugIcon', 'Bug');
 export const Terminal = icon('CodeIcon', 'Terminal');

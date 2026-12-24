@@ -35,7 +35,7 @@ ChekueIT gives them one place to ask "can I trust this?", and an answer that sho
 
 ## Who it is for
 
-Every account goes through a short onboarding and picks one of four types. Features and plans follow the account type.
+Every account goes through a short onboarding and picks one of four types. Features and plans follow the account type. Business and institution accounts need an application that an administrator approves; nobody becomes one instantly.
 
 Everyone who signs in with Google after the setting `phone_required_since` must have a phone number, stored with their Google account id. People still signed in from before are asked the next time they sign in. With `google_phone_enabled` on, the number is read from Google first; that needs our own Google OAuth app in Neon Auth with the `user.phonenumbers.read` permission approved.
 
@@ -153,6 +153,8 @@ Source in `extensions/browser-guard/`; linking page at `#/extension`.
 
 Past checks with the full detail of each signed report, PDF export, and shareable report links.
 
+Reports are kept for the period chosen in Settings (90 days by default). An hourly job deletes older ones, after an in-app notice a week before (`src/server/retention.ts`).
+
 ### Organisations and institutions (`#/organization`)
 
 Organisations go through admin review before they can issue documents. Institutions open on issuing, businesses on checking.
@@ -183,6 +185,10 @@ Plans per account type in Naira (yearly billing 10% off, VAT added), Paystack ch
 Google sign-in plus a step-up password. Covers role-based access control, users, organisation and issuer-profile review, community moderation, verifications, platform settings stored in the database, an append-only audit log, billing and support.
 
 An admin given any other role creates their own admin email and password the first time they open Administration, and is signed in at once. They change it in the Security tab. A super admin can reset it (Admins & roles → Reset sign-in), and removing a role deletes it. A Super Admin's sign-in is only ever set with `npm run admin:credentials`.
+
+### Feedback
+
+Give Feedback opens a questionnaire over the current screen, with questions for the person's account type. After someone has finished using 3 different features (2 or 3, a platform setting), a star rating question appears at a quiet moment. Not Now asks again after 6, 24, then 48 hours. The server works out usage from completed work, in `src/server/feedbackEngagement.ts`. Results are in Administration → User feedback.
 
 ### Email
 
@@ -324,6 +330,10 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0025_organization_workspace.sql` | Team invites, shared checks, link batches, document history, reviewer replies |
 | `0026_developer_alerts.sql` | Developer alert settings |
 | `0027_public_certificate_check.sql` | Public certificate check, off by default |
+| `0028_admin_attention_seen.sql` | Opened "Needs attention" items, per administrator |
+| `0029_organization_applications.sql` | Applications for organisation accounts, with files, history and notes |
+| `0030_experience_feedback.sql` | Star ratings, feedback answers and "Was this result helpful?" |
+| `0031_feedback_engagement.sql` | When to ask for feedback: features used, reminders, answers |
 
 ---
 
@@ -350,6 +360,9 @@ npm run test:billing         # plans and billing
 npm run test:org             # organisation workspace and certificate check (uses the database in .env)
 npm run test:developer       # developer dashboard details and alerts (uses the database in .env)
 npm run test:email           # email templates
+npm run test:retention       # report retention (uses the database in .env)
+npm run test:org-requests    # applying for an organisation account (uses the database in .env)
+npm run test:experience      # ratings and feedback (uses the database in .env)
 ```
 
 The engine tests are deterministic and need no network or AI key.
