@@ -1486,7 +1486,7 @@ function Trust() {
 
 const TEAM: TeamMember[] = [
   {
-    name: 'Olanrewaju Illias',
+    name: 'Illias Olanrewaju',
     role: 'Founder & Chief Technology Officer',
     photo: illiasPhoto,
     eyebrow: 'Software Engineer, Qorelly',
