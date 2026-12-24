@@ -1486,7 +1486,7 @@ function Trust() {
 
 const TEAM: TeamMember[] = [
   {
-    name: 'Olanrewaju Illias',
+    name: 'Illias Olanrewaju',
     role: 'Founder & Chief Technology Officer',
     photo: illiasPhoto,
     eyebrow: 'Software Engineer, Qorelly',
@@ -1501,10 +1501,10 @@ const TEAM: TeamMember[] = [
   },
   {
     name: 'Mustapha Ololade Firdauz',
-    role: 'Ambassador & Security Awareness Specialist',
+    role: 'Ambassador & Content Creator',
     photo: firdauzPhoto,
-    eyebrow: 'Security Awareness Specialist',
-    headline: 'Strategic communicator, public speaker and community builder',
+    eyebrow: 'Content Creator',
+    headline: 'Security Awareness Specialist',
     links: [
       { label: 'Email', href: 'mailto:lolade617@gmail.com' },
       { label: 'X (Twitter)', href: 'https://x.com/Firdauz_001' },
@@ -1520,6 +1520,8 @@ const TEAM: TeamMember[] = [
     headline: 'Web Developer',
     links: [
       { label: 'LinkedIn', href: 'https://www.linkedin.com/in/abdulhakeem-abdulraheem-321a7642b' },
+      { label: 'GitHub', href: 'https://github.com/keemdev123' },
+      { label: 'X (Twitter)', href: 'https://x.com/dev_keem' },
       { label: 'Email', href: 'mailto:abdulhakeemabdulraheem258@gmail.com' },
     ],
     mark: ['bg-risk-low', 'bg-risk-low/60'],
