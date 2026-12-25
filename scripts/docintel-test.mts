@@ -56,7 +56,7 @@ const run = async (over: Record<string, unknown> = {}) => {
   }
 };
 const receipt = (fraud?: unknown) => ({
-  id: 4411, document_type: { value: 'receipt', score: 0.9 }, vendor: { name: 'OPay' }, total: 25000, currency_code: 'NGN', date: '2026-12-25 09:14:00',
+  id: 4411, document_type: { value: 'receipt', score: 0.9 }, vendor: { name: 'OPay', raw_name: 'OPay Digital Services' }, total: 25000, currency_code: 'NGN', date: '2026-12-25 09:14:00',
   document_reference_number: '100004241225', bill_to: { name: 'Amina Bello' }, meta: { ...(fraud ? { fraud } : {}) },
 });
 
@@ -79,6 +79,7 @@ await t('reads values in both shapes; no fraud block means not checked', () => {
   assert.deepEqual(r.signals, []);
   assert.equal(r.fields.find((f) => f.key === 'document_type')?.value, 'receipt');
   assert.equal(r.fields.find((f) => f.key === 'amount')?.value, '25000');
+  assert.equal(r.fields.find((f) => f.key === 'provider')?.value, 'OPay Digital Services');
   assert.deepEqual(readVeryfiDocument(null), { fields: [], fraudAnalysis: 'not_included', signals: [] });
 });
 await t('tampering counts, screenshots and account-wide history do not, and the total is capped', () => {

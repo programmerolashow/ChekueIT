@@ -83,7 +83,8 @@ export function readVeryfiDocument(raw: unknown): Omit<ProviderResult, 'deleted'
     if (value) fields.push({ key, value });
   };
   add('document_type', d.document_type);
-  add('provider', obj(d.vendor).name, obj(d.vendor).raw_name);
+  // raw_name is what is printed; name is Veryfi's own shortened version.
+  add('provider', obj(d.vendor).raw_name, obj(d.vendor).name);
   add('amount', d.total);
   add('currency', d.currency_code);
   add('date', d.date);

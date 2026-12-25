@@ -19,9 +19,9 @@ In this order:
       that `npm run veryfi:secret` can read the code, then remove the test rows and the test code.
 - [ ] **Save the address in Veryfi** (owner): Settings, Keys, webhook URL. Run `npm run veryfi:secret`, enter the
       code within 24 hours, then run `npm run veryfi:secret -- --clear`.
-- [ ] **Turn on the second reading** (owner decides): needs `VERYFI_CLIENT_ID` and a `VERYFI_API_KEY` (not in `.env`
-      yet) as Worker secrets, approval to deploy `51fbd9c`, then Administration, Settings, Second reading by Veryfi.
-      Signs of editing need Veryfi's Growth plan; other plans only read the text.
+- [ ] **Turn on the second reading** (owner decides): needs `VERYFI_CLIENT_ID` and `VERYFI_API_KEY` (in `.env`,
+      tested) as Worker secrets, approval to deploy `51fbd9c`, then Administration, Settings, Second reading by Veryfi.
+      The account does return fraud analysis (checked with one made-up receipt on 2026-12-25).
 - [ ] **Measure accuracy** with genuine and edited Nigerian receipts before claiming to detect edited receipts.
 - [ ] **Trello**: cards 71 to 74 still say "needs deploying", but those features are live. They need testing on a
       phone and a desktop.

@@ -34,6 +34,8 @@ report says so.
 
 Veryfi's fraud analysis (`meta.fraud`) is part of its Growth plan. The Free and
 Starter plans only read the text (veryfi.com/pricing, read on 2026-12-25).
+On 2026-12-25 the project's own account did return it, in a live test with one
+made-up receipt: read in 3.5 seconds, all printed values right, copy deleted.
 
 ## Set up
 
@@ -71,7 +73,7 @@ swap it in `src/server/docintel/index.ts`. Nothing else knows about Veryfi.
 
 ## Not proven yet
 
-Accuracy has not been measured. That needs an API key, a plan with fraud
-analysis, and a set of genuine and edited receipts from Nigerian banks and apps.
+Accuracy has not been measured. That needs a set of genuine and edited receipts
+from Nigerian banks and apps.
 
 Tests: `npm run test:docintel`, `npm run test:veryfi-webhook`.
