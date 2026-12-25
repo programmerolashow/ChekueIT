@@ -579,6 +579,8 @@ async function runDocument(key: ResolvedKey, doc: DocInput, fields: Record<strin
         : { detected: false, details: 'No earlier API verification of this exact file in this environment.' },
       minProvidersForSafe: settings.intel_min_providers_for_safe,
       disabledProviders: settings.providers_disabled,
+      // Paid per document, so test keys do not use it.
+      documentIntelligence: settings.document_intelligence_enabled && key.environment === 'live',
     })
   );
   const result = documentResult(report);

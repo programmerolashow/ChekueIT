@@ -27,6 +27,7 @@ import type {
 import { ReportPrompt } from './community/ReportPrompt';
 import { DestinationPanel, destinationOf, LegitimateWebsite } from './destination/DestinationPanel';
 import { RiskScorePill, VerificationStatusBadge } from './StatusBadge';
+import { DocumentIntelligencePanel } from './DocumentIntelligencePanel';
 import { IssuerEvidencePanel } from './issuer/IssuerEvidencePanel';
 
 /** Plain words for threat-intelligence check outcomes. */
@@ -351,6 +352,7 @@ export function ReportDetailView({
       {isDoc ? (
         <div className="space-y-6">
           {payload.issuerVerification && <IssuerEvidencePanel evaluation={payload.issuerVerification} />}
+          {payload.documentIntelligence && <DocumentIntelligencePanel report={payload.documentIntelligence} />}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* File & Hash Metadata */}
             <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-3">

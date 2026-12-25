@@ -2,6 +2,30 @@
 
 Suggested work that has not started. Tick an item when it ships.
 
+## Continue here: Veryfi (paused 2026-12-25)
+
+The code is finished, tested and pushed. **Nothing of it is live yet**, so Veryfi still cannot save the webhook
+address. Details: `docs/document-intelligence.md`.
+
+- Commit `a9f40c2`: the webhook only. Commit `51fbd9c`: second reading of receipts and invoices (off by default).
+- The live site was compared with `0950d1f` and matches it, so deploying `a9f40c2` adds only the webhook.
+
+In this order:
+
+- [ ] **Deploy the webhook only**: build `a9f40c2` in a clean git worktree and run `wrangler deploy` there. Not from
+      the main folder, which also holds the second reading.
+- [ ] **Add the Worker secret** `VERYFI_CLIENT_SECRET_KEY` from `.env`, without printing it.
+- [ ] **Test the live address**: opens (200), handshake, wrong signature (401), signed event, same event twice. Check
+      that `npm run veryfi:secret` can read the code, then remove the test rows and the test code.
+- [ ] **Save the address in Veryfi** (owner): Settings, Keys, webhook URL. Run `npm run veryfi:secret`, enter the
+      code within 24 hours, then run `npm run veryfi:secret -- --clear`.
+- [ ] **Turn on the second reading** (owner decides): needs `VERYFI_CLIENT_ID` and `VERYFI_API_KEY` (in `.env`,
+      tested) as Worker secrets, approval to deploy `51fbd9c`, then Administration, Settings, Second reading by Veryfi.
+      The account does return fraud analysis (checked with one made-up receipt on 2026-12-25).
+- [ ] **Measure accuracy** with genuine and edited Nigerian receipts before claiming to detect edited receipts.
+- [ ] **Trello**: cards 71 to 74 still say "needs deploying", but those features are live. They need testing on a
+      phone and a desktop.
+
 ## Developer portal
 
 Suggested on 2026-12-24 from a read of the code (the live portal was not walked through).

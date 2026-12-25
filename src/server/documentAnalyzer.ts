@@ -9,6 +9,7 @@ import type {
   UrlAnalysisReport,
   VerificationStatus,
 } from '../types/security.ts';
+import { applyDocumentIntelligence, isFinancialDocument, runDocumentIntelligence } from './docintel/index.ts';
 import { getGeminiClient } from './geminiClient.ts';
 import { analyzeUrl, classifyRiskScore, generateReferenceId } from './urlAnalyzer.ts';
 import type { IssuerEvaluation } from '../types/issuer.ts';
@@ -41,6 +42,8 @@ export interface DocumentAnalysisInput {
   disabledProviders?: string[];
   /** An organisation's own test run of a draft issuer profile. */
   issuerTestProfile?: ActiveProfile | null;
+  /** Also ask the outside document intelligence provider (financial documents only). */
+  documentIntelligence?: boolean;
 }
 
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'application/pdf']);
@@ -91,6 +94,11 @@ export async function analyzeDocument(input: DocumentAnalysisInput): Promise<Doc
       })
     )
   );
+
+  // Second reading by the outside provider: at once when the user said it is a
+  // financial document, otherwise after Gemini has recognised one.
+  const secondReading = () => runDocumentIntelligence({ bytes: Buffer.from(input.rawBase64!, 'base64'), mimeType: input.mimeType });
+  const early = input.documentIntelligence && isFinancialDocument(input.claimedCategory) ? secondReading() : null;
 
   // Run multimodal forensic inspection via Gemini
   const ai = getGeminiClient();
@@ -303,6 +311,12 @@ ${qrSummaryText}${tokenNote}
     });
   }
 
+  // Factor 4b: outside document intelligence. Evidence only; it never lowers the score.
+  const financial = isFinancialDocument(input.claimedCategory) || isFinancialDocument(parsed.detectedCategory);
+  const documentIntelligence = await (early ?? (input.documentIntelligence && financial ? secondReading() : null));
+  const outsideSignals = documentIntelligence ? applyDocumentIntelligence(documentIntelligence, ocrText, extractedFields) : [];
+  scoreFactors.push(...outsideSignals);
+
   // Factor 5: Claimed vs Detected Category Mismatch
   if (
     input.claimedCategory &&
@@ -367,10 +381,10 @@ ${qrSummaryText}${tokenNote}
   }
 
   let rawScore = scoreFactors.reduce((acc, f) => acc + f.impact, 0);
-  if (authMatch.matched && authMatch.status === 'active' && inconsistencies.length === 0 && editingIndicators.length === 0) {
+  if (authMatch.matched && authMatch.status === 'active' && inconsistencies.length === 0 && editingIndicators.length === 0 && outsideSignals.length === 0) {
     rawScore = Math.min(rawScore, 10);
   }
-  if (strongIssuer && editingIndicators.length === 0 && !inconsistencies.some((x) => x.severity === 'high' || x.severity === 'critical')) {
+  if (strongIssuer && editingIndicators.length === 0 && outsideSignals.length === 0 && !inconsistencies.some((x) => x.severity === 'high' || x.severity === 'critical')) {
     rawScore = Math.min(rawScore, 10);
   }
   const riskScore = Math.min(100, Math.max(0, rawScore));
@@ -414,6 +428,10 @@ ${qrSummaryText}${tokenNote}
     );
   }
 
+  if (financial) {
+    recommendedActions.unshift('A receipt that looks genuine does not prove the money arrived. Check your own bank account or app before you release goods or services.');
+  }
+
   const summary = issuer?.profileId
     ? `${issuer.headline}: ${issuer.explanation}`.slice(0, 1200)
     : verificationStatus === 'VERIFIED'
@@ -421,7 +439,7 @@ ${qrSummaryText}${tokenNote}
       : verificationStatus === 'HIGH RISK'
       ? `Strong fraud, tampering, or malicious QR indicators detected (Score ${riskScore}/100).`
       : verificationStatus === 'SUSPICIOUS'
-      ? `Document exhibits ${inconsistencies.length + editingIndicators.length} structural or visual consistency anomalies requiring manual review.`
+      ? `Document exhibits ${inconsistencies.length + editingIndicators.length + outsideSignals.length} structural or visual consistency anomalies requiring manual review.`
       : `No obvious tampering detected in layout/OCR, but authenticity remains UNVERIFIED pending authoritative issuer confirmation.`;
 
   return {
@@ -453,5 +471,6 @@ ${qrSummaryText}${tokenNote}
     recommendedActions: Array.from(new Set(recommendedActions)),
     aiForensicNotes: parsed.forensicNotes || '',
     ...(issuer ? { issuerVerification: issuer } : {}),
+    ...(documentIntelligence ? { documentIntelligence } : {}),
   };
 }

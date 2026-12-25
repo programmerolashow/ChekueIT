@@ -158,6 +158,15 @@ export function buildVerificationReportPdfDoc(record: UnifiedVerificationRecord)
       });
     }
 
+    const second = payload.documentIntelligence;
+    if (second) {
+      addSectionHeading(`Second Reading by ${second.provider}`);
+      second.fields.forEach((f) => addKeyValue(f.label, f.value));
+      second.signals.forEach((s) => addWrappedText(`${s.title}: ${s.detail}`));
+      second.limitations.forEach((l) => addWrappedText(l));
+      y += 2;
+    }
+
     if (payload.inconsistencies.length > 0) {
       addSectionHeading('Detected Inconsistencies');
       payload.inconsistencies.forEach((inc) => {

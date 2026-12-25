@@ -34,6 +34,7 @@ import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
 import { billing, billingWebhooks } from './billingRoutes.ts';
+import { veryfiWebhooks } from './veryfiRoutes.ts';
 import { planRow } from '../server/billing/service.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
@@ -258,6 +259,9 @@ app.use('/billing/*', apiLimit, bodyLimit);
 app.route('/billing', billing);
 // Paystack webhooks: authenticated by HMAC signature, not by session.
 app.route('/webhooks', billingWebhooks);
+// Veryfi webhook: authenticated by its own HMAC signature.
+app.use('/webhooks/veryfi', apiLimit);
+app.route('/webhooks', veryfiWebhooks);
 
 app.get('/providers', apiLimit, optionalAuth, async (c) => {
   if (c.req.query('probe') !== '1') return c.json({ providers: getProviderHealthStatus() });
@@ -607,6 +611,7 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
       authoritativeMatch,
       duplicateMatch,
       issuerTestProfile,
+      documentIntelligence: settings.document_intelligence_enabled,
     });
     await recordIssuerEvent(report.issuerVerification, issuerTestProfile ? 'test' : 'app');
     const signed = signReport(report);

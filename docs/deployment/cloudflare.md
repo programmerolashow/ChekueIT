@@ -55,6 +55,7 @@ npx wrangler secret put NEON_AUTH_BASE_URL
 npx wrangler secret put URLHAUS_AUTH_KEY           # optional
 npx wrangler secret put GOOGLE_SAFE_BROWSING_API_KEY  # optional
 npx wrangler secret put VIRUSTOTAL_API_KEY         # optional
+npx wrangler secret put VERYFI_CLIENT_SECRET_KEY   # checks Veryfi webhook signatures
 ```
 
 Every release:
