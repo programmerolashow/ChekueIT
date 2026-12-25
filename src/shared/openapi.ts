@@ -588,7 +588,13 @@ export const openApiSpec = {
         limitations: { type: 'array', items: str(), description: 'What was not checked. Read these before acting on a clean result.' },
         reference_id: str(),
         report_signature: nullable(str('Server signature over the report.')),
-        details: { type: 'object', description: 'Type-specific evidence (redirect chain, TLS, extracted fields, issuer match …).' },
+        details: {
+          type: 'object',
+          description:
+            'Type-specific evidence (redirect chain, TLS, extracted fields, issuer match …). URL and QR results include `destination`: `resolution`, `resolved_url` and `domain` (null when the destination could not be determined), ' +
+            '`redirect_flags`, `belongs_to`, `official_status` (`suggested`, `none_found`, `not_needed`) and `official` with the verified `website`, the exact `page` when verified, `other_pages`, `page_note` and `evidence`. ' +
+            'Never redirect people to `official` automatically: show it and let them choose.',
+        },
       }),
       Verification: obj({
         id: str(undefined, { pattern: '^ver_[a-f0-9]{24}$' }),

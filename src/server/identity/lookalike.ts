@@ -15,6 +15,9 @@ export interface KnownBrand {
   /** Official registrable domains. Subdomains of these are the brand's own. */
   domains: string[];
   category: 'bank' | 'fintech' | 'government' | 'education' | 'telecom' | 'global';
+  /** Set for organisations a ChekueIT administrator verified. */
+  verified?: boolean;
+  verifiedAt?: string | null;
 }
 
 /**

@@ -25,6 +25,7 @@ import type {
   UrlAnalysisReport,
 } from '../types/security';
 import { ReportPrompt } from './community/ReportPrompt';
+import { DestinationPanel, destinationOf, LegitimateWebsite } from './destination/DestinationPanel';
 import { RiskScorePill, VerificationStatusBadge } from './StatusBadge';
 import { IssuerEvidencePanel } from './issuer/IssuerEvidencePanel';
 
@@ -519,7 +520,7 @@ export function ReportDetailView({
           </div>
         </div>
       ) : (
-        <UrlReportSection report={payload} />
+        <UrlReportSection report={payload} record={record} />
       )}
 
       {/* Evidence-Based Risk Score Breakdown */}
@@ -620,7 +621,7 @@ const QR_VERDICT: Record<NonNullable<UrlAnalysisReport['qrVerdict']>, { label: s
   },
 };
 
-function QrInsights({ report }: { report: UrlAnalysisReport }) {
+function QrInsights({ report, showDetails }: { report: UrlAnalysisReport; showDetails: boolean }) {
   const verdict = report.qrVerdict ? QR_VERDICT[report.qrVerdict] : null;
   const details = report.payloadDetails;
   const look = report.forensics.lookalike;
@@ -645,7 +646,7 @@ function QrInsights({ report }: { report: UrlAnalysisReport }) {
           </p>
         </div>
       )}
-      {details && details.kind !== 'url' && (
+      {showDetails && details && details.kind !== 'url' && (
         <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1220] p-4">
           <div className="flex items-center gap-2 mb-2">
             <QrCode className="w-4 h-4 text-slate-700 dark:text-slate-300" />
@@ -672,10 +673,14 @@ function QrInsights({ report }: { report: UrlAnalysisReport }) {
   );
 }
 
-export function UrlReportSection({ report, compact = false }: { report: UrlAnalysisReport; compact?: boolean }) {
+export function UrlReportSection({ report, record, compact = false }: { report: UrlAnalysisReport; record?: UnifiedVerificationRecord; compact?: boolean }) {
+  // An unsigned shared report could be made up, so its "official" link is never shown.
+  const trusted = record?.sharedIntegrity !== 'legacy_unverified';
   return (
     <div className="space-y-6">
-      <QrInsights report={report} />
+      {trusted && <LegitimateWebsite destination={destinationOf(report)} />}
+      {!compact && <DestinationPanel report={report} isQr={record?.type === 'qr'} shared={Boolean(record?.sharedIntegrity)} />}
+      <QrInsights report={report} showDetails={compact} />
       {/* Context & Destination Mismatch Highlight */}
       {report.contextMismatch && (
         <div

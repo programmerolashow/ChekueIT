@@ -62,6 +62,7 @@ Sentry is a conversational assistant that lives on every page. It is drawn as a 
   - Email addresses and websites go to the Identity Checker.
   - Pasted offers and messages go to the message red-flag check.
 - **Evidence first:** verdicts, scores and findings in a Sentry card come from the check's own report, with its reference ID and a link to the full check. The AI only chooses which check to run and writes the explanation. User text is treated as data, so prompt-injection attempts are ignored.
+- **Official websites:** Sentry gives the official website or page found by the check, never one from the AI. Web addresses the AI writes that no check returned are removed. "Where does it go?" and "find the official site" re-check the link sent earlier.
 - **Without AI** (no key, quota or rate limit): Sentry still runs the checks, routes requests by rules, gives built-in safety guidance ("I already clicked", fake bank alerts, how to report) and says that its explanation is a standard reply.
 - **Conversations:** signed-in users' conversations are saved and can be reopened or deleted. Guest chats are never stored.
 - **Motion:** Sentry bounces gently, faster while a check runs, and tilts toward the pointer. All motion stops for people who prefer reduced motion.
@@ -73,6 +74,10 @@ Sentry is a conversational assistant that lives on every page. It is drawn as a 
 - Structural and homograph signals, RDAP domain age, and look-alike/brand-impersonation detection.
 - Threat intelligence from URLhaus, OpenPhish, Google Safe Browsing, VirusTotal and **ChekueIT Community** (moderator-confirmed scams).
 - Gemini writes a plain-language explanation of the result.
+- **Where the link leads:** the final domain, who it belongs to, the redirect journey with warnings (shorteners, a change of website, loss of HTTPS, loops), domain registration details, and a text-only preview read by the server. If the end of the link cannot be established, the result says "Destination could not be reliably determined."
+- **Find the legitimate website:** when a link looks like, contains or claims to be a known organisation, ChekueIT shows that organisation's official website and, where it can be verified, the exact page (sign-in, payment, registration ...), with the evidence and buttons to visit or copy it. Otherwise it says "No verified official destination found."
+- **Opening a link is a decision:** nothing opens by itself. High-risk links cannot be opened from ChekueIT; anything not cleared needs an explicit acknowledgement.
+- How all this works, and its limits: [docs/destination-intelligence.md](docs/destination-intelligence.md).
 
 ### Scan a QR code (`#/qr`)
 
@@ -80,9 +85,11 @@ Sentry is a conversational assistant that lives on every page. It is drawn as a 
 - One decode at a time, paused while the tab is hidden, torch control where supported, and on-device timings (camera start, time to decode, assessment time).
 - A repeat scan of the same code within 5 minutes reuses the saved result.
 - **Payload parsing** (`src/server/qrPayload.ts`):
-  - NQR / EMVCo merchant codes: merchant, city, amount in NGN, static or dynamic, and a CRC check so an edited code is flagged.
+  - NQR / EMVCo merchant codes: merchant, payment provider, merchant ID, reference, city, country, amount in NGN, static or dynamic, and a CRC check so an edited code is flagged.
   - Wi-Fi codes: the password is masked; open and WEP networks are warned about.
+  - Recipients that ChekueIT moderators confirmed as scams are flagged. ChekueIT never starts a payment and never calls a recipient verified.
   - Contact cards, crypto/UPI/payto payment URIs, and tel/sms/mailto.
+- Shows where the code leads and the legitimate website, exactly as for links.
 - Signed issuer codes (`CHKV1:…`) are verified instantly, before any URL analysis.
 - **Verdicts in plain language:** No known threats detected, Suspicious destination, Known malicious destination, Redirect requires further inspection, Unsupported QR payload, Unable to verify. "No known threats" is never presented as "safe".
 
@@ -137,7 +144,7 @@ Explains terms of service, privacy policies and contracts in plain English. Ever
 Source in `extensions/browser-guard/`; linking page at `#/extension`.
 
 - **Private, on-device protection:** the extension downloads hashes of moderator-confirmed scam links and domains and checks every page locally. Pages you visit are never sent to ChekueIT. A confirmed scam is stopped before it loads, with a warning page; a look-alike of a known brand gets a `?` badge and an explanation.
-- **Full checks on request:** "Check this page" in the popup, or right-click → "Check this link with ChekueIT".
+- **Full checks on request:** "Check this page" in the popup, or right-click → "Check this link with ChekueIT". The result shows where the link leads, redirect warnings, the verified official website, and a link to report it.
 - **Same logic as the server:** normalisation and look-alike detection are bundled from ChekueIT's own server modules, and `npm run test:extension` proves they match exactly.
 - **Linking by device code:** the popup shows a code like `ABCD-EFGH`, the signed-in user approves it at `#/extension`, and the extension receives a scoped token (stored only as a hash, usable only on `/api/extension/*`, revocable at any time). The extension never sees a password.
 - **Permissions:** `storage`, `contextMenus`, `webNavigation`, `alarms`, `activeTab`, and host access to ChekueIT only. No content scripts; it never reads page content.
@@ -151,7 +158,7 @@ Source in `extensions/browser-guard/`; linking page at `#/extension`.
 
 ### History and signed reports
 
-Past checks with the full detail of each signed report, PDF export, and shareable report links.
+Past checks with the full detail of each signed report, PDF export, and shareable report links. Shared copies are public, so query values, fragments, sign-in details, long tokens and Wi-Fi passwords inside links are hidden before the copy is signed.
 
 Reports are kept for the period chosen in Settings (90 days by default). An hourly job deletes older ones, after an in-app notice a week before (`src/server/retention.ts`).
 
@@ -229,6 +236,7 @@ Cloudflare Worker "chekueit"
   ├─ static assets (React + Vite build, SPA fallback)
   └─ /api/* (Hono)
         ├─ analysis services (src/server/*)
+        │     ├─ Destination Intelligence (src/shared/destination.ts, src/server/destination/*)
         │     ├─ Gemini (src/server/intel/ai.ts, structured JSON)
         │     └─ threat intel: URLhaus, OpenPhish, Safe Browsing, VirusTotal, ChekueIT Community
         ├─ Neon Postgres (@neondatabase/serverless)
@@ -354,6 +362,7 @@ npm run lint                 # TypeScript checks for the app and the Worker
 npm run lint:extension       # TypeScript checks for Browser Guard
 npm run test:issuer          # Issuer Verification Network engine
 npm run test:qr              # QR payload parsing and verdicts
+npm run test:destination     # destinations, official websites, redirects, SSRF, sharing privacy
 npm run test:identity        # identity and look-alike detection
 npm run test:community       # community reporting and indicators
 npm run test:sentry          # Sentry routing and safety
@@ -421,6 +430,7 @@ Community demo data: `npx tsx scripts/community-demo.mts seed --confirm-host=<te
 
 ## Roadmap
 
+- **Destination Intelligence:** let verified organisations list their own official pages (sign-in, payment), and follow script redirects in an isolated browser.
 - **Sentry on WhatsApp.** The assistant's orchestration (`src/server/assistant/sentry.ts`) is channel-independent and the `channel` column reserves `whatsapp`; the app shows it as "Coming soon". There is no WhatsApp integration yet.
 - **Browser Guard** in the Chrome Web Store, and a Firefox build.
 - **A larger Issuer Verification Network:** an issuer registry that does not require a ChekueIT account (discovered → under review → verified identity → connected issuer → suspended, with a source for every claim), authorised connections to issuers' own verification APIs, and one evidence engine combining registry, API, signature and AI findings. Designed, not yet built.
@@ -431,6 +441,7 @@ Community demo data: `npx tsx scripts/community-demo.mts seed --confirm-host=<te
 ## Further documentation
 
 - [docs/accounts-and-onboarding.md](docs/accounts-and-onboarding.md): account types, onboarding and feature gating
+- [docs/destination-intelligence.md](docs/destination-intelligence.md): where links lead, official websites, limits
 - [docs/deployment/cloudflare.md](docs/deployment/cloudflare.md): deployment and secrets
 - [docs/mobile-compatibility.md](docs/mobile-compatibility.md): what works on each phone and browser
 - [sdks/README.md](sdks/README.md): API clients

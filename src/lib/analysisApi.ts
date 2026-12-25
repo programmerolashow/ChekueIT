@@ -156,5 +156,7 @@ export function describePayload(payload: string): { kind: string; display: strin
   if (/^BEGIN:VCARD/i.test(p)) return { kind: 'Contact card', display: /FN:([^\n\r]+)/i.exec(p)?.[1] ?? 'vCard' };
   if (/^(upi|bitcoin|ethereum|lightning|paypal):/i.test(p)) return { kind: 'Payment request', display: p.split(':')[0].toUpperCase() };
   if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(p)) return { kind: 'Link', display: p.split('/')[0] };
+  // EMVCo / NQR merchant codes start with tag 00, length 02, value 01.
+  if (/^000201\d{4}/.test(p)) return { kind: 'Payment request', display: 'Merchant payment code' };
   return { kind: 'Text', display: p.slice(0, 80) };
 }

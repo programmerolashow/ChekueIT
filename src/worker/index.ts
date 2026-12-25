@@ -37,6 +37,7 @@ import { billing, billingWebhooks } from './billingRoutes.ts';
 import { planRow } from '../server/billing/service.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
+import { redactForSharing, redactText } from '../shared/destination.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
 import { getSettings } from '../server/settings.ts';
 import { analyzeUrl } from '../server/urlAnalyzer.ts';
@@ -680,7 +681,8 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
       );
     }
 
-    const report = body.report;
+    // Shared pages are public: hide query values, tokens and passwords inside links, then sign that copy.
+    const report = signReport(redactForSharing(body.report));
     const isDocument = 'sha256Hash' in report;
     if ((type === 'document') !== isDocument) {
       return c.json({ error: 'Report payload does not match the declared verification type.' }, 400);
@@ -693,7 +695,7 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
     const fallbackTitle = isDocument
       ? (report as DocumentAnalysisReport).fileName
       : (report as UrlAnalysisReport).destinationDomain || 'Verification Report';
-    const subjectTitle = (
+    const subjectTitle = redactText(
       typeof body.subjectTitle === 'string' && body.subjectTitle.trim() ? body.subjectTitle.trim() : fallbackTitle
     ).slice(0, 240);
 

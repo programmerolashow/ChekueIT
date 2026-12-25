@@ -26,6 +26,11 @@ const CURRENCIES: Record<string, string> = { '566': 'NGN', '840': 'USD', '978': 
 
 /** EMVCo merchant-presented QR (used by NQR): TLV with 2-digit tag and 2-digit length. */
 export function parseEmvTlv(payload: string): Map<string, string> | null {
+  const out = parseTlv(payload);
+  return out?.get('00') === '01' ? out : null;
+}
+
+function parseTlv(payload: string): Map<string, string> | null {
   const out = new Map<string, string>();
   let i = 0;
   while (i < payload.length) {
@@ -36,7 +41,7 @@ export function parseEmvTlv(payload: string): Map<string, string> | null {
     out.set(tag, payload.slice(i + 4, i + 4 + len));
     i += 4 + len;
   }
-  return out.get('00') === '01' ? out : null;
+  return out;
 }
 
 /** CRC-16/CCITT-FALSE over the payload up to and including "6304", as EMVCo specifies. */
@@ -103,6 +108,23 @@ export function parseQrPayload(raw: string): QrPayloadDetails {
       else fields.push({ label: 'Amount', value: 'Not set (you type it in)' });
       if (currency && !amount) fields.push({ label: 'Currency', value: CURRENCIES[currency] ?? currency });
       fields.push({ label: 'Code type', value: tlv.get('01') === '12' ? 'Single-use (dynamic)' : 'Reusable (static)' });
+      // Tags 26-51 hold the payment scheme's own account details for the merchant.
+      for (let t = 26; t <= 51; t++) {
+        const account = parseTlv(tlv.get(String(t)) ?? '');
+        if (!account?.size) continue;
+        const scheme = account.get('00');
+        if (scheme) fields.push({ label: 'Payment provider', value: clip(scheme) });
+        const ids = [...account].filter(([k, v]) => k !== '00' && v).map(([, v]) => v);
+        if (ids.length) fields.push({ label: 'Merchant ID', value: clip(ids.join(' / ')) });
+      }
+      const country = tlv.get('58');
+      if (country) fields.push({ label: 'Country', value: clip(country) });
+      const extra = parseTlv(tlv.get('62') ?? '');
+      const reference = extra?.get('05') ?? extra?.get('01');
+      if (reference) fields.push({ label: 'Payment reference', value: clip(reference) });
+      if (extra?.get('08')) fields.push({ label: 'Purpose', value: clip(extra.get('08')!) });
+      if (country?.toUpperCase() === 'NG' && currency && currency !== '566') notes.push('The code says the merchant is in Nigeria but asks for a currency other than naira. Ask the merchant before paying.');
+      if (!name) notes.push('The code does not name the merchant.');
       const crc = tlv.get('63');
       if (crc) {
         const idx = p.lastIndexOf('6304');
@@ -110,7 +132,7 @@ export function parseQrPayload(raw: string): QrPayloadDetails {
         fields.push({ label: 'Checksum', value: ok ? 'Valid' : 'Does not match' });
         if (!ok) notes.push('The code’s checksum does not match its content: it was edited or damaged. Do not pay with it.');
       }
-      notes.push('Before you pay, check that the merchant name your banking app shows matches the business in front of you. A sticker can be placed over a genuine code.');
+      notes.push('ChekueIT read these details from the code and has not verified the recipient. Before you pay, check that the merchant name your banking app shows matches the business in front of you. A sticker can be placed over a genuine code.');
       return { kind: 'emv_merchant', label: 'NQR / EMV merchant payment code', fields, notes };
     }
   }

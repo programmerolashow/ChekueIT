@@ -3,6 +3,7 @@
  * snake_case shape documented in the OpenAPI spec. Unavailable or
  * unconfigured providers are reported as such, never as clean.
  */
+import type { Destination } from '../shared/destination.ts';
 import type { DocumentAnalysisReport, RiskClassification, UrlAnalysisReport, VerificationStatus } from '../types/security.ts';
 
 export type PublicVerdict = 'verified' | 'safe_indicators' | 'suspicious' | 'high_risk' | 'inconclusive' | 'analysis_failed';
@@ -51,6 +52,29 @@ function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 60) || 'finding';
 }
 
+function publicDestination(d: Destination) {
+  return {
+    type: d.type,
+    resolution: d.resolution,
+    normalised_url: d.normalisedUrl,
+    resolved_url: d.resolvedUrl,
+    domain: d.domain,
+    redirect_count: d.redirectCount,
+    redirect_flags: d.redirectFlags.map((f) => ({ code: f.code, severity: f.severity, description: f.text })),
+    belongs_to: d.belongsTo ? { organisation: d.belongsTo.organisation, source: d.belongsTo.source } : null,
+    official_status: d.officialStatus,
+    official: d.official
+      ? {
+          organisation: d.official.organisation, website: d.official.url, page: d.official.page ? { url: d.official.page.url, type: d.official.page.label, link_text: d.official.page.linkText } : null,
+          other_pages: d.official.otherPages.map((p) => ({ url: p.url, link_text: p.linkText })), page_note: d.official.pageNote, other_websites: d.official.otherWebsites,
+          source: d.official.source, evidence: d.official.evidence, reason: d.official.reason, verified_at: d.official.verifiedAt,
+        }
+      : null,
+    limitations: d.limitations,
+    checked_at: d.checkedAt,
+  };
+}
+
 export function urlResult(r: UrlAnalysisReport): PublicResult {
   const limitations: string[] = [];
   const unavailable = r.threatIntel.filter((t) => t.status === 'unavailable' || t.status === 'unconfigured').map((t) => t.provider);
@@ -90,6 +114,7 @@ export function urlResult(r: UrlAnalysisReport): PublicResult {
         ? { assessment: r.contextMismatch.matchAssessment, explanation: r.contextMismatch.explanation, credential_harvesting_risk: r.contextMismatch.credentialHarvestingRisk }
         : null,
       blocked_private_network: r.ssrfBlocked,
+      destination: r.destination ? publicDestination(r.destination) : null,
     },
   };
 }

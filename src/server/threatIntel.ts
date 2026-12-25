@@ -6,7 +6,16 @@ interface CacheEntry<T> {
 }
 
 const urlIntelCache = new Map<string, CacheEntry<ThreatProviderResult[]>>();
-const rdapCache = new Map<string, CacheEntry<{ domainAgeDays: number | null; registrar?: string; createdDate?: string; status: string }>>();
+export interface RdapInfo {
+  domainAgeDays: number | null;
+  registrar?: string;
+  createdDate?: string;
+  expiresDate?: string;
+  nameservers?: string[];
+  status: string;
+}
+
+const rdapCache = new Map<string, CacheEntry<RdapInfo>>();
 let openPhishFeedCache: { hosts: Set<string>; urls: Set<string>; expiresAt: number } | null = null;
 
 const INTEL_TTL_MS = 10 * 60 * 1000;
@@ -50,12 +59,7 @@ export function extractRegistrableDomain(hostname: string): string {
   return parts.slice(-2).join('.');
 }
 
-export async function lookupRdapDomainAge(hostname: string): Promise<{
-  domainAgeDays: number | null;
-  registrar?: string;
-  createdDate?: string;
-  status: string;
-}> {
+export async function lookupRdapDomainAge(hostname: string): Promise<RdapInfo> {
   const domain = extractRegistrableDomain(hostname);
   const now = Date.now();
   const cached = rdapCache.get(domain);
@@ -77,6 +81,7 @@ export async function lookupRdapDomainAge(hostname: string): Promise<{
     const data = (await res.json()) as {
       events?: Array<{ eventAction?: string; eventDate?: string }>;
       entities?: Array<{ roles?: string[]; vcardArray?: unknown[] }>;
+      nameservers?: Array<{ ldhName?: string }>;
     };
 
     const regEvent = data.events?.find((e) => e.eventAction === 'registration');
@@ -103,6 +108,8 @@ export async function lookupRdapDomainAge(hostname: string): Promise<{
       domainAgeDays,
       registrar,
       createdDate: regEvent?.eventDate,
+      expiresDate: data.events?.find((e) => e.eventAction === 'expiration')?.eventDate,
+      nameservers: (data.nameservers ?? []).map((n) => String(n.ldhName ?? '').toLowerCase()).filter(Boolean).slice(0, 6),
       status: domainAgeDays !== null ? 'Resolved via RDAP' : 'RDAP record lacked registration date',
     };
     rdapCache.set(domain, { value: result, expiresAt: now + RDAP_TTL_MS });

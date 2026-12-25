@@ -24,6 +24,7 @@ import { hasGlobalDataAccess, isAdminRole, permissionsFor, type AdminRole } from
 import { featuresFor, type Feature } from '../server/entitlements.ts';
 import { validateOnboarding } from '../server/onboarding.ts';
 import { sendEmail } from '../server/email.ts';
+import { redactForSharing, redactText } from '../shared/destination.ts';
 import { welcomeEmail } from '../server/emailTemplates.ts';
 import { publicOrigin } from '../server/config.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
@@ -1111,12 +1112,13 @@ data.get('/shared/:id', async (c) => {
       referenceId: r.reference_id,
       ownerUid: 'shared',
       type: r.type,
-      subjectTitle: r.subject_title,
+      // Links shared before 2026-12-25 were stored with their query strings.
+      subjectTitle: redactText(String(r.subject_title)),
       riskScore: Number(r.risk_score),
       riskClassification: r.risk_classification,
       verificationStatus: r.verification_status,
-      summary: r.summary,
-      reportPayload: r.report_payload,
+      summary: redactText(String(r.summary)),
+      reportPayload: redactForSharing(r.report_payload),
       sharedIntegrity: r.integrity === 'server_signed' ? 'server_signed' : 'legacy_unverified',
       createdAtIso: r.original_created_at || iso(r.created_at),
     },
