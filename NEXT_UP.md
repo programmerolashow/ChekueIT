@@ -11,6 +11,11 @@ The live site uses the main Neon database. `.env` points to the hackathon copy, 
 need `--env .env.staging`.
 
 - [x] **Deploy the webhook only** (`a9f40c2`), add `VERYFI_CLIENT_SECRET_KEY`, test the live address.
+- [x] **Add `VERYFI_CLIENT_ID` and `VERYFI_API_KEY`** to the live Worker (2026-12-25). Nothing uses them until the
+      second reading is deployed.
+- [ ] **Turn on billing for the Gemini key** (owner). It is on the free tier: 20 requests a day for the main model.
+      This is why document checks were slow and failed on 2026-12-25.
+- [ ] **Deploy the document check fix**: time limits, backup models and today's date for the AI. Pushed, not live.
 - [ ] **Remove the three test rows** from the main database: two `billing_events` rows (provider `veryfi`, reference
       `9179820126355720916`) and the test code in `system_settings` (`veryfi.webhook_pending`, unusable after 24 hours).
 - [ ] **Save the address in Veryfi** (owner): Settings, Keys, webhook URL. Run `npm run veryfi:secret -- --env .env.staging`, enter the

@@ -34,6 +34,7 @@
     "test:identity": "tsx scripts/identity-test.mts",
     "test:qr": "tsx scripts/qr-payload-test.mts",
     "test:veryfi-webhook": "tsx scripts/veryfi-webhook-test.mts",
+    "test:ai": "tsx scripts/ai-fallback-test.mts",
     "test:docintel": "tsx scripts/docintel-test.mts",
     "veryfi:secret": "tsx scripts/veryfi-webhook-secret.ts",
     "test:destination": "tsx scripts/destination-test.mts",
