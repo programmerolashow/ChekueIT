@@ -1667,7 +1667,7 @@ function SettingEditor({ s, canEdit, ask, onSaved }: { s: AdminSetting; canEdit:
       </div>
     );
   } else if (typeof s.default === 'boolean') {
-    control = <Toggle checked={Boolean(value)} disabled={!canEdit} onChange={setValue} label={s.key === 'google_phone_enabled' ? (value ? 'On' : 'Off') : value ? 'Open' : 'Closed'} />;
+    control = <Toggle checked={Boolean(value)} disabled={!canEdit} onChange={setValue} label={s.key === 'google_phone_enabled' || s.key === 'document_intelligence_enabled' ? (value ? 'On' : 'Off') : value ? 'Open' : 'Closed'} />;
   } else if (typeof s.default === 'number') {
     control = (
       <Input type="number" className="w-28" value={String(value)} disabled={!canEdit} onChange={(e) => setValue(Number(e.target.value))} aria-label={s.label} />

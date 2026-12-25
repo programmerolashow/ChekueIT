@@ -87,6 +87,7 @@ export function PrivacyPage() {
         <li><strong>Cloudflare</strong> hosts the service and stores report screenshots.</li>
         <li><strong>Neon</strong> hosts our database, in Frankfurt, Germany, and handles sign-in.</li>
         <li><strong>Google</strong> provides sign-in, AI analysis (files and text you submit for analysis are sent to its Gemini API) and Safe Browsing.</li>
+        <li><strong>Veryfi</strong>, when we turn it on, reads the receipts, invoices and bills you submit for a second check. We ask it to delete its copy as soon as it has answered.</li>
         <li><strong>VirusTotal and URLhaus</strong> receive links so that they can be compared with known threats.</li>
         <li><strong>Paystack</strong> takes payments and <strong>Resend</strong> delivers email.</li>
       </UL>

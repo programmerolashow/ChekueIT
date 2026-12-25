@@ -611,6 +611,7 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
       authoritativeMatch,
       duplicateMatch,
       issuerTestProfile,
+      documentIntelligence: settings.document_intelligence_enabled,
     });
     await recordIssuerEvent(report.issuerVerification, issuerTestProfile ? 'test' : 'app');
     const signed = signReport(report);

@@ -155,6 +155,21 @@ export interface AuthoritativeMatchInfo {
   issuedDate?: string;
 }
 
+/** A second reading by an outside provider. One evidence source, never the verdict. */
+export interface DocumentIntelligenceReport {
+  provider: string;
+  /** unavailable: not set up. failed: no usable answer. */
+  status: 'completed' | 'failed' | 'unavailable';
+  fields: Array<{ key: string; label: string; value: string }>;
+  /** not_included: the provider's account has no fraud analysis, so nothing was checked. */
+  fraudAnalysis: 'included' | 'not_included' | 'not_run';
+  signals: Array<{ kind: 'tampering' | 'context'; title: string; detail: string; severity: 'low' | 'medium' | 'high'; impact: number }>;
+  /** Whether ChekueIT's own reading shows the same value. */
+  comparison: Array<{ label: string; value: string; agrees: boolean }>;
+  limitations: string[];
+  checkedAt: string;
+}
+
 export interface DocumentAnalysisReport {
   referenceId: string;
   timestamp: string;
@@ -192,6 +207,8 @@ export interface DocumentAnalysisReport {
   aiForensicNotes: string;
   /** Issuer Verification Network evidence, when a claimed issuer or issuer code was found. */
   issuerVerification?: IssuerEvaluation;
+  /** Present only when an outside provider was asked. */
+  documentIntelligence?: DocumentIntelligenceReport;
   /** HMAC issued by the ChekueIT server; required to publish a share link. */
   serverSignature?: string;
 }

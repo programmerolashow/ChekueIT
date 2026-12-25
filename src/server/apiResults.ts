@@ -123,6 +123,8 @@ export function documentResult(r: DocumentAnalysisReport): PublicResult {
   const limitations: string[] = [];
   if (!r.authoritativeMatch.matched) limitations.push('No verified issuer record matches this exact file. Visual analysis alone cannot prove authenticity.');
   if ((r.authoritativeMatch.unverifiedIssuerClaims ?? 0) > 0) limitations.push('Records from unverified organisations exist for this file and were not trusted.');
+  const di = r.documentIntelligence;
+  if (di) limitations.push(...di.limitations);
   const findings: PublicFinding[] = [
     ...r.scoreFactors.map((f) => ({ type: slug(f.factor), severity: f.severity, description: f.evidence || f.factor, source: f.category, impact: f.impact })),
   ];
@@ -158,6 +160,9 @@ export function documentResult(r: DocumentAnalysisReport): PublicResult {
       inconsistencies: r.inconsistencies,
       editing_indicators: r.editingIndicators,
       extracted_fields: r.extractedFields,
+      document_intelligence: di
+        ? { provider: di.provider, status: di.status, fields: di.fields, fraud_analysis: di.fraudAnalysis, signals: di.signals, comparison: di.comparison, checked_at: di.checkedAt }
+        : null,
       embedded_urls: r.embeddedUrls,
       qr_codes: r.qrAnalyses.map((q) => ({ payload: q.inputUrl, verdict: VERDICT[q.verificationStatus], risk_score: q.riskScore, destination_domain: q.destinationDomain })),
     },

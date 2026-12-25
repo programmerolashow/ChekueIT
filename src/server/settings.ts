@@ -42,6 +42,8 @@ export interface PlatformSettings {
   feedback_prompt_features: number;
   /** Hours before asking again after each "Not Now"; the last one repeats. */
   feedback_reminder_hours: string;
+  /** Send receipts, invoices and bills to the document intelligence provider (Veryfi) for a second reading. */
+  document_intelligence_enabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -61,6 +63,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   org_application_wait_days: 0,
   feedback_prompt_features: 3,
   feedback_reminder_hours: '6, 24, 48',
+  document_intelligence_enabled: false,
 };
 
 export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
@@ -135,6 +138,11 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
     label: 'Feedback reminders (hours)',
     description: 'How long to wait after each "Not Now", separated by commas, e.g. 6, 24, 48. The last number repeats.',
     sensitive: false,
+  },
+  document_intelligence_enabled: {
+    label: 'Second reading by Veryfi',
+    description: 'Sends receipts, invoices and bills to Veryfi, outside ChekueIT, and adds what it finds to the result. Each document costs money. Other documents are never sent.',
+    sensitive: true,
   },
 };
 
@@ -219,6 +227,7 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
       return Number.isNaN(t) ? { ok: false, error: 'Use a date and time like 2026-12-23T09:00:00Z, or leave it empty.' } : { ok: true, value: new Date(t).toISOString() };
     }
     case 'google_phone_enabled':
+    case 'document_intelligence_enabled':
     case 'billing_checkout_open':
       return typeof value === 'boolean' ? { ok: true, value } : { ok: false, error: 'Must be true or false.' };
     default:
