@@ -2,23 +2,24 @@
 
 Suggested work that has not started. Tick an item when it ships.
 
-## Continue here: Veryfi (paused 2026-12-25)
+## Continue here: Veryfi
 
-The code is finished, tested and pushed. **Nothing of it is live yet**, so Veryfi still cannot save the webhook
-address. Details: `docs/document-intelligence.md`.
+The webhook has been live since 2026-12-25 and passed its live test. The second reading of receipts and invoices is
+built and off, and is not deployed. Details: `docs/document-intelligence.md`.
 
-- Commit `a9f40c2`: the webhook only. Commit `51fbd9c`: second reading of receipts and invoices (off by default).
-- The live site was compared with `0950d1f` and matches it, so deploying `a9f40c2` adds only the webhook.
+The live site uses the main Neon database. `.env` points to the hackathon copy, so scripts that must see live data
+need `--env .env.staging`.
 
-In this order:
-
-- [ ] **Deploy the webhook only**: build `a9f40c2` in a clean git worktree and run `wrangler deploy` there. Not from
-      the main folder, which also holds the second reading.
-- [ ] **Add the Worker secret** `VERYFI_CLIENT_SECRET_KEY` from `.env`, without printing it.
-- [ ] **Test the live address**: opens (200), handshake, wrong signature (401), signed event, same event twice. Check
-      that `npm run veryfi:secret` can read the code, then remove the test rows and the test code.
-- [ ] **Save the address in Veryfi** (owner): Settings, Keys, webhook URL. Run `npm run veryfi:secret`, enter the
-      code within 24 hours, then run `npm run veryfi:secret -- --clear`.
+- [x] **Deploy the webhook only** (`a9f40c2`), add `VERYFI_CLIENT_SECRET_KEY`, test the live address.
+- [x] **Add `VERYFI_CLIENT_ID` and `VERYFI_API_KEY`** to the live Worker (2026-12-25). Nothing uses them until the
+      second reading is deployed.
+- [ ] **Turn on billing for the Gemini key** (owner). It is on the free tier: 20 requests a day for the main model.
+      This is why document checks were slow and failed on 2026-12-25.
+- [ ] **Deploy the document check fix**: time limits, backup models and today's date for the AI. Pushed, not live.
+- [ ] **Remove the three test rows** from the main database: two `billing_events` rows (provider `veryfi`, reference
+      `9179820126355720916`) and the test code in `system_settings` (`veryfi.webhook_pending`, unusable after 24 hours).
+- [ ] **Save the address in Veryfi** (owner): Settings, Keys, webhook URL. Run `npm run veryfi:secret -- --env .env.staging`, enter the
+      code within 24 hours, then run `npm run veryfi:secret -- --env .env.staging --clear`.
 - [ ] **Turn on the second reading** (owner decides): needs `VERYFI_CLIENT_ID` and `VERYFI_API_KEY` (in `.env`,
       tested) as Worker secrets, approval to deploy `51fbd9c`, then Administration, Settings, Second reading by Veryfi.
       The account does return fraud analysis (checked with one made-up receipt on 2026-12-25).

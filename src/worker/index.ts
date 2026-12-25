@@ -619,6 +619,7 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
     return c.json({ report: signed });
   } catch (err) {
     await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
+    if (err instanceof AiUnavailableError) return c.json({ error: err.message, code: 'ai_unavailable' }, 503);
     console.error('Document analysis failed:', err);
     return c.json({ error: 'Failed to analyze uploaded document. Please try again.' }, 500);
   }

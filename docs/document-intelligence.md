@@ -57,8 +57,8 @@ never use it.
 code and then asks for it. ChekueIT stores it encrypted for 24 hours:
 
 ```
-npm run veryfi:secret              # show it
-npm run veryfi:secret -- --clear   # delete it once Veryfi has accepted it
+npm run veryfi:secret -- --env .env.staging              # show it
+npm run veryfi:secret -- --env .env.staging --clear   # delete it once Veryfi has accepted it
 ```
 
 Later events must carry a valid `x-veryfi-signature` and are recorded once in

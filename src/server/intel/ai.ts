@@ -3,7 +3,7 @@
  * conversations, recruitment, identity, media).
  *
  * - Strict JSON output against a response schema.
- * - Each attempt has its own timeout; one retry; failures surface as a plain
+ * - Each attempt has its own timeout, then the next model is tried; failures surface as a plain
  *   message (details are logged without any submitted content).
  * - Content parts (images, audio, video) can be passed alongside the prompt.
  */
@@ -24,6 +24,11 @@ export interface GenerateJsonOptions {
   thinking?: ThinkingLevel;
   /** Per-attempt timeout. */
   timeoutMs?: number;
+  /**
+   * Start the next model as well when the current one has not answered after
+   * this long; the first good answer wins. For checks someone is waiting on.
+   */
+  hedgeMs?: number;
   /** Media parts sent before the text prompt. */
   parts?: InlinePart[];
   /** Tag for logs, e.g. "agreements". */
@@ -36,38 +41,79 @@ export class AiUnavailableError extends Error {}
 
 export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): Promise<T> {
   const ai = getGeminiClient();
-  let lastErr: unknown;
   // One attempt per model: the primary first, then each fallback in turn.
   const models = [INTEL_MODEL, ...FALLBACK_MODELS];
-  for (let attempt = 0; attempt < models.length; attempt++) {
-    const model = models[attempt];
-    const controller = new AbortController();
+
+  const attempt = async (model: string, controller: AbortController): Promise<T> => {
     const timer = setTimeout(() => controller.abort(), o.timeoutMs ?? 90_000);
-    const started = Date.now();
     try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: o.parts?.length ? { parts: [...o.parts, { text: prompt }] } : prompt,
-        config: {
-          systemInstruction: o.systemInstruction,
-          thinkingConfig: { thinkingLevel: o.thinking ?? ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: o.schema,
-          temperature: 0.2,
-          abortSignal: controller.signal,
-        },
-      });
+      // Raced with the abort, in case the client does not stop by itself.
+      const aborted = new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(new Error('timed out')), { once: true }));
+      const response = await Promise.race([
+        aborted,
+        ai.models.generateContent({
+          model,
+          contents: o.parts?.length ? { parts: [...o.parts, { text: prompt }] } : prompt,
+          config: {
+            systemInstruction: o.systemInstruction,
+            thinkingConfig: { thinkingLevel: o.thinking ?? ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: o.schema,
+            temperature: 0.2,
+            abortSignal: controller.signal,
+          },
+        }),
+      ]);
       return JSON.parse((response.text ?? '').trim()) as T;
-    } catch (err) {
-      lastErr = err;
-      // Quota is per model, so a 429 still moves on to the next model.
-      console.warn(`[${o.tag}] AI attempt ${attempt + 1} (${model}) failed after ${Date.now() - started} ms:`, err instanceof Error ? err.message.slice(0, 200) : 'unknown');
     } finally {
       clearTimeout(timer);
     }
-  }
-  console.error(`[${o.tag}] AI call failed on every model:`, lastErr instanceof Error ? lastErr.message.slice(0, 200) : 'unknown');
-  if (isQuotaError(lastErr)) {
+  };
+
+  const outcome = await new Promise<{ value: T }>((resolve, reject) => {
+    const running = new Set<AbortController>();
+    let next = 0;
+    let hedge: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const start = () => {
+      clearTimeout(hedge);
+      if (done || next >= models.length) return;
+      const n = ++next;
+      const model = models[n - 1];
+      const controller = new AbortController();
+      const started = Date.now();
+      running.add(controller);
+      if (o.hedgeMs && next < models.length) hedge = setTimeout(start, o.hedgeMs);
+      attempt(model, controller).then(
+        (value) => {
+          if (done) return;
+          done = true;
+          clearTimeout(hedge);
+          running.delete(controller);
+          for (const other of running) other.abort();
+          if (n > 1) console.warn(`[${o.tag}] answered by ${model} after ${Date.now() - started} ms`);
+          resolve({ value });
+        },
+        (err) => {
+          running.delete(controller);
+          if (done) return;
+          // Quota is per model, so a 429 still moves on to the next model.
+          console.warn(`[${o.tag}] AI attempt ${n} (${model}) failed after ${Date.now() - started} ms:`, err instanceof Error ? err.message.slice(0, 200) : 'unknown');
+          if (next < models.length) start();
+          else if (!running.size) {
+            done = true;
+            reject(err);
+          }
+        }
+      );
+    };
+    start();
+  }).then((r) => ({ ok: true as const, value: r.value }), (error: unknown) => ({ ok: false as const, error }));
+
+  if (outcome.ok === true) return outcome.value;
+  const { error } = outcome;
+  console.error(`[${o.tag}] AI call failed on every model:`, error instanceof Error ? error.message.slice(0, 200) : 'unknown');
+  if (isQuotaError(error)) {
     throw new AiUnavailableError('AI analysis is temporarily unavailable because the service is at capacity. Please try again later.');
   }
   throw new AiUnavailableError(o.failureMessage ?? 'The analysis could not be completed right now. Please try again in a moment.');

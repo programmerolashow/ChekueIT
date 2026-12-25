@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { domainToUnicode } from 'node:url';
 import { isIP } from './ip.ts';
-import { ThinkingLevel, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import type {
   ContextMismatchResult,
   RedirectHop,
@@ -15,7 +15,7 @@ import type {
 
 /** A low score only counts as "SAFE INDICATORS" when at least this many threat-intel providers answered. */
 const MIN_PROVIDERS_FOR_SAFE = 2;
-import { getGeminiClient } from './geminiClient.ts';
+import { generateJson, ThinkingLevel } from './intel/ai.ts';
 import { validateUrlForSsrf } from './ssrf.ts';
 import { extractRegistrableDomain, lookupRdapDomainAge, runThreatIntelligence, type RdapInfo } from './threatIntel.ts';
 import { findLookalike } from './identity/lookalike.ts';
@@ -435,7 +435,6 @@ async function evaluateContextAndPhishingWithAi(params: {
   }
 
   try {
-    const ai = getGeminiClient();
     const prompt = `Analyze this URL / QR destination security telemetry objectively.
 Never fabricate threat database hits. Only evaluate the concrete signals provided.
 Note: If an intended purpose is given, distinguish carefully between:
@@ -461,60 +460,57 @@ Telemetry:
 - Threat Intel Summary: ${params.threatIntelSummary}
 </untrusted_input>`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction:
-          'You are a cybersecurity threat analyst for ChekueIT. Return strict JSON. Be evidence-based, conservative, and avoid claiming authenticity without authoritative proof.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            matchAssessment: {
-              type: Type.STRING,
-              description: 'One of: aligned, unverified_mismatch, deceptive_mismatch, not_applicable',
-            },
-            explanation: {
-              type: Type.STRING,
-              description: 'Concise 1-2 sentence explanation of destination alignment or mismatch.',
-            },
-            credentialHarvestingRisk: {
-              type: Type.BOOLEAN,
-            },
-            additionalRiskPoints: {
-              type: Type.INTEGER,
-              description: '0 to 25 based strictly on semantic impersonation or deceptive intent.',
-            },
-            reasoning: {
-              type: Type.STRING,
-            },
-            recommendations: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-          },
-          required: [
-            'matchAssessment',
-            'explanation',
-            'credentialHarvestingRisk',
-            'additionalRiskPoints',
-            'reasoning',
-            'recommendations',
-          ],
-        },
-      },
-    });
-
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+    const parsed = await generateJson<{
       matchAssessment?: ContextMismatchResult['matchAssessment'];
       explanation?: string;
       credentialHarvestingRisk?: boolean;
       additionalRiskPoints?: number;
       reasoning?: string;
       recommendations?: string[];
-    };
+    }>(prompt, {
+      tag: 'link',
+      thinking: ThinkingLevel.LOW,
+      // Extra context for a link, so it never holds the result up for long.
+      timeoutMs: 20_000,
+      hedgeMs: 6_000,
+      systemInstruction:
+        'You are a cybersecurity threat analyst for ChekueIT. Return strict JSON. Be evidence-based, conservative, and avoid claiming authenticity without authoritative proof.',
+      schema: {
+        type: Type.OBJECT,
+        properties: {
+          matchAssessment: {
+            type: Type.STRING,
+            description: 'One of: aligned, unverified_mismatch, deceptive_mismatch, not_applicable',
+          },
+          explanation: {
+            type: Type.STRING,
+            description: 'Concise 1-2 sentence explanation of destination alignment or mismatch.',
+          },
+          credentialHarvestingRisk: {
+            type: Type.BOOLEAN,
+          },
+          additionalRiskPoints: {
+            type: Type.INTEGER,
+            description: '0 to 25 based strictly on semantic impersonation or deceptive intent.',
+          },
+          reasoning: {
+            type: Type.STRING,
+          },
+          recommendations: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+        },
+        required: [
+          'matchAssessment',
+          'explanation',
+          'credentialHarvestingRisk',
+          'additionalRiskPoints',
+          'reasoning',
+          'recommendations',
+        ],
+      },
+    });
 
     const validAssessments = new Set(['aligned', 'unverified_mismatch', 'deceptive_mismatch', 'not_applicable']);
     const assessment = validAssessments.has(parsed.matchAssessment || '')
