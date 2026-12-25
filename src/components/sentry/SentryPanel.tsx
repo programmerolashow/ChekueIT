@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { extractQrFromImageFile } from '../../lib/clientMedia';
 import { draftFromSentry } from '../../lib/reportDraft';
+import { NO_OFFICIAL_TEXT, safeHref } from '../../shared/destination';
 import { SentryApiError, sentryApi } from '../../lib/sentryApi';
 import type { NavPage } from '../DashboardView';
 import type { SentryConversationSummary, SentryMessage, SentryToolResult } from '../../types/assistant';
@@ -424,6 +425,22 @@ function ResultCard({ r, said, onOpen }: { r: SentryToolResult; said: string; on
         <Badge tone={tone} className="whitespace-normal h-auto py-1">
           {r.verdict}
         </Badge>
+        {r.leadsTo && (
+          <p className="text-xs text-ink wrap-anywhere">
+            <span className="text-ink-muted">{r.input && /^https?:|\./i.test(r.input) ? 'Leads to' : 'Contains'}: </span>
+            {r.leadsTo}
+          </p>
+        )}
+        {r.official && safeHref(r.official.page?.url ?? r.official.url) && (
+          <div className="rounded-xl bg-risk-low-soft text-risk-low-ink px-3 py-2.5 text-xs space-y-1">
+            <p className="font-semibold">Find the legitimate website</p>
+            <a href={safeHref(r.official.page?.url ?? r.official.url)!} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 break-all">
+              {r.official.organisation} {r.official.page?.label ?? 'official website'}: {r.official.page?.url ?? r.official.url}
+            </a>
+            {r.official.note && <p>{r.official.note}</p>}
+          </div>
+        )}
+        {r.noOfficialFound && <p className="text-xs text-ink-muted">{NO_OFFICIAL_TEXT}</p>}
         {r.findings && r.findings.length > 0 && (
           <ul className="space-y-1 text-xs text-ink-muted list-disc pl-4">
             {r.findings.slice(0, 3).map((f, i) => (

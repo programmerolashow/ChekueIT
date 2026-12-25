@@ -146,6 +146,7 @@ async function fullCheck(url: string, force = false): Promise<CheckSummary> {
   }
   const data = await api('/extension/check', { method: 'POST', body: { url } });
   const summary = summariseReport(url, data.report);
+  if (summary.score >= 20) summary.reportUrl = `${SERVERS[(await getSettings()).server]}/#/community`;
   await chrome.storage.session.set({ [key]: summary });
   return summary;
 }

@@ -1,7 +1,9 @@
 import { ResultPrompt } from '../feedback/prompts';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { draftFromRecord } from '../../lib/reportDraft';
-import type { ScoreFactor, UnifiedVerificationRecord } from '../../types/security';
+import { explainFindings } from '../../shared/destination';
+import type { ScoreFactor, UnifiedVerificationRecord, UrlAnalysisReport } from '../../types/security';
+import { DestinationPanel, destinationOf, LegitimateWebsite } from '../destination/DestinationPanel';
 import { ReportPrompt } from '../community/ReportPrompt';
 import { RiskMeterLarge, VerificationStatusBadge } from '../StatusBadge';
 import { ArrowRight, ChevronDown, RefreshCw, Upload, type IconComponent } from '../ui/icons';
@@ -158,12 +160,18 @@ export function ScanResultCard({
   onOpenReport,
   onReset,
   resetLabel = 'Check another',
+  onRecheck,
+  rechecking,
 }: {
   record: UnifiedVerificationRecord;
   onOpenReport?: () => void;
   onReset?: () => void;
   resetLabel?: string;
+  onRecheck?: () => void;
+  rechecking?: boolean;
 }) {
+  const link = 'redirectChain' in record.reportPayload ? (record.reportPayload as UrlAnalysisReport) : null;
+  const findings = link ? explainFindings(link.scoreFactors, 3) : [];
   const factors = [...(record.reportPayload.scoreFactors ?? [])]
     .filter((f) => f.impact > 0)
     .sort((a, b) => b.impact - a.impact)
@@ -185,9 +193,33 @@ export function ScanResultCard({
 
       <p className="text-sm text-ink leading-6">{record.summary}</p>
 
+      {link && <LegitimateWebsite destination={destinationOf(link)} />}
+
       <ReportPrompt draft={draftFromRecord(record)} />
 
-      {factors.length > 0 && (
+      {link && <DestinationPanel report={link} isQr={record.type === 'qr'} onRecheck={onRecheck} rechecking={rechecking} />}
+
+      {link && findings.length > 0 && (
+        <div>
+          <h3 className="text-xs font-medium uppercase tracking-[0.08em] text-ink-faint mb-2">What ChekueIT found, and why it matters</h3>
+          <ul className="space-y-3">
+            {findings.map((f) => (
+              <li key={f.title} className="flex items-start gap-2.5">
+                <span className={cx('size-2 rounded-full mt-1.5 shrink-0', SEVERITY_DOT[f.severity])} aria-hidden="true" />
+                <span className="min-w-0 text-[13px] leading-5">
+                  <span className="block text-sm text-ink">
+                    {f.title} <span className="text-xs text-ink-faint">({f.strength === 'confirmed' ? 'confirmed by a security source' : 'warning sign'})</span>
+                  </span>
+                  <span className="block text-ink-muted wrap-break-word">{f.evidence}</span>
+                  <span className="block text-ink mt-0.5">{f.why}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {!link && factors.length > 0 && (
         <div>
           <h3 className="text-xs font-medium uppercase tracking-[0.08em] text-ink-faint mb-2">Main reasons</h3>
           <ul className="space-y-2">

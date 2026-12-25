@@ -4,6 +4,7 @@ import { requestUrlAnalysis } from '../../lib/analysisApi';
 import type { DocumentAnalysisReport, UnifiedVerificationRecord, UrlAnalysisReport, VerificationType } from '../../types/security';
 import { AlertCircle, Globe, Link2, Paste } from '../ui/icons';
 import { Button, Field, Input, Notice } from '../ui/primitives';
+import type { RecheckRef } from './ScanPage';
 import { AnalysisProgress, ContextDisclosure } from './ScanShared';
 
 export type SaveReportFn = (
@@ -23,11 +24,13 @@ export function UrlScanPanel({
   onSaveReport,
   onResult,
   compact,
+  recheck,
 }: {
   authToken: string | null;
   onSaveReport: SaveReportFn;
   onResult: (record: UnifiedVerificationRecord) => void;
   compact?: boolean;
+  recheck?: RecheckRef;
 }) {
   // A link shared to ChekueIT from another app arrives prefilled (never auto-checked).
   const [url, setUrl] = useState(() => (compact ? '' : takeSharedLink() ?? ''));
@@ -44,9 +47,12 @@ export function UrlScanPanel({
     setError(null);
     setLoading(true);
     try {
-      const report = await requestUrlAnalysis(target, { intendedPurpose: purpose, expectedDomain }, authToken);
-      const saved = await onSaveReport('url', report.destinationDomain || target, report);
-      onResult(saved);
+      const check = async () => {
+        const report = await requestUrlAnalysis(target, { intendedPurpose: purpose, expectedDomain }, authToken);
+        onResult(await onSaveReport('url', report.destinationDomain || target, report));
+      };
+      await check();
+      if (recheck) recheck.current = check;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to complete the link check.');
     } finally {

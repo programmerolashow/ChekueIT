@@ -16,6 +16,12 @@ export interface SentryToolResult {
   findings?: string[];
   nextSteps?: string[];
   referenceId?: string;
+  /** Where a checked link ends, or why that is unknown. */
+  leadsTo?: string;
+  redirects?: string[];
+  official?: { organisation: string; url: string; page: { url: string; label: string } | null; note: string | null; evidence: string[] } | null;
+  /** True when the check looked for an official website and could not verify one. */
+  noOfficialFound?: boolean;
   /** Page where the user can run the full check. */
   page?: 'url' | 'identity' | 'qr' | 'documents' | 'community';
 }

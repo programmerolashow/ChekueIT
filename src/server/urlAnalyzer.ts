@@ -17,11 +17,15 @@ import type {
 const MIN_PROVIDERS_FOR_SAFE = 2;
 import { getGeminiClient } from './geminiClient.ts';
 import { validateUrlForSsrf } from './ssrf.ts';
-import { lookupRdapDomainAge, runThreatIntelligence } from './threatIntel.ts';
+import { extractRegistrableDomain, lookupRdapDomainAge, runThreatIntelligence, type RdapInfo } from './threatIntel.ts';
 import { findLookalike } from './identity/lookalike.ts';
 import { parseQrPayload, qrVerdict } from './qrPayload.ts';
 import { communityIntel } from './community/intel.ts';
+import { guessKind } from './community/indicators.ts';
 import { loadVerifiedBrands } from './identity/verifiedBrands.ts';
+import { brandInPath, findOfficialDestination, ownerOf } from './destination/official.ts';
+import { buildDestination, MAX_REDIRECTS, type DomainRecord } from '../shared/destination.ts';
+import { inspectHead } from './destination/pageHead.ts';
 
 const URL_SHORTENERS = new Set([
   'bit.ly',
@@ -181,7 +185,7 @@ function finalHopReachedOverHttps(chain: RedirectHop[], host: string): boolean {
   }
 }
 
-async function safeInspectHttpChain(initialUrl: string): Promise<{
+export async function safeInspectHttpChain(initialUrl: string): Promise<{
   finalUrl: string;
   redirectChain: RedirectHop[];
   ssrfBlocked: boolean;
@@ -189,15 +193,24 @@ async function safeInspectHttpChain(initialUrl: string): Promise<{
   /** Set when a hop's hostname does not resolve: the site is unreachable, not dangerous to inspect. */
   unreachable?: string;
   pageTitle?: string;
+  pageDescription?: string;
+  siteName?: string;
+  /** Host a <meta refresh> on the page points to. Reported, never followed. */
+  pageRedirect?: string;
+  redirectLoop?: boolean;
   hasPasswordField: boolean;
   sensitiveInputSignals: string[];
   externalFormActions: string[];
 }> {
   let currentUrl = initialUrl;
   const redirectChain: RedirectHop[] = [];
-  const maxHops = 5;
+  const maxHops = MAX_REDIRECTS;
 
   let pageTitle: string | undefined;
+  let pageDescription: string | undefined;
+  let siteName: string | undefined;
+  let pageRedirect: string | undefined;
+  let redirectLoop = false;
   let hasPasswordField = false;
   const sensitiveInputSignals: string[] = [];
   const externalFormActions: string[] = [];
@@ -256,7 +269,13 @@ async function safeInspectHttpChain(initialUrl: string): Promise<{
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
         if (!location) break;
+        res.body?.cancel().catch(() => {});
         currentUrl = new URL(location, currentUrl).toString();
+        // Back to an address already visited: it will never arrive.
+        if (redirectChain.some((h) => h.url === currentUrl)) {
+          redirectLoop = true;
+          break;
+        }
         continue;
       }
 
@@ -286,10 +305,11 @@ async function safeInspectHttpChain(initialUrl: string): Promise<{
           }
         }
 
-        const titleMatch = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-        if (titleMatch) {
-          pageTitle = titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 140);
-        }
+        const head = inspectHead(text, currentUrl);
+        pageTitle = head.title;
+        pageDescription = head.description;
+        siteName = head.siteName;
+        pageRedirect = head.redirectHost;
 
         if (/<input[^>]+type\s*=\s*["']?password/i.test(text)) {
           hasPasswordField = true;
@@ -365,6 +385,10 @@ async function safeInspectHttpChain(initialUrl: string): Promise<{
     redirectChain,
     ssrfBlocked: false,
     pageTitle,
+    pageDescription,
+    siteName,
+    pageRedirect,
+    redirectLoop,
     hasPasswordField,
     sensitiveInputSignals: Array.from(new Set(sensitiveInputSignals)),
     externalFormActions: Array.from(new Set(externalFormActions)),
@@ -550,6 +574,14 @@ export async function analyzeUrl(params: {
     const scoreFactors: ScoreFactor[] = [];
     let riskScore = 5;
     const details = parseQrPayload(trimmed);
+    // Recipients moderators have confirmed as scams, whatever the code claims.
+    const recipients = details.fields
+      .filter((f) => ['Recipient', 'Merchant ID', 'Number', 'Phone', 'Email', 'Website'].includes(f.label))
+      .flatMap((f) => f.value.split(' / '))
+      .map((value) => ({ kind: guessKind(value), value }))
+      .filter((x) => x.kind !== 'message')
+      .slice(0, 6);
+    const community = await communityIntel(recipients);
     if (details.kind === 'emv_merchant' && details.fields.some((f) => f.label === 'Checksum' && f.value !== 'Valid')) {
       riskScore += 45;
       scoreFactors.push({
@@ -590,8 +622,13 @@ export async function analyzeUrl(params: {
         evidence: 'Payload does not point to a web URL; inspect decoded string carefully.',
       });
     }
+    if (community?.status === 'malicious') {
+      riskScore += 60;
+      scoreFactors.push({ factor: 'Confirmed scam recipient', category: 'Threat Intelligence', impact: 60, severity: 'critical', evidence: community.details });
+    }
+    const threatIntel = community ? [community] : [];
 
-    return {
+    const report: UrlAnalysisReport = {
       referenceId,
       timestamp,
       inputUrl: trimmed,
@@ -602,9 +639,11 @@ export async function analyzeUrl(params: {
       riskClassification: classifyRiskScore(riskScore),
       verificationStatus: riskScore >= 60 ? 'HIGH RISK' : payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED',
       payloadDetails: details,
-      qrVerdict: qrVerdict({ payloadType, verificationStatus: riskScore >= 60 ? 'HIGH RISK' : payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED', threatIntel: [], redirectChain: [], ssrfBlocked: false }),
+      qrVerdict: qrVerdict({ payloadType, verificationStatus: riskScore >= 60 ? 'HIGH RISK' : payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED', threatIntel, redirectChain: [], ssrfBlocked: false }),
       summary:
-        details.kind === 'emv_merchant'
+        community?.status === 'malicious'
+          ? 'This code points to a recipient that ChekueIT moderators confirmed as a scam. Do not pay or make contact.'
+          : details.kind === 'emv_merchant'
           ? `Decoded a merchant payment code${details.fields.find((f) => f.label === 'Merchant name') ? ` for "${details.fields.find((f) => f.label === 'Merchant name')!.value}"` : ''}. Confirm the merchant before paying.`
           : payloadType === 'payment_uri'
           ? 'Decoded a direct payment URI. Confirm payee identity through an official channel before sending funds.'
@@ -625,7 +664,7 @@ export async function analyzeUrl(params: {
         sensitiveInputSignals: [],
         externalFormActions: [],
       },
-      threatIntel: [],
+      threatIntel,
       contextMismatch: params.intendedPurpose
         ? {
             intendedPurpose: params.intendedPurpose,
@@ -642,6 +681,8 @@ export async function analyzeUrl(params: {
         'Do not auto-connect to untrusted Wi-Fi configurations or send cryptocurrency/UPI funds without independent confirmation.',
       ],
     };
+    report.destination = buildDestination(report);
+    return report;
   }
 
   const normalizedInput = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
@@ -649,7 +690,7 @@ export async function analyzeUrl(params: {
   try {
     initialParsed = new URL(normalizedInput);
   } catch {
-    return {
+    const report: UrlAnalysisReport = {
       referenceId,
       timestamp,
       inputUrl: trimmed,
@@ -689,6 +730,8 @@ export async function analyzeUrl(params: {
       ],
       recommendedActions: ['Verify the URL spelling and do not open malformed links.'],
     };
+    report.destination = buildDestination(report);
+    return report;
   }
 
   const scoreFactors: ScoreFactor[] = [];
@@ -726,7 +769,7 @@ export async function analyzeUrl(params: {
 
   // 2. Parallel TLS, RDAP, and Threat Intelligence checks (only if SSRF check passed)
   let tlsInfo: TlsInspection = { checked: false, valid: false };
-  let rdapInfo: { domainAgeDays: number | null; registrar?: string; status: string } = {
+  let rdapInfo: RdapInfo = {
     domainAgeDays: null,
     status: 'Skipped',
   };
@@ -775,6 +818,17 @@ export async function analyzeUrl(params: {
       impact: lookalike.strength === 'high' ? 35 : 20,
       severity: lookalike.strength === 'high' ? 'high' : 'medium',
       evidence: `${lookalike.evidence} This is evidence of imitation, not proof of fraud: only use ${lookalike.brand} through its official domain.`,
+    });
+  }
+
+  const pathBrand = lookalike ? null : (brandInPath(httpResult.finalUrl, verifiedBrands) ?? brandInPath(initialParsed.toString(), verifiedBrands));
+  if (pathBrand) {
+    scoreFactors.push({
+      factor: `${pathBrand.name}'s address inside another website's link`,
+      category: 'Impersonation',
+      impact: 15,
+      severity: 'medium',
+      evidence: `The link contains ${pathBrand.name}'s web address after the "/", but it opens ${destinationDomain}. Only the part before the first "/" shows who owns a website.`,
     });
   }
 
@@ -1006,6 +1060,16 @@ export async function analyzeUrl(params: {
     });
   }
 
+  if (httpResult.redirectLoop) {
+    scoreFactors.push({
+      factor: 'Redirects in a circle',
+      category: 'Redirect Behavior',
+      impact: 10,
+      severity: 'low',
+      evidence: 'The link keeps sending visitors back to an address it already used, so its real destination is unknown.',
+    });
+  }
+
   const totalScore = Math.min(
     100,
     Math.max(
@@ -1076,6 +1140,7 @@ export async function analyzeUrl(params: {
     domainAgeDays: rdapInfo.domainAgeDays,
     registrar: rdapInfo.registrar,
     lookalike,
+    brandInPath: pathBrand?.name ?? null,
   };
 
   const summary = httpResult.ssrfBlocked
@@ -1090,7 +1155,7 @@ export async function analyzeUrl(params: {
     ? `Inconclusive for ${destinationDomain}: only ${intelAnswered} of ${threatIntel.length} threat-intelligence providers responded, so a low score is not evidence of safety.`
     : `Available security checks found no malicious indicators on ${destinationDomain} (${riskClassification}).`;
 
-  return {
+  const report: UrlAnalysisReport = {
     referenceId,
     timestamp,
     inputUrl: initialParsed.toString(),
@@ -1105,6 +1170,7 @@ export async function analyzeUrl(params: {
     ssrfBlocked: httpResult.ssrfBlocked,
     ssrfReason: httpResult.ssrfReason ?? httpResult.unreachable,
     redirectChain: httpResult.redirectChain,
+    redirectLoop: httpResult.redirectLoop || undefined,
     tls: tlsInfo,
     forensics,
     threatIntel,
@@ -1114,4 +1180,44 @@ export async function analyzeUrl(params: {
     recommendedActions,
     aiReasoning: aiEval.aiReasoning,
   };
+
+  const needsOfficial = verificationStatus === 'SUSPICIOUS' || verificationStatus === 'HIGH RISK' || Boolean(lookalike || pathBrand || (aiEval.contextMismatch && aiEval.contextMismatch.matchAssessment !== 'aligned'));
+  const lastHop = httpResult.redirectChain[httpResult.redirectChain.length - 1];
+  const domainRecord: DomainRecord | null = httpResult.ssrfBlocked || hasIpLiteral ? null : {
+    domain: extractRegistrableDomain(destinationDomain),
+    available: rdapInfo.domainAgeDays !== null || Boolean(rdapInfo.registrar),
+    registeredAt: rdapInfo.createdDate ?? null,
+    expiresAt: rdapInfo.expiresDate ?? null,
+    ageDays: rdapInfo.domainAgeDays,
+    registrar: rdapInfo.registrar ?? null,
+    nameservers: rdapInfo.nameservers ?? [],
+    ipAddresses: lastHop?.resolvedIp && lastHop.host === destinationDomain ? [lastHop.resolvedIp] : [],
+  };
+  const inspected = Boolean(lastHop && lastHop.statusCode > 0 && lastHop.url === httpResult.finalUrl && !httpResult.ssrfBlocked);
+  report.destination = buildDestination(report, {
+    official: needsOfficial
+      ? await findOfficialDestination(
+          {
+            destinationHost: destinationDomain, lookalike, pathBrand, expectedDomain: params.expectedDomain, intendedPurpose: params.intendedPurpose,
+            pageTitle: httpResult.pageTitle, checkedUrl: httpResult.finalUrl, hasPasswordField: httpResult.hasPasswordField,
+          },
+          verifiedBrands
+        ).catch((e) => {
+          console.error('[destination] official lookup failed:', e instanceof Error ? e.name : 'unknown');
+          return null;
+        })
+      : null,
+    belongsTo: ownerOf(destinationDomain, verifiedBrands),
+    domainRecord,
+    pageRedirect: httpResult.pageRedirect ?? null,
+    preview: {
+      inspected,
+      title: httpResult.pageTitle ?? null,
+      description: httpResult.pageDescription ?? null,
+      siteName: httpResult.siteName ?? null,
+      httpStatus: inspected ? lastHop.statusCode : null,
+      reason: inspected ? null : httpResult.ssrfBlocked ? 'The link points to a private or restricted address, so ChekueIT did not open it.' : 'The website did not respond, so there is nothing to preview.',
+    },
+  });
+  return report;
 }

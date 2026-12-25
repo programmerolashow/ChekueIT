@@ -4,6 +4,7 @@ import { extractQrFromImageFile, extractQrFromPdfFile } from '../../lib/clientMe
 import type { UnifiedVerificationRecord } from '../../types/security';
 import { AlertCircle, Camera, FileUp, Flashlight, FlashlightOn, Image, QrCode, TextField, X } from '../ui/icons';
 import { Button, cx, Field, Input, Notice, SegmentedControl, Textarea } from '../ui/primitives';
+import type { RecheckRef } from './ScanPage';
 import { AnalysisProgress, ContextDisclosure, Dropzone } from './ScanShared';
 import { useQrCamera, type QrScanMetrics } from './useQrCamera';
 import { getAuthToken } from '../../lib/auth';
@@ -59,11 +60,13 @@ export function QrScanPanel({
   onSaveReport,
   onResult,
   compact,
+  recheck,
 }: {
   authToken: string | null;
   onSaveReport: SaveReportFn;
   onResult: (record: UnifiedVerificationRecord) => void;
   compact?: boolean;
+  recheck?: RecheckRef;
 }) {
   const [mode, setMode] = useState<Mode>(defaultMode);
   const [payloads, setPayloads] = useState<string[]>([]);
@@ -97,6 +100,7 @@ export function QrScanPanel({
     if (recent && Date.now() - recent.at < REUSE_MS) {
       setInfo(`This code was checked ${Math.round((Date.now() - recent.at) / 1000)} s ago, so that result is shown instead of checking again.`);
       setTiming({ scan, assessMs: 0 });
+      if (recheck) recheck.current = null;
       onResult(recent.record);
       return;
     }
@@ -111,11 +115,15 @@ export function QrScanPanel({
         setTiming({ scan, assessMs: Math.round(performance.now() - t0) });
         return;
       }
-      const report = await requestUrlAnalysis(p, { intendedPurpose: effectivePurpose, expectedDomain, source: 'qr' }, authToken);
-      const saved = await onSaveReport('qr', `QR: ${report.destinationDomain || p.slice(0, 60)}`, report);
-      recentRef.current.set(key, { record: saved, at: Date.now() });
+      const check = async () => {
+        const report = await requestUrlAnalysis(p, { intendedPurpose: effectivePurpose, expectedDomain, source: 'qr' }, authToken);
+        const saved = await onSaveReport('qr', `QR: ${report.destinationDomain || p.slice(0, 60)}`, report);
+        recentRef.current.set(key, { record: saved, at: Date.now() });
+        onResult(saved);
+      };
+      await check();
+      if (recheck) recheck.current = check;
       setTiming({ scan, assessMs: Math.round(performance.now() - t0) });
-      onResult(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'QR inspection failed.');
     } finally {

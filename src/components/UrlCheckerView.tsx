@@ -24,7 +24,7 @@ export function UrlCheckerView({
         { icon: Calendar, title: 'Domain age & look-alikes', text: 'Newly registered domains, homograph tricks, shorteners and risky TLDs.' },
         { icon: Lock, title: 'Login & payment traps', text: 'Password, card, BVN, NIN and OTP fields on the page, and forms posting elsewhere.' },
       ]}
-      renderPanel={(onResult) => <UrlScanPanel authToken={authToken} onSaveReport={onSaveReport} onResult={onResult} />}
+      renderPanel={(onResult, recheck) => <UrlScanPanel authToken={authToken} onSaveReport={onSaveReport} onResult={onResult} recheck={recheck} />}
     />
   );
 }

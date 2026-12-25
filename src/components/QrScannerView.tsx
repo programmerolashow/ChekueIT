@@ -25,7 +25,7 @@ export function QrScannerView({
         { icon: ShieldAlert, title: 'Purpose mismatch', text: 'Flags codes that claim one thing but lead somewhere else.' },
         { icon: Globe, title: 'Full link forensics', text: 'Redirects, domain age, TLS and live threat-intelligence feeds.' },
       ]}
-      renderPanel={(onResult) => <QrScanPanel authToken={authToken} onSaveReport={onSaveReport} onResult={onResult} />}
+      renderPanel={(onResult, recheck) => <QrScanPanel authToken={authToken} onSaveReport={onSaveReport} onResult={onResult} recheck={recheck} />}
     />
   );
 }

@@ -1,3 +1,4 @@
+import type { Destination } from '../shared/destination.ts';
 import type { IssuerEvaluation } from './issuer.ts';
 export type RiskClassification =
   | 'Low Risk'
@@ -90,6 +91,8 @@ export interface UrlForensicSignals {
     evidence: string;
     strength: 'high' | 'medium';
   } | null;
+  /** An organisation whose own web address appears in the path of this unrelated website. */
+  brandInPath?: string | null;
 }
 
 export interface UrlAnalysisReport {
@@ -110,6 +113,8 @@ export interface UrlAnalysisReport {
   ssrfBlocked: boolean;
   ssrfReason?: string;
   redirectChain: RedirectHop[];
+  /** The link sent us back to an address it had already used. */
+  redirectLoop?: boolean;
   tls: TlsInspection;
   forensics: UrlForensicSignals;
   threatIntel: ThreatProviderResult[];
@@ -119,6 +124,8 @@ export interface UrlAnalysisReport {
   scoreFactors: ScoreFactor[];
   recommendedActions: string[];
   aiReasoning?: string;
+  /** Where it leads and the safe way there (src/shared/destination.ts). Missing on older reports. */
+  destination?: Destination;
   /** HMAC issued by the ChekueIT server; required to publish a share link. */
   serverSignature?: string;
 }
