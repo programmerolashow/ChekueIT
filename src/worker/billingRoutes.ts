@@ -13,7 +13,7 @@ import { db } from '../server/db.ts';
 import { publicOrigin } from '../server/config.ts';
 import { getSettings } from '../server/settings.ts';
 import type { Audience } from '../server/plans.ts';
-import { appUsageFor, teamUsageFor } from '../server/usage.ts';
+import { appUsageFor, sentryUsageFor, teamUsageFor } from '../server/usage.ts';
 import { usedThisPeriod } from '../server/apiPlatform.ts';
 import { hasGlobalDataAccess } from '../server/rbac.ts';
 import { billingProvider } from '../server/billing/paystack.ts';
@@ -25,6 +25,7 @@ import {
   loadSubscription,
   payOverdue,
   paymentOut,
+  planLimits,
   planRow,
   quote,
   resume,
@@ -89,13 +90,17 @@ billing.use('*', async (c, next) => {
 billing.get('/overview', async (c) => {
   const me = c.get('caller')!;
   const sql = db();
-  const [[u], settings, sub, usage, liveUsed, team] = await Promise.all([
+  const [[u], settings, sub, usage, liveUsed, testUsed, team, sentry, [counts]] = await Promise.all([
     sql`SELECT plan_audience_of(id) AS audience, developer_enabled FROM app_users WHERE id = ${me.uid}`,
     getSettings(),
     loadSubscription(me.uid),
     appUsageFor(me.uid),
     usedThisPeriod(me.uid, 'live').catch(() => 0),
+    usedThisPeriod(me.uid, 'test').catch(() => 0),
     teamUsageFor(me.uid),
+    sentryUsageFor(me.uid, me.adminRole !== null),
+    sql`SELECT (SELECT count(*)::int FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active') AS keys,
+               (SELECT count(*)::int FROM webhook_endpoints WHERE owner_id = ${me.uid}) AS webhooks`,
   ]);
   const audience = (u?.audience ?? 'personal') as Audience;
   // Only the plans this account can buy (plus its current plan, e.g. one an admin gave it).
@@ -122,19 +127,20 @@ billing.get('/overview', async (c) => {
       isFree: p.isDefault,
       priceMonthlyKobo: p.priceMonthlyKobo,
       priceYearlyKobo: p.priceYearlyKobo,
-      appMonthlyChecks: p.appMonthlyChecks,
-      checksPerMinute: p.checksPerMinute,
-      checksPerHour: p.checksPerHour,
-      // API limits only matter on organisation and developer plans.
-      ...(p.audience !== 'personal' ? { liveMonthlyQuota: p.liveMonthlyQuota, ratePerMinute: p.ratePerMinute, maxKeys: p.maxKeys, maxWebhooks: p.maxWebhooks } : {}),
+      ...planLimits(p),
     })),
     subscription: subscriptionOut(sub, subPlan, pendingPlan),
     usage: {
       checksUsed: usage.used,
       checksLimit: me.adminRole ? null : usage.limit,
+      periodStartIso: usage.periodStartIso,
       resetsAtIso: usage.resetsAtIso,
       team,
-      ...(showApi && effective ? { apiLiveUsed: liveUsed, apiLiveLimit: effective.liveMonthlyQuota } : {}),
+      sentry,
+      ...(showApi && effective ? {
+            apiLiveUsed: liveUsed, apiLiveLimit: effective.liveMonthlyQuota, apiTestUsed: testUsed, apiTestLimit: effective.testMonthlyQuota,
+            keysUsed: Number(counts.keys), keysLimit: effective.maxKeys, webhooksUsed: Number(counts.webhooks), webhooksLimit: effective.maxWebhooks,
+          } : {}),
     },
     vatPercent: settings.vat_percent,
     graceDays: settings.billing_grace_days,

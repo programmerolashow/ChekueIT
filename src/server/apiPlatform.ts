@@ -141,20 +141,12 @@ export async function listPlans(): Promise<ApiPlan[]> {
   return rows.map(planOut);
 }
 
-/** Start of the current UTC calendar month: quotas reset then. */
-export function periodStart(now = new Date()): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-}
-export function periodEnd(now = new Date()): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-}
-
-/** Billable verifications this period for the owner in one environment. */
+/** Accepted API requests in the owner's current month (see usage_window()), in one environment. */
 export async function usedThisPeriod(ownerId: string, env: ApiEnvironment): Promise<number> {
   const sql = db();
   const [r] = await sql`
     SELECT count(*)::int AS n FROM api_requests
-    WHERE owner_id = ${ownerId} AND environment = ${env} AND billable AND created_at >= ${periodStart().toISOString()}`;
+    WHERE owner_id = ${ownerId} AND environment = ${env} AND billable AND created_at >= (SELECT starts_at FROM usage_window(${ownerId}))`;
   return Number(r.n);
 }
 

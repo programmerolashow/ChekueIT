@@ -12,7 +12,7 @@ const ROLE_HELP = [
 
 function teamChecks(c: OrgTeam['checks']): string {
   if (!c.shared) return "Each person uses their own plan's checks.";
-  if (c.limit === null) return `Everyone shares the unlimited checks on the ${c.planName} plan.`;
+  if (c.limit === null) return `There is no monthly limit on checks on the ${c.planName} plan.`;
   return `Everyone shares ${c.limit.toLocaleString('en-NG')} checks a month on the ${c.planName} plan; ${c.used.toLocaleString('en-NG')} used so far.`;
 }
 
@@ -73,7 +73,7 @@ export function TeamTab({ org, onLeft }: { org: Org; onLeft: () => void }) {
       <Card>
         <CardHeader
           title="Team"
-          description={`${data.members.length} of up to ${data.limit} people. ${teamChecks(data.checks)}`}
+          description={`${data.members.length + data.invites.length} of ${data.limit} places used, pending invites included. ${teamChecks(data.checks)}`}
           action={isOwner && <Button variant="primary" size="sm" icon={Plus} onClick={() => { setFormError(null); setInviting(true); }}>Invite</Button>}
         />
         <ul className="mt-3 divide-y divide-line">

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { extractQrFromImageFile } from '../../lib/clientMedia';
 import { draftFromSentry } from '../../lib/reportDraft';
 import { NO_OFFICIAL_TEXT, safeHref } from '../../shared/destination';
-import { SentryApiError, sentryApi } from '../../lib/sentryApi';
+import { SentryApiError, sentryApi, type SentryUsage } from '../../lib/sentryApi';
 import type { NavPage } from '../DashboardView';
 import type { SentryConversationSummary, SentryMessage, SentryToolResult } from '../../types/assistant';
 import { ReportPrompt } from '../community/ReportPrompt';
@@ -87,6 +87,12 @@ export function SentryPanel({
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<'chat' | 'history'>('chat');
   const [history, setHistory] = useState<SentryConversationSummary[] | null>(null);
+  const [usage, setUsage] = useState<SentryUsage | null>(null);
+  const loadUsage = () => void sentryApi.usage().then(setUsage).catch(() => undefined);
+  useEffect(() => {
+    if (open && signedIn) loadUsage();
+    if (!signedIn) setUsage(null);
+  }, [open, signedIn]);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -156,10 +162,12 @@ export function SentryPanel({
       if (r.conversationId) setConversationId(r.conversationId);
       setMessages((m) => [...m.filter((x) => !x.pending), { role: 'assistant', content: r.reply, toolResults: r.toolResults, aiOff: !r.usedAi }]);
       setFollowups(r.followups);
+      if (r.messages) setUsage(r.messages);
       if (history) setHistory(null);
     } catch (e) {
       setMessages((m) => m.filter((x) => !x.pending));
       setError(e instanceof SentryApiError ? e.message : 'Sentry could not answer just now. Please try again.');
+      if (e instanceof SentryApiError && e.status === 429) loadUsage();
     } finally {
       setBusy(false);
     }
@@ -399,7 +407,17 @@ export function SentryPanel({
               WhatsApp <Badge tone="neutral" className="h-5 px-2 text-[10px]">Coming soon</Badge>
             </span>
           </div>
-          {!signedIn && <p className="mt-1 px-1 text-[11px] text-ink-faint">You're not signed in, so this conversation isn't saved.</p>}
+          {!signedIn && <p className="mt-1 px-1 text-[11px] text-ink-faint">Sign in to chat with Sentry. It is free.</p>}
+          {usage && usage.limit !== null && usage.remaining !== null && (
+            <p className={cx('mt-1 px-1 text-[11px]', usage.remaining <= usage.limit * 0.2 ? 'text-risk-elevated-ink' : 'text-ink-faint')}>
+              {`${usage.remaining.toLocaleString('en-NG')} of ${usage.limit.toLocaleString('en-NG')} messages left this month.`}{' '}
+              {usage.remaining <= usage.limit * 0.2 && (
+                <button type="button" className="underline underline-offset-2" onClick={() => onNavigate('billing')}>
+                  See plans
+                </button>
+              )}
+            </p>
+          )}
         </form>
       )}
     </aside>

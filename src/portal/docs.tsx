@@ -460,7 +460,7 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
     title: 'Rate limits and quotas',
     render: () => (
       <>
-        <H1 lead="Two independent limits: requests per minute per key, and verifications per month per environment.">Rate limits and quotas</H1>
+        <H1 lead="Two independent limits: requests per minute per key, and requests per month per environment.">Rate limits and quotas</H1>
         <H2>Rate limit</H2>
         <P>
           Each key may make a set number of requests per rolling minute (Free plan: 10). Every authenticated response carries <C>X-RateLimit-Limit</C>,{' '}
@@ -468,17 +468,17 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
         </P>
         <H2>Monthly quota</H2>
         <P>
-          Accepted verification requests count toward the quota of the key’s environment (Free plan: 250 live, 500 test). Reads, rejected requests and errors
-          are free. Verification responses carry <C>X-Quota-Limit</C> and <C>X-Quota-Remaining</C>; at zero you get 429 QUOTA_EXCEEDED until the UTC calendar month
-          resets.
+          Every accepted request counts toward the quota of the key’s environment, reads included (Developer Free: 250 live, 1,000 sandbox). Rejected requests and
+          errors are free. Verification responses carry <C>X-Quota-Limit</C> and <C>X-Quota-Remaining</C>; at zero, new verifications get 429 QUOTA_EXCEEDED until
+          the date in <C>resets_at</C>, while reads keep working. Paid plans reset on the day the subscription started, free plans on the 1st of the month in Lagos.
         </P>
         <H2>Other limits</H2>
         <Table
           head={['Limit', 'Free plan']}
           rows={[
             ['Upload size', '10 MB (or the platform maximum, if lower)'],
-            ['Active keys', '2'],
-            ['Webhook endpoints', '1'],
+            ['Active keys', '1'],
+            ['Webhook endpoints', '0 (from the Plus plan up)'],
             ['QR image size', '4 megapixels'],
             ['Request body', '16 MB'],
           ]}

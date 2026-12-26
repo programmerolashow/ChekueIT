@@ -14,8 +14,6 @@ import {
   SCOPE_DESCRIPTIONS,
   generateApiKey,
   isApiScope,
-  periodEnd,
-  periodStart,
   planFor,
   type ApiEnvironment,
 } from '../server/apiPlatform.ts';
@@ -29,7 +27,7 @@ import { welcomeEmail } from '../server/emailTemplates.ts';
 import { publicOrigin } from '../server/config.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { listNotifications, markSeen } from '../server/notifications.ts';
-import { appUsageFor, teamUsageFor } from '../server/usage.ts';
+import { appUsageFor, historyDaysFor, sentryUsageFor, teamUsageFor, usageWindow } from '../server/usage.ts';
 import { reportsOlderThan } from '../server/retention.ts';
 import { LOCKED_STATUSES } from '../server/org.ts';
 import { heldOrgTypes } from '../server/orgApplications.ts';
@@ -484,8 +482,13 @@ data.post('/me/onboarding', requireUser, async (c) => {
 /** In-app checks used this month against the plan's limit. Staff with any admin role are never limited (same rule as /api/analyze). */
 data.get('/me/usage', requireUser, async (c) => {
   const me = c.get('caller')!;
-  const [usage, team] = await Promise.all([appUsageFor(me.uid), teamUsageFor(me.uid)]);
-  return c.json({ ...usage, team, unlimited: usage.limit === null || me.adminRole !== null });
+  const [usage, team, sentry, historyDays] = await Promise.all([appUsageFor(me.uid), teamUsageFor(me.uid), sentryUsageFor(me.uid, me.adminRole !== null), historyDaysFor(me.uid)]);
+  // Saved reports the plan does not show. They are kept, and come back with a longer plan.
+  const [hidden] = historyDays === null || me.adminRole !== null ? [] : await db()`
+    SELECT (SELECT count(*) FROM verifications WHERE owner_id = ${me.uid} AND created_at <= now() - make_interval(days => ${historyDays}::int))
+         + (SELECT count(*) FROM agreement_analyses WHERE owner_id = ${me.uid} AND created_at <= now() - make_interval(days => ${historyDays}::int)) AS n`;
+  const hiddenReports = Number(hidden?.n ?? 0);
+  return c.json({ ...usage, team, sentry, historyDays: me.adminRole !== null ? null : historyDays, hiddenReports, unlimited: usage.limit === null || me.adminRole !== null });
 });
 
 /** Asked before someone shortens how long their reports are kept. */
@@ -636,10 +639,12 @@ data.get('/verifications', requireUser, async (c) => {
   // Always the caller's own checks. Admins see other users' activity only in
   // the Administration panel (/api/admin/verifications), never in their own History.
   const sql = db();
+  const days = me.adminRole !== null ? null : await historyDaysFor(me.uid);
+  // Reports older than the plan shows stay saved (see /me/usage).
   // The latest 100, plus older risky ones so they can still be reported (same rule as src/lib/reportDraft.ts).
   const rows = await sql`
     SELECT * FROM verifications
-    WHERE owner_id = ${me.uid} AND (
+    WHERE owner_id = ${me.uid} AND (${days}::int IS NULL OR created_at > now() - make_interval(days => ${days}::int)) AND (
       id IN (SELECT id FROM verifications WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 100)
       OR verification_status IN ('SUSPICIOUS', 'HIGH RISK') OR risk_score >= 60 OR risk_classification IN ('High Risk', 'Critical Risk'))
     ORDER BY created_at DESC LIMIT 400`;
@@ -875,7 +880,9 @@ data.post('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   const sql = db();
   const plan = await planFor(me.uid);
   const [{ n }] = await sql`SELECT count(*)::int AS n FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active'`;
-  if (n >= plan.maxKeys) return c.json({ error: `Your plan allows ${plan.maxKeys} active keys. Revoke one first.` }, 409);
+  if (plan.maxKeys === 0) return c.json({ error: `The ${plan.name} plan has no API keys. Choose a developer or organisation plan to use the API.`, code: 'plan_limit' }, 409);
+  if (environment === 'live' && plan.liveMonthlyQuota === 0) return c.json({ error: `The ${plan.name} plan is for testing only. Create a sandbox key, or upgrade for live keys.`, code: 'plan_limit' }, 409);
+  if (n >= plan.maxKeys) return c.json({ error: `Your plan allows ${plan.maxKeys} active key${plan.maxKeys === 1 ? '' : 's'}. Revoke one first, or upgrade.` }, 409);
   const access = await sql`SELECT access FROM api_accounts WHERE user_id = ${me.uid}`;
   if (access[0]?.access === 'suspended') return c.json({ error: 'API access is suspended for this account.' }, 403);
   const { row, secret } = await issueKey(me, { name, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null });
@@ -924,7 +931,8 @@ data.get('/developer/overview', requireUser, requireFeature('developer'), async 
   const env: ApiEnvironment = c.req.query('environment') === 'live' ? 'live' : 'test';
   const sql = db();
   const plan = await planFor(me.uid);
-  const start = periodStart().toISOString();
+  const period = await usageWindow(me.uid);
+  const start = period.start.toISOString();
   const [[totals], byEndpoint, errors, daily, recent, [wh], [keys]] = await Promise.all([
     sql`SELECT count(*)::int AS requests, count(*) FILTER (WHERE status_code < 400)::int AS succeeded,
                count(*) FILTER (WHERE status_code >= 400)::int AS failed, count(*) FILTER (WHERE billable)::int AS billable,
@@ -955,7 +963,7 @@ data.get('/developer/overview', requireUser, requireFeature('developer'), async 
   return c.json({
     environment: env,
     plan: { ...plan },
-    period: { start, end: periodEnd().toISOString() },
+    period: { start, end: period.end.toISOString() },
     quota: { limit: quota, used: totals.billable, remaining: Math.max(0, quota - totals.billable) },
     totals,
     byEndpoint,
@@ -1034,7 +1042,7 @@ data.post('/developer/webhooks', requireUser, requireFeature('developer'), async
   const sql = db();
   const plan = await planFor(me.uid);
   const [{ n }] = await sql`SELECT count(*)::int AS n FROM webhook_endpoints WHERE owner_id = ${me.uid}`;
-  if (n >= plan.maxWebhooks) return c.json({ error: `Your plan allows ${plan.maxWebhooks} webhook endpoints.` }, 409);
+  if (n >= plan.maxWebhooks) return c.json({ error: plan.maxWebhooks === 0 ? `The ${plan.name} plan has no webhooks. Upgrade to add one.` : `Your plan allows ${plan.maxWebhooks} webhook endpoint${plan.maxWebhooks === 1 ? '' : 's'}.` }, 409);
   const secret = newWebhookSecret();
   const id = `whk_${crypto.randomBytes(12).toString('hex')}`;
   const [row] = await sql`

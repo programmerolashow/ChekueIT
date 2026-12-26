@@ -308,6 +308,26 @@ try {
     assert.equal(await planOf(developer), 'developer_plus');
   });
 
+  await t('renewal notice: three days before, once per period, never for a cancelled plan', async () => {
+    const notices = async () => (await sql`SELECT title, body FROM notifications WHERE user_id = ${developer} AND dedupe_key LIKE 'renewal_due:%'`) as Array<{ title: string; body: string }>;
+    const endsIn = (days: number, cancel = false) =>
+      sql`UPDATE subscriptions SET current_period_end = now() + make_interval(days => ${days}::int), cancel_at_period_end = ${cancel} WHERE user_id = ${developer}`;
+    await endsIn(5);
+    await runBillingCycle();
+    assert.equal((await notices()).length, 0, 'five days before is too early');
+    await endsIn(2, true);
+    await runBillingCycle();
+    assert.equal((await notices()).length, 0, 'a cancelled plan does not renew');
+    await endsIn(2);
+    const before = charged.length;
+    await runBillingCycle();
+    await runBillingCycle();
+    const sent = await notices();
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].body, /5,450\.25/, 'price with 7.5% VAT');
+    assert.equal(charged.length, before, 'a notice takes no money');
+  });
+
   await t('cancel keeps the plan to period end, resume undoes it, cycle ends it', async () => {
     await startCheckout(business, 'business_plus', 'monthly', ORIGIN);
     assert.equal(await settleByReference(String((await lastPayment(business)).reference)), 'settled');

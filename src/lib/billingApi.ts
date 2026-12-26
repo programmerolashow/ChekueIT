@@ -20,7 +20,13 @@ export interface BillingPlan {
   /** Rolling limits on in-app checks; null = no limit. */
   checksPerMinute: number | null;
   checksPerHour: number | null;
+  sentryMonthlyMessages: number | null;
+  /** Days of saved reports shown; null = all. */
+  historyDays: number | null;
+  maxMembers?: number | null;
+  activityDays?: number | null;
   liveMonthlyQuota?: number;
+  testMonthlyQuota?: number;
   ratePerMinute?: number;
   maxKeys?: number;
   maxWebhooks?: number;
@@ -51,7 +57,7 @@ export interface BillingOverview {
   complimentary: boolean;
   plans: BillingPlan[];
   subscription: BillingSubscription | null;
-  usage: { checksUsed: number; checksLimit: number | null; resetsAtIso: string; team: { orgName: string; planName: string; limit: number | null; used: number } | null; apiLiveUsed?: number; apiLiveLimit?: number };
+  usage: { checksUsed: number; checksLimit: number | null; periodStartIso: string; resetsAtIso: string; sentry: { used: number; limit: number | null; remaining: number | null; resetsAtIso: string }; team: { orgName: string; planName: string; limit: number | null; used: number } | null; apiLiveUsed?: number; apiLiveLimit?: number; apiTestUsed?: number; apiTestLimit?: number; keysUsed?: number; keysLimit?: number; webhooksUsed?: number; webhooksLimit?: number };
   vatPercent: number;
   graceDays: number;
   checkoutOpen: boolean;

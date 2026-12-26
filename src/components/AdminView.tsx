@@ -1896,6 +1896,10 @@ type PlanDraft = {
   maxUploadMb: string;
   maxKeys: string;
   maxWebhooks: string;
+  sentryMonthlyMessages: string;
+  historyDays: string;
+  maxMembers: string;
+  activityDays: string;
   active: boolean;
   audience: AdminPlan['audience'];
   priceMonthly: string;
@@ -1920,6 +1924,10 @@ const NEW_PLAN: PlanDraft = {
   maxUploadMb: '10',
   maxKeys: '10',
   maxWebhooks: '5',
+  sentryMonthlyMessages: '100',
+  historyDays: '',
+  maxMembers: '',
+  activityDays: '',
   active: true,
 };
 
@@ -1937,6 +1945,10 @@ function draftOf(p: AdminPlan): PlanDraft {
     maxUploadMb: String(p.maxUploadMb),
     maxKeys: String(p.maxKeys),
     maxWebhooks: String(p.maxWebhooks),
+    sentryMonthlyMessages: p.sentryMonthlyMessages === null ? '' : String(p.sentryMonthlyMessages),
+    historyDays: p.historyDays === null ? '' : String(p.historyDays),
+    maxMembers: p.maxMembers === null ? '' : String(p.maxMembers),
+    activityDays: p.activityDays === null ? '' : String(p.activityDays),
     active: p.active,
     audience: p.audience,
     priceMonthly: p.priceMonthlyKobo ? String(p.priceMonthlyKobo / 100) : '0',
@@ -1952,6 +1964,10 @@ const PLAN_NUMBERS: Array<{ key: keyof PlanDraft; label: string; hint?: string }
   { key: 'appMonthlyChecks', label: 'Checks per month in the app', hint: 'Leave empty for no limit.' },
   { key: 'checksPerMinute', label: 'Checks per minute in the app', hint: 'Leave empty for no limit.' },
   { key: 'checksPerHour', label: 'Checks per hour in the app', hint: 'Leave empty for no limit.' },
+  { key: 'sentryMonthlyMessages', label: 'Sentry messages per month', hint: 'Leave empty for no limit.' },
+  { key: 'historyDays', label: 'Days of check history shown', hint: 'Leave empty to show all. Older reports are kept.' },
+  { key: 'maxMembers', label: 'Team members', hint: 'Pending invites count. Leave empty for 50.' },
+  { key: 'activityDays', label: 'Days of activity log shown', hint: 'Leave empty to show all.' },
   { key: 'liveMonthlyQuota', label: 'Live API requests per month' },
   { key: 'testMonthlyQuota', label: 'Sandbox API requests per month' },
   { key: 'ratePerMinute', label: 'API requests per minute' },
@@ -1979,6 +1995,10 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
     maxUploadMb: Number(d.maxUploadMb),
     maxKeys: Number(d.maxKeys),
     maxWebhooks: Number(d.maxWebhooks),
+    sentryMonthlyMessages: d.sentryMonthlyMessages.trim() === '' ? null : Number(d.sentryMonthlyMessages),
+    historyDays: d.historyDays.trim() === '' ? null : Number(d.historyDays),
+    maxMembers: d.maxMembers.trim() === '' ? null : Number(d.maxMembers),
+    activityDays: d.activityDays.trim() === '' ? null : Number(d.activityDays),
     active: d.active,
     audience: d.audience,
     priceMonthly: d.priceMonthly.trim() === '' ? 0 : Number(d.priceMonthly),
@@ -2055,7 +2075,11 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
           <Textarea value={d.description} onChange={(e) => set('description', e.target.value)} maxLength={300} rows={2} />
         </Field>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {PLAN_NUMBERS.filter((f) => d.audience !== 'personal' || ['appMonthlyChecks', 'checksPerMinute', 'checksPerHour', 'maxUploadMb'].includes(f.key)).map((f) => (
+          {PLAN_NUMBERS.filter((f) =>
+            ['maxMembers', 'activityDays'].includes(f.key)
+              ? d.audience === 'organization'
+              : d.audience !== 'personal' || ['appMonthlyChecks', 'checksPerMinute', 'checksPerHour', 'maxUploadMb', 'sentryMonthlyMessages', 'historyDays'].includes(f.key)
+          ).map((f) => (
             <Field key={f.key} label={f.label} hint={f.hint} error={err(f.key)}>
               <Input inputMode="numeric" value={d[f.key] as string} onChange={(e) => set(f.key, e.target.value.replace(/[^\d]/g, ''))} />
             </Field>
@@ -2098,6 +2122,14 @@ function PlanRow({ p, canEdit, onEdit }: { p: AdminPlan; canEdit: boolean; onEdi
           <div>App checks/month: <span className="text-ink">{n(p.appMonthlyChecks)}</span></div>
           <div>App checks/minute: <span className="text-ink">{n(p.checksPerMinute)}</span></div>
           <div>App checks/hour: <span className="text-ink">{n(p.checksPerHour)}</span></div>
+          <div>Sentry messages/month: <span className="text-ink">{n(p.sentryMonthlyMessages)}</span></div>
+          <div>History shown (days): <span className="text-ink">{p.historyDays ?? 'All'}</span></div>
+          {p.audience === 'organization' && (
+            <>
+              <div>Team members: <span className="text-ink">{p.maxMembers ?? 50}</span></div>
+              <div>Activity log (days): <span className="text-ink">{p.activityDays ?? 'All'}</span></div>
+            </>
+          )}
           {p.audience !== 'personal' && (
             <>
               <div>Live API/month: <span className="text-ink">{n(p.liveMonthlyQuota)}</span></div>

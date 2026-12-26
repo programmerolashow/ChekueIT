@@ -10,6 +10,7 @@
  * Sign-in and sign-up both call the existing signInWithGoogle(); Google creates
  * the account on first sign-in and the app's onboarding takes over from there.
  */
+import { span } from '../lib/planText';
 import { motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { signInWithGoogle } from '../lib/auth';
@@ -1281,6 +1282,10 @@ interface PublicPlan {
   /** Rolling limits on in-app checks; null = no limit. */
   checksPerMinute: number | null;
   checksPerHour: number | null;
+  sentryMonthlyMessages: number | null;
+  /** Days of saved reports shown; null = all. */
+  historyDays: number | null;
+  maxMembers?: number | null;
   liveMonthlyQuota?: number;
 }
 const naira = (kobo: number) =>
@@ -1385,7 +1390,7 @@ function Pricing({ signIn }: { signIn: SignIn }) {
                   <ul className="mt-5 space-y-2 text-[13.5px] text-ink flex-1">
                     <li className="flex gap-2">
                       <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
-                      {p.appMonthlyChecks == null ? 'Unlimited checks' : `${fmt(p.appMonthlyChecks)} checks a month`}
+                      {p.appMonthlyChecks == null ? 'No monthly limit on checks' : `${fmt(p.appMonthlyChecks)} checks a month`}
                       {p.audience === 'organization' && ', shared by your team'}
                     </li>
                     {p.checksPerMinute != null && p.checksPerHour != null && (
@@ -1394,7 +1399,25 @@ function Pricing({ signIn }: { signIn: SignIn }) {
                         Up to {fmt(p.checksPerMinute)} checks a minute, {fmt(p.checksPerHour)} an hour
                       </li>
                     )}
-                    {p.liveMonthlyQuota != null && p.audience !== 'personal' && (
+                    {p.sentryMonthlyMessages != null && (
+                      <li className="flex gap-2">
+                        <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                        {`${fmt(p.sentryMonthlyMessages)} Sentry messages a month`}
+                      </li>
+                    )}
+                    {p.maxMembers != null && (
+                      <li className="flex gap-2">
+                        <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                        {`Up to ${fmt(p.maxMembers)} people in the team`}
+                      </li>
+                    )}
+                    {p.audience === 'personal' && (
+                      <li className="flex gap-2">
+                        <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                        {p.historyDays == null ? 'Full check history' : `Check history for ${span(p.historyDays)}`}
+                      </li>
+                    )}
+                    {!!p.liveMonthlyQuota && p.audience !== 'personal' && (
                       <li className="flex gap-2">
                         <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
                         {fmt(p.liveMonthlyQuota)} API requests a month

@@ -202,6 +202,12 @@ export async function fetchVerificationsFromFirestore(_uid: string, _role: UserR
   return verifications;
 }
 
+/** Saved reports the current plan does not show. They are kept. */
+export async function hiddenReports(): Promise<{ count: number; days: number | null }> {
+  const r = await api<{ hiddenReports: number; historyDays: number | null }>('/me/usage');
+  return { count: r.hiddenReports, days: r.historyDays };
+}
+
 export async function deleteVerificationFromFirestore(id: string): Promise<void> {
   await api(`/verifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

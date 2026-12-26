@@ -84,6 +84,11 @@ try {
     await status(200, call(ana, 'POST', `/api/data/org/invites/${a.id}/accept`));
     await status(404, call(ana, 'POST', `/api/data/org/invites/${a.id}/accept`));
     await status(409, as(owner, 'POST', '/invites', { email: mail('ana'), role: 'viewer' }));
+    // The free plan is for two people.
+    const full = await status(409, as(owner, 'POST', '/invites', { email: mail('vic'), role: 'viewer' }));
+    assert.deepEqual([full.code, (await status(200, as(owner, 'GET', '/team'))).limit], ['plan_limit', 2]);
+    await sql`INSERT INTO api_accounts (user_id, plan_id) VALUES (${owner.id}, 'business_plus')`;
+    eq((await status(200, as(owner, 'GET', '/team'))).limit, 5);
     const v = await status(201, as(owner, 'POST', '/invites', { email: mail('vic'), role: 'viewer' }));
     await sql`UPDATE organization_invites SET expires_at = now() - interval '1 minute' WHERE id = ${v.id}`;
     await status(404, call(vic, 'POST', `/api/data/org/invites/${v.id}/accept`));
@@ -95,8 +100,8 @@ try {
   });
 
   await t("team shares the organisation's plan, then falls back to their own", async () => {
-    const { meterCheck, monthPeriod, refundCheck, teamPlanFor, usedIn, userSubject } = await import('../src/server/usage.ts');
-    const period = monthPeriod();
+    const { meterCheck, usageWindow, refundCheck, teamPlanFor, usedIn, userSubject } = await import('../src/server/usage.ts');
+    const { period } = await usageWindow(owner.id);
     const check = (u: User) => meterCheck({ uid: u.id, isAdmin: false, ip: '192.0.2.1', secret: 'test', kind: 'url' });
     const count = (u: User) => usedIn(userSubject(u.id), period);
     const setUsed = (u: User, n: number) => sql`INSERT INTO usage_counters (subject, period, used) VALUES (${userSubject(u.id)}, ${period}, ${n}) ON CONFLICT (subject, period) DO UPDATE SET used = ${n}`;
@@ -110,6 +115,7 @@ try {
     await refundCheck(r.reservation);
     eq(await count(owner), 0);
     // One left: two people at once cannot both take it from the team.
+    await sql`UPDATE usage_events SET created_at = created_at - interval '2 hours' WHERE user_id = ${ana.id}`;
     await setUsed(owner, team!.limit! - 1);
     const both = await Promise.all([check(ana), check(vic)]);
     assert.deepEqual(both.map((x) => x.ok), [true, true]);

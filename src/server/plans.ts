@@ -27,6 +27,14 @@ export interface PlanInput {
   /** Rolling limits on in-app checks, per account. null = no limit. */
   checksPerMinute: number | null;
   checksPerHour: number | null;
+  /** Sentry messages a month, shared by the team on organisation plans. null = no limit. */
+  sentryMonthlyMessages: number | null;
+  /** How many days of saved reports are shown. null = all. Older ones are kept. */
+  historyDays: number | null;
+  /** Organisation plans: people in the team, pending invites included. */
+  maxMembers: number | null;
+  /** Organisation plans: days of activity log shown. null = all. */
+  activityDays: number | null;
   liveMonthlyQuota: number;
   testMonthlyQuota: number;
   ratePerMinute: number;
@@ -47,7 +55,7 @@ const INT_FIELDS: Array<{ key: keyof PlanInput; label: string; min: number; max:
   { key: 'testMonthlyQuota', label: 'Sandbox API requests per month', min: 0, max: 100_000_000 },
   { key: 'ratePerMinute', label: 'API requests per minute', min: 1, max: 10_000 },
   { key: 'maxUploadMb', label: 'Upload limit (MB)', min: 1, max: 10 },
-  { key: 'maxKeys', label: 'API keys', min: 1, max: 500 },
+  { key: 'maxKeys', label: 'API keys', min: 0, max: 500 },
   { key: 'maxWebhooks', label: 'Webhooks', min: 0, max: 100 },
 ];
 
@@ -74,6 +82,20 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
     const n = Number(v);
     if (!Number.isInteger(n) || n < 1 || n > 100_000) return { ok: false, field: key, error: `${label} must be a whole number from 1, or empty for no limit.` };
     rolling[key] = n;
+  }
+
+  const optional = { sentryMonthlyMessages: null, historyDays: null, maxMembers: null, activityDays: null } as Record<'sentryMonthlyMessages' | 'historyDays' | 'maxMembers' | 'activityDays', number | null>;
+  for (const [key, label, min, max] of [
+    ['sentryMonthlyMessages', 'Sentry messages per month', 0, 10_000_000],
+    ['historyDays', 'Days of history shown', 1, 36_500],
+    ['maxMembers', 'Team members', 1, 1000],
+    ['activityDays', 'Days of activity log shown', 1, 36_500],
+  ] as const) {
+    const v = b[key];
+    if (v === null || v === '' || v === undefined) continue;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < min || n > max) return { ok: false, field: key, error: `${label} must be a whole number from ${min} to ${max.toLocaleString('en-NG')}, or empty for no limit.` };
+    optional[key] = n;
   }
 
   const ints: Partial<Record<keyof PlanInput, number>> = {};
@@ -112,6 +134,7 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
       description,
       appMonthlyChecks,
       ...rolling,
+      ...optional,
       liveMonthlyQuota: ints.liveMonthlyQuota!,
       testMonthlyQuota: ints.testMonthlyQuota!,
       ratePerMinute: ints.ratePerMinute!,
@@ -134,6 +157,10 @@ export function adminPlanOut(r: Record<string, unknown>) {
     appMonthlyChecks: r.app_monthly_checks === null || r.app_monthly_checks === undefined ? null : Number(r.app_monthly_checks),
     checksPerMinute: r.checks_per_minute === null || r.checks_per_minute === undefined ? null : Number(r.checks_per_minute),
     checksPerHour: r.checks_per_hour === null || r.checks_per_hour === undefined ? null : Number(r.checks_per_hour),
+    sentryMonthlyMessages: r.sentry_monthly_messages == null ? null : Number(r.sentry_monthly_messages),
+    historyDays: r.history_days == null ? null : Number(r.history_days),
+    maxMembers: r.max_members == null ? null : Number(r.max_members),
+    activityDays: r.activity_days == null ? null : Number(r.activity_days),
     liveMonthlyQuota: Number(r.live_monthly_quota),
     testMonthlyQuota: Number(r.test_monthly_quota),
     ratePerMinute: Number(r.rate_per_minute),

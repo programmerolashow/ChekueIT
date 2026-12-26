@@ -21,6 +21,7 @@
     "test:email": "tsx scripts/email-test.mts",
     "test:billing": "tsx scripts/billing-test.mts",
     "test:usage": "tsx scripts/usage-test.mts",
+    "test:plans": "tsx scripts/plans-test.mts",
     "test:phone": "tsx scripts/phone-test.mts",
     "test:admin-access": "tsx scripts/admin-access-test.mts",
     "test:notifications": "tsx scripts/notifications-test.mts",

@@ -189,7 +189,7 @@ A public page for every verified organisation. If the owner turns it on, anyone 
 
 ### Plans and billing (`#/billing`)
 
-Plans per account type in Naira (yearly billing 10% off, VAT added), Paystack checkout, renewals and invoices. Checks are metered on the server against the plan's limits.
+Plans per account type in Naira (yearly billing 10% off, VAT added), Paystack checkout, renewals and invoices. Checks, Sentry messages and API requests are metered on the server against the plan's limits. All numbers and rules: `docs/plans-and-limits.md`.
 
 ### Super Admin (`#/admin`)
 
@@ -358,6 +358,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0031_feedback_engagement.sql` | When to ask for feedback: features used, reminders, answers |
 | `0032_security_assessments.sql` | Wi-Fi and device checks |
 | `0033_security_checklists_reminders.sql` | DNS, app privacy and Bluetooth checks; reminder to check again |
+| `0034_plan_structure.sql` | New plan limits, Sentry message limits, usage months that follow the subscription |
 
 ---
 
@@ -380,6 +381,7 @@ npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating
 npm run test:onboarding      # onboarding
 npm run test:usage           # check limits (uses the database in .env)
+npm run test:plans           # keys, quotas, history and team limits per plan
 npm run test:admin-access    # admin sign-in, end to end (uses the database in .env)
 npm run test:notifications   # the bell, end to end (uses the database in .env)
 npm run test:phone           # phone number at Google sign-in (uses the database in .env)

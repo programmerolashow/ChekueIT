@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { call, finish, makeAdmin, run, sql, t, user, users, type User } from './lib/worker-harness.mts';
 
-const { meterCheck, monthPeriod, userSubject } = await import('../src/server/usage.ts');
+const { meterCheck, usageWindow, userSubject } = await import('../src/server/usage.ts');
 
 type Item = { id: string; kind: string; title: string; body: string | null; subject: { label: string; value: string } | null; page: string | null; unread: boolean };
 const mine = async (u: User) => {
@@ -142,19 +142,24 @@ try {
       await sql`DELETE FROM organizations WHERE id = ${id}`;
     }
   });
-  await t('plan change by support, and check limits at 80% and 100% (once each)', async () => {
+  await t('plan change by support, and check limits at 50%, 80% and 100% (once each)', async () => {
     const r = await call(boss, 'POST', `/api/admin/users/${second.id}/plan`, { planId: 'personal_plus', reason: 'Automated test' });
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    const period = monthPeriod();
+    const { period } = await usageWindow(second.id);
     const check = () => meterCheck({ uid: second.id, isAdmin: false, ip: '192.0.2.1', secret: 'test', kind: 'url' });
-    await sql`INSERT INTO usage_counters (subject, period, used) VALUES (${userSubject(second.id)}, ${period}, 799)`;
-    await check();
-    await sql`UPDATE usage_counters SET used = 799 WHERE subject = ${userSubject(second.id)}`;
-    await check();
-    await sql`UPDATE usage_counters SET used = 999 WHERE subject = ${userSubject(second.id)}`;
-    await check();
+    await sql`INSERT INTO usage_counters (subject, period, used) VALUES (${userSubject(second.id)}, ${period}, 24)`;
+    const at = async (n: number) => {
+      await sql`UPDATE usage_counters SET used = ${n} WHERE subject = ${userSubject(second.id)}`;
+      // Past checks move back, so the per-minute limit does not get in the way.
+      await sql`UPDATE usage_events SET created_at = created_at - interval '2 hours' WHERE user_id = ${second.id}`;
+      await check();
+    };
+    await at(24);
+    await at(39);
+    await at(39);
+    await at(49);
     const titles = (await mine(second)).items.filter((i) => ['usage', 'billing'].includes(i.kind)).map((i) => i.title);
-    assert.deepEqual(titles, ["You've used all your checks", "You've used 80% of your checks", 'Your plan was changed']);
+    assert.deepEqual(titles, ["You've used all your checks", "You've used 80% of your checks", "You've used 50% of your checks", 'Your plan was changed']);
   });
   await t('new accounts start with nothing unread', async () => {
     assert.equal((await mine(await user('late'))).unread, 0);

@@ -1,7 +1,9 @@
 import { Archive, ClipboardList, Download, Search, ShieldAlert, Trash2, X } from './ui/icons';
-import { Button, Card, cx, EmptyState, IconButton, Input, SegmentedControl, Select } from './ui/primitives';
+import { Button, Card, cx, EmptyState, IconButton, Input, Notice, SegmentedControl, Select } from './ui/primitives';
 import { useEffect, useRef, useState } from 'react';
 import { exportBulkVerificationReportsZip } from '../lib/pdfExport';
+import { span } from '../lib/planText';
+import { hiddenReports } from '../lib/storageService';
 import { canReport, draftFromRecord, startReport } from '../lib/reportDraft';
 import type {
   RiskClassification,
@@ -41,6 +43,10 @@ export function HistoryView({
   onSelectReport: (record: UnifiedVerificationRecord) => void;
   onDeleteRecord: (id: string) => Promise<void>;
 }) {
+  const [hidden, setHidden] = useState<{ count: number; days: number | null } | null>(null);
+  useEffect(() => {
+    hiddenReports().then(setHidden).catch(() => undefined);
+  }, []);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | VerificationType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | VerificationStatus>('all');
@@ -248,6 +254,11 @@ export function HistoryView({
 
   return (
     <div className="space-y-4 min-w-0">
+      {hidden && hidden.count > 0 && hidden.days && (
+        <Notice tone="neutral" action={<a href="#/billing" className="text-sm font-medium underline underline-offset-2 whitespace-nowrap">See plans</a>}>
+          {`Your plan shows the last ${span(hidden.days)}. ${hidden.count} older ${hidden.count === 1 ? 'report is' : 'reports are'} still saved and will show again on a larger plan.`}
+        </Notice>
+      )}
       {/* ------------------------------------------------------- Filters */}
       <Card className="space-y-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
