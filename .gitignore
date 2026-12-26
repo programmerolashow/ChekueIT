@@ -9,3 +9,6 @@ coverage/
 !.env.cloudflare.example
 .dev.vars
 .wrangler/
+
+# Local planning notes, never pushed
+/NEXT_UP.md
