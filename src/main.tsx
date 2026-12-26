@@ -4,6 +4,8 @@ import { getCurrentSession, initAuth } from './lib/auth';
 import './index.css';
 import { isPortalPath } from './portal/router';
 import { captureInstallPrompt, captureShareTarget, registerServiceWorker } from './lib/pwa';
+import { LanguageRoot } from './i18n/LanguageRoot';
+import { startLanguage } from './i18n';
 import { mountInstallBanner } from './components/shell/InstallBanner';
 
 captureShareTarget();
@@ -15,7 +17,8 @@ try {
   // storage blocked
 }
 // The developer portal and status page are reference pages; don't nag there.
-if (!isPortalPath(window.location.pathname)) mountInstallBanner();
+const languageReady = startLanguage();
+if (!isPortalPath(window.location.pathname)) void languageReady.then(mountInstallBanner);
 
 const App = lazy(() => import('./App.tsx'));
 const PortalApp = lazy(() => import('./portal/PortalApp'));
@@ -48,12 +51,8 @@ if (isPortalPath(window.location.pathname)) {
   } catch {
     // ignore storage errors
   }
-  root.render(
-    <Suspense fallback={null}>
-      <PortalApp />
-    </Suspense>
-  );
-} else initAuth()
+  void languageReady.then(() => root.render(<LanguageRoot page={() => <Suspense fallback={null}><PortalApp /></Suspense>} />));
+} else Promise.all([initAuth(), languageReady])
   .then(async () => {
     // Signed-out visitors always get the public landing page. The one exception
     // is a shared report link (?share=), which the app shows without an account.
@@ -63,19 +62,11 @@ if (isPortalPath(window.location.pathname)) {
       const session = await getCurrentSession().catch(() => null);
       if (!session) {
         if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
-        root.render(
-          <Suspense fallback={null}>
-            <Landing />
-          </Suspense>
-        );
+        root.render(<LanguageRoot page={() => <Suspense fallback={null}><Landing /></Suspense>} />);
         return;
       }
     }
-    root.render(
-      <Suspense fallback={null}>
-        <App />
-      </Suspense>
-    );
+    root.render(<LanguageRoot page={() => <Suspense fallback={null}><App /></Suspense>} />);
   })
   .catch((err: unknown) => {
     console.error('Startup failed:', err);

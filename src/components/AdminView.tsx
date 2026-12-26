@@ -534,7 +534,7 @@ function UsersTab({ can, currentUid, ask }: { can: (p: string) => boolean; curre
             <ul className="md:hidden divide-y divide-line">
               {data.users.map((u) => (
                 <li key={u.id} className="py-3 flex items-start gap-3">
-                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setDetailId(u.id)}>
+                  <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setDetailId(u.id)}>
                     <p className="text-sm font-medium text-ink truncate">{u.displayName}</p>
                     <p className="text-[13px] text-ink-muted truncate">{u.email}</p>
                     <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -548,29 +548,29 @@ function UsersTab({ can, currentUid, ask }: { can: (p: string) => boolean; curre
             <div className="hidden md:block relative overflow-x-auto">
               <table className="w-full text-[13px]">
                 <thead>
-                  <tr className="text-left text-ink-muted border-b border-line">
-                    <th className="py-2.5 pr-3 font-medium">User</th>
-                    <th className="py-2.5 pr-3 font-medium">Status</th>
-                    <th className="py-2.5 pr-3 font-medium">Checks</th>
-                    <th className="py-2.5 pr-3 font-medium">Joined</th>
-                    <th className="py-2.5 pr-3 font-medium">Last seen</th>
-                    <th className="py-2.5 font-medium text-right">Actions</th>
+                  <tr className="text-start text-ink-muted border-b border-line">
+                    <th className="py-2.5 pe-3 font-medium">User</th>
+                    <th className="py-2.5 pe-3 font-medium">Status</th>
+                    <th className="py-2.5 pe-3 font-medium">Checks</th>
+                    <th className="py-2.5 pe-3 font-medium">Joined</th>
+                    <th className="py-2.5 pe-3 font-medium">Last seen</th>
+                    <th className="py-2.5 font-medium text-end">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {data.users.map((u) => (
                     <tr key={u.id}>
-                      <td className="py-3 pr-3 max-w-[280px]">
-                        <button type="button" className="text-left min-w-0" onClick={() => setDetailId(u.id)}>
+                      <td className="py-3 pe-3 max-w-[280px]">
+                        <button type="button" className="text-start min-w-0" onClick={() => setDetailId(u.id)}>
                           <p className="font-medium text-ink truncate hover:underline">{u.displayName}</p>
                           <p className="text-ink-muted truncate">{u.email}</p>
                         </button>
                       </td>
-                      <td className="py-3 pr-3"><div className="flex flex-wrap gap-1.5"><UserBadges u={u} /></div></td>
-                      <td className="py-3 pr-3 tabular-nums">{u.verificationCount ?? 0}</td>
-                      <td className="py-3 pr-3 whitespace-nowrap text-ink-muted">{when(u.createdAtIso)}</td>
-                      <td className="py-3 pr-3 whitespace-nowrap text-ink-muted">{when(u.lastSeenAtIso)}</td>
-                      <td className="py-3 text-right">{actions(u)}</td>
+                      <td className="py-3 pe-3"><div className="flex flex-wrap gap-1.5"><UserBadges u={u} /></div></td>
+                      <td className="py-3 pe-3 tabular-nums">{u.verificationCount ?? 0}</td>
+                      <td className="py-3 pe-3 whitespace-nowrap text-ink-muted">{when(u.createdAtIso)}</td>
+                      <td className="py-3 pe-3 whitespace-nowrap text-ink-muted">{when(u.lastSeenAtIso)}</td>
+                      <td className="py-3 text-end">{actions(u)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -835,7 +835,7 @@ function Row({ k, v }: { k: string; v: ReactNode }) {
   return (
     <div className="flex justify-between gap-3 min-w-0">
       <dt className="text-ink-muted shrink-0">{k}</dt>
-      <dd className="text-ink text-right min-w-0">{v}</dd>
+      <dd className="text-ink text-end min-w-0">{v}</dd>
     </div>
   );
 }
@@ -1466,7 +1466,7 @@ function VerificationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <Badge tone={riskTone(v.riskScore)}>{v.verificationStatus}</Badge>
-                    <span className="tabular-nums text-ink-muted w-12 text-right">{v.riskScore}/100</span>
+                    <span className="tabular-nums text-ink-muted w-12 text-end">{v.riskScore}/100</span>
                     {can('verifications.read_content') && (
                       <Button size="sm" variant="ghost" onClick={() => view(v)}>Open</Button>
                     )}
@@ -1610,7 +1610,7 @@ function AuditTab() {
                       <span className="text-[13px] font-medium text-ink" title={l.action}>{humanizeCode(l.action)}</span>
                       {source === 'admin' && <Badge tone={resultTone[a.result ?? ''] ?? 'neutral'}>{humanizeCode(a.result)}</Badge>}
                       {source === 'admin' && <Badge>{humanizeCode(a.actorRole)}</Badge>}
-                      <span className="text-ink-faint ml-auto whitespace-nowrap">{when(l.createdAtIso)}</span>
+                      <span className="text-ink-faint ms-auto whitespace-nowrap">{when(l.createdAtIso)}</span>
                     </div>
                     <p className="text-ink-muted mt-1 wrap-anywhere">
                       {l.actorEmail} → {l.targetType} <code className="text-xs">{l.targetId}</code>
@@ -1730,7 +1730,7 @@ function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onCh
       className="inline-flex items-center gap-2 text-[13px] text-ink disabled:opacity-60"
     >
       <span className={cx('relative inline-block shrink-0 h-6 w-11 rounded-full transition-colors', checked ? 'bg-brand' : 'bg-line-strong')}>
-        <span className={cx('absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform', checked && 'translate-x-5')} />
+        <span className={cx('absolute top-0.5 start-0.5 size-5 rounded-full bg-white transition-transform', checked && 'translate-x-5')} />
       </span>
       {label}
     </button>
@@ -2754,7 +2754,7 @@ function SupportTab({ can }: { can: (p: string) => boolean }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={f.category === 'bug_report' ? 'elevated' : 'brand'}>{f.category === 'bug_report' ? 'Bug' : f.category === 'support_request' ? 'Support' : 'Feature'}</Badge>
                     <Badge tone={f.priority === 'high' ? 'critical' : f.priority === 'medium' ? 'moderate' : 'neutral'}>{humanizeCode(f.priority)}</Badge>
-                    <span className="text-ink-faint ml-auto whitespace-nowrap">{when(f.createdAtIso)}</span>
+                    <span className="text-ink-faint ms-auto whitespace-nowrap">{when(f.createdAtIso)}</span>
                   </div>
                   <p className="font-medium text-ink mt-1.5 wrap-anywhere">{f.subject}</p>
                   <p className="text-ink-muted mt-1 wrap-anywhere whitespace-pre-line">{f.message}</p>

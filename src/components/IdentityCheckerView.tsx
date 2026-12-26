@@ -152,7 +152,7 @@ function IdentityResult({ report, onReset }: { report: IdentityReport; onReset: 
             <dt className="text-ink-faint text-xs">Claimed identity</dt>
             <dd className="text-ink font-medium">
               {report.claimedIdentity ? report.claimedIdentity.name : 'Not stated'}
-              {report.claimedIdentity?.verifiedByChekueIT && <span className="ml-1.5 text-xs text-risk-low-ink">Verified by ChekueIT</span>}
+              {report.claimedIdentity?.verifiedByChekueIT && <span className="ms-1.5 text-xs text-risk-low-ink">Verified by ChekueIT</span>}
             </dd>
             {report.claimedIdentity && <dd className="text-xs text-ink-muted font-mono wrap-anywhere">{report.claimedIdentity.officialDomains.join(', ')}</dd>}
           </div>
@@ -194,7 +194,7 @@ function IdentityResult({ report, onReset }: { report: IdentityReport; onReset: 
         </ul>
         <div className="mt-4 pt-3 border-t border-line">
           <div className="text-xs font-medium text-ink-muted mb-1">What this check cannot tell you</div>
-          <ul className="text-xs text-ink-faint space-y-1 list-disc pl-4">
+          <ul className="text-xs text-ink-faint space-y-1 list-disc ps-4">
             {report.limits.map((l) => <li key={l}>{l}</li>)}
           </ul>
         </div>

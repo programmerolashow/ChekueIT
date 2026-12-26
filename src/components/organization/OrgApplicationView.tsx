@@ -1,3 +1,4 @@
+import { dateLocale } from '../../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INSTITUTION_CATEGORIES, REGISTRATION_SCHEMES, ACCOUNT_TYPES } from '../../shared/onboarding';
 import {
@@ -15,7 +16,7 @@ const EMPTY: ApplicationForm = {
   fullName: '', phone: '', jobTitle: '', category: '', institutionCategory: '', legalName: '', country: 'NG', region: '', city: '', website: '', email: '',
   registrationScheme: '', registrationNumber: '', description: '', reason: '', authorityEvidence: '', additionalInfo: '',
 };
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
 
@@ -134,7 +135,7 @@ function StatusCard({ app, canApplyAgain, nextAllowedAtIso, onAgain, onChanged }
         <div><dt className="text-ink-muted">Last updated</dt><dd className="text-ink">{when(app.updatedAtIso)}</dd></div>
         <div className="sm:col-span-2">
           <dt className="text-ink-muted">Next step</dt>
-          <dd className="text-ink">{nextAllowedAtIso ? `Read the reason. You can send a new application after ${new Date(nextAllowedAtIso).toLocaleDateString(undefined, { dateStyle: 'long' })}.` : st.next}</dd>
+          <dd className="text-ink">{nextAllowedAtIso ? `Read the reason. You can send a new application after ${new Date(nextAllowedAtIso).toLocaleDateString(dateLocale(), { dateStyle: 'long' })}.` : st.next}</dd>
         </div>
       </dl>
       {app.history.length > 0 && (
@@ -287,7 +288,7 @@ function ApplicationFormCard({ data, app, email, onChanged, onSubmitted }: {
                 {docs.map((d) => (
                   <li key={d.id} className="px-4 py-2.5 flex items-center gap-3 text-[13px]">
                     <FileText className="size-4.5 text-ink-faint shrink-0" />
-                    <button type="button" className="min-w-0 flex-1 text-left" onClick={() => orgApplicationApi.openDocument(d.id, d.name).catch((e) => setProblem(message(e)))}>
+                    <button type="button" className="min-w-0 flex-1 text-start" onClick={() => orgApplicationApi.openDocument(d.id, d.name).catch((e) => setProblem(message(e)))}>
                       <span className="block text-ink truncate">{d.name}</span>
                       <span className="block text-ink-faint">{DOCUMENT_KINDS.find((k) => k.value === d.kind)?.label} · {size(d.size)}</span>
                     </button>

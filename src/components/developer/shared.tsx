@@ -30,7 +30,7 @@ export function CopyId({ id }: { id: string }) {
     <button
       type="button"
       aria-label={`Copy ${id}`}
-      className="inline-flex items-center gap-1.5 font-mono text-xs text-ink hover:text-brand text-left break-all"
+      className="inline-flex items-center gap-1.5 font-mono text-xs text-ink hover:text-brand text-start break-all"
       onClick={async () => {
         if (!(await copyText(id))) return;
         setDone(true);

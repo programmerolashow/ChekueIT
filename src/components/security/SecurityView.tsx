@@ -188,8 +188,8 @@ function HistoryList({ onReport, onStart }: { onReport: (id: string) => void; on
         ) : (
           <ul className="divide-y divide-line">
             {data.map((a) => (
-              <li key={a.id} className="flex items-center gap-2 pr-3">
-                <button type="button" onClick={() => onReport(a.id)} className="flex-1 min-w-0 flex items-center gap-3 px-4 py-3 text-left rounded-2xl hover:bg-sunken transition-colors">
+              <li key={a.id} className="flex items-center gap-2 pe-3">
+                <button type="button" onClick={() => onReport(a.id)} className="flex-1 min-w-0 flex items-center gap-3 px-4 py-3 text-start rounded-2xl hover:bg-sunken transition-colors">
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium text-ink truncate">{a.subject}</span>
                     <span className="block text-xs text-ink-muted">{kindLabel(a.kind)} · {when(a.createdAtIso)}</span>

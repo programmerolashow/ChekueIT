@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from 'recharts';
 import type { DocumentContext } from '../lib/analysisApi';
@@ -124,7 +125,7 @@ export function DashboardView({
       <PageHeader
         title="Overview"
         description={
-          `Verification activity for your ${role === 'business' ? 'organisation' : role === 'admin' ? 'platform' : 'account'}.`
+          role === 'business' ? 'Verification activity for your organisation.' : role === 'admin' ? 'Verification activity for the platform.' : 'Verification activity for your account.'
         }
       />
 
@@ -177,12 +178,12 @@ function QuickActions({ onNavigate }: { onNavigate: (p: NavPage) => void }) {
           key={page}
           type="button"
           onClick={() => onNavigate(page)}
-          className="group bg-surface border border-line rounded-2xl p-3 sm:p-5 text-left hover:border-line-strong active:bg-sunken transition-colors flex flex-col items-center sm:items-start gap-2 sm:gap-3"
+          className="group bg-surface border border-line rounded-2xl p-3 sm:p-5 text-start hover:border-line-strong active:bg-sunken transition-colors flex flex-col items-center sm:items-start gap-2 sm:gap-3"
         >
           <span className="size-11 sm:size-10 rounded-full bg-brand-soft text-brand flex items-center justify-center">
             <Icon weight="bold" className="size-5" />
           </span>
-          <span className="min-w-0 text-center sm:text-left">
+          <span className="min-w-0 text-center sm:text-start">
             <span className="block text-[13px] sm:text-[15px] font-medium text-ink">
               <span className="sm:hidden">{short}</span>
               <span className="hidden sm:inline">{label}</span>
@@ -300,7 +301,7 @@ function RiskMix({ records }: { records: UnifiedVerificationRecord[] }) {
             {rows
               .filter((r) => r.count > 0)
               .map((r) => (
-                <span key={r.key} className="h-full first:rounded-l-full last:rounded-r-full" style={{ width: `${r.pct}%`, background: `var(--risk-${r.key})` }} title={`${r.label}: ${r.count}`} />
+                <span key={r.key} className="h-full first:rounded-s-full last:rounded-e-full" style={{ width: `${r.pct}%`, background: `var(--risk-${r.key})` }} title={`${r.label}: ${r.count}`} />
               ))}
           </div>
           <dl className="divide-y divide-line">
@@ -311,7 +312,7 @@ function RiskMix({ records }: { records: UnifiedVerificationRecord[] }) {
                   {r.label} <span className="text-ink-faint text-xs font-mono">{r.range}</span>
                 </dt>
                 <dd className="text-sm font-mono tabular-nums text-ink">{r.count.toLocaleString()}</dd>
-                <dd className="text-xs font-mono tabular-nums text-ink-faint w-10 text-right">{Math.round(r.pct)}%</dd>
+                <dd className="text-xs font-mono tabular-nums text-ink-faint w-10 text-end">{Math.round(r.pct)}%</dd>
               </div>
             ))}
           </dl>
@@ -334,13 +335,13 @@ function TrendChart({ records, isDark }: { records: UnifiedVerificationRecord[];
       const dayRecords = records.filter((r) => new Date(r.createdAtIso).toLocaleDateString('en-CA') === key);
       return {
         key,
-        label: d.toLocaleDateString(undefined, { weekday: 'short' }),
-        full: d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }),
+        label: d.toLocaleDateString(dateLocale(), { weekday: 'short' }),
+        full: d.toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'short' }),
         total: dayRecords.length,
         flagged: dayRecords.filter((r) => r.riskScore >= 40).length,
       };
     });
-  }, [records]);
+  }, [records, dateLocale()]);
   const weekTotal = days.reduce((s, d) => s + d.total, 0);
   const weekFlagged = days.reduce((s, d) => s + d.flagged, 0);
 
@@ -351,7 +352,7 @@ function TrendChart({ records, isDark }: { records: UnifiedVerificationRecord[];
         <LegendItem color={t.total} label="All checks" />
         <LegendItem color={t.flagged} label="Elevated or worse (40+)" />
       </div>
-      <div className="h-52 sm:h-56 -ml-3" aria-hidden="true">
+      <div className="h-52 sm:h-56 -ms-3" aria-hidden="true">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={days} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
             <CartesianGrid stroke={t.grid} vertical={false} />
@@ -411,11 +412,11 @@ function TrendTooltip({
       <div className="font-medium text-ink mb-1">{d.full}</div>
       <div className="flex items-center gap-2 text-ink-muted">
         <span className="size-2 rounded-full" style={{ background: totalColor }} /> All checks
-        <span className="ml-auto pl-3 font-mono tabular-nums text-ink">{d.total}</span>
+        <span className="ms-auto ps-3 font-mono tabular-nums text-ink">{d.total}</span>
       </div>
       <div className="flex items-center gap-2 text-ink-muted">
         <span className="size-2 rounded-full" style={{ background: flaggedColor }} /> Elevated or worse
-        <span className="ml-auto pl-3 font-mono tabular-nums text-ink">{d.flagged}</span>
+        <span className="ms-auto ps-3 font-mono tabular-nums text-ink">{d.flagged}</span>
       </div>
     </div>
   );
@@ -469,13 +470,13 @@ function RecentActivity({
                 <button
                   type="button"
                   onClick={() => onSelectReport(r)}
-                  className="w-full flex items-center gap-3 px-4 sm:px-5 py-3 text-left hover:bg-sunken active:bg-sunken transition-colors"
+                  className="w-full flex items-center gap-3 px-4 sm:px-5 py-3 text-start hover:bg-sunken active:bg-sunken transition-colors"
                 >
                   <span className="size-10 rounded-full bg-sunken flex items-center justify-center shrink-0" title={meta.label}>
                     <meta.Icon className="size-4.5 text-ink-muted" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium text-ink truncate">{r.subjectTitle}</span>
+                    <span dir="auto" className="block text-sm font-medium text-ink truncate rtl:text-right">{r.subjectTitle}</span>
                     <span className="flex items-center gap-2 mt-1 flex-wrap">
                       <VerificationStatusBadge status={r.verificationStatus} />
                       <span className="text-xs text-ink-faint">

@@ -3,6 +3,7 @@
  * (/status). No sign-in required. Content is written from the implemented API;
  * the API reference renders src/shared/openapi.ts directly.
  */
+import { LanguageMenu } from '../components/settings/LanguagePicker';
 import type { ReactNode } from 'react';
 import { useEffect } from 'react';
 import { cx } from '../components/ui/primitives';
@@ -63,12 +64,13 @@ function TopBar({ path }: { path: string }) {
           <span className="font-semibold text-ink">ChekueIT</span>
           <span className="text-ink-faint text-sm hidden min-[400px]:inline">Developers</span>
         </Link>
-        <nav className="hidden sm:flex items-center gap-1 ml-2" aria-label="Portal">
+        <nav className="hidden sm:flex items-center gap-1 ms-2" aria-label="Portal">
           {items.map((i) => item(i))}
         </nav>
+        <div className="ms-auto hidden sm:block"><LanguageMenu /></div>
         <a
           href="/#/integrations"
-          className="ml-auto shrink-0 h-9 px-4 rounded-full bg-brand text-brand-ink text-[13px] font-medium inline-flex items-center hover:bg-brand-hover"
+          className="shrink-0 h-9 px-4 rounded-full bg-brand text-brand-ink text-[13px] font-medium inline-flex items-center hover:bg-brand-hover"
         >
           Dashboard
         </a>
@@ -89,7 +91,7 @@ function PublicBar() {
           <img src="/favicon.svg" alt="" className="size-7" />
           <span className="font-semibold text-ink">ChekueIT</span>
         </a>
-        <Link href="/issuers" className="ml-auto h-9 px-3.5 rounded-full text-[13px] font-medium text-ink-muted hover:text-ink inline-flex items-center">Find an issuer</Link>
+        <Link href="/issuers" className="ms-auto h-9 px-3.5 rounded-full text-[13px] font-medium text-ink-muted hover:text-ink inline-flex items-center">Find an issuer</Link>
       </div>
     </header>
   );

@@ -41,7 +41,7 @@ export function RiskAlertToast({
 
   return (
     <div
-      className="fixed top-4 right-4 z-50 w-[calc(100vw-2rem)] max-w-md pointer-events-none space-y-2.5 print:hidden"
+      className="fixed top-4 end-4 z-50 w-[calc(100vw-2rem)] max-w-md pointer-events-none space-y-2.5 print:hidden"
       aria-live="assertive"
       aria-atomic="true"
     >

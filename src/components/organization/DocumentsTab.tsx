@@ -85,7 +85,7 @@ function DocumentList({ org, onOpen }: { org: Org; onOpen: (view: string) => voi
           <ul className="mt-3 divide-y divide-line">
             {data.records.map((r) => (
               <li key={r.id}>
-                <button type="button" onClick={() => onOpen(r.id)} className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-left hover:bg-sunken">
+                <button type="button" onClick={() => onOpen(r.id)} className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-start hover:bg-sunken">
                   <span className="min-w-0 flex-1 basis-56">
                     <span className="block text-sm font-medium text-ink wrap-anywhere">{r.recipientName}</span>
                     <span className="block text-xs text-ink-muted wrap-anywhere"><span className="font-mono">{r.referenceNumber}</span> · {r.documentCategory}</span>
@@ -136,7 +136,7 @@ function RegisterSheet({ org, open, categories, onClose, onDone }: { org: Org; o
     <Sheet open={open} onClose={onClose} title="Register a document" description="The file stays on this device. Only its fingerprint is saved.">
       <form onSubmit={submit} className="space-y-4">
         <Field label="Final file" htmlFor="rec-file" hint={form.sha256Hash ? <span className="font-mono wrap-anywhere">{fileName}: {form.sha256Hash.slice(0, 24)}…</span> : 'Use the exact file you send out. Any later change makes it a different file.'}>
-          <input id="rec-file" type="file" accept=".pdf,.png,.jpg,.jpeg" className="block w-full text-sm text-ink-muted file:mr-3 file:h-10 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium"
+          <input id="rec-file" type="file" accept=".pdf,.png,.jpg,.jpeg" className="block w-full text-sm text-ink-muted file:me-3 file:h-10 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium"
             onChange={async (e) => {
               const f = e.target.files?.[0];
               if (!f) return;
@@ -326,7 +326,7 @@ function ImportPage({ org, onDone }: { org: Org; onDone: () => void }) {
       {problem && <Notice tone="critical" icon={AlertCircle}>{problem}</Notice>}
       {phase === 'done' ? (
         <Card>
-          <CardHeader title={`${added.toLocaleString('en-NG')} document${added === 1 ? '' : 's'} registered`} description={notAdded.length ? `${notAdded.length} row${notAdded.length === 1 ? ' was' : 's were'} not added.` : 'Every row was added.'} />
+          <CardHeader title={`${added.toLocaleString('en-NG')} document${added === 1 ? '' : 's'} registered`} description={notAdded.length ? notAdded.length === 1 ? '1 row was not added.' : `${notAdded.length} rows were not added.` : 'Every row was added.'} />
           {notAdded.length > 0 && (
             <ul className="mt-3 divide-y divide-line text-[13px]">
               {notAdded.slice(0, 50).map((r) => (
@@ -348,7 +348,7 @@ function ImportPage({ org, onDone }: { org: Org; onDone: () => void }) {
             <CardHeader title="1. Your list" description="A CSV file with one document per line. Dates must look like 2026-07-01." action={<Button size="sm" icon={Download} onClick={template}>Template</Button>} />
             <div className="mt-4">
             <Field label="CSV file" htmlFor="imp-csv" hint={rows.length ? `${rows.length.toLocaleString('en-NG')} rows read.` : undefined}>
-              <input id="imp-csv" type="file" accept=".csv,text/csv" className="mt-1 block w-full text-sm text-ink-muted file:mr-3 file:h-10 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium"
+              <input id="imp-csv" type="file" accept=".csv,text/csv" className="mt-1 block w-full text-sm text-ink-muted file:me-3 file:h-10 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
                   if (!f) return;

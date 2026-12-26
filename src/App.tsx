@@ -25,6 +25,8 @@ import { SentryLauncher, SentryPanel } from './components/sentry/SentryPanel';
 import { hasSharedLink, takeSharedText } from './lib/pwa';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
+import { showLanguage } from './i18n';
+import { LanguagePrompt } from './components/settings/LanguagePicker';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import { PhoneOverlay } from './components/onboarding/PhoneOverlay';
 import { NAV, canSee } from './components/shell/nav';
@@ -204,6 +206,8 @@ export default function App() {
       try {
         setAuthToken(session.token);
         const syncedProfile = await syncUserProfile(user);
+        // The account's choice wins. Until one is made, keep what was picked on this device.
+        if (syncedProfile.languageChosen && syncedProfile.preferredLanguage) await showLanguage(syncedProfile.preferredLanguage).catch((e) => console.warn('[language]', e));
         setProfile(syncedProfile);
 
         try {
@@ -505,7 +509,7 @@ export default function App() {
     <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || phoneRequired || accountTypeChangeOpen}>
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-full focus:bg-brand focus:text-brand-ink"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-full focus:bg-brand focus:text-brand-ink"
       >
         Skip to content
       </a>
@@ -521,7 +525,7 @@ export default function App() {
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
-      <div className={`flex-1 flex flex-col min-w-0 lg:pl-64 print:pl-0 ${sentryOpen ? 'lg:pr-[26rem] print:pr-0' : ''}`}>
+      <div className={`flex-1 flex flex-col min-w-0 lg:ps-64 print:ps-0 ${sentryOpen ? 'lg:pe-[26rem] print:pe-0' : ''}`}>
         <TopBar
           active={activePage}
           user={shellUser}
@@ -566,6 +570,11 @@ export default function App() {
           className="flex-1 w-full max-w-7xl mx-auto px-4 pt-4 pb-28 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8 lg:pb-12 focus:outline-none print:p-0 print:max-w-none"
         >
           <ErrorBoundary resetKey={activePage}>
+            {activePage === 'dashboard' && profile && profile.languageChosen === false && !onboardingRequired && (
+              <div className="mb-4">
+                <LanguagePrompt onDone={(code) => setProfile((p) => p && { ...p, preferredLanguage: code, languageChosen: true })} />
+              </div>
+            )}
             {activePage === 'dashboard' && (
               <DashboardView
                 records={records}

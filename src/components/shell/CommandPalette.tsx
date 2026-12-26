@@ -199,7 +199,7 @@ export function CommandPalette({
                     <>
                       <item.Icon weight={selected ? 'bold' : 'outline'} className="size-4.5 text-ink-muted shrink-0" />
                       <span className="text-sm text-ink truncate">{item.label}</span>
-                      <span className="ml-auto text-xs text-ink-faint truncate hidden sm:block">{item.hint}</span>
+                      <span className="ms-auto text-xs text-ink-faint truncate hidden sm:block">{item.hint}</span>
                     </>
                   )}
                 </div>

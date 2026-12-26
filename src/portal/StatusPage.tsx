@@ -138,7 +138,7 @@ export function StatusPage() {
         ) : (
           <ul className="space-y-4">
             {past.map((i) => (
-              <li key={i.id} className="border-l-2 border-line pl-4">
+              <li key={i.id} className="border-s-2 border-line ps-4">
                 <div className="text-[14px] font-medium text-ink">{i.title}</div>
                 <p className="text-[13px] text-ink-muted mt-0.5 whitespace-pre-line">{i.message}</p>
                 <p className="text-xs text-ink-faint mt-1">

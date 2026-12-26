@@ -27,6 +27,7 @@ import { welcomeEmail } from '../server/emailTemplates.ts';
 import { publicOrigin } from '../server/config.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { listNotifications, markSeen } from '../server/notifications.ts';
+import { isLanguage, LANGUAGES, languageOf } from '../shared/languages.ts';
 import { appUsageFor, historyDaysFor, sentryUsageFor, teamUsageFor, usageWindow } from '../server/usage.ts';
 import { reportsOlderThan } from '../server/retention.ts';
 import { LOCKED_STATUSES } from '../server/org.ts';
@@ -116,7 +117,7 @@ export async function loadAccess(uid: string): Promise<{
  * else under /api/data answers 403 onboarding_required until it is done. The
  * same routes stay open while a phone number is still needed (phone_required).
  */
-const ONBOARDING_OPEN = new Set(['/me/sync', '/me/onboarding', '/me/phone', '/me/phone/google', '/audit-logs']);
+const ONBOARDING_OPEN = new Set(['/me/sync', '/me/onboarding', '/me/phone', '/me/phone/google', '/me/preferences', '/audit-logs']);
 
 /** True when the uid holds an admin role (used by non-data routes, e.g. provider probes). */
 export async function isAdminUser(uid: string): Promise<boolean> {
@@ -239,6 +240,9 @@ function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboard
     onboarding,
     orgId: r.org_id || '',
     retentionDays: Number(r.retention_days),
+    preferredLanguage: languageOf(r.preferred_language).code,
+    /** False until the person has picked a language once. */
+    languageChosen: r.language_updated_at != null,
   };
 }
 
@@ -298,6 +302,27 @@ async function freshProfile(me: Caller) {
   const { features, onboardingRequired } = await loadAccess(me.uid);
   return profileOut(row, { ...me, features }, await onboardingFor(row, me.uid, onboardingRequired));
 }
+
+// ─── Language ───────────────────────────────────────────────────────────────
+// Only ever the caller's own row. Changes nothing but the language.
+const preferencesOut = (r: Record<string, unknown>) => ({
+  preferredLanguage: languageOf(r.preferred_language).code,
+  languageUpdatedAtIso: r.language_updated_at ? iso(r.language_updated_at) : null,
+});
+
+data.get('/me/preferences', requireUser, async (c) => {
+  const [row] = await db()`SELECT preferred_language, language_updated_at FROM app_users WHERE id = ${c.get('caller')!.uid}`;
+  return c.json({ ...preferencesOut(row ?? {}), languages: LANGUAGES.map((l) => ({ code: l.code, name: l.native, dir: l.dir })) });
+});
+
+data.patch('/me/preferences', requireUser, async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null;
+  if (!isLanguage(body?.preferredLanguage)) return c.json({ error: 'Choose a language from the list.', field: 'preferredLanguage' }, 400);
+  const [row] = await db()`UPDATE app_users SET preferred_language = ${body.preferredLanguage}, language_updated_at = now()
+    WHERE id = ${c.get('caller')!.uid} RETURNING preferred_language, language_updated_at`;
+  if (!row) return c.json({ error: 'Finish signing in first.' }, 409);
+  return c.json(preferencesOut(row));
+});
 
 // ─── Phone number ───────────────────────────────────────────────────────────
 // Stored with the id of the Google account the person signed in with.

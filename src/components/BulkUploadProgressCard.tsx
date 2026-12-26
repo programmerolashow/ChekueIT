@@ -89,7 +89,7 @@ export function BulkUploadProgressCard({
                       <button
                         type="button"
                         onClick={() => item.record && onSelectReport(item.record)}
-                        className="w-full flex items-center gap-3 px-4 min-h-12 py-2 text-left hover:bg-sunken"
+                        className="w-full flex items-center gap-3 px-4 min-h-12 py-2 text-start hover:bg-sunken"
                       >
                         {content}
                       </button>

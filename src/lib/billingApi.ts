@@ -3,6 +3,7 @@
  * prices, VAT, credit and access are decided by the Worker. Payment happens on
  * Paystack's page; we never see card details.
  */
+import { dateLocale } from '../i18n';
 import { getAuthToken } from './auth';
 
 export type Interval = 'monthly' | 'yearly';
@@ -163,7 +164,7 @@ export function naira(kobo: number): string {
 
 export function longDate(iso: string | null): string {
   if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric' });
+  return new Date(iso).toLocaleDateString(dateLocale('en-NG'), { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);

@@ -1,3 +1,4 @@
+import { dateLocale } from '../../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { extractAgreementFile, MAX_AGREEMENT_FILE_MB, type ExtractedAgreement } from '../../lib/agreementExtract';
 import {
@@ -51,7 +52,7 @@ function idFromHash(): string | null {
 }
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
+  return new Date(iso).toLocaleDateString(dateLocale('en-NG'), { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export function AgreementsView({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => void }) {
@@ -368,8 +369,8 @@ function SavedList({ onOpen }: { onOpen: (a: AgreementSummaryRow) => void }) {
     <Card padded={false}>
       <ul className="divide-y divide-line">
         {rows.map((r) => (
-          <li key={r.id} className="flex items-center gap-2 pr-2">
-            <button type="button" onClick={() => onOpen(r)} className="flex-1 min-w-0 flex items-center gap-3 px-4 sm:px-5 py-3.5 text-left hover:bg-sunken/60 rounded-2xl transition-colors">
+          <li key={r.id} className="flex items-center gap-2 pe-2">
+            <button type="button" onClick={() => onOpen(r)} className="flex-1 min-w-0 flex items-center gap-3 px-4 sm:px-5 py-3.5 text-start hover:bg-sunken/60 rounded-2xl transition-colors">
               <span className="size-10 rounded-full bg-sunken flex items-center justify-center shrink-0">
                 <Agreement className="size-5 text-ink-muted" />
               </span>

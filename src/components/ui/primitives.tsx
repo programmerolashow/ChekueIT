@@ -257,8 +257,8 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
     if (Lead) {
       return (
         <div className="relative">
-          <Lead className="size-4.5 text-ink-faint absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input ref={ref} className={cx(CONTROL, 'h-11 sm:h-10 pl-10 pr-3.5 text-sm', className)} {...rest} />
+          <Lead className="size-4.5 text-ink-faint absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input ref={ref} className={cx(CONTROL, 'h-11 sm:h-10 ps-10 pe-3.5 text-sm', className)} {...rest} />
         </div>
       );
     }
@@ -269,10 +269,10 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <div className="relative min-w-0">
-      <select className={cx(CONTROL, 'h-11 sm:h-10 pl-3.5 pr-9 text-sm appearance-none cursor-pointer', className)} {...rest}>
+      <select className={cx(CONTROL, 'h-11 sm:h-10 ps-3.5 pe-9 text-sm appearance-none cursor-pointer', className)} {...rest}>
         {children}
       </select>
-      <ChevronDown className="size-4 text-ink-faint absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <ChevronDown className="size-4 text-ink-faint absolute end-3 top-1/2 -translate-y-1/2 pointer-events-none" />
     </div>
   );
 }
@@ -459,7 +459,7 @@ export function Sheet({
             </h2>
             {description && <p className="text-[13px] text-ink-muted mt-0.5">{description}</p>}
           </div>
-          <IconButton icon={X} label="Close" onClick={onClose} size="sm" className="-mr-1.5" />
+          <IconButton icon={X} label="Close" onClick={onClose} size="sm" className="-me-1.5" />
         </div>
         <div className="px-5 pb-5 overflow-y-auto overscroll-contain">{children}</div>
         {footer && <div className="px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-line flex flex-col-reverse sm:flex-row sm:justify-end gap-2">{footer}</div>}

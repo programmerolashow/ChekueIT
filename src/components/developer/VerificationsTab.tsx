@@ -42,14 +42,14 @@ function VerificationList({ env, onOpen }: { env: ApiEnvironment; onOpen: (id: s
           <ul className="divide-y divide-line -my-2">
             {data.verifications.map((v) => (
               <li key={v.id}>
-                <button type="button" onClick={() => onOpen(v.id)} className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-left hover:bg-sunken">
+                <button type="button" onClick={() => onOpen(v.id)} className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-start hover:bg-sunken">
                   <span className="min-w-0 flex-1 basis-56">
                     <span className="block text-sm text-ink wrap-anywhere line-clamp-2">{subjectOf(v.input) || TYPE_LABEL[v.type]}</span>
                     <span className="block text-xs text-ink-muted">{TYPE_LABEL[v.type]} · <span className="font-mono">{v.id}</span></span>
                   </span>
                   {v.riskScore !== null && <span className="text-xs text-ink-muted tabular-nums">Risk {v.riskScore}</span>}
                   <ResultBadge v={v} />
-                  <time dateTime={v.createdAtIso} title={dayTime(v.createdAtIso)} className="text-xs text-ink-faint w-20 text-right">{relativeTime(v.createdAtIso)}</time>
+                  <time dateTime={v.createdAtIso} title={dayTime(v.createdAtIso)} className="text-xs text-ink-faint w-20 text-end">{relativeTime(v.createdAtIso)}</time>
                 </button>
               </li>
             ))}
@@ -90,7 +90,7 @@ function VerificationPage({ id, onBack, onOpenRequest }: { id: string; onBack: (
           <ul className="mt-2 divide-y divide-line">
             {data.requests.map((r) => (
               <li key={r.id}>
-                <button type="button" onClick={() => onOpenRequest(r.id)} className="w-full py-2.5 flex flex-wrap items-center gap-3 text-left hover:bg-sunken">
+                <button type="button" onClick={() => onOpenRequest(r.id)} className="w-full py-2.5 flex flex-wrap items-center gap-3 text-start hover:bg-sunken">
                   <StatusBadge code={r.statusCode} />
                   <code className="flex-1 min-w-0 font-mono text-[12.5px] text-ink break-all">{r.method} {r.endpoint}</code>
                   <span className="text-xs text-ink-faint">{dayTime(r.createdAtIso)}</span>

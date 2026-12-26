@@ -122,14 +122,14 @@ export function IssuerEvidencePanel({ evaluation }: { evaluation: IssuerEvaluati
           {evaluation.verified.length > 0 && (
             <div className="rounded-xl border border-line p-3.5">
               <div className="text-xs font-semibold text-risk-low-ink">What was verified</div>
-              <ul className="mt-1.5 space-y-1 text-[13px] text-ink-muted list-disc pl-4">
+              <ul className="mt-1.5 space-y-1 text-[13px] text-ink-muted list-disc ps-4">
                 {evaluation.verified.map((s) => <li key={s}>{s}</li>)}
               </ul>
             </div>
           )}
           <div className="rounded-xl border border-line p-3.5">
             <div className="text-xs font-semibold text-ink-muted">What was not verified</div>
-            <ul className="mt-1.5 space-y-1 text-[13px] text-ink-muted list-disc pl-4">
+            <ul className="mt-1.5 space-y-1 text-[13px] text-ink-muted list-disc ps-4">
               {evaluation.notVerified.map((s) => <li key={s}>{s}</li>)}
             </ul>
           </div>

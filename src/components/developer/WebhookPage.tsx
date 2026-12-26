@@ -73,14 +73,14 @@ export function WebhookPage({ id, onBack, onSecret }: { id: string; onBack: () =
           <ul className="mt-2 divide-y divide-line">
             {data.deliveries.map((d) => (
               <li key={d.id}>
-                <button type="button" onClick={() => setOpened(d)} className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-left hover:bg-sunken">
+                <button type="button" onClick={() => setOpened(d)} className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-start hover:bg-sunken">
                   <Badge tone={DELIVERY[d.status].tone}>{DELIVERY[d.status].label}</Badge>
                   <span className="min-w-0 flex-1 basis-48">
                     <code className="block font-mono text-[12.5px] text-ink">{d.event}</code>
                     {d.lastError && <span className="block text-xs text-ink-muted wrap-anywhere">{d.lastError}</span>}
                   </span>
                   <span className="text-xs text-ink-muted">{d.attempts} attempt{d.attempts === 1 ? '' : 's'}</span>
-                  <time dateTime={d.createdAtIso} title={dayTime(d.createdAtIso)} className="text-xs text-ink-faint w-20 text-right">{relativeTime(d.createdAtIso)}</time>
+                  <time dateTime={d.createdAtIso} title={dayTime(d.createdAtIso)} className="text-xs text-ink-faint w-20 text-end">{relativeTime(d.createdAtIso)}</time>
                 </button>
               </li>
             ))}

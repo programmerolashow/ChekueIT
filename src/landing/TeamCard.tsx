@@ -135,10 +135,10 @@ export function TeamCard({ member }: { member: TeamMember }) {
         </div>
         <div
           aria-hidden="true"
-          className={cx('pointer-events-none absolute left-[11%] top-[-3%] flex h-[18%] w-[19%] transition-transform', EASE, open ? 'rotate-0' : 'rotate-45')}
+          className={cx('pointer-events-none absolute start-[11%] top-[-3%] flex h-[18%] w-[19%] transition-transform', EASE, open ? 'rotate-0' : 'rotate-45')}
         >
           <span className={cx('h-full w-[54%] rounded-full', mark[0])} />
-          <span className={cx('-ml-[8%] h-full w-[54%] rounded-full', mark[1])} />
+          <span className={cx('-ms-[8%] h-full w-[54%] rounded-full', mark[1])} />
         </div>
       </div>
       <div className="mx-auto mt-3 w-fit max-w-full rounded-[28px] border border-line-strong bg-surface px-6 py-2.5 text-center">

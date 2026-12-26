@@ -35,14 +35,14 @@ function RequestList({ env, onOpen }: { env: ApiEnvironment; onOpen: (id: string
           <ul className="divide-y divide-line -my-2">
             {data.requests.map((r) => (
               <li key={r.id}>
-                <button type="button" onClick={() => onOpen(r.id)} className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-left hover:bg-sunken">
+                <button type="button" onClick={() => onOpen(r.id)} className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-start hover:bg-sunken">
                   <StatusBadge code={r.statusCode} />
                   <span className="min-w-0 flex-1 basis-56">
                     <code className="block font-mono text-[12.5px] text-ink break-all">{r.method} {r.endpoint}</code>
                     <span className="block text-xs text-ink-muted">{r.errorCode ? `${humanizeCode(r.errorCode)} · ` : ''}{r.keyName ?? 'Deleted key'}</span>
                   </span>
                   <span className="text-xs text-ink-muted tabular-nums">{r.durationMs !== null ? `${r.durationMs.toLocaleString('en-US')} ms` : ''}</span>
-                  <time dateTime={r.createdAtIso} title={dayTime(r.createdAtIso)} className="text-xs text-ink-faint w-20 text-right">{relativeTime(r.createdAtIso)}</time>
+                  <time dateTime={r.createdAtIso} title={dayTime(r.createdAtIso)} className="text-xs text-ink-faint w-20 text-end">{relativeTime(r.createdAtIso)}</time>
                 </button>
               </li>
             ))}
@@ -98,7 +98,7 @@ function RequestPage({ id, onBack, onOpenVerification }: { id: string; onBack: (
       {v && (
         <Card>
           <CardHeader title="Linked verification" action={<ResultBadge v={v} />} />
-          <button type="button" onClick={() => onOpenVerification(v.id)} className="mt-3 w-full flex items-center gap-3 text-left text-sm text-ink hover:text-brand">
+          <button type="button" onClick={() => onOpenVerification(v.id)} className="mt-3 w-full flex items-center gap-3 text-start text-sm text-ink hover:text-brand">
             <span className="min-w-0 flex-1"><span className="block wrap-anywhere">{subjectOf(v.input) || TYPE_LABEL[v.type]}</span><span className="block font-mono text-xs text-ink-faint">{v.id}</span></span>
             <ArrowRight className="size-4 shrink-0" />
           </button>

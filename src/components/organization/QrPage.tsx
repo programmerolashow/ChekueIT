@@ -11,7 +11,7 @@ import { LoadGate, useLoad } from './shared';
 type Kind = 'link' | 'signed';
 interface CodeField { claim: string; label: string; required: boolean }
 const MAX_ROWS = 5000;
-const fileInput = 'block w-full text-sm text-ink-muted file:mr-3 file:h-10 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium';
+const fileInput = 'block w-full text-sm text-ink-muted file:me-3 file:h-10 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium';
 const safeName = (s: string) => s.replace(/[^\w-]+/g, '-').slice(0, 60) || 'certificate';
 
 export function QrPage({ org, onBack, onChanged }: { org: Org; onBack: () => void; onChanged: () => void }) {

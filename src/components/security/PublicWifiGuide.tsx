@@ -16,7 +16,7 @@ const Lists = ({ groups }: { groups: Array<[string, string[]]> }) => (
     {groups.map(([title, items]) => (
       <div key={title} className="min-w-0">
         <h4 className="text-[13px] font-semibold text-ink">{title}</h4>
-        <ul className="mt-2 space-y-1.5 text-[13px] text-ink-muted leading-5 list-disc pl-4">{items.map((i) => <li key={i}>{i}</li>)}</ul>
+        <ul className="mt-2 space-y-1.5 text-[13px] text-ink-muted leading-5 list-disc ps-4">{items.map((i) => <li key={i}>{i}</li>)}</ul>
       </div>
     ))}
   </div>

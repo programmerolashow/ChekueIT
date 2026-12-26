@@ -130,9 +130,9 @@ export function ExperienceTab({ can }: { can: (p: string) => boolean }) {
                 ] as Array<[string, ReactNode]>).map(([k, v]) => <div key={k}><dt className="text-ink-muted">{k}</dt><dd className="text-ink font-medium tabular-nums">{v}</dd></div>)}
               </dl>
               <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-[13px] text-left">
-                  <thead className="text-ink-muted"><tr>{['Account type', 'Qualify', 'Asked', 'Sent feedback'].map((h) => <th key={h} scope="col" className="font-medium py-2 pr-4">{h}</th>)}</tr></thead>
-                  <tbody className="divide-y divide-line">{p.byType.map((t) => <tr key={t.accountType} className="text-ink tabular-nums"><th scope="row" className="font-normal py-2 pr-4">{typeLabel(t.accountType)}</th><td className="pr-4">{t.eligible}</td><td className="pr-4">{t.shown}</td><td>{t.submitted}</td></tr>)}</tbody>
+                <table className="w-full text-[13px] text-start">
+                  <thead className="text-ink-muted"><tr>{['Account type', 'Qualify', 'Asked', 'Sent feedback'].map((h) => <th key={h} scope="col" className="font-medium py-2 pe-4">{h}</th>)}</tr></thead>
+                  <tbody className="divide-y divide-line">{p.byType.map((t) => <tr key={t.accountType} className="text-ink tabular-nums"><th scope="row" className="font-normal py-2 pe-4">{typeLabel(t.accountType)}</th><td className="pe-4">{t.eligible}</td><td className="pe-4">{t.shown}</td><td>{t.submitted}</td></tr>)}</tbody>
                 </table>
               </div>
             </>
@@ -189,7 +189,7 @@ function Entry({ r, action }: { r: AdminExperience; action: ReactNode }) {
         <Badge>{typeLabel(r.accountType)}</Badge>
         {r.status === 'reviewed' && <Badge tone="low">Reviewed</Badge>}
         <span className="text-ink-faint wrap-anywhere">{r.email ?? 'Deleted account'} · {when(r.createdAtIso)}</span>
-        <span className="ml-auto">{action}</span>
+        <span className="ms-auto">{action}</span>
       </div>
       {words.filter(([, v]) => v).map(([k, v]) => <div key={k} className="mt-2"><p className="text-ink-muted">{k}</p><p className="text-ink whitespace-pre-line wrap-anywhere">{v}</p></div>)}
       {answered.length > 0 && (

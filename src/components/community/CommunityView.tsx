@@ -1,3 +1,4 @@
+import { dateLocale } from '../../i18n';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { clearReportDraft, peekReportDraft, REPORT_DRAFT_EVENT } from '../../lib/reportDraft';
 import { CommunityApiError, communityApi, type NewReport } from '../../lib/communityApi';
@@ -210,7 +211,7 @@ function ReportForm({ onDone }: { onDone: () => void }) {
               accept="image/png,image/jpeg,image/webp"
               multiple
               onChange={(e) => pickFiles(e.target.files)}
-              className="block w-full text-[13px] text-ink-muted file:mr-3 file:rounded-full file:border-0 file:bg-sunken file:px-4 file:py-2 file:text-ink"
+              className="block w-full text-[13px] text-ink-muted file:me-3 file:rounded-full file:border-0 file:bg-sunken file:px-4 file:py-2 file:text-ink"
             />
             {files.length > 0 && <p className="text-xs text-ink-faint">{files.map((f) => f.name).join(', ')}</p>}
           </Field>
@@ -238,7 +239,7 @@ function ReportForm({ onDone }: { onDone: () => void }) {
       </Card>
       <Card>
         <div className="text-[11px] font-semibold tracking-wider text-ink-faint uppercase mb-3">How reports are used</div>
-        <ol className="space-y-3 text-[13px] list-decimal pl-4">
+        <ol className="space-y-3 text-[13px] list-decimal ps-4">
           <li><span className="font-medium text-ink">A moderator reviews it.</span> <span className="text-ink-muted">Nothing is published or used until then.</span></li>
           <li><span className="font-medium text-ink">Reports are grouped.</span> <span className="text-ink-muted">When several people report the same thing, it moves up the review queue.</span></li>
           <li><span className="font-medium text-ink">Confirmed scams warn others.</span> <span className="text-ink-muted">Links, numbers and emails a moderator confirms are flagged when anyone checks them in ChekueIT.</span></li>
@@ -280,7 +281,7 @@ function MyReports() {
           <p className="text-[13px] text-ink mt-2 wrap-anywhere">{r.description}</p>
           {r.moderatorNote && <Notice tone={r.status === 'needs_info' ? 'elevated' : 'neutral'} className="mt-3">Moderator: {r.moderatorNote}</Notice>}
           <p className="text-xs text-ink-faint mt-3">
-            {new Date(r.createdAtIso).toLocaleString()} · {r.visibility === 'public' ? 'Public if approved' : 'Private'}
+            {new Date(r.createdAtIso).toLocaleString(dateLocale())} · {r.visibility === 'public' ? 'Public if approved' : 'Private'}
             {r.evidenceFiles > 0 && ` · ${r.evidenceFiles} screenshot(s)`}
             {r.indicatorStatus && ` · ${INDICATOR_STATUS_LABEL[r.indicatorStatus] ?? r.indicatorStatus}${r.reporters && r.reporters > 1 ? ` (${r.reporters} reporters)` : ''}`}
           </p>
@@ -398,7 +399,7 @@ function Dashboard({ onReport }: { onReport: () => void }) {
             {data.recent.map((r, i) => (
               <li key={i} className="text-[13px]">
                 <span className={cx('font-medium text-ink')}>{REPORT_CATEGORY_LABEL[r.category] ?? r.category}</span>
-                {r.atIso && <span className="text-ink-faint"> · {new Date(r.atIso).toLocaleDateString()}</span>}
+                {r.atIso && <span className="text-ink-faint"> · {new Date(r.atIso).toLocaleDateString(dateLocale())}</span>}
                 <p className="text-ink-muted wrap-anywhere">{r.summary}</p>
               </li>
             ))}
