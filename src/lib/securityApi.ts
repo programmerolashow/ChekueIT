@@ -1,6 +1,6 @@
 /** Client for Network & device security (/api/data/security). */
 import { parseWifi } from '../server/qrPayload';
-import type { DeviceInput, SecurityAssessment, SecurityOverview, SecuritySummary, WifiInput } from '../shared/networkSecurity';
+import type { AssessmentChange, DeviceInput, SecurityAssessment, SecurityOverview, SecuritySummary, WifiInput } from '../shared/networkSecurity';
 import { getAuthToken } from './auth';
 import { extractQrFromImageFile } from './clientMedia';
 
@@ -17,13 +17,16 @@ async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T>
   return data;
 }
 
+export interface SecurityResult { assessment: SecurityAssessment; change: AssessmentChange | null }
+
 export const securityApi = {
   overview: async () => (await call<{ overview: SecurityOverview }>('/overview')).overview,
   list: async () => (await call<{ assessments: SecuritySummary[] }>('/assessments')).assessments,
-  get: async (id: string) => (await call<{ assessment: SecurityAssessment }>(`/assessments/${encodeURIComponent(id)}`)).assessment,
+  get: (id: string) => call<SecurityResult>(`/assessments/${encodeURIComponent(id)}`),
   remove: (id: string) => call<{ ok: true }>(`/assessments/${encodeURIComponent(id)}`, 'DELETE'),
-  wifi: async (input: WifiInput) => (await call<{ assessment: SecurityAssessment }>('/wifi', 'POST', input)).assessment,
-  device: async (input: DeviceInput) => (await call<{ assessment: SecurityAssessment }>('/device', 'POST', input)).assessment,
+  wifi: (input: WifiInput) => call<SecurityResult>('/wifi', 'POST', input),
+  device: (input: DeviceInput) => call<SecurityResult>('/device', 'POST', input),
+  reminders: (on: boolean) => call<{ ok: true }>('/reminders', 'PUT', { on }),
 };
 
 /** What the browser knows about the connection. Only some Android browsers report a type. */

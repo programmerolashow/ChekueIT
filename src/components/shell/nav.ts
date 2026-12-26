@@ -42,7 +42,7 @@ export const NAV: Record<NavPage, NavItem> = {
   identity: { id: 'identity', label: 'Check an identity', short: 'Identity', description: 'Is this website, email or sender who they claim to be?', Icon: UserCheck },
   community: { id: 'community', label: 'Community reports', short: 'Community', description: 'Report scams and see what others report', Icon: Users },
   extension: { id: 'extension', label: 'Browser Guard', short: 'Guard', description: 'Chrome extension that warns before confirmed scam links', Icon: ShieldCheck },
-  security: { id: 'security', label: 'Network & devices', short: 'Security', description: 'Check a Wi-Fi network and how exposed your device is', Icon: Wifi, requires: 'verify' },
+  security: { id: 'security', label: 'Network & devices', short: 'Security', description: 'Wi-Fi, device, DNS, app privacy and Bluetooth', Icon: Wifi, requires: 'verify' },
   agreements: { id: 'agreements', label: 'Agreements', short: 'Agreement', description: 'Terms, privacy policies and contracts in plain English', Icon: Agreement, requires: 'verify' },
   history: { id: 'history', label: 'History', short: 'History', description: 'Your past checks', Icon: ClipboardList },
   reports: { id: 'reports', label: 'Results', short: 'Result', description: 'Full details of one check', Icon: FileText },

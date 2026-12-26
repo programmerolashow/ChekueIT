@@ -1,8 +1,8 @@
 # Network & device security
 
-Page: `#/security`. Phase 1 was built on 2026-12-26.
+Page: `#/security`. Phase 1, and the parts of Phases 2 to 4 that a website can do, were built on 2026-12-26.
 
-ChekueIT is a web app. A browser cannot read the Wi-Fi name, its encryption, nearby networks, other devices, DNS settings, Bluetooth pairings or app permissions, and it cannot change settings. So Phase 1 asks the person what they see, weighs it, and says where every finding came from. It never shows a simulated scan.
+ChekueIT is a web app. A browser cannot read the Wi-Fi name, its encryption, nearby networks, other devices, DNS settings, Bluetooth pairings or app permissions, and it cannot change settings. So ChekueIT asks the person what they see, weighs it, and says where every finding came from. It never shows a simulated scan.
 
 ## What works now
 
@@ -11,14 +11,16 @@ ChekueIT is a web app. A browser cannot read the Wi-Fi name, its encryption, nea
 | Security centre | `#/security` | Score from finished checks, and the state of each area |
 | Check Wi-Fi | `#/security/wifi` | Protection type, name comparison, copied-hotspot signs, sign-in page requests |
 | Public Wi-Fi | `#/security/public-wifi` | Steps before, during and after, and what ChekueIT can and cannot do |
-| Device check | `#/security/device` | Exposure questions with steps for Android, iPhone, Windows and Mac |
+| Device check | `#/security/device/<exposure, dns, privacy or bluetooth>` | Four self-checks with steps for Android, iPhone, Windows and Mac. DNS also lists two services that block known harmful sites |
 | History | `#/security/history` | Past checks, full reports, delete |
 
-Sentry explains Wi-Fi risks and says it cannot see the network. Reading saved checks is Phase 4.
+- **Changes:** a report is compared with the check before it of the same kind and the same network or device. An earlier warning whose question was skipped is not called gone.
+- **Reminder:** off unless the person turns it on. One in-app notification a month when a check is about 28 days old. Nothing is watched in between.
+- **Sentry:** answers "What should I fix first in my security checks?" from saved checks (`savedSecurityFor`). It gets warning titles, never network names. It still says it cannot see the network. Reading saved checks is free.
 
 ## How the risk is worked out
 
-`src/server/security/assess.ts`, deterministic, no AI.
+`src/server/security/assess.ts` with the questions in `src/shared/securityChecklists.ts`. Deterministic, no AI.
 
 - Each finding has a weight from 0 to 100. Risk = 1 − the product of (1 − weight).
 - 0–24 low, 25–54 moderate, 55–79 high, 80–100 critical. The weights are our judgement, not measured data.
@@ -31,7 +33,7 @@ Sentry explains Wi-Fi risks and says it cannot see the network. Reading saved ch
 
 ## Data and privacy
 
-Table `security_assessments` (migration `0032`): one row per check with its report.
+Table `security_assessments` (migrations `0032` and `0033`): one row per check with its report.
 
 - A Wi-Fi password is never asked for. When a QR photo is used, it is read on the device and the password is dropped there.
 - Only the domain of a sign-in page is kept, not the full address.
@@ -41,7 +43,7 @@ The brief also lists trusted networks, trusted devices and preferences. No table
 
 ## API
 
-All need a signed-in user. `/api/data/security`: `GET /overview`, `GET /assessments`, `GET /assessments/:id`, `DELETE /assessments/:id`, `POST /wifi`, `POST /device`.
+All need a signed-in user. `/api/data/security`: `GET /overview`, `GET /assessments`, `GET /assessments/:id`, `DELETE /assessments/:id`, `POST /wifi`, `POST /device` (`kind`: `device_exposure`, `dns`, `privacy` or `bluetooth`), `PUT /reminders`.
 Rate limits: 35 checks a minute per IP address and 50 saved a day per person. Checks are free, because no paid service is called.
 
 ## What needs a native app or a provider
@@ -60,13 +62,18 @@ This table is from general platform knowledge. Check the current Android, Apple 
 
 The apps would send the same facts to the same assessment service, with "Measured" as the source.
 
-## Next phases
+## Status of the phases
 
-- **Phase 2:** DNS security (choose a provider), device privacy and Bluetooth guides on the web, device discovery in a native app.
-- **Phase 3:** Android app, VPN, monitoring.
-- **Phase 4:** Sentry reads the person's saved checks and gives advice from them.
+| Phase | Built | Not built, and why |
+|---|---|---|
+| 1 | Wi-Fi check, public Wi-Fi guide, device check, Security centre | |
+| 2 | DNS, app privacy and Bluetooth self-checks | Device discovery: a browser cannot scan a network |
+| 3 | Reminder to check again | Android app, continuous monitoring, VPN |
+| 4 | Sentry advice from saved checks, changes since the last check | |
 
-Decisions needed first: whether to build an Android app, which DNS provider, and whether a VPN is worth its running cost.
+**Android app.** The build computer has the Android SDK but no Java or Gradle, so an app could not be built or tested. Order when it starts: install both, sign in with the same device-link flow as Browser Guard, read the current Wi-Fi's name and protection, list nearby networks, find devices on the person's own network, then send those facts to `POST /wifi` as "Measured".
+
+**VPN.** Needs servers in several countries, a monthly running cost, abuse handling and a privacy policy of its own. Recommendation: do not build one now. The advice already in the app covers when a VPN helps.
 
 ## Tests
 

@@ -1,5 +1,6 @@
 import { sectionHref } from '../../lib/router';
-import type { AreaStatus, EvidenceSource, RiskLevel, SecurityAssessment, SecurityFinding } from '../../shared/networkSecurity';
+import { checklistOf } from '../../shared/securityChecklists';
+import type { AreaStatus, AssessmentChange, EvidenceSource, RiskLevel, SecurityAssessment, SecurityFinding } from '../../shared/networkSecurity';
 import { AlertTriangle, CheckCircle2, HelpCircle, InfoCircle } from '../ui/icons';
 import { Badge, Button, Card, CardHeader, cx, Notice, type Tone } from '../ui/primitives';
 
@@ -18,9 +19,9 @@ const DOT: Record<SecurityFinding['severity'], string> = { positive: 'bg-risk-lo
 const SEVERITY: Record<SecurityFinding['severity'], string> = { positive: 'Good', info: 'Note', warning: 'Warning', danger: 'Serious warning' };
 
 export const when = (iso: string) => new Date(iso).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
-export const kindLabel = (k: SecurityAssessment['kind']) => (k === 'wifi' ? 'Wi-Fi check' : 'Device check');
+export const kindLabel = (k: SecurityAssessment['kind']) => (k === 'wifi' ? 'Wi-Fi check' : `${checklistOf(k).label} check`);
 
-export function AssessmentReport({ report: r, onAgain }: { report: SecurityAssessment; onAgain: () => void }) {
+export function AssessmentReport({ report: r, change, onAgain }: { report: SecurityAssessment; change: AssessmentChange | null; onAgain: () => void }) {
   return (
     <div className="space-y-4 min-w-0">
       <Card>
@@ -36,6 +37,23 @@ export function AssessmentReport({ report: r, onAgain }: { report: SecurityAsses
           {r.score === null ? 'No risk score: there was too little information.' : `Risk score ${r.score} out of 100. Higher means more risk.`}
         </p>
       </Card>
+
+      {change && (
+        <Card>
+          <CardHeader title={`Since your check on ${when(change.previousAtIso)}`} />
+          <p className="mt-2 text-[13px] text-ink">
+            {change.previousScore === null || r.score === null
+              ? 'The risk scores cannot be compared, because one check did not have enough information.'
+              : change.previousScore === r.score ? `The risk score is still ${r.score}.` : `The risk score went ${r.score > change.previousScore ? 'up' : 'down'} from ${change.previousScore} to ${r.score}.`}
+          </p>
+          {([['New warnings', change.added], ['Did not come up this time', change.gone]] as const).map(([title, items]) => items.length > 0 && (
+            <div key={title} className="mt-3">
+              <h4 className="text-[13px] font-semibold text-ink">{title}</h4>
+              <ul className="mt-1 text-[13px] text-ink-muted list-disc pl-4 space-y-1">{items.map((t) => <li key={t}>{t}</li>)}</ul>
+            </div>
+          ))}
+        </Card>
+      )}
 
       <Card>
         <CardHeader title="What to do" />
@@ -72,7 +90,7 @@ export function AssessmentReport({ report: r, onAgain }: { report: SecurityAsses
         </ul>
       </Card>
 
-      {(r.level === 'high' || r.level === 'critical') && (
+      {r.kind === 'wifi' && (r.level === 'high' || r.level === 'critical') && (
         <Notice tone="elevated" icon={AlertTriangle}>Were you tricked by a fake hotspot? <a className="underline font-medium" href={sectionHref('community')}>Report it</a> so others can be warned.</Notice>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -26,6 +26,7 @@ const TOOL_LABEL: Record<SentryToolResult['tool'], string> = {
   check_link: 'Link check',
   check_identity: 'Identity check',
   check_message: 'Message check',
+  my_security: 'Your saved checks',
 };
 
 const PAGE_LABEL: Record<NonNullable<SentryToolResult['page']>, string> = {
@@ -34,6 +35,7 @@ const PAGE_LABEL: Record<NonNullable<SentryToolResult['page']>, string> = {
   qr: 'Scan a QR code',
   documents: 'Check a document',
   community: 'Community reports',
+  security: 'Security centre',
 };
 
 type Msg = SentryMessage & { pending?: boolean; aiOff?: boolean };

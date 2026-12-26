@@ -5,7 +5,9 @@
  * finding says where it came from.
  */
 
-export type AssessmentKind = 'wifi' | 'device_exposure';
+/** The self-checks answered question by question (securityChecklists.ts). */
+export type ChecklistKind = 'device_exposure' | 'dns' | 'privacy' | 'bluetooth';
+export type AssessmentKind = 'wifi' | ChecklistKind;
 export type RiskLevel = 'low' | 'moderate' | 'high' | 'critical' | 'inconclusive';
 /** user: the person told us. measured: seen by ChekueIT. comparison: worked out from names or addresses. */
 export type EvidenceSource = 'user' | 'measured' | 'comparison';
@@ -32,6 +34,15 @@ export interface SecurityAssessment {
   actions: string[];
   limits: string[];
   createdAtIso: string;
+}
+
+/** The same check compared with the one before it: same kind, and same network or device. */
+export interface AssessmentChange {
+  previousAtIso: string;
+  previousScore: number | null;
+  /** Warnings that are new, and earlier ones that did not come up this time. */
+  added: string[];
+  gone: string[];
 }
 
 export type SecuritySummary = Pick<SecurityAssessment, 'id' | 'kind' | 'subject' | 'level' | 'score' | 'createdAtIso'>;
@@ -158,14 +169,13 @@ export const DEVICE_QUESTIONS: DeviceQuestion[] = [
   },
 ];
 
-export const questionsFor = (p: Platform) => DEVICE_QUESTIONS.filter((q) => p in q.how);
-export interface DeviceInput { platform: Platform; answers: Record<string, YesNo> }
+export interface DeviceInput { kind: ChecklistKind; platform: Platform; answers: Record<string, YesNo> }
 
 /** An assessment older than this no longer counts towards the score. */
 export const FRESH_DAYS = 30;
 export type AreaStatus = 'assessed' | 'inconclusive' | 'out_of_date' | 'active' | 'not_assessed' | 'not_available';
 export interface SecurityArea {
-  id: 'wifi' | 'device' | 'browser' | 'identity' | 'accounts' | 'privacy' | 'breaches';
+  id: AssessmentKind | 'browser' | 'identity' | 'accounts' | 'breaches';
   label: string;
   status: AreaStatus;
   /** 0-100, higher is better. Only for assessed areas. */
@@ -180,4 +190,6 @@ export interface SecurityOverview {
   scoredAreas: number;
   explanation: string;
   areas: SecurityArea[];
+  /** Monthly reminder to check again. */
+  reminders: boolean;
 }

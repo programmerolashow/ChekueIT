@@ -1,8 +1,9 @@
 /** Network & device security engine (npm run test:security). No network, no database. */
 import assert from 'node:assert/strict';
-import { assessDevice, assessWifi, parseDeviceInput, parseWifiInput, SecurityInputError } from '../src/server/security/assess.ts';
+import { assessDevice, assessWifi, compareAssessments, parseDeviceInput, parseWifiInput, SecurityInputError } from '../src/server/security/assess.ts';
 import { buildOverview } from '../src/server/security/overview.ts';
-import { sentryTurn } from '../src/server/assistant/sentry.ts';
+import { CHECKLISTS } from '../src/shared/securityChecklists.ts';
+import { sentryTurn, type SavedSecurity } from '../src/server/assistant/sentry.ts';
 
 let passed = 0;
 const t = async (name: string, fn: () => void | Promise<void>) => {
@@ -79,7 +80,7 @@ await t('device: unanswered is a gap, risky answers bring steps for that device'
 await t('centre: missing, inconclusive and old checks never change the score', () => {
   const now = Date.parse('2026-12-26T12:00:00Z');
   const a = (kind: 'wifi' | 'device_exposure', score: number | null, days = 1) => ({ id: 'x', kind, subject: 's', level: score === null ? 'inconclusive' as const : 'low' as const, score, createdAtIso: new Date(now - days * 86_400_000).toISOString() });
-  const o = (w: ReturnType<typeof a> | null, d: ReturnType<typeof a> | null, g: string | null = null) => buildOverview({ wifi: w, device: d, guardLastUsedIso: g }, now);
+  const o = (w: ReturnType<typeof a> | null, d: ReturnType<typeof a> | null, g: string | null = null) => buildOverview({ latest: [w, d].filter((x) => x !== null), guardLastUsedIso: g }, now);
   assert.equal(o(null, null).score, null);
   assert.equal(o(a('wifi', 10), null).score, null, 'one area is not an overall score');
   assert.equal(o(a('wifi', 10), a('device_exposure', 30)).score, 80);
@@ -87,6 +88,38 @@ await t('centre: missing, inconclusive and old checks never change the score', (
   assert.equal(o(a('wifi', 10, 31), a('device_exposure', 30)).areas[0].status, 'out_of_date');
   assert.equal(o(a('wifi', 10), a('device_exposure', 30), new Date(now).toISOString()).score, 80, 'Browser Guard is shown, not scored');
   assert.equal(o(null, null).areas.find((x) => x.id === 'breaches')!.status, 'not_available');
+});
+await t('every checklist: unanswered is inconclusive, all safe answers are low, every step exists', () => {
+  for (const c of CHECKLISTS) for (const platform of ['android', 'ios', 'windows', 'mac'] as const) {
+    const qs = c.questions.filter((q) => platform in q.how);
+    assert.ok(qs.length >= 3, `${c.kind} ${platform}`);
+    const run = (answers: Record<string, string>) => assessDevice(parseDeviceInput({ kind: c.kind, platform, answers }));
+    assert.equal(run({}).score, null);
+    assert.deepEqual([run(Object.fromEntries(qs.map((q) => [q.id, q.good]))).score, run({}).kind], [0, c.kind]);
+    const bad = run(Object.fromEntries(qs.map((q) => [q.id, q.good === 'yes' ? 'no' : 'yes'])));
+    assert.ok(bad.score! >= 55 && bad.actions.length === qs.length);
+  }
+  assert.throws(() => parseDeviceInput({ kind: 'nope', platform: 'ios' }), SecurityInputError);
+});
+await t('changes: a skipped question is never called gone', () => {
+  const run = (answers: Record<string, string>) => assessDevice(parseDeviceInput({ kind: 'dns', platform: 'android', answers }));
+  const before = { ...run({ changed: 'yes', router: 'no' }), createdAtIso: '2026-12-01T00:00:00.000Z' };
+  const c = compareAssessments(run({ router: 'yes', redirects: 'yes' }), before);
+  assert.deepEqual([c.added.length, c.gone.length], [1, 1]);
+  assert.match(c.gone[0], /router/);
+});
+await t('Sentry reviews saved checks only for the signed-in person, and never calls them a scan', async () => {
+  delete process.env.GEMINI_API_KEY;
+  const no = async () => { throw new Error('not expected'); };
+  const saved = { score: 60, notChecked: ['DNS'], checks: [{ label: 'Wi-Fi and network', status: 'assessed', level: 'high', checkedOn: '2026-12-26', riskScore: 60, warnings: ['Open network'], actions: ['Use mobile data.'], added: ['Open network'], gone: [] }] };
+  const ask = (message: string, mySecurity?: () => Promise<SavedSecurity>) => sentryTurn({ message, history: [], tools: { checkLink: no, checkIdentity: no, mySecurity } });
+  const out = await ask('What should I fix first in my security checks?', async () => saved);
+  assert.equal(out.toolResults[0].tool, 'my_security');
+  assert.match(out.reply, /60 out of 100[^]*not a new scan[^]*Open network[^]*Use mobile data/);
+  assert.equal((await ask('What should I fix first in my security checks?')).toolResults.length, 0);
+  assert.equal((await ask('Is this public Wi-Fi safe?', no)).toolResults.length, 0);
+  const none = await ask('What is my security score?', async () => ({ score: null, checks: [], notChecked: [] }));
+  assert.match(none.reply, /No security checks yet/);
 });
 await t('Sentry without AI: no invented Wi-Fi result', async () => {
   delete process.env.GEMINI_API_KEY;

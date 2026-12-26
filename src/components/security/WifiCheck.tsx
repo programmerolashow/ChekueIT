@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { connectionType, readWifiCode, securityApi } from '../../lib/securityApi';
-import { PLACES, PORTAL_REQUESTS, SIMILAR_NAMES, WIFI_SECURITY, YES_NO, type SecurityAssessment, type WifiInput } from '../../shared/networkSecurity';
+import { connectionType, readWifiCode, securityApi, type SecurityResult } from '../../lib/securityApi';
+import { PLACES, PORTAL_REQUESTS, SIMILAR_NAMES, WIFI_SECURITY, YES_NO, type WifiInput } from '../../shared/networkSecurity';
 import { AlertTriangle, QrCode, Wifi } from '../ui/icons';
 import { Button, Card, CardHeader, Field, Input, Notice, Select } from '../ui/primitives';
 
@@ -9,7 +9,7 @@ const EMPTY: WifiInput = {
   portalRequests: [], portalUrl: '', certificateWarning: 'unsure', connectedNow: false, connectionType: '',
 };
 
-export function WifiCheck({ onDone }: { onDone: (a: SecurityAssessment) => void }) {
+export function WifiCheck({ onDone }: { onDone: (r: SecurityResult) => void }) {
   const [f, setF] = useState<WifiInput>(EMPTY);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

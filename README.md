@@ -123,7 +123,7 @@ Organisations teach ChekueIT how to recognise their own documents, such as recei
 
 ### Network & device security (`#/security`)
 
-Checks a Wi-Fi network for warning signs (weak protection, copied hotspot names, sign-in pages that ask for too much) and how exposed a device is on a shared network. The Security centre turns finished checks into a score. A browser cannot scan Wi-Fi or read settings, so results rest on the person's answers and every finding says where it came from. Details and the plan for later phases: `docs/network-device-security.md`.
+Checks a Wi-Fi network for warning signs (weak protection, copied hotspot names, sign-in pages that ask for too much) and self-checks for device exposure, DNS, app privacy and Bluetooth. The Security centre turns finished checks into a score, reports show what changed since the last check, a monthly reminder is optional, and Sentry can advise from saved checks. A browser cannot scan Wi-Fi or read settings, so results rest on the person's answers and every finding says where it came from. Details and the plan for later phases: `docs/network-device-security.md`.
 
 ### Notifications
 
@@ -357,6 +357,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0030_experience_feedback.sql` | Star ratings, feedback answers and "Was this result helpful?" |
 | `0031_feedback_engagement.sql` | When to ask for feedback: features used, reminders, answers |
 | `0032_security_assessments.sql` | Wi-Fi and device checks |
+| `0033_security_checklists_reminders.sql` | DNS, app privacy and Bluetooth checks; reminder to check again |
 
 ---
 

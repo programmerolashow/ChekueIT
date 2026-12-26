@@ -6,7 +6,8 @@
  *   GET    /api/data/security/assessments/:id   one full report
  *   DELETE /api/data/security/assessments/:id   delete one of mine
  *   POST   /api/data/security/wifi              assess a Wi-Fi network
- *   POST   /api/data/security/device            assess device exposure
+ *   POST   /api/data/security/device            a self-check: device exposure, DNS, app privacy or Bluetooth
+ *   PUT    /api/data/security/reminders         turn the monthly reminder on or off
  *
  * Not metered: nothing here calls a paid service. The API and analysis rate
  * limits apply (index.ts), plus a daily cap on saved assessments.
@@ -16,30 +17,17 @@ import { Hono, type Context } from 'hono';
 import { db } from '../server/db.ts';
 import { recordFeature } from '../server/feedbackEngagement.ts';
 import { assessDevice, assessWifi, parseDeviceInput, parseWifiInput, SecurityInputError, type AssessmentResult } from '../server/security/assess.ts';
-import { buildOverview } from '../server/security/overview.ts';
-import type { AssessmentKind, RiskLevel, SecurityAssessment, SecuritySummary } from '../shared/networkSecurity.ts';
+import { loadChange, loadOverview, summaryOut } from '../server/security/store.ts';
+import type { SecurityAssessment } from '../shared/networkSecurity.ts';
 import { optionalAuth, requireFeature, requireUser, type DataEnv } from './dataRoutes.ts';
 
 const PER_DAY = 50;
 const iso = (v: unknown) => new Date(v as string).toISOString();
-const summaryOut = (r: Record<string, unknown>): SecuritySummary => ({
-  id: String(r.id), kind: r.kind as AssessmentKind, subject: String(r.subject), level: r.level as RiskLevel,
-  score: r.risk_score === null ? null : Number(r.risk_score), createdAtIso: iso(r.created_at),
-});
 
 export const securityData = new Hono<DataEnv>();
 securityData.use('*', optionalAuth, requireUser, requireFeature('verify'));
 
-securityData.get('/overview', async (c) => {
-  const me = c.get('caller')!;
-  const sql = db();
-  const [latest, [guard]] = await Promise.all([
-    sql`SELECT DISTINCT ON (kind) id, kind, subject, level, risk_score, created_at FROM security_assessments WHERE user_id = ${me.uid} ORDER BY kind, created_at DESC`,
-    sql`SELECT max(last_used_at) AS at FROM extension_devices WHERE user_id = ${me.uid} AND revoked_at IS NULL`,
-  ]);
-  const of = (k: AssessmentKind) => { const r = latest.find((x) => x.kind === k); return r ? summaryOut(r) : null; };
-  return c.json({ overview: buildOverview({ wifi: of('wifi'), device: of('device_exposure'), guardLastUsedIso: guard?.at ? iso(guard.at) : null }) });
-});
+securityData.get('/overview', async (c) => c.json({ overview: await loadOverview(c.get('caller')!.uid) }));
 
 securityData.get('/assessments', async (c) => {
   const rows = await db()`SELECT id, kind, subject, level, risk_score, created_at FROM security_assessments WHERE user_id = ${c.get('caller')!.uid} ORDER BY created_at DESC LIMIT 100`;
@@ -49,12 +37,20 @@ securityData.get('/assessments', async (c) => {
 securityData.get('/assessments/:id', async (c) => {
   const [r] = await db()`SELECT * FROM security_assessments WHERE id = ${c.req.param('id')} AND user_id = ${c.get('caller')!.uid}`;
   if (!r) return c.json({ error: 'Assessment not found.' }, 404);
-  return c.json({ assessment: { ...(r.report as AssessmentResult), ...summaryOut(r) } satisfies SecurityAssessment });
+  const assessment = { ...(r.report as AssessmentResult), ...summaryOut(r) } satisfies SecurityAssessment;
+  return c.json({ assessment, change: await loadChange(c.get('caller')!.uid, assessment) });
 });
 
 securityData.delete('/assessments/:id', async (c) => {
   const rows = await db()`DELETE FROM security_assessments WHERE id = ${c.req.param('id')} AND user_id = ${c.get('caller')!.uid} RETURNING id`;
   return rows.length ? c.json({ ok: true }) : c.json({ error: 'Assessment not found.' }, 404);
+});
+
+securityData.put('/reminders', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { on?: unknown } | null;
+  if (typeof body?.on !== 'boolean') return c.json({ error: 'Choose on or off.' }, 400);
+  await db()`UPDATE app_users SET security_reminders = ${body.on}, updated_at = now() WHERE id = ${c.get('caller')!.uid}`;
+  return c.json({ ok: true });
 });
 
 async function run(c: Context<DataEnv>, assess: (body: Record<string, unknown> | null) => AssessmentResult) {
@@ -75,7 +71,8 @@ async function run(c: Context<DataEnv>, assess: (body: Record<string, unknown> |
     VALUES (${id}, ${me.uid}, ${result.kind}, ${result.subject}, ${result.level}, ${result.score}, ${JSON.stringify(result)}::jsonb)
     RETURNING created_at`;
   await recordFeature(me.uid, 'security_check').catch((e) => console.error('[feedback] could not note usage:', e));
-  return c.json({ assessment: { ...result, id, createdAtIso: iso(r.created_at) } satisfies SecurityAssessment });
+  const assessment = { ...result, id, createdAtIso: iso(r.created_at) } satisfies SecurityAssessment;
+  return c.json({ assessment, change: await loadChange(me.uid, assessment) });
 }
 
 securityData.post('/wifi', (c) => run(c, (b) => {

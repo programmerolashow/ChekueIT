@@ -31,6 +31,7 @@ import { orgApplicationData } from './orgApplicationRoutes.ts';
 import { developerData } from './developerRoutes.ts';
 import { issuersPublic } from './issuerPublicRoutes.ts';
 import { securityData } from './securityRoutes.ts';
+import { savedSecurityFor } from '../server/security/store.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
@@ -444,6 +445,8 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
         checkLink: (target) =>
           metered(qrPayload && target === qrPayload ? 'qr' : 'url', async () =>
             signReport(await analyzeUrl({ rawInput: target.slice(0, 4096), minProvidersForSafe: settings.intel_min_providers_for_safe, disabledProviders: settings.providers_disabled }))),
+        // Reads saved results only, so it is not metered.
+        ...(persist ? { mySecurity: () => savedSecurityFor(u!.uid) } : {}),
         checkIdentity: (input) =>
           metered('url', () => checkIdentity({ ...input, message: input.message?.slice(0, 4000), disabledProviders: settings.providers_disabled })),
       },

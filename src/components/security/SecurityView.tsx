@@ -1,8 +1,9 @@
 /** Network & device security. Each section has its own address: #/security/<tab>, #/security/report/<id>. */
 import { useCallback, useEffect, useState } from 'react';
 import { useSection } from '../../lib/router';
-import { securityApi } from '../../lib/securityApi';
-import type { SecurityArea, SecurityAssessment, SecurityOverview, SecuritySummary } from '../../shared/networkSecurity';
+import { securityApi, type SecurityResult } from '../../lib/securityApi';
+import { CHECKLISTS, checklistOf } from '../../shared/securityChecklists';
+import type { AssessmentKind, SecurityArea, SecurityOverview, SecuritySummary } from '../../shared/networkSecurity';
 import type { NavPage } from '../DashboardView';
 import { AlertCircle, ArrowLeft, ChevronRight, History, LayoutDashboard, ShieldCheck, Smartphone, Trash2, Wifi, type IconComponent } from '../ui/icons';
 import { Badge, Button, Card, CardHeader, ConfirmDialog, EmptyState, IconButton, Notice, PageHeader, SegmentedControl, Skeleton } from '../ui/primitives';
@@ -40,19 +41,21 @@ const Gate = ({ error, onRetry }: { error: string | null; onRetry: () => void })
 export function SecurityView({ onNavigate }: { onNavigate: (p: NavPage) => void }) {
   const [segments, open] = useSection('security');
   /** A check just finished, so its report opens without loading it again. */
-  const [fresh, setFresh] = useState<SecurityAssessment | null>(null);
+  const [fresh, setFresh] = useState<SecurityResult | null>(null);
   const reportId = segments[0] === 'report' ? segments[1] : undefined;
   const tab: Tab = reportId ? 'history' : TABS.find((t) => t.value === segments[0])?.value ?? 'overview';
-  const done = (a: SecurityAssessment) => { setFresh(a); open('report', a.id); };
+  const done = (r: SecurityResult) => { setFresh(r); open('report', r.assessment.id); };
+  const checklist = CHECKLISTS.find((c) => c.slug === segments[1]) ?? CHECKLISTS[0];
+  const start = (k: AssessmentKind) => (k === 'wifi' ? open('wifi') : open('device', checklistOf(k).slug));
 
   return (
     <div className="space-y-5">
       <PageHeader title="Network & device security" description="Understand the risk of a Wi-Fi network and how exposed your device is on it." />
       <SegmentedControl<Tab> label="Security sections" value={tab} onChange={(t) => open(t)} options={TABS} />
       {reportId ? (
-        <Report key={reportId} id={reportId} fresh={fresh?.id === reportId ? fresh : null} onBack={() => open('history')} onAgain={(k) => open(k === 'wifi' ? 'wifi' : 'device')} />
+        <Report key={reportId} id={reportId} fresh={fresh?.assessment.id === reportId ? fresh : null} onBack={() => open('history')} onAgain={start} />
       ) : tab === 'overview' ? (
-        <Centre onOpen={(t) => open(t)} onReport={(id) => open('report', id)} onGuard={() => onNavigate('extension')} />
+        <Centre onStart={start} onReport={(id) => open('report', id)} onGuard={() => onNavigate('extension')} />
       ) : tab === 'wifi' ? (
         <WifiCheck onDone={done} />
       ) : tab === 'public-wifi' ? (
@@ -64,7 +67,14 @@ export function SecurityView({ onNavigate }: { onNavigate: (p: NavPage) => void 
           </div>
         </>
       ) : tab === 'device' ? (
-        <DeviceCheck onDone={done} />
+        <>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Choose a check">
+            {CHECKLISTS.map((c) => (
+              <Button key={c.kind} size="sm" variant={c.kind === checklist.kind ? 'primary' : undefined} aria-pressed={c.kind === checklist.kind} onClick={() => open('device', c.slug)}>{c.label}</Button>
+            ))}
+          </div>
+          <DeviceCheck key={checklist.kind} checklist={checklist} onDone={done} />
+        </>
       ) : (
         <HistoryList onReport={(id) => open('report', id)} onStart={() => open('wifi')} />
       )}
@@ -72,26 +82,38 @@ export function SecurityView({ onNavigate }: { onNavigate: (p: NavPage) => void 
   );
 }
 
-function Report({ id, fresh, onBack, onAgain }: { id: string; fresh: SecurityAssessment | null; onBack: () => void; onAgain: (k: SecurityAssessment['kind']) => void }) {
+function Report({ id, fresh, onBack, onAgain }: { id: string; fresh: SecurityResult | null; onBack: () => void; onAgain: (k: AssessmentKind) => void }) {
   const load = useCallback(() => (fresh ? Promise.resolve(fresh) : securityApi.get(id)), [id, fresh]);
   const { data, error, retry } = useLoad(load);
   return (
     <div className="space-y-4">
       <Button size="sm" variant="ghost" icon={ArrowLeft} onClick={onBack}>All checks</Button>
-      {data ? <AssessmentReport report={data} onAgain={() => onAgain(data.kind)} /> : <Gate error={error} onRetry={retry} />}
+      {data ? <AssessmentReport report={data.assessment} change={data.change} onAgain={() => onAgain(data.assessment.kind)} /> : <Gate error={error} onRetry={retry} />}
     </div>
   );
 }
 
-function Centre({ onOpen, onReport, onGuard }: { onOpen: (t: Tab) => void; onReport: (id: string) => void; onGuard: () => void }) {
-  const { data, error, retry } = useLoad<SecurityOverview>(securityApi.overview);
+function Centre({ onStart, onReport, onGuard }: { onStart: (k: AssessmentKind) => void; onReport: (id: string) => void; onGuard: () => void }) {
+  const { data, setData, error, retry } = useLoad<SecurityOverview>(securityApi.overview);
+  const [problem, setProblem] = useState<string | null>(null);
+  const remind = async (on: boolean) => {
+    setProblem(null);
+    setData((cur) => cur && { ...cur, reminders: on });
+    try {
+      await securityApi.reminders(on);
+    } catch (e) {
+      setData((cur) => cur && { ...cur, reminders: !on });
+      setProblem(message(e));
+    }
+  };
   if (!data) return <Gate error={error} onRetry={retry} />;
   const action = (a: SecurityArea) => {
-    if (a.id === 'wifi' || a.id === 'device') {
+    if (a.id === 'wifi' || a.id === 'device_exposure' || a.id === 'dns' || a.id === 'privacy' || a.id === 'bluetooth') {
+      const kind = a.id;
       return (
         <div className="flex gap-1 shrink-0">
           {a.assessment && <Button size="sm" variant="ghost" onClick={() => onReport(a.assessment!.id)}>View</Button>}
-          <Button size="sm" onClick={() => onOpen(a.id as 'wifi' | 'device')}>{a.assessment ? 'Check again' : 'Check'}</Button>
+          <Button size="sm" onClick={() => onStart(kind)}>{a.assessment ? 'Check again' : 'Check'}</Button>
         </div>
       );
     }
@@ -123,6 +145,16 @@ function Centre({ onOpen, onReport, onGuard }: { onOpen: (t: Tab) => void; onRep
             </li>
           ))}
         </ul>
+      </Card>
+      <Card>
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input type="checkbox" className="size-4 mt-0.5 accent-brand shrink-0" checked={data.reminders} onChange={(e) => void remind(e.target.checked)} />
+          <span>
+            <span className="block text-sm font-medium text-ink">Remind me to check again</span>
+            <span className="block text-xs text-ink-muted leading-5">One notification a month in ChekueIT when a check is about to go out of date. ChekueIT does not watch your network or device in between.</span>
+          </span>
+        </label>
+        {problem && <Notice tone="critical" icon={AlertCircle} className="mt-3">{problem}</Notice>}
       </Card>
     </div>
   );

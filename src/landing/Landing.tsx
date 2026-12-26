@@ -1187,7 +1187,7 @@ const CAPABILITIES: Array<{ Icon: IconComponent; title: string; body: string; is
   { Icon: QrCode, title: 'QR codes', body: 'Scan with your camera, or upload a photo or PDF. See what’s inside first, including NQR payment details and Wi-Fi codes.' },
   { Icon: FileCheck2, title: 'Documents', body: 'Certificates, IDs, letters, receipts and invoices are examined for signs of editing and details that don’t add up.' },
   { Icon: ShieldAlert, title: 'Identity and impersonation', body: 'Is that email, website or “bank officer” really who they say? ChekueIT compares them with official domains and spots look-alikes.', isNew: true },
-  { Icon: Wifi, title: 'Wi-Fi and device safety', body: 'Answer a few questions about a Wi-Fi network or your device. See the warning signs, a clear risk level and what to change.', isNew: true },
+  { Icon: Wifi, title: 'Wi-Fi and device safety', body: 'Answer a few questions about a Wi-Fi network, your device, DNS, app privacy or Bluetooth. See the warning signs, a clear risk level and what to change.', isNew: true },
   { Icon: Users, title: 'Community scam reports', body: 'Report a scam you came across and see what others are reporting. A moderator confirms each one before it is used to warn people.', isNew: true },
   { Icon: ShieldCheck, title: 'Browser Guard for Chrome', body: 'A Chrome extension that stops confirmed scam sites before they load. The pages you visit stay on your device.', isNew: true },
   { Icon: Agreement, title: 'Agreements in plain English', body: 'Terms of service, privacy policies and contracts explained simply, with the clauses worth a second look.', isNew: true },

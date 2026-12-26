@@ -10,9 +10,10 @@ import { editDistance, findLookalike, KNOWN_BRANDS, skeleton } from '../identity
 import { isPrivateOrReservedIp } from '../ssrf.ts';
 import { isIP } from '../ip.ts';
 import {
-  PLACES, PLATFORMS, PORTAL_REQUESTS, questionsFor, SIMILAR_NAMES, WIFI_SECURITY, YES_NO,
-  type DeviceInput, type Platform, type RiskLevel, type SecurityAssessment, type SecurityFinding, type WifiInput,
+  PLACES, PLATFORMS, PORTAL_REQUESTS, SIMILAR_NAMES, WIFI_SECURITY, YES_NO,
+  type AssessmentChange, type DeviceInput, type RiskLevel, type SecurityAssessment, type SecurityFinding, type WifiInput,
 } from '../../shared/networkSecurity.ts';
+import { CHECKLISTS, checklistOf, questionsFor } from '../../shared/securityChecklists.ts';
 
 export type AssessmentResult = Omit<SecurityAssessment, 'id' | 'createdAtIso'>;
 export class SecurityInputError extends Error {}
@@ -48,8 +49,9 @@ export function parseWifiInput(b: Raw): WifiInput {
 export function parseDeviceInput(b: Raw): DeviceInput {
   if (!b || typeof b !== 'object' || !b.platform) throw new SecurityInputError('Choose your device first.');
   const platform = pick(b.platform, PLATFORMS, 'android', 'your device');
+  const kind = pick(b.kind, CHECKLISTS.map((c) => [c.kind, c.label] as const), 'device_exposure', 'the check');
   const given = (b.answers && typeof b.answers === 'object' ? b.answers : {}) as Record<string, unknown>;
-  return { platform, answers: Object.fromEntries(questionsFor(platform).map((q) => [q.id, pick(given[q.id], YES_NO, 'unsure', 'each question')])) };
+  return { kind, platform, answers: Object.fromEntries(questionsFor(kind, platform).map((q) => [q.id, pick(given[q.id], YES_NO, 'unsure', 'each question')])) };
 }
 
 export const riskOf = (findings: SecurityFinding[]) => Math.round(100 * (1 - findings.reduce((left, f) => left * (1 - f.weight / 100), 1)));
@@ -157,7 +159,6 @@ export function assessWifi(input: WifiInput, measured: MeasuredConnection = {}):
   for (const r of input.portalRequests) add(PORTAL_FINDING[r]);
   if (input.portalUrl) {
     const secrets = input.portalRequests.some((r) => r === 'password' || r === 'card' || r === 'codes');
-    add(null);
     const p = portalAddress(input.portalUrl, secrets);
     findings.push(...p.findings);
     gaps.push(`The sign-in page (${p.domain}) was only compared with known names. Run Check a link for a full check.`);
@@ -207,9 +208,22 @@ export function assessWifi(input: WifiInput, measured: MeasuredConnection = {}):
   };
 }
 
+const warned = (r: Pick<AssessmentResult, 'findings'>) => r.findings.filter((f) => f.severity === 'warning' || f.severity === 'danger').map((f) => f.title);
+
+/** What is different from the check before. An earlier warning whose question was skipped this time is not called gone. */
+export function compareAssessments(now: AssessmentResult, before: AssessmentResult & { createdAtIso: string }): AssessmentChange {
+  const [a, b] = [warned(now), warned(before)];
+  return {
+    previousAtIso: before.createdAtIso, previousScore: before.score,
+    added: a.filter((t) => !b.includes(t)),
+    gone: b.filter((t) => !a.includes(t) && !now.gaps.some((g) => g.endsWith(t))),
+  };
+}
+
+/** Device, DNS, app privacy and Bluetooth: one question at a time, from the person's own answers. */
 export function assessDevice(input: DeviceInput): AssessmentResult {
-  const platform = input.platform as Platform;
-  const questions = questionsFor(platform);
+  const { kind, platform } = input;
+  const questions = questionsFor(kind, platform);
   const findings: SecurityFinding[] = [];
   const gaps: string[] = [];
   const actions: Array<{ text: string; weight: number }> = [];
@@ -219,7 +233,7 @@ export function assessDevice(input: DeviceInput): AssessmentResult {
       gaps.push(`Not answered: ${q.question}`);
       continue;
     }
-    if (a === q.good) findings.push({ title: q.question, detail: `You answered ${a}. That lowers your exposure.`, severity: 'positive', source: 'user', weight: 0 });
+    if (a === q.good) findings.push({ title: q.question, detail: `You answered ${a}. That is the safer answer.`, severity: 'positive', source: 'user', weight: 0 });
     else {
       findings.push({ title: q.question, detail: `You answered ${a}. ${q.risk}`, severity: q.weight >= 35 ? 'danger' : 'warning', source: 'user', weight: q.weight });
       actions.push({ text: q.how[platform]!, weight: q.weight });
@@ -228,14 +242,14 @@ export function assessDevice(input: DeviceInput): AssessmentResult {
   const score = riskOf(findings);
   const inconclusive = score < 25 && gaps.length * 2 > questions.length;
   const warnings = findings.filter((f) => f.weight > 0);
-  gaps.push('Installed apps, open ports and app permissions were not checked. A web page cannot read them.');
+  gaps.push(checklistOf(kind).gap);
   return {
-    kind: 'device_exposure', subject: PLATFORMS.find(([v]) => v === platform)![1], level: inconclusive ? 'inconclusive' : levelOf(score), score: inconclusive ? null : score,
+    kind, subject: PLATFORMS.find(([v]) => v === platform)![1], level: inconclusive ? 'inconclusive' : levelOf(score), score: inconclusive ? null : score,
     summary: inconclusive
       ? 'Too few questions were answered to rate this device.'
       : warnings.length
-        ? `${warnings.length === 1 ? 'One setting makes' : `${warnings.length} settings make`} this device easier to reach on a shared network.`
-        : 'No exposed settings in your answers. That is not proof that the device is safe.',
+        ? `${warnings.length === 1 ? 'One answer raises' : `${warnings.length} answers raise`} the risk. Start with the first step below.`
+        : 'No warning signs in your answers. That is not proof that the device is safe.',
     findings: findings.sort((a, b) => b.weight - a.weight), gaps,
     actions: actions.length ? actions.sort((a, b) => b.weight - a.weight).map((a) => a.text) : ['Check again after a system update or when you get a new device.'],
     limits: ['ChekueIT did not read or change any setting. This result rests on your answers.', 'Menu names differ between phone makers and system versions. Search in Settings if you cannot find one.'],

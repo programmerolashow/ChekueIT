@@ -22,9 +22,18 @@ import type { IdentityReport } from '../../types/identity.ts';
 import type { UrlAnalysisReport } from '../../types/security.ts';
 import type { SentryMessage, SentryToolResult } from '../../types/assistant.ts';
 
+/** The person's own latest security checks. Built without network names or anything they typed. */
+export interface SavedSecurity {
+  score: number | null;
+  checks: Array<{ label: string; status: string; level: string; checkedOn: string; riskScore: number; warnings: string[]; actions: string[]; added: string[]; gone: string[] }>;
+  notChecked: string[];
+}
+
 export interface SentryTools {
   checkLink(target: string): Promise<UrlAnalysisReport>;
   checkIdentity(input: { website?: string; email?: string; claimedOrganization?: string; message?: string }): Promise<IdentityReport>;
+  /** Signed-in people only. */
+  mySecurity?(): Promise<SavedSecurity>;
 }
 
 export interface SentryTurnInput {
@@ -42,7 +51,7 @@ export interface SentryTurnOutput {
   usedAi: boolean;
 }
 
-type Action = 'check_link' | 'check_identity' | 'check_message' | 'answer' | 'clarify';
+type Action = 'check_link' | 'check_identity' | 'check_message' | 'review_security' | 'answer' | 'clarify';
 
 const URL_RE = /\b(?:https?:\/\/[^\s<>"']+|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|ng|net|org|xyz|top|info|online|site|link|app|io|co|me|biz|shop|live|click|support|cc|tk|ml|ga|cf|gq|gov\.ng|edu\.ng|com\.ng)(?:\/[^\s<>"']*)?)/gi;
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
@@ -57,6 +66,12 @@ export function extractTargets(text: string) {
 }
 
 const SCAM_HINT = /\b(won|winner|prize|otp|pin|bvn|nin|fee|urgent|blocked|suspended|verify|job|offer|loan|investment|transfer|send money|gift ?card|crypto|bitcoin|account)\b/i;
+
+/** A short question about the person's own saved security checks. */
+export const asksAboutOwnSecurity = (message: string) =>
+  message.trim().length < 200 &&
+  /\bmy\b[^?.!]{0,40}\b(security|score|checks?|results?|device|phone|wi-?fi|network|dns|bluetooth|privacy|permissions?)\b/i.test(message) &&
+  /\b(security|score|checks?|results?|improve|fix|first|advice|secure|safer|review|changed?|changes)\b/i.test(message);
 
 /** Deterministic routing, used when AI is unavailable and to sanity-check the model. */
 export function routeDeterministically(message: string, qrPayload?: string): { action: Action; target?: string } {
@@ -161,6 +176,30 @@ export function identityCard(tool: 'check_identity' | 'check_message', input: st
   };
 }
 
+const STATUS_TEXT: Record<string, string> = { inconclusive: 'not enough information', out_of_date: 'out of date', assessed: '' };
+
+export function securityCard(s: SavedSecurity): SentryToolResult {
+  const base = { tool: 'my_security' as const, input: 'Your saved security checks', ok: true, page: 'security' as const };
+  if (!s.checks.length) {
+    return { ...base, verdict: 'No security checks yet', tone: 'neutral', summary: 'There is nothing to review until you finish a check.', findings: [], nextSteps: ['Open Network & devices and start with Check Wi-Fi or Device check.'] };
+  }
+  const byRisk = [...s.checks].sort((a, b) => b.riskScore - a.riskScore);
+  const current = byRisk.filter((c) => c.status === 'assessed');
+  const worst = current[0]?.level;
+  return {
+    ...base,
+    verdict: s.score === null ? 'Not enough checks for a score' : `Security score ${s.score} out of 100`,
+    tone: worst === 'critical' || worst === 'high' || worst === 'moderate' || worst === 'low' ? worst : 'neutral',
+    summary: `This is from your saved checks, not a new scan.${s.notChecked.length ? ` Not checked yet: ${s.notChecked.join(', ')}.` : ''}`,
+    findings: byRisk.flatMap((c) => [
+      clip(`${c.label}, ${c.checkedOn}: ${STATUS_TEXT[c.status] || `${c.level} risk`}${c.warnings.length ? `. ${c.warnings.slice(0, 2).join('; ')}` : ''}`),
+      ...(c.added.length ? [clip(`New in ${c.label} since the check before: ${c.added.join('; ')}`)] : []),
+      ...(c.gone.length ? [clip(`Did not come up again in ${c.label}: ${c.gone.join('; ')}`)] : []),
+    ]).slice(0, 8),
+    nextSteps: [...new Set((current.length ? current : byRisk).filter((c) => c.warnings.length).flatMap((c) => c.actions.slice(0, 2)))].slice(0, 3),
+  };
+}
+
 const SYSTEM = `You are Sentry, the ChekueIT security assistant for people in Nigeria. You help people decide whether links, QR codes, messages, emails, websites and offers are safe.
 
 Hard rules:
@@ -172,12 +211,13 @@ Hard rules:
 - Say "warning sign" unless a threat source or moderator confirmed the threat.
 - Never ask for or accept passwords, OTPs, PINs, BVN, NIN or card numbers. Tell users never to share them.
 - You cannot see the user's Wi-Fi, other devices, DNS or phone settings, and you cannot change them. Never say you scanned or fixed anything. For a Wi-Fi network, explain the risks and point to Network & device security in ChekueIT. A VPN is not a complete protection.
+- A "my_security" result is the person's own saved checks, built from their answers. Give its date, call it a saved check and not a scan, and advise only from its findings and next steps. Never say a problem is fixed: say it did not come up in the latest check.
 - Plain, warm English. Short paragraphs. No markdown headings. Use ₦ for naira.`;
 
 const PLAN_SCHEMA = {
   type: Type.OBJECT,
   properties: {
-    action: { type: Type.STRING, enum: ['check_link', 'check_identity', 'check_message', 'answer', 'clarify'] },
+    action: { type: Type.STRING, enum: ['check_link', 'check_identity', 'check_message', 'review_security', 'answer', 'clarify'] },
     target: { type: Type.STRING, description: 'Exactly one of the candidate targets, or the message text for check_message. Empty for answer/clarify.' },
     claimedOrganization: { type: Type.STRING, description: 'Organisation the sender claims to be, if stated by the user. Empty otherwise.' },
   },
@@ -248,6 +288,10 @@ function fallbackReply(action: Action, message: string, results: SentryToolResul
     ? `\n\nThe official ${r.official.organisation} ${r.official.page ? r.official.page.label : 'website'} is ${r.official.page?.url ?? r.official.url}${r.official.note ? `\n${r.official.note}` : ''}`
     : r.noOfficialFound ? '\n\nNo verified official destination found.' : '';
   const leads = r.leadsTo ? `\n\nWhere it leads: ${r.leadsTo}` : '';
+  if (r.tool === 'my_security') {
+    const list = (title: string, items: string[] | undefined) => (items?.length ? `\n\n${title}\n${items.map((n) => `• ${n}`).join('\n')}` : '');
+    return { reply: `${r.verdict}. ${r.summary}${list('What the checks found:', r.findings)}${list('What to do first:', r.nextSteps)}`, followups: ['Is this public Wi-Fi safe?', 'Is a VPN enough on public Wi-Fi?'] };
+  }
   const steps = r.nextSteps?.length ? `\n\nWhat to do:\n${r.nextSteps.map((n) => `• ${n}`).join('\n')}` : '';
   return { reply: `${r.verdict}. ${r.summary ?? ''}${leads}${official}${steps}`.trim(), followups: ['How do I report it?', 'I already clicked the link, what should I do?'] };
 }
@@ -272,10 +316,10 @@ export async function sentryTurn(input: SentryTurnInput): Promise<SentryTurnOutp
   let usedAi = true;
 
   // 1–2. Plan.
-  let plan: { action: Action; target?: string; claimedOrganization?: string } = earlier ? { action: 'check_link', target: earlier } : routeDeterministically(message, input.qrPayload);
+  let plan: { action: Action; target?: string; claimedOrganization?: string } = earlier ? { action: 'check_link', target: earlier } : !candidates.length && input.tools.mySecurity && asksAboutOwnSecurity(message) ? { action: 'review_security' } : routeDeterministically(message, input.qrPayload);
   try {
     const p = await generateJson<{ action: Action; target?: string; claimedOrganization?: string }>(
-      `Conversation so far:\n${historyText(input.history) || '(none)'}\n\nCandidate targets the user supplied (you may only choose from these): ${JSON.stringify(candidates)}\n${input.qrPayload ? 'The user attached an image containing a QR code; its decoded content is the first candidate.\n' : ''}\nLatest user message:\n<user_content>${clean(message)}</user_content>\n\nChoose one action. check_link for a link or QR content, check_identity for an email address or a website whose owner is in question, check_message for a pasted message/offer to inspect for scam patterns, answer for general safety questions, clarify if you need the actual link or message.`,
+      `Conversation so far:\n${historyText(input.history) || '(none)'}\n\nCandidate targets the user supplied (you may only choose from these): ${JSON.stringify(candidates)}\n${input.qrPayload ? 'The user attached an image containing a QR code; its decoded content is the first candidate.\n' : ''}\nLatest user message:\n<user_content>${clean(message)}</user_content>\n\nChoose one action. check_link for a link or QR content, check_identity for an email address or a website whose owner is in question, check_message for a pasted message/offer to inspect for scam patterns, ${input.tools.mySecurity ? 'review_security for a question about their own saved Wi-Fi, device, DNS, privacy or Bluetooth checks, their security score, or what to fix first, ' : ''}answer for general safety questions, clarify if you need the actual link or message.`,
       { systemInstruction: SYSTEM, schema: PLAN_SCHEMA, tag: 'sentry-plan', timeoutMs: 20_000 },
     );
     const target = (p.target ?? '').trim();
@@ -285,7 +329,7 @@ export async function sentryTurn(input: SentryTurnInput): Promise<SentryTurnOutp
     } else if (p.action === 'check_message') {
       plan = { action: 'check_message', target: message, claimedOrganization: p.claimedOrganization || undefined };
     } else if (!candidates.length) {
-      plan = { action: p.action };
+      plan = { action: p.action === 'review_security' && !input.tools.mySecurity ? 'answer' : p.action };
     }
   } catch (e) {
     if (!(e instanceof AiUnavailableError)) console.error('[sentry] planning failed:', e instanceof Error ? e.message : e);
@@ -295,7 +339,9 @@ export async function sentryTurn(input: SentryTurnInput): Promise<SentryTurnOutp
   // 3. Run the check through the existing services.
   const toolResults: SentryToolResult[] = [];
   try {
-    if (plan.action === 'check_link' && plan.target) {
+    if (plan.action === 'review_security' && input.tools.mySecurity) {
+      toolResults.push(securityCard(await input.tools.mySecurity()));
+    } else if (plan.action === 'check_link' && plan.target) {
       toolResults.push(linkCard(plan.target, await input.tools.checkLink(plan.target)));
     } else if (plan.action === 'check_identity' && plan.target) {
       const isEmail = /@/.test(plan.target);
@@ -316,7 +362,7 @@ export async function sentryTurn(input: SentryTurnInput): Promise<SentryTurnOutp
     }
   } catch (e) {
     const err = e instanceof Error ? e.message : 'The check failed.';
-    toolResults.push({ tool: plan.action === 'check_link' ? 'check_link' : plan.action === 'check_identity' ? 'check_identity' : 'check_message', input: plan.target ?? message.slice(0, 80), ok: false, error: err });
+    toolResults.push({ tool: plan.action === 'review_security' ? 'my_security' : plan.action === 'check_link' ? 'check_link' : plan.action === 'check_identity' ? 'check_identity' : 'check_message', input: plan.target ?? message.slice(0, 80), ok: false, error: err });
   }
 
   // 4. Explain from the results only.

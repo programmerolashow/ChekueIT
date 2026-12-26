@@ -30,14 +30,12 @@ need `--env .env.main-backup`.
 
 ## Network & device security
 
-Details: `docs/network-device-security.md`.
+Details: `docs/network-device-security.md`. Phase 1 is live (26 Dec 2026).
 
-- [ ] **Make Phase 1 live** (owner's yes): run migration `0032` on the main database **before** deploying. The hourly
-      clean-up of old reports fails without the new table.
-- [ ] **Test Phase 1** on a phone and a desktop.
-- [ ] **Phase 2** (medium): DNS security, privacy and Bluetooth guides. _Needs a decision:_ which DNS provider.
-- [ ] **Phase 3** (large): Android app, device discovery, VPN, monitoring. _Needs a decision:_ build a native app?
-- [ ] **Phase 4** (medium): Sentry uses the person's saved checks.
+- [ ] **Make Phases 2 to 4 live:** run migration `0033` on the main database **before** deploying.
+- [ ] **Test it** on a phone and a desktop, including the Wi-Fi QR photo button.
+- [ ] **Android app** (large): install Java and Gradle first. Brings device discovery and measured Wi-Fi facts.
+- [ ] **VPN:** not recommended now, because of running cost. Decide after the Android app.
 
 ## Developer portal
 
