@@ -4,28 +4,29 @@ Suggested work that has not started. Tick an item when it ships.
 
 ## Continue here: Veryfi
 
-The webhook has been live since 2026-12-25 and passed its live test. The second reading of receipts and invoices is
-built and off, and is not deployed. Details: `docs/document-intelligence.md`.
+Everything up to `28b928b` was deployed on 2026-12-25 at 13:24 UTC (checked on 2026-12-26: the live web files match
+that commit; the server part is inferred from the deploy time). The webhook passed its live test. The second reading of receipts and invoices is live but switched off.
+Details: `docs/document-intelligence.md`.
 
 The live site uses the main Neon database. `.env` points to the hackathon copy, so scripts that must see live data
 need `--env .env.staging`.
 
 - [x] **Deploy the webhook only** (`a9f40c2`), add `VERYFI_CLIENT_SECRET_KEY`, test the live address.
 - [x] **Add `VERYFI_CLIENT_ID` and `VERYFI_API_KEY`** to the live Worker (2026-12-25). Nothing uses them until the
-      second reading is deployed.
+      second reading is switched on.
 - [ ] **Turn on billing for the Gemini key** (owner). It is on the free tier: 20 requests a day for the main model.
       This is why document checks were slow and failed on 2026-12-25.
-- [ ] **Deploy the document check fix**: time limits, backup models and today's date for the AI. Pushed, not live.
+- [x] **Deploy the document check fix**: time limits, backup models and today's date for the AI.
+- [ ] **Test the document check fix** on the live site, on a phone and a desktop.
 - [ ] **Remove the three test rows** from the main database: two `billing_events` rows (provider `veryfi`, reference
       `9179820126355720916`) and the test code in `system_settings` (`veryfi.webhook_pending`, unusable after 24 hours).
 - [ ] **Save the address in Veryfi** (owner): Settings, Keys, webhook URL. Run `npm run veryfi:secret -- --env .env.staging`, enter the
       code within 24 hours, then run `npm run veryfi:secret -- --env .env.staging --clear`.
-- [ ] **Turn on the second reading** (owner decides): needs `VERYFI_CLIENT_ID` and `VERYFI_API_KEY` (in `.env`,
-      tested) as Worker secrets, approval to deploy `51fbd9c`, then Administration, Settings, Second reading by Veryfi.
+- [ ] **Turn on the second reading** (owner decides): the code and keys are live. Switch it on in Administration,
+      Settings, Second reading by Veryfi. Each document costs money.
       The account does return fraud analysis (checked with one made-up receipt on 2026-12-25).
 - [ ] **Measure accuracy** with genuine and edited Nigerian receipts before claiming to detect edited receipts.
-- [ ] **Trello**: cards 71 to 74 still say "needs deploying", but those features are live. They need testing on a
-      phone and a desktop.
+- [ ] **Test cards 71 to 74** (Trello) on a phone and a desktop. The features are live.
 
 ## Developer portal
 
