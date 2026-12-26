@@ -66,9 +66,17 @@ export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
   { label: 'Account', items: ['billing'] },
 ];
 
-export const SCAN_PAGES: NavPage[] = ['documents', 'qr', 'url', 'identity'];
+/** The mobile "Verify" sheet. */
+export const SCAN_PAGES: NavPage[] = ['documents', 'qr', 'url', 'identity', 'security'];
 /** Pages reached from the mobile "Verify" sheet, under "Understand". */
 export const UNDERSTAND_PAGES: NavPage[] = ['agreements'];
+/** The mobile "More" sheet. Every page must be here, in the "Verify" sheet or on the tab bar, or phones cannot reach it. */
+export const MORE_GROUPS: Array<{ label: string; items: NavPage[] }> = [
+  { label: 'Community and protection', items: ['community', 'extension'] },
+  { label: 'Records', items: ['reports'] },
+  { label: 'Workspace', items: ['organization', 'integrations', 'audit'] },
+  { label: 'Account', items: ['billing', 'settings'] },
+];
 
 /** Navigation visibility only; the Worker enforces the same features on every route. */
 export function canSee(item: NavItem, features: readonly string[]): boolean {

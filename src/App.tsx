@@ -699,7 +699,7 @@ export default function App() {
           if (window.matchMedia('(max-width: 1023px)').matches) toggleSentry(false);
         }}
       />
-      <ScanSheet open={scanSheetOpen} active={activePage} onClose={() => setScanSheetOpen(false)} onNavigate={setActivePage} />
+      <ScanSheet open={scanSheetOpen} active={activePage} features={features} onClose={() => setScanSheetOpen(false)} onNavigate={setActivePage} />
       <MoreSheet
         open={moreSheetOpen}
         active={activePage}

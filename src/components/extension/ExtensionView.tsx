@@ -84,6 +84,10 @@ export function ExtensionView({ signedIn, onSignIn }: { signedIn: boolean; onSig
         description="A Chrome extension that warns you before you open a link ChekueIT moderators have confirmed as a scam, and checks any link or page when you ask."
       />
 
+      <Notice tone="neutral" icon={Monitor} className="lg:hidden">
+        Browser Guard works in Chrome on a computer. Phone browsers do not support extensions. On this phone, you can link and manage your browsers.
+      </Notice>
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <h2 className="text-base font-semibold text-ink flex items-center gap-2">
