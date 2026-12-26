@@ -19,6 +19,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { createRoot } from 'react-dom/client';
 import { Download, Share2, X } from '../ui/icons';
 import { cx } from '../ui/primitives';
+import { LanguageRoot } from '../../i18n/LanguageRoot';
 import {
   clearInstallPrompt,
   detectInstallPlatform,
@@ -180,7 +181,7 @@ function InstallBanner({ platform }: { platform: InstallPlatform }) {
           type="button"
           onClick={close}
           aria-label="Not now"
-          className="size-9 -mr-1 -mt-1 shrink-0 inline-flex items-center justify-center rounded-full text-ink-muted hover:bg-sunken hover:text-ink"
+          className="size-9 -me-1 -mt-1 shrink-0 inline-flex items-center justify-center rounded-full text-ink-muted hover:bg-sunken hover:text-ink"
         >
           <X className="size-5" />
         </button>
@@ -201,5 +202,5 @@ export function mountInstallBanner(): void {
   const host = document.createElement('div');
   host.id = 'install-banner-root';
   document.body.appendChild(host);
-  createRoot(host).render(<InstallBanner platform={platform} />);
+  createRoot(host).render(<LanguageRoot page={() => <InstallBanner platform={platform} />} />);
 }

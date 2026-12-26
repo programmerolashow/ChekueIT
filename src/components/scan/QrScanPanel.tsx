@@ -231,7 +231,7 @@ export function QrScanPanel({
                 {/* Viewfinder */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none" aria-hidden="true">
                   <div className="relative size-[62%] max-w-72 max-h-72 aspect-square">
-                    {['top-0 left-0 border-t-4 border-l-4 rounded-tl-3xl', 'top-0 right-0 border-t-4 border-r-4 rounded-tr-3xl', 'bottom-0 left-0 border-b-4 border-l-4 rounded-bl-3xl', 'bottom-0 right-0 border-b-4 border-r-4 rounded-br-3xl'].map((c) => (
+                    {['top-0 start-0 border-t-4 border-s-4 rounded-ss-3xl', 'top-0 end-0 border-t-4 border-e-4 rounded-se-3xl', 'bottom-0 start-0 border-b-4 border-s-4 rounded-es-3xl', 'bottom-0 end-0 border-b-4 border-e-4 rounded-ee-3xl'].map((c) => (
                       <span key={c} className={cx('absolute size-10 border-white', c)} />
                     ))}
                     <span className="absolute inset-x-4 top-1/2 h-0.5 bg-brand/80 animate-pulse" />
@@ -344,7 +344,7 @@ export function QrScanPanel({
                       role="radio"
                       aria-checked={isSel}
                       onClick={() => setSelected(p)}
-                      className={cx('w-full text-left px-3 py-2.5 rounded-xl transition-colors', isSel ? 'bg-brand-soft' : 'hover:bg-sunken')}
+                      className={cx('w-full text-start px-3 py-2.5 rounded-xl transition-colors', isSel ? 'bg-brand-soft' : 'hover:bg-sunken')}
                     >
                       <span className="block text-xs font-medium text-ink-muted">
                         {info.kind} · {info.display}

@@ -15,6 +15,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { signInWithGoogle } from '../lib/auth';
 import { exampleMeta, exampleUrlVerification } from '../shared/openapi';
+import { LanguageMenu } from '../components/settings/LanguagePicker';
 import { LogoMark } from '../components/shell/Shell';
 import { SentryMark } from '../components/sentry/SentryMark';
 import { Phone, StepCaptions, useDemoTimeline } from './PhoneDemo';
@@ -250,7 +251,7 @@ function Header({ signIn }: { signIn: SignIn }) {
       )}
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center gap-2">
-        <a href="/" className="flex items-center gap-2 shrink-0 mr-1 sm:mr-3" aria-label="ChekueIT home">
+        <a href="/" className="flex items-center gap-2 shrink-0 me-1 sm:me-3" aria-label="ChekueIT home">
           <LogoMark className="size-7" />
           <span className="font-semibold text-ink tracking-tight">ChekueIT</span>
         </a>
@@ -267,7 +268,8 @@ function Header({ signIn }: { signIn: SignIn }) {
             )
           )}
         </nav>
-        <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
+        <div className="ms-auto flex items-center gap-1 sm:gap-1.5">
+          <div className="hidden sm:block"><LanguageMenu /></div>
           <button
             type="button"
             onClick={toggleTheme}
@@ -318,13 +320,17 @@ function Header({ signIn }: { signIn: SignIn }) {
                   <ArrowUpRight className="size-4 text-ink-faint" />
                 </a>
               ) : (
-                <button key={n.label} type="button" onClick={() => go(n.target)} className="h-14 px-1 text-left text-[17px] font-medium text-ink border-b border-line flex items-center justify-between">
+                <button key={n.label} type="button" onClick={() => go(n.target)} className="h-14 px-1 text-start text-[17px] font-medium text-ink border-b border-line flex items-center justify-between">
                   {n.label}
                   <ChevronRight className="size-4 text-ink-faint" />
                 </button>
               )
             )}
-            <button type="button" onClick={toggleTheme} className="min-[400px]:hidden h-14 px-1 text-left text-[17px] font-medium text-ink border-b border-line flex items-center justify-between">
+            <div className="sm:hidden min-h-14 px-1 border-b border-line flex items-center justify-between gap-3">
+              <span className="text-[17px] font-medium text-ink">Language</span>
+              <LanguageMenu />
+            </div>
+            <button type="button" onClick={toggleTheme} className="min-[400px]:hidden h-14 px-1 text-start text-[17px] font-medium text-ink border-b border-line flex items-center justify-between">
               {dark ? 'Light theme' : 'Dark theme'}
               {dark ? <Sun className="size-4 text-ink-faint" /> : <Moon className="size-4 text-ink-faint" />}
             </button>
@@ -455,7 +461,7 @@ function Situations() {
             body="A message says you’ve won money, qualified for a giveaway or must claim an urgent payment. Before you enter any details or pay anything, check the link."
             art={
               <div className="w-full max-w-[300px] space-y-2.5 transition-transform duration-500 group-hover:-translate-y-1">
-                <div className="rounded-[18px] rounded-bl-md bg-surface border border-line px-3.5 py-2.5 text-[12.5px] text-ink leading-relaxed">
+                <div className="rounded-[18px] rounded-es-md bg-surface border border-line px-3.5 py-2.5 text-[12.5px] text-ink leading-relaxed">
                   Final notice: your ₦75,000 refund is waiting. Verify now: <span className="font-mono text-brand">refund-ng.example</span>
                 </div>
                 <div className="flex justify-end">
@@ -505,7 +511,7 @@ function Situations() {
                     <Diploma className="size-6 text-ink-faint" />
                   </div>
                 </div>
-                <div className="absolute -right-2 sm:-right-6 -bottom-3">
+                <div className="absolute -end-2 sm:-end-6 -bottom-3">
                   <Chip tone="elevated">2 things to double-check</Chip>
                 </div>
               </div>
@@ -768,13 +774,13 @@ function Demo({ signIn }: { signIn: SignIn }) {
                 );
               })}
             </div>
-            <span className="hidden sm:inline-flex ml-auto mr-1">
+            <span className="hidden sm:inline-flex ms-auto me-1">
               <ExampleTag>Illustration · made-up examples</ExampleTag>
             </span>
           </div>
 
           <div id="demo-panel" role="tabpanel" aria-labelledby={`demo-tab-${kind}`} className="grid grid-cols-1 lg:grid-cols-[1fr_1.1fr]">
-            <div className="p-4 sm:p-8 border-b lg:border-b-0 lg:border-r border-line min-w-0">
+            <div className="p-4 sm:p-8 border-b lg:border-b-0 lg:border-e border-line min-w-0">
               <span className="sm:hidden mb-4 inline-flex">
                 <ExampleTag>Illustration · made-up examples</ExampleTag>
               </span>
@@ -1137,7 +1143,7 @@ function MeetSentry({ signIn }: { signIn: SignIn }) {
             </div>
             <div className="relative px-5 pb-5 pt-6 space-y-4">
               <div className="flex justify-end">
-                <div className="max-w-[85%] rounded-[20px] rounded-br-md bg-brand text-brand-ink px-4 py-2.5 text-[13.5px] leading-relaxed">
+                <div className="max-w-[85%] rounded-[20px] rounded-ee-md bg-brand text-brand-ink px-4 py-2.5 text-[13.5px] leading-relaxed">
                   Is this link safe? <span className="font-mono break-all">gtbank-verify.com/login</span>
                 </div>
               </div>
@@ -1348,7 +1354,7 @@ function Pricing({ signIn }: { signIn: SignIn }) {
               </button>
             ))}
           </div>
-          <div className="flex gap-1 p-1 rounded-full bg-sunken self-start sm:ml-auto" role="group" aria-label="Billing period">
+          <div className="flex gap-1 p-1 rounded-full bg-sunken self-start sm:ms-auto" role="group" aria-label="Billing period">
             {[false, true].map((y) => (
               <button
                 key={String(y)}
@@ -1509,8 +1515,8 @@ function Developers() {
                 {t}
               </button>
             ))}
-            <span className="ml-2 text-[11px] text-white/40 hidden sm:inline">{tab === 'request' ? 'cURL' : '200 OK · documented example'}</span>
-            <div className="ml-auto">
+            <span className="ms-2 text-[11px] text-white/40 hidden sm:inline">{tab === 'request' ? 'cURL' : '200 OK · documented example'}</span>
+            <div className="ms-auto">
               <CopyButton text={code[tab]} />
             </div>
           </div>
@@ -1729,7 +1735,7 @@ function Footer() {
           <ul className="mt-3 space-y-2.5">
             {scrollLinks.map(([label, id]) => (
               <li key={id}>
-                <button type="button" onClick={() => scrollToId(id)} className="text-[13px] text-ink-muted hover:text-ink text-left">
+                <button type="button" onClick={() => scrollToId(id)} className="text-[13px] text-ink-muted hover:text-ink text-start">
                   {label}
                 </button>
               </li>
@@ -1771,7 +1777,7 @@ export default function Landing() {
           e.preventDefault();
           document.getElementById('landing-main')?.focus();
         }}
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:h-10 focus:px-4 focus:rounded-full focus:bg-brand focus:text-brand-ink focus:inline-flex focus:items-center"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-50 focus:h-10 focus:px-4 focus:rounded-full focus:bg-brand focus:text-brand-ink focus:inline-flex focus:items-center"
       >
         Skip to content
       </a>

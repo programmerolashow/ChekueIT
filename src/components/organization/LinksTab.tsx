@@ -51,7 +51,7 @@ function BatchList({ org, onOpen }: { org: Org; onOpen: (id: string) => void }) 
             const left = b.total - b.done - b.failed;
             return (
               <li key={b.id}>
-                <button type="button" onClick={() => onOpen(b.id)} className="w-full py-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-left hover:bg-sunken">
+                <button type="button" onClick={() => onOpen(b.id)} className="w-full py-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-start hover:bg-sunken">
                   <span className="min-w-0 flex-1 basis-56">
                     <span className="block text-sm font-medium text-ink wrap-anywhere">{b.name}</span>
                     <span className="block text-xs text-ink-muted wrap-anywhere">{b.createdBy ?? 'Former member'} · {dayTime(b.createdAtIso)}</span>

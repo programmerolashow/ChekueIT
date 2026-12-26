@@ -45,7 +45,7 @@ export function OrgRequestsTab({ can, currentUid }: { can: (p: string) => boolea
           <ul className="divide-y divide-line">
             {data.requests.map((r) => (
               <li key={r.id}>
-                <button type="button" onClick={() => setOpenId(r.id)} className="w-full text-left py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 rounded-2xl hover:bg-sunken sm:px-3">
+                <button type="button" onClick={() => setOpenId(r.id)} className="w-full text-start py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 rounded-2xl hover:bg-sunken sm:px-3">
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium text-ink wrap-anywhere">{r.legalName}</span>
                     <span className="block text-[13px] text-ink-muted wrap-anywhere">{r.fullName} · {r.applicantEmail}</span>

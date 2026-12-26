@@ -1,3 +1,4 @@
+import { dateLocale } from '../../i18n';
 import { useId, useState, type ReactNode } from 'react';
 import {
   DESTINATION_TYPE_LABEL, NO_OFFICIAL_TEXT, OFFICIAL_SOURCE_LABEL, safeHref, UNRESOLVED_TEXT, buildDestination,
@@ -11,11 +12,11 @@ const LINK_BUTTON = 'inline-flex items-center justify-center gap-2 min-h-11 px-5
 
 const when = (iso: string | null | undefined) => {
   const d = iso ? new Date(iso) : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : null;
 };
 const day = (iso: string | null | undefined) => {
   const d = iso ? new Date(iso) : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { dateStyle: 'medium' }) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(dateLocale(), { dateStyle: 'medium' }) : null;
 };
 
 /** Older saved reports have no destination block: the parts that can be derived still show. */
@@ -47,7 +48,7 @@ function Section({ title, children, defaultOpen }: { title: string; children: Re
   const id = useId();
   return (
     <div className="border-t border-line">
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className="w-full min-h-12 flex items-center justify-between gap-3 text-left text-sm font-medium text-ink">
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className="w-full min-h-12 flex items-center justify-between gap-3 text-start text-sm font-medium text-ink">
         {title}
         <ChevronDown className={cx('size-5 text-ink-faint shrink-0 transition-transform', open && 'rotate-180')} />
       </button>
@@ -137,7 +138,7 @@ function OfficialCard({ official: o, checkedAt }: { official: OfficialDestinatio
       </div>
       <div className="text-[13px] text-ink-muted leading-5 space-y-1">
         <p className="font-medium text-ink">Why ChekueIT trusts this address</p>
-        <ul className="list-disc pl-4 space-y-0.5">
+        <ul className="list-disc ps-4 space-y-0.5">
           {o.evidence.map((e) => (
             <li key={e}>{e}</li>
           ))}
@@ -311,7 +312,7 @@ export function DestinationPanel({ report, isQr, shared, onRecheck, rechecking }
           {details && details.fields.length > 0 && <Rows rows={details.fields.map((f) => [f.label, f.value])} />}
           <p className="font-mono text-xs text-ink-muted break-all rounded-xl bg-sunken px-3 py-2">{shown}</p>
           {details && details.notes.length > 0 && (
-            <ul className="space-y-1 text-[13px] text-ink leading-5 list-disc pl-4">
+            <ul className="space-y-1 text-[13px] text-ink leading-5 list-disc ps-4">
               {details.notes.map((n) => (
                 <li key={n}>{n}</li>
               ))}
@@ -375,7 +376,7 @@ export function DestinationPanel({ report, isQr, shared, onRecheck, rechecking }
           </Section>
           {d.limitations.length > 0 && (
             <Section title="What this check cannot tell you">
-              <ul className="space-y-1.5 text-[13px] text-ink-muted leading-5 list-disc pl-4">
+              <ul className="space-y-1.5 text-[13px] text-ink-muted leading-5 list-disc ps-4">
                 {d.limitations.map((l) => (
                   <li key={l}>{l}</li>
                 ))}

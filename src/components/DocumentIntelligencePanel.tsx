@@ -30,7 +30,7 @@ export function DocumentIntelligencePanel({ report }: { report: DocumentIntellig
                 {report.fields.map((f) => (
                   <div key={f.key} className="py-2 flex items-start justify-between gap-3">
                     <dt className="shrink-0 text-slate-500 dark:text-slate-400">{f.label}</dt>
-                    <dd className="min-w-0 text-right font-medium text-slate-900 dark:text-slate-100 wrap-anywhere">
+                    <dd className="min-w-0 text-end font-medium text-slate-900 dark:text-slate-100 wrap-anywhere">
                       {f.value}
                       {agrees.has(f.label) && (
                         <span className={`block font-normal ${agrees.get(f.label) ? 'text-slate-500 dark:text-slate-400' : 'text-amber-800 dark:text-amber-300'}`}>

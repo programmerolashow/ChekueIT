@@ -1,3 +1,4 @@
+import { dateLocale } from '../../i18n';
 import { sectionHref } from '../../lib/router';
 import { checklistOf } from '../../shared/securityChecklists';
 import type { AreaStatus, AssessmentChange, EvidenceSource, RiskLevel, SecurityAssessment, SecurityFinding } from '../../shared/networkSecurity';
@@ -18,7 +19,7 @@ const SOURCE: Record<EvidenceSource, string> = { user: 'Your answer', measured: 
 const DOT: Record<SecurityFinding['severity'], string> = { positive: 'bg-risk-low', info: 'bg-ink-faint', warning: 'bg-risk-elevated', danger: 'bg-risk-critical' };
 const SEVERITY: Record<SecurityFinding['severity'], string> = { positive: 'Good', info: 'Note', warning: 'Warning', danger: 'Serious warning' };
 
-export const when = (iso: string) => new Date(iso).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+export const when = (iso: string) => new Date(iso).toLocaleString(dateLocale('en-NG'), { dateStyle: 'medium', timeStyle: 'short' });
 export const kindLabel = (k: SecurityAssessment['kind']) => (k === 'wifi' ? 'Wi-Fi check' : `${checklistOf(k).label} check`);
 
 export function AssessmentReport({ report: r, change, onAgain }: { report: SecurityAssessment; change: AssessmentChange | null; onAgain: () => void }) {
@@ -49,7 +50,7 @@ export function AssessmentReport({ report: r, change, onAgain }: { report: Secur
           {([['New warnings', change.added], ['Did not come up this time', change.gone]] as const).map(([title, items]) => items.length > 0 && (
             <div key={title} className="mt-3">
               <h4 className="text-[13px] font-semibold text-ink">{title}</h4>
-              <ul className="mt-1 text-[13px] text-ink-muted list-disc pl-4 space-y-1">{items.map((t) => <li key={t}>{t}</li>)}</ul>
+              <ul className="mt-1 text-[13px] text-ink-muted list-disc ps-4 space-y-1">{items.map((t) => <li key={t}>{t}</li>)}</ul>
             </div>
           ))}
         </Card>
@@ -85,7 +86,7 @@ export function AssessmentReport({ report: r, change, onAgain }: { report: Secur
         <ul className="mt-3 space-y-2 text-[13px] text-ink-muted">
           {r.gaps.map((g) => <li key={g} className="flex gap-2 leading-5"><HelpCircle className="size-4 shrink-0 mt-0.5 text-ink-faint" />{g}</li>)}
         </ul>
-        <ul className="mt-4 pt-3 border-t border-line text-xs text-ink-faint space-y-1 list-disc pl-4">
+        <ul className="mt-4 pt-3 border-t border-line text-xs text-ink-faint space-y-1 list-disc ps-4">
           {r.limits.map((l) => <li key={l}>{l}</li>)}
         </ul>
       </Card>

@@ -191,6 +191,10 @@ A public page for every verified organisation. If the owner turns it on, anyone 
 
 Plans per account type in Naira (yearly billing 10% off, VAT added), Paystack checkout, renewals and invoices. Checks, Sentry messages and API requests are metered on the server against the plan's limits. All numbers and rules: `docs/plans-and-limits.md`.
 
+### Languages
+
+People choose from 14 languages at sign-up, in Settings or on the landing page, and the choice is saved on the account: English, Nigerian Pidgin, Yorùbá, Hausa, Igbo, French, Arabic (right-to-left), Swahili, isiZulu, isiXhosa, Afrikaans, Twi, Ewe and Amharic. It covers the app, check results, Sentry, notifications and emails. Untranslated text shows in English; `npm run i18n:check` prints how much each language covers. Details, and what is not translated: `docs/languages.md`.
+
 ### Super Admin (`#/admin`)
 
 Google sign-in plus a step-up password. Covers role-based access control, users, organisation and issuer-profile review, community moderation, verifications, platform settings stored in the database, an append-only audit log, billing and support.
@@ -359,6 +363,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0032_security_assessments.sql` | Wi-Fi and device checks |
 | `0033_security_checklists_reminders.sql` | DNS, app privacy and Bluetooth checks; reminder to check again |
 | `0034_plan_structure.sql` | New plan limits, Sentry message limits, usage months that follow the subscription |
+| `0035_language_preference.sql` | The language saved on each account |
 
 ---
 
@@ -380,6 +385,7 @@ npm run test:agreements      # Agreement Intelligence
 npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating
 npm run test:onboarding      # onboarding
+npm run test:i18n            # translation files, matching, emails, saved language
 npm run test:usage           # check limits (uses the database in .env)
 npm run test:plans           # keys, quotas, history and team limits per plan
 npm run test:admin-access    # admin sign-in, end to end (uses the database in .env)

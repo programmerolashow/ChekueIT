@@ -15,7 +15,9 @@ import {
   type OnboardingSubmission,
   type Option,
 } from '../../shared/onboarding';
-import { submitOnboarding, type UserProfileDoc } from '../../lib/storageService';
+import { currentLanguage, showLanguage } from '../../i18n';
+import { LanguageGrid, LanguagePreview } from '../settings/LanguagePicker';
+import { saveLanguage, submitOnboarding, type UserProfileDoc } from '../../lib/storageService';
 import { AlertCircle, ArrowLeft, ArrowRight, Building2, CheckCircle2, Diploma, Terminal, UserCheck, type IconComponent } from '../ui/icons';
 import { Button, cx, Field, Input, Notice, Select } from '../ui/primitives';
 import { LogoMark } from '../shell/Shell';
@@ -28,7 +30,7 @@ import { Chips, Choice, Grid, Region, Section, Text, useCountries, type Errors }
  * it can be cancelled.
  */
 
-type Step = 'type' | 'details' | 'review';
+type Step = 'language' | 'type' | 'details' | 'review';
 
 const TYPE_TEXT: Record<AccountType, { title: string; text: string; Icon: IconComponent }> = {
   personal: {
@@ -74,7 +76,25 @@ export function OnboardingOverlay({
 }) {
   const pre = profile.onboarding?.prefill;
   const countries = useCountries();
-  const [step, setStep] = useState<Step>('type');
+  const [step, setStep] = useState<Step>(mode === 'required' && !profile.languageChosen ? 'language' : 'type');
+  const askLanguage = mode === 'required';
+  const [language, setLanguage] = useState(currentLanguage());
+  const [languageError, setLanguageError] = useState(false);
+  const [savingLanguage, setSavingLanguage] = useState(false);
+  /** Saves the choice and shows the rest of the setup in it. */
+  const continueInLanguage = async () => {
+    setSavingLanguage(true);
+    setLanguageError(false);
+    try {
+      await showLanguage(language);
+      await saveLanguage(language);
+      setStep('type');
+    } catch {
+      setLanguageError(true);
+    } finally {
+      setSavingLanguage(false);
+    }
+  };
   const [accountType, setAccountType] = useState<AccountType | null>(
     (mode === 'change' ? (profile.accountType as AccountType | null) : profile.onboarding?.suggestedType) ?? null
   );
@@ -244,7 +264,8 @@ export function OnboardingOverlay({
     }
   };
 
-  const stepIndex = step === 'type' ? 0 : step === 'details' ? 1 : 2;
+  const steps: Array<[Step, string]> = [...(askLanguage ? ([['language', 'Language']] as Array<[Step, string]>) : []), ['type', 'Account type'], ['details', 'Your details'], ['review', 'Review']];
+  const stepIndex = steps.findIndex(([s]) => s === step);
 
   return (
     <div className="fixed inset-0 z-[95] flex items-stretch sm:items-center justify-center bg-black/60 backdrop-blur-sm sm:p-6" role="presentation">
@@ -274,8 +295,8 @@ export function OnboardingOverlay({
               )
             )}
           </div>
-          <ol className="mt-4 grid grid-cols-3 gap-2" aria-label="Progress">
-            {['Account type', 'Your details', 'Review'].map((label, i) => (
+          <ol className={cx('mt-4 grid gap-2', askLanguage ? 'grid-cols-4' : 'grid-cols-3')} aria-label="Progress">
+            {steps.map(([, label], i) => (
               <li key={label} className="min-w-0">
                 <div className={cx('h-1.5 rounded-full', i <= stepIndex ? 'bg-brand' : 'bg-sunken')} />
                 <span className={cx('block mt-1.5 text-xs truncate', i === stepIndex ? 'text-ink font-medium' : 'text-ink-faint')} aria-current={i === stepIndex ? 'step' : undefined}>
@@ -287,6 +308,24 @@ export function OnboardingOverlay({
         </div>
 
         <div className="px-5 sm:px-8 py-6">
+          {step === 'language' && (
+            <div className="space-y-5">
+              <div>
+                <h2 id="ob-title" className="text-xl font-semibold text-ink">Choose your preferred language</h2>
+                <p className="text-sm text-ink-muted mt-1">
+                  Select the language you'd like ChekueIT to use for your experience, including Sentry, verification results, notifications and account settings. You can change this anytime.
+                </p>
+              </div>
+              <LanguageGrid value={language} disabled={savingLanguage} onChange={setLanguage} />
+              <LanguagePreview code={language} />
+              {languageError && <Notice tone="critical" icon={AlertCircle}>Your language could not be changed. Check your connection and try again.</Notice>}
+              <div className="flex justify-end">
+                <Button variant="primary" disabled={savingLanguage} onClick={() => void continueInLanguage()}>
+                  Continue
+                </Button>
+              </div>
+            </div>
+          )}
           {step === 'type' && (
             <>
               <h2 id="ob-title" className="text-xl font-semibold text-ink">How do you intend to use ChekueIT?</h2>
@@ -308,7 +347,7 @@ export function OnboardingOverlay({
                         setErrors({});
                       }}
                       className={cx(
-                        'text-left rounded-2xl border p-4 transition-colors',
+                        'text-start rounded-2xl border p-4 transition-colors',
                         active ? 'border-brand bg-brand-soft/50' : 'border-line bg-surface hover:border-line-strong'
                       )}
                     >

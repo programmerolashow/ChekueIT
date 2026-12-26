@@ -41,7 +41,7 @@ export function Callout({ tone = 'neutral', children }: { tone?: 'neutral' | 'wa
   );
 }
 export function UL({ children }: { children: ReactNode }) {
-  return <ul className="list-disc pl-5 space-y-1.5 text-[14.5px] text-ink-muted leading-7 my-3 max-w-3xl">{children}</ul>;
+  return <ul className="list-disc ps-5 space-y-1.5 text-[14.5px] text-ink-muted leading-7 my-3 max-w-3xl">{children}</ul>;
 }
 
 export function CodeTabs({ samples }: { samples: Record<string, string> }) {
@@ -71,7 +71,7 @@ export function CodeTabs({ samples }: { samples: Record<string, string> }) {
               window.setTimeout(() => setCopied(false), 1500);
             }
           }}
-          className="ml-auto shrink-0 size-8 sm:size-7 rounded-full inline-flex items-center justify-center text-ink-muted hover:text-ink"
+          className="ms-auto shrink-0 size-8 sm:size-7 rounded-full inline-flex items-center justify-center text-ink-muted hover:text-ink"
         >
           {copied ? <Check weight="bold" className="size-4" /> : <Copy className="size-4" />}
         </button>
@@ -100,7 +100,7 @@ export function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
       <div className="hidden sm:block my-5 max-w-3xl overflow-x-auto border border-line rounded-2xl">
         <table className="w-full text-[13px]">
           <thead>
-            <tr className="bg-sunken text-left">
+            <tr className="bg-sunken text-start">
               {head.map((h) => (
                 <th key={h} className="px-3.5 py-2 font-medium text-ink">
                   {h}

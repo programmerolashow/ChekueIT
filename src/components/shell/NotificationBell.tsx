@@ -1,3 +1,4 @@
+import { tLong } from '../../i18n';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { relativeTime } from '../../lib/clipboard';
@@ -32,7 +33,7 @@ function Details({ n, clamp }: { n: AppNotification; clamp?: boolean }) {
           {n.subject.label}: <span className="font-mono">{n.subject.value}</span>
         </p>
       )}
-      {n.body && <p className={cx('text-[13px] text-ink-muted mt-0.5 wrap-anywhere whitespace-pre-line', clamp && 'line-clamp-3')}>{n.body}</p>}
+      {n.body && <p className={cx('text-[13px] text-ink-muted mt-0.5 wrap-anywhere whitespace-pre-line', clamp && 'line-clamp-3')}>{tLong(n.body)}</p>}
     </>
   );
 }
@@ -103,7 +104,7 @@ export function NotificationBell({ uid, holdPopup, onOpenPage }: { uid: string; 
         {unread > 0 && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-0.5 left-1/2 ml-0.5 min-w-4 h-4 px-1 rounded-full bg-risk-critical text-white text-[10px] leading-none font-semibold tabular-nums inline-flex items-center justify-center"
+            className="pointer-events-none absolute top-0.5 start-1/2 ms-0.5 min-w-4 h-4 px-1 rounded-full bg-risk-critical text-white text-[10px] leading-none font-semibold tabular-nums inline-flex items-center justify-center"
           >
             {unread > 9 ? '9+' : unread}
           </span>
@@ -114,7 +115,7 @@ export function NotificationBell({ uid, holdPopup, onOpenPage }: { uid: string; 
         <div
           role="dialog"
           aria-label="Notifications"
-          className="absolute inset-x-3 top-full mt-1 sm:inset-x-auto sm:right-0 sm:mt-2 sm:w-96 max-h-[min(32rem,calc(100dvh-6rem))] flex flex-col bg-surface border border-line rounded-2xl z-50 overflow-hidden"
+          className="absolute inset-x-3 top-full mt-1 sm:inset-x-auto sm:end-0 sm:mt-2 sm:w-96 max-h-[min(32rem,calc(100dvh-6rem))] flex flex-col bg-surface border border-line rounded-2xl z-50 overflow-hidden"
         >
           <div className="px-4 py-3 border-b border-line text-[15px] font-semibold text-ink">Notifications</div>
           {items.length === 0 ? (
@@ -137,7 +138,7 @@ export function NotificationBell({ uid, holdPopup, onOpenPage }: { uid: string; 
                 <li key={n.id}>
                   <Row
                     {...(page ? { type: 'button' as const, onClick: () => openPage(page) } : {})}
-                    className={cx('w-full text-left px-4 py-3 flex gap-3', page && 'hover:bg-sunken transition-colors', fresh.has(n.id) && 'bg-brand-soft/50')}
+                    className={cx('w-full text-start px-4 py-3 flex gap-3', page && 'hover:bg-sunken transition-colors', fresh.has(n.id) && 'bg-brand-soft/50')}
                   >
                     <KindIcon n={n} className="size-5 mt-0.5" />
                     <span className="min-w-0 flex-1">
@@ -185,7 +186,7 @@ function ScamBanner({ n, more, onOpen, onDismiss }: { n: AppNotification; more: 
           {more > 0 ? `View (${more} more)` : 'View'}
         </Button>
       </div>
-      <IconButton icon={X} size="sm" label="Dismiss scam alert" onClick={onDismiss} className="-mt-1 -mr-1" />
+      <IconButton icon={X} size="sm" label="Dismiss scam alert" onClick={onDismiss} className="-mt-1 -me-1" />
     </div>,
     document.body
   );

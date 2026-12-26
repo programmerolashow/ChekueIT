@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n';
 import {
   AlertTriangle,
   ArrowRight,
@@ -203,7 +204,7 @@ export function ReportDetailView({
           <div className="text-base font-bold text-slate-900">ChekueIT — Digital Trust & Verification Report</div>
           <div className="text-xs text-slate-600">Forensic Security & Authenticity Audit Record</div>
         </div>
-        <div className="text-right font-mono text-xs text-slate-700 tabular-nums">
+        <div className="text-end font-mono text-xs text-slate-700 tabular-nums">
           <div>{record.referenceId}</div>
           <div>{new Date(record.createdAtIso).toUTCString()}</div>
         </div>
@@ -245,7 +246,7 @@ export function ReportDetailView({
               <span aria-hidden="true">·</span>
               <span className="uppercase">{record.type}</span>
               <span aria-hidden="true">·</span>
-              <span>{new Date(record.createdAtIso).toLocaleString()}</span>
+              <span>{new Date(record.createdAtIso).toLocaleString(dateLocale())}</span>
             </div>
             <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 break-words">{record.subjectTitle}</h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl">{record.summary}</p>
@@ -438,7 +439,7 @@ export function ReportDetailView({
                   {payload.extractedFields.slice(0, 8).map((field, idx) => (
                     <div key={idx} className="py-2 flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                       <dt className="text-slate-500 dark:text-slate-400 sm:shrink-0 sm:max-w-[45%]">{field.label}</dt>
-                      <dd className="min-w-0 font-medium text-slate-900 dark:text-slate-100 sm:text-right wrap-anywhere">{field.value}</dd>
+                      <dd className="min-w-0 font-medium text-slate-900 dark:text-slate-100 sm:text-end wrap-anywhere">{field.value}</dd>
                     </div>
                   ))}
                 </dl>
@@ -552,13 +553,13 @@ export function ReportDetailView({
           )}
         </ul>
         <div className="hidden md:block relative overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-start border-collapse">
             <thead>
               <tr className="bg-slate-50 dark:bg-[#11192C] border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 <th className="py-2.5 px-4">Indicator / Factor</th>
                 <th className="py-2.5 px-4">Category</th>
                 <th className="py-2.5 px-4">Severity</th>
-                <th className="py-2.5 px-4 text-right">Score Impact</th>
+                <th className="py-2.5 px-4 text-end">Score Impact</th>
                 <th className="py-2.5 px-4">Supporting Evidence</th>
               </tr>
             </thead>
@@ -575,7 +576,7 @@ export function ReportDetailView({
                     <td className="py-3 px-4 font-medium text-slate-900 dark:text-slate-100">{factor.factor}</td>
                     <td className="py-3 px-4 text-slate-600 dark:text-slate-400">{factor.category}</td>
                     <td className="py-3 px-4 font-mono uppercase text-slate-700 dark:text-slate-300">{factor.severity}</td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                    <td className="py-3 px-4 text-end font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                       +{factor.impact}
                     </td>
                     <td className="py-3 px-4 text-slate-600 dark:text-slate-300 max-w-md">{factor.evidence}</td>
@@ -658,12 +659,12 @@ function QrInsights({ report, showDetails }: { report: UrlAnalysisReport; showDe
             {details.fields.map((f) => (
               <div key={f.label} className="flex justify-between gap-3">
                 <dt className="text-slate-500 dark:text-slate-400">{f.label}</dt>
-                <dd className="font-medium text-slate-900 dark:text-slate-100 text-right wrap-anywhere">{f.value}</dd>
+                <dd className="font-medium text-slate-900 dark:text-slate-100 text-end wrap-anywhere">{f.value}</dd>
               </div>
             ))}
           </dl>
           {details.notes.length > 0 && (
-            <ul className="mt-3 space-y-1 text-xs text-slate-700 dark:text-slate-300 list-disc pl-4">
+            <ul className="mt-3 space-y-1 text-xs text-slate-700 dark:text-slate-300 list-disc ps-4">
               {details.notes.map((n) => (
                 <li key={n}>{n}</li>
               ))}

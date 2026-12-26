@@ -1,3 +1,4 @@
+import { dateLocale } from '../../i18n';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { orgError, type OrgActivity, type OrgRole, type OrgStatus } from '../../lib/orgApi';
 import { humanizeCode } from '../../lib/labels';
@@ -32,8 +33,8 @@ export function LoadGate({ error, onRetry, rows = 3 }: { error: string | null; o
   return <div className="space-y-3" aria-busy="true">{Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-16 rounded-2xl" />)}</div>;
 }
 
-export const day = (isoDate: string) => new Date(isoDate).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
-export const dayTime = (isoDate: string) => new Date(isoDate).toLocaleString('en-NG', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+export const day = (isoDate: string) => new Date(isoDate).toLocaleDateString(dateLocale('en-NG'), { day: 'numeric', month: 'short', year: 'numeric' });
+export const dayTime = (isoDate: string) => new Date(isoDate).toLocaleString(dateLocale('en-NG'), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 export const ROLE_TEXT: Record<OrgRole, string> = { owner: 'Owner', analyst: 'Analyst', viewer: 'Viewer', admin: 'Platform admin' };
 

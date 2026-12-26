@@ -54,9 +54,9 @@ export function RiskScorePill({
   const pct = Math.min(100, Math.max(0, score));
   return (
     <span className="relative inline-flex items-center gap-2 whitespace-nowrap shrink-0" title={`${score}/100 · ${classification}`}>
-      <span className={cx('font-mono text-[13px] font-semibold tabular-nums w-6 text-right', SCORE_TEXT[tone])}>{score}</span>
+      <span className={cx('font-mono text-[13px] font-semibold tabular-nums w-6 text-end', SCORE_TEXT[tone])}>{score}</span>
       <span className="relative h-1.5 w-12 rounded-full bg-sunken overflow-hidden" aria-hidden="true">
-        <span className={cx('absolute inset-y-0 left-0 rounded-full', SCORE_BAR[tone])} style={{ width: `${Math.max(4, pct)}%` }} />
+        <span className={cx('absolute inset-y-0 start-0 rounded-full', SCORE_BAR[tone])} style={{ width: `${Math.max(4, pct)}%` }} />
       </span>
       {!compact && <span className="text-xs text-ink-muted">{classification.replace(' Risk', '')}</span>}
       <span className="sr-only">{`Risk score ${score} of 100, ${classification}`}</span>

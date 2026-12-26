@@ -116,7 +116,7 @@ export function ContextDisclosure({
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-3 px-4 min-h-14 py-2.5 text-left"
+        className="w-full flex items-center gap-3 px-4 min-h-14 py-2.5 text-start"
       >
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2 text-sm font-medium text-ink">
@@ -230,7 +230,7 @@ export function ScanResultCard({
                   <span className="text-sm text-ink">{f.factor}</span>
                   <span className="block text-[13px] text-ink-muted leading-5 wrap-break-word">{f.evidence}</span>
                 </span>
-                <span className="ml-auto pl-2 text-xs font-mono tabular-nums text-ink-faint shrink-0">+{f.impact}</span>
+                <span className="ms-auto ps-2 text-xs font-mono tabular-nums text-ink-faint shrink-0">+{f.impact}</span>
               </li>
             ))}
           </ul>
@@ -240,7 +240,7 @@ export function ScanResultCard({
       {actions.length > 0 && (
         <div className="rounded-2xl bg-sunken px-4 py-3">
           <h3 className="text-xs font-medium uppercase tracking-[0.08em] text-ink-faint mb-1.5">What to do</h3>
-          <ul className="space-y-1 text-[13px] text-ink leading-5 list-disc pl-4">
+          <ul className="space-y-1 text-[13px] text-ink leading-5 list-disc ps-4">
             {actions.map((a, i) => (
               <li key={i}>{a}</li>
             ))}
@@ -280,7 +280,7 @@ export function AnalysisProgress({ steps }: { steps: string[] }) {
         </span>
         <span className="text-sm font-medium text-ink">Analysing…</span>
       </div>
-      <ul className="mt-2.5 space-y-1 pl-5.5">
+      <ul className="mt-2.5 space-y-1 ps-5.5">
         {steps.map((s) => (
           <li key={s} className="text-[13px] text-ink-muted">
             {s}

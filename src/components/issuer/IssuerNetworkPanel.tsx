@@ -3,6 +3,7 @@
  * profiles (fields, layout variants, rules), public signing keys, draft test
  * runs and real activity. Every action is enforced again on the server.
  */
+import { dateLocale } from '../../i18n';
 import { useCallback, useEffect, useState } from 'react';
 import { issuerApi, generateIssuerKeyPair, IssuerApiError, type IssuerPortalData } from '../../lib/issuerApi';
 import { processDocumentFile } from '../../lib/clientMedia';
@@ -501,7 +502,7 @@ export function IssuerNetworkPanel({ orgId, section, onSection }: { orgId: strin
           ))}
           <Card className="sm:col-span-3 space-y-2">
             <CardHeader title="How it works" />
-            <ol className="text-[13px] text-ink-muted space-y-1.5 list-decimal pl-5">
+            <ol className="text-[13px] text-ink-muted space-y-1.5 list-decimal ps-5">
               <li>Describe each document type you issue: its fields, layout versions and rules.</li>
               <li>Optionally sign a QR code on each document with your own key, and register the public key here.</li>
               <li>Test your draft on sample documents, then submit it. ChekueIT reviews it before it goes live.</li>
@@ -604,7 +605,7 @@ export function IssuerNetworkPanel({ orgId, section, onSection }: { orgId: strin
                 {data.activity.recent.map((e) => (
                   <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]">
                     <span className="text-ink">{ISSUER_RESULT_LABEL[e.result]}{e.channel === 'test' && <span className="text-ink-faint"> · test run</span>}</span>
-                    <span className="text-ink-faint">{e.profileName ?? 'Deleted profile'} · {new Date(e.createdAtIso).toLocaleString()}</span>
+                    <span className="text-ink-faint">{e.profileName ?? 'Deleted profile'} · {new Date(e.createdAtIso).toLocaleString(dateLocale())}</span>
                   </li>
                 ))}
               </ul>

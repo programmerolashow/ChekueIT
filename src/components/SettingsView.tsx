@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n';
 import { FeedbackSettingsCard } from './feedback/prompts';
 import { OrgApplicationView } from './organization/OrgApplicationView';
 import { useSection } from '../lib/router';
@@ -13,6 +14,7 @@ import {
   type UserProfileDoc,
 } from '../lib/storageService';
 import type { UserRole } from '../types/security';
+import { LanguageCard } from './settings/LanguagePicker';
 import { ExperienceCard } from './settings/ExperienceCard';
 import { ROLE_LABEL } from './shell/nav';
 
@@ -166,6 +168,8 @@ export function SettingsView({
         </div>
       </div>
 
+      {profile && <LanguageCard onSaved={(code) => onProfileUpdated({ ...profile, preferredLanguage: code, languageChosen: true })} />}
+
       {profile && <ExperienceCard profile={profile} onProfileUpdated={onProfileUpdated} onChangeAccountType={onChangeAccountType} />}
 
       <FeedbackSettingsCard onOpen={onGiveFeedback} />
@@ -291,7 +295,7 @@ export function SettingsView({
                   <div className="flex items-start justify-between gap-3">
                     <span className="min-w-0 text-[13px] font-semibold text-ink wrap-anywhere" title={log.action}>{humanizeCode(log.action)}</span>
                     <time dateTime={log.createdAtIso} className="text-xs text-ink-faint tabular-nums shrink-0">
-                      {new Date(log.createdAtIso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                      {new Date(log.createdAtIso).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' })}
                     </time>
                   </div>
                   {log.details && <p className="text-[13px] text-ink-muted leading-5">{log.details}</p>}
@@ -300,7 +304,7 @@ export function SettingsView({
               ))}
             </ul>
             <div className="hidden md:block relative overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-start border-collapse">
                 <thead>
                   <tr className="bg-sunken text-xs font-medium text-ink-muted">
                     <th scope="col" className="py-3 px-5">Timestamp</th>
@@ -313,7 +317,7 @@ export function SettingsView({
                   {auditLogs.map((log) => (
                     <tr key={log.id} className="hover:bg-sunken transition-colors align-top">
                       <td className="py-3 px-5 text-ink-muted tabular-nums whitespace-nowrap">
-                        {new Date(log.createdAtIso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                        {new Date(log.createdAtIso).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' })}
                       </td>
                       <td className="py-3 px-4 text-ink whitespace-nowrap">{log.actorEmail}</td>
                       <td className="py-3 px-4 text-[13px] font-semibold text-ink whitespace-nowrap" title={log.action}>{humanizeCode(log.action)}</td>

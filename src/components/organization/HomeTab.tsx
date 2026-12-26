@@ -64,7 +64,7 @@ export function HomeTab({ org, onOpen }: { org: Org; onOpen: (tab: OrgTab) => vo
 
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         {stats.map((s) => (
-          <button key={s.label} type="button" onClick={() => onOpen(s.tab)} className="text-left bg-surface border border-line rounded-2xl p-4 hover:bg-sunken transition-colors">
+          <button key={s.label} type="button" onClick={() => onOpen(s.tab)} className="text-start bg-surface border border-line rounded-2xl p-4 hover:bg-sunken transition-colors">
             <span className="block text-xs text-ink-muted">{s.label}</span>
             <span className="block text-2xl font-semibold text-ink tabular-nums mt-1">{s.value.toLocaleString('en-NG')}</span>
             <span className="block text-xs text-ink-faint mt-0.5">{s.note}</span>
@@ -78,7 +78,7 @@ export function HomeTab({ org, onOpen }: { org: Org; onOpen: (tab: OrgTab) => vo
           <ul className="mt-3 divide-y divide-line">
             {steps.map((s) => (
               <li key={s.title}>
-                <button type="button" onClick={() => onOpen(s.tab)} className="w-full py-3 flex items-center gap-3 text-left group">
+                <button type="button" onClick={() => onOpen(s.tab)} className="w-full py-3 flex items-center gap-3 text-start group">
                   <span className={cx('size-6 rounded-full flex items-center justify-center shrink-0', s.done ? 'text-risk-low-ink' : 'border border-line-strong')}>
                     {s.done && <CheckCircle2 weight="bold" className="size-6" />}
                   </span>

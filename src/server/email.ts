@@ -10,6 +10,8 @@
  */
 import crypto from 'node:crypto';
 import { db } from './db.ts';
+import type { EmailParts } from './emailTemplates.ts';
+import { languageForEmail, localizeEmail } from './language.ts';
 import { getSettings } from './settings.ts';
 
 export interface OutgoingEmail {
@@ -21,6 +23,8 @@ export interface OutgoingEmail {
   html: string;
   text: string;
   replyTo?: string;
+  /** Given by the templates: lets the mail go out in the reader's language. */
+  parts?: EmailParts;
 }
 
 export type SendResult = { status: 'sent'; providerId: string } | { status: 'skipped' | 'failed' | 'duplicate'; reason: string };
@@ -40,8 +44,17 @@ export async function emailConfigured(): Promise<{ ok: boolean; reason?: string 
   return { ok: true };
 }
 
-export async function sendEmail(msg: OutgoingEmail): Promise<SendResult> {
+export async function sendEmail(input: OutgoingEmail): Promise<SendResult> {
   const sql = db();
+  let msg = input;
+  if (input.parts) {
+    try {
+      const { subject, html, text } = localizeEmail(input.parts, await languageForEmail(input.userId, input.to));
+      msg = { ...input, subject, html, text };
+    } catch (e) {
+      console.error('[email] sending in English:', e instanceof Error ? e.message : e);
+    }
+  }
   // Claim the dedupe key: a new row, or a retry of a failed/skipped one.
   const claimed = await sql`
     INSERT INTO email_log (id, dedupe_key, user_id, kind, to_email, subject, status)

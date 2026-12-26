@@ -226,12 +226,12 @@ function CodeBlock({ code, copyId }: { code: string; copyId: string }) {
   const { copiedKey, copy } = useCopy();
   return (
     <div className="relative">
-      <pre className="bg-sunken rounded-xl p-4 pr-12 text-[12.5px] leading-5 font-mono text-ink overflow-x-auto whitespace-pre">{code}</pre>
+      <pre className="bg-sunken rounded-xl p-4 pe-12 text-[12.5px] leading-5 font-mono text-ink overflow-x-auto whitespace-pre">{code}</pre>
       <button
         type="button"
         aria-label="Copy code"
         onClick={() => copy(copyId, code)}
-        className="absolute top-2 right-2 size-8 rounded-full inline-flex items-center justify-center text-ink-muted hover:bg-surface hover:text-ink"
+        className="absolute top-2 end-2 size-8 rounded-full inline-flex items-center justify-center text-ink-muted hover:bg-surface hover:text-ink"
       >
         {copiedKey === copyId ? <Check weight="bold" className="size-4" /> : <Copy className="size-4" />}
       </button>
@@ -415,13 +415,13 @@ function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) 
           </div>
           <dl className="grid grid-cols-2 gap-y-1.5 text-[13px]">
             <dt className="text-ink-muted">Remaining</dt>
-            <dd className="text-right tabular-nums text-ink">{fmt(quota.remaining)}</dd>
+            <dd className="text-end tabular-nums text-ink">{fmt(quota.remaining)}</dd>
             <dt className="text-ink-muted">Rate limit</dt>
-            <dd className="text-right tabular-nums text-ink">{plan.ratePerMinute}/min per key</dd>
+            <dd className="text-end tabular-nums text-ink">{plan.ratePerMinute}/min per key</dd>
             <dt className="text-ink-muted">Max upload</dt>
-            <dd className="text-right tabular-nums text-ink">{plan.maxUploadMb} MB</dd>
+            <dd className="text-end tabular-nums text-ink">{plan.maxUploadMb} MB</dd>
             <dt className="text-ink-muted">Resets</dt>
-            <dd className="text-right text-ink">{new Date(data.period.end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} (UTC)</dd>
+            <dd className="text-end text-ink">{new Date(data.period.end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} (UTC)</dd>
           </dl>
           <p className="text-xs text-ink-faint">Only accepted verification requests count toward the quota. Reads, errors and rejected requests do not.</p>
         </Card>
@@ -436,18 +436,18 @@ function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) 
           {data.byEndpoint.length ? (
             <table className="w-full mt-3 text-[13px]">
               <thead>
-                <tr className="text-left text-ink-faint">
+                <tr className="text-start text-ink-faint">
                   <th className="font-medium py-1.5">Endpoint</th>
-                  <th className="font-medium py-1.5 text-right">Requests</th>
-                  <th className="font-medium py-1.5 text-right">Avg</th>
+                  <th className="font-medium py-1.5 text-end">Requests</th>
+                  <th className="font-medium py-1.5 text-end">Avg</th>
                 </tr>
               </thead>
               <tbody>
                 {data.byEndpoint.map((r) => (
                   <tr key={r.endpoint} className="border-t border-line">
                     <td className="py-2 font-mono text-[12.5px] text-ink break-all">{r.endpoint}</td>
-                    <td className="py-2 text-right tabular-nums">{fmt(r.requests)}</td>
-                    <td className="py-2 text-right tabular-nums text-ink-muted">{fmt(r.avg_ms)} ms</td>
+                    <td className="py-2 text-end tabular-nums">{fmt(r.requests)}</td>
+                    <td className="py-2 text-end tabular-nums text-ink-muted">{fmt(r.avg_ms)} ms</td>
                   </tr>
                 ))}
               </tbody>
@@ -968,7 +968,7 @@ function WebhookList({ env, onOpen, onSecret }: { env: ApiEnvironment; onOpen: (
           </div>
           <table className="w-full text-[13px] min-w-[720px]">
             <thead>
-              <tr className="text-left text-ink-faint border-y border-line">
+              <tr className="text-start text-ink-faint border-y border-line">
                 <th className="font-medium px-4 py-2.5">Time</th>
                 <th className="font-medium px-4 py-2.5">Event</th>
                 <th className="font-medium px-4 py-2.5">Endpoint</th>
@@ -999,7 +999,7 @@ function WebhookList({ env, onOpen, onSecret }: { env: ApiEnvironment; onOpen: (
                     )}
                   </td>
                   <td className="px-4 py-2.5 tabular-nums text-ink-muted">{d.attempts}</td>
-                  <td className="px-4 py-2.5 text-right">
+                  <td className="px-4 py-2.5 text-end">
                     {d.status === 'failed' && (
                       <Button
                         size="sm"
@@ -1360,7 +1360,7 @@ body = res.json()`;
               type="file"
               accept="application/pdf,image/png,image/jpeg"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              className="block w-full text-[13px] text-ink-muted file:mr-3 file:h-9 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium"
+              className="block w-full text-[13px] text-ink-muted file:me-3 file:h-9 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium"
             />
           </Field>
         )}

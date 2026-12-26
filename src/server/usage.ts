@@ -165,11 +165,25 @@ const eventId = () => `use_${crypto.randomBytes(12).toString('hex')}`;
 async function noticeUsage(payer: string, what: 'checks' | 'Sentry messages', used: number, limit: number | null, plan: AppLimits, orgName: string | null, w: UsageWindow): Promise<void> {
   const level = levelReached(used, limit);
   if (!level) return;
-  const [who, whose] = orgName ? ['Your team has', 'its'] : ["You've", 'your'];
+  // Whole sentences, so each one can be translated.
+  const all = level === 100;
+  const title =
+    what === 'checks'
+      ? orgName
+        ? all ? 'Your team has used all its checks' : `Your team has used ${level}% of its checks`
+        : all ? "You've used all your checks" : `You've used ${level}% of your checks`
+      : orgName
+        ? all ? 'Your team has used all its Sentry messages' : `Your team has used ${level}% of its Sentry messages`
+        : all ? "You've used all your Sentry messages" : `You've used ${level}% of your Sentry messages`;
+  const resets = lagosDay(w.end);
+  const body =
+    what === 'checks'
+      ? `${used} of ${limit} checks used this month on the ${plan.planName} plan. Your checks reset on ${resets}.`
+      : `${used} of ${limit} Sentry messages used this month on the ${plan.planName} plan. Your messages reset on ${resets}.`;
   await notifyUser(payer, {
     kind: 'usage',
-    title: level === 100 ? `${who} used all ${whose} ${what}` : `${who} used ${level}% of ${whose} ${what}`,
-    body: `${used} of ${limit} ${what} used on the ${plan.planName} plan this month. They reset on ${lagosDay(w.end)}.${level === 100 ? ' You can upgrade on the billing page to keep going now.' : ''}`,
+    title,
+    body: all ? `${body}\nYou can upgrade on the billing page to keep going now.` : body,
     page: 'billing',
     dedupeKey: `usage:${what === 'checks' ? '' : 'sentry:'}${payer}:${w.period}:${level}:${limit}`,
   });

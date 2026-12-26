@@ -66,7 +66,7 @@ export function ChecksTab({ org, onOpenReport }: { org: Org; onOpenReport: (r: U
                   type="button"
                   disabled={busy === c.id}
                   onClick={() => void run(c.id, async () => onOpenReport(await orgApi.check(org.id, c.id)))}
-                  className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-left hover:bg-sunken disabled:opacity-60"
+                  className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-start hover:bg-sunken disabled:opacity-60"
                 >
                   <span className="min-w-0 flex-1 basis-56">
                     <span className="block text-sm font-medium text-ink wrap-anywhere">{c.title}</span>

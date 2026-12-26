@@ -40,6 +40,9 @@ export interface UserProfileDoc {
   };
   orgId?: string;
   retentionDays: number;
+  preferredLanguage?: string;
+  /** False until the person has picked a language once. */
+  languageChosen?: boolean;
 }
 
 export interface ApiKeyDoc {
@@ -161,6 +164,11 @@ export async function updateUserProfileSettings(
   actorEmail?: string
 ): Promise<void> {
   await api('/me', { method: 'PATCH', body: { ...updates, audit: Boolean(actorEmail) } });
+}
+
+/** Saves the language on the account, so it follows the person to every device. */
+export async function saveLanguage(preferredLanguage: string): Promise<void> {
+  await api('/me/preferences', { method: 'PATCH', body: { preferredLanguage } });
 }
 
 export async function countReportsOlderThan(days: number): Promise<number> {

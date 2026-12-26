@@ -3,10 +3,12 @@
  * the Sentry bot button. Docked beside the page on large screens, full screen
  * on phones. Every verdict shown in a card comes from a check that actually ran.
  */
+import { dateLocale } from '../../i18n';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { extractQrFromImageFile } from '../../lib/clientMedia';
 import { draftFromSentry } from '../../lib/reportDraft';
 import { NO_OFFICIAL_TEXT, safeHref } from '../../shared/destination';
+import { tLong } from '../../i18n';
 import { SentryApiError, sentryApi, type SentryUsage } from '../../lib/sentryApi';
 import type { NavPage } from '../DashboardView';
 import type { SentryConversationSummary, SentryMessage, SentryToolResult } from '../../types/assistant';
@@ -52,7 +54,7 @@ export function SentryLauncher({ open, onToggle }: { open: boolean; onToggle: ()
       aria-label="Open Sentry, the ChekueIT Assistant"
       title="Ask Sentry"
       className={cx(
-        'fixed z-40 right-3 bottom-24 lg:bottom-5 lg:right-5 print:hidden',
+        'fixed z-40 end-3 bottom-24 lg:bottom-5 lg:end-5 print:hidden',
         'size-20 rounded-full flex items-end justify-center',
         'focus-visible:outline-2 focus-visible:outline-focus'
       )}
@@ -246,8 +248,8 @@ export function SentryPanel({
       aria-label="Sentry, the ChekueIT Assistant"
       hidden={!open}
       className={cx(
-        'fixed z-50 inset-0 lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[26rem] lg:z-30',
-        'flex flex-col bg-surface lg:border-l border-line print:hidden'
+        'fixed z-50 inset-0 lg:inset-y-0 lg:left-auto lg:end-0 lg:w-[26rem] lg:z-30',
+        'flex flex-col bg-surface lg:border-s border-line print:hidden'
       )}
     >
       {/* Header: clicking Sentry collapses the panel. */}
@@ -255,17 +257,17 @@ export function SentryPanel({
         <button
           type="button"
           onClick={onClose}
-          className="flex items-center gap-2.5 min-w-0 rounded-full pr-3 hover:bg-sunken transition-colors"
+          className="flex items-center gap-2.5 min-w-0 rounded-full pe-3 hover:bg-sunken transition-colors"
           title="Collapse Sentry"
           aria-label="Collapse Sentry"
         >
           <SentryMark className="size-11 shrink-0" scanning={busy} />
-          <span className="text-left min-w-0">
+          <span className="text-start min-w-0">
             <span className="block text-[15px] font-semibold text-ink leading-tight">Sentry</span>
             <span className="block text-xs text-ink-muted truncate">{busy ? 'Checking…' : 'ChekueIT Assistant'}</span>
           </span>
         </button>
-        <div className="ml-auto flex items-center">
+        <div className="ms-auto flex items-center">
           {signedIn && <IconButton icon={History} label="Saved conversations" size="sm" active={view === 'history'} onClick={() => (view === 'history' ? setView('chat') : void openHistory())} />}
           <IconButton icon={Plus} label="New conversation" size="sm" onClick={newChat} />
           <IconButton icon={X} label="Close Sentry" size="sm" onClick={onClose} />
@@ -280,9 +282,9 @@ export function SentryPanel({
           <ul className="space-y-1">
             {history?.map((c) => (
               <li key={c.id} className="flex items-center gap-1 rounded-2xl hover:bg-sunken">
-                <button type="button" onClick={() => void openConversation(c.id)} className="flex-1 min-w-0 text-left px-3 py-2.5">
+                <button type="button" onClick={() => void openConversation(c.id)} className="flex-1 min-w-0 text-start px-3 py-2.5">
                   <span className="block text-sm text-ink truncate">{c.title}</span>
-                  <span className="block text-xs text-ink-faint">{new Date(c.updatedAtIso).toLocaleString()}</span>
+                  <span className="block text-xs text-ink-faint">{new Date(c.updatedAtIso).toLocaleString(dateLocale())}</span>
                 </button>
                 <IconButton icon={Trash2} label={`Delete “${c.title}”`} size="sm" onClick={() => void removeConversation(c.id)} />
               </li>
@@ -306,7 +308,7 @@ export function SentryPanel({
                     key={s}
                     type="button"
                     onClick={() => void send(s)}
-                    className="w-full text-left text-sm text-ink px-4 py-2.5 rounded-2xl border border-line hover:border-brand hover:bg-brand-soft/40 transition-colors"
+                    className="w-full text-start text-sm text-ink px-4 py-2.5 rounded-2xl border border-line hover:border-brand hover:bg-brand-soft/40 transition-colors"
                   >
                     {s}
                   </button>
@@ -318,7 +320,7 @@ export function SentryPanel({
           {messages.map((m, i) =>
             m.role === 'user' ? (
               <div key={i} className="flex justify-end">
-                <div className="max-w-[85%] rounded-3xl rounded-br-lg bg-brand text-brand-ink px-4 py-2.5 text-sm whitespace-pre-wrap wrap-break-word">{m.content}</div>
+                <div className="max-w-[85%] rounded-3xl rounded-ee-lg bg-brand text-brand-ink px-4 py-2.5 text-sm whitespace-pre-wrap wrap-break-word" translate="no" dir="auto">{m.content}</div>
               </div>
             ) : (
               <div key={i} className="flex gap-2.5">
@@ -331,7 +333,7 @@ export function SentryPanel({
                       {m.toolResults.map((r, j) => (
                         <ResultCard key={j} r={r} said={messages[i - 1]?.role === 'user' ? messages[i - 1].content : ''} onOpen={(p) => onNavigate(p as NavPage)} />
                       ))}
-                      <div className="text-sm text-ink whitespace-pre-wrap wrap-break-word leading-relaxed">{m.content}</div>
+                      <div className="text-sm text-ink whitespace-pre-wrap wrap-break-word leading-relaxed" dir="auto">{tLong(m.content)}</div>
                       {m.aiOff && (
                         <p className="text-[11px] text-ink-faint">
                           Sentry's AI explanations are unavailable right now, so this is a standard reply. Any check results above come straight from ChekueIT's checks.
@@ -345,7 +347,7 @@ export function SentryPanel({
           )}
 
           {followups.length > 0 && !busy && (
-            <div className="flex flex-wrap gap-2 pl-9">
+            <div className="flex flex-wrap gap-2 ps-9">
               {followups.map((f) => (
                 <button key={f} type="button" onClick={() => void send(f)} className="text-xs text-brand-soft-ink bg-brand-soft rounded-full px-3 py-1.5 hover:bg-brand hover:text-brand-ink transition-colors">
                   {f}
@@ -368,7 +370,7 @@ export function SentryPanel({
       {view === 'chat' && (
         <form onSubmit={onSubmit} className="border-t border-line p-3 shrink-0">
           {qr && (
-            <div className="mb-2 flex items-center gap-2 text-xs bg-sunken rounded-full pl-3 pr-1 py-1">
+            <div className="mb-2 flex items-center gap-2 text-xs bg-sunken rounded-full ps-3 pe-1 py-1">
               <span className="truncate flex-1 text-ink-muted">
                 QR code: <span className="text-ink font-mono">{qr.payload.slice(0, 60)}{qr.payload.length > 60 ? '…' : ''}</span>
               </span>
@@ -462,7 +464,7 @@ function ResultCard({ r, said, onOpen }: { r: SentryToolResult; said: string; on
         )}
         {r.noOfficialFound && <p className="text-xs text-ink-muted">{NO_OFFICIAL_TEXT}</p>}
         {r.findings && r.findings.length > 0 && (
-          <ul className="space-y-1 text-xs text-ink-muted list-disc pl-4">
+          <ul className="space-y-1 text-xs text-ink-muted list-disc ps-4">
             {r.findings.slice(0, 3).map((f, i) => (
               <li key={i}>{f}</li>
             ))}

@@ -10,7 +10,7 @@ export function StarRating({ label, value, onChange, size = 'md', invalid }: { l
   const shown = hover ?? value ?? 0;
   return (
     <div role="radiogroup" aria-label={label} aria-invalid={invalid || undefined} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <div className="flex -ml-1.5" onMouseLeave={() => setHover(null)}>
+      <div className="flex -ms-1.5" onMouseLeave={() => setHover(null)}>
         {STAR_LABELS.map((text, i) => {
           const n = i + 1;
           return (

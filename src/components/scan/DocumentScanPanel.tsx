@@ -139,7 +139,7 @@ export function DocumentScanPanel({
             <div className="min-w-0 flex-1 py-0.5">
               <div className="flex items-start gap-2">
                 <p className="text-sm font-medium text-ink break-all line-clamp-2 flex-1">{single.fileName}</p>
-                <IconButton icon={X} label="Remove document" size="sm" onClick={reset} className="-mt-1 -mr-1" disabled={busy} />
+                <IconButton icon={X} label="Remove document" size="sm" onClick={reset} className="-mt-1 -me-1" disabled={busy} />
               </div>
               <p className="text-xs text-ink-muted mt-1 font-mono tabular-nums">
                 {formatBytes(single.fileSizeBytes)} · {single.pageCount} page{single.pageCount === 1 ? '' : 's'}
@@ -184,7 +184,7 @@ export function DocumentScanPanel({
           </div>
           <ul className="divide-y divide-line border-t border-line max-h-72 overflow-y-auto">
             {batch.map((f, i) => (
-              <li key={`${f.name}-${i}`} className="flex items-center gap-3 pl-4 pr-2 py-1.5">
+              <li key={`${f.name}-${i}`} className="flex items-center gap-3 ps-4 pe-2 py-1.5">
                 <FileText className="size-4.5 text-ink-faint shrink-0" />
                 <span className="text-[13px] text-ink truncate flex-1">{f.name}</span>
                 <span className="text-xs font-mono tabular-nums text-ink-faint shrink-0">{formatBytes(f.size)}</span>

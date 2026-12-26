@@ -1,0 +1,90 @@
+/**
+ * The language of this browser tab. The account's saved language decides once
+ * the person is signed in; localStorage only avoids a flash of English.
+ */
+import { DEFAULT_LANGUAGE, isLanguage, languageOf } from '../shared/languages';
+import { activeTranslator, setActiveTranslator } from './active';
+import { createTranslator, type Catalogue, type Translator } from './core';
+
+const KEY = 'chekueit_language_v1';
+// One small file per language, downloaded only when chosen.
+const files = import.meta.glob<{ default: Catalogue }>('./locales/*.json');
+
+let code = DEFAULT_LANGUAGE;
+const listeners = new Set<() => void>();
+
+export const currentLanguage = () => code;
+/** Locale for dates. English keeps what the page asked for, or the device's own setting. */
+export const dateLocale = (english?: string): string | undefined => (code === DEFAULT_LANGUAGE ? english : languageOf(code).locale);
+export const subscribeLanguage = (fn: () => void) => {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+};
+/** For text that is not drawn by React: page titles, alerts, files. */
+export const t = (text: string) => activeTranslator()?.t(text) ?? text;
+
+/**
+ * For longer built-in texts made of several sentences or a list, such as
+ * Sentry's standard answers. Lines and sentences without a translation stay.
+ */
+export function tLong(text: string): string {
+  const tr = activeTranslator();
+  if (!tr) return text;
+  return text
+    .split('\n')
+    .map((line) => {
+      const bullet = /^(• |- )?/.exec(line)![0];
+      const rest = line.slice(bullet.length);
+      return bullet + (tr.lookup(rest) ?? rest.split(/(?<=[.!?]) (?=[A-Z0-9])/).map(tr.t).join(' '));
+    })
+    .join('\n');
+}
+
+const loaded = new Map<string, Translator>();
+async function load(next: string): Promise<Translator | null> {
+  if (next === DEFAULT_LANGUAGE) return null;
+  const ready = loaded.get(next);
+  if (ready) return ready;
+  const file = files[`./locales/${next}.json`];
+  if (!file) throw new Error(`No translation file for ${next}`);
+  const made = createTranslator((await file()).default);
+  loaded.set(next, made);
+  return made;
+}
+
+/** Shows the app in this language. Keeps the old one, and throws, when the file cannot be downloaded. */
+export async function showLanguage(next: string): Promise<void> {
+  if (!isLanguage(next)) throw new Error('Unknown language');
+  const ready = await load(next);
+  setActiveTranslator(ready);
+  code = next;
+  const l = languageOf(next);
+  document.documentElement.lang = l.code;
+  document.documentElement.dir = l.dir;
+  try {
+    localStorage.setItem(KEY, next);
+  } catch {
+    // storage blocked
+  }
+  listeners.forEach((fn) => fn());
+}
+
+export function rememberedLanguage(): string | null {
+  try {
+    const v = localStorage.getItem(KEY);
+    return isLanguage(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Before the first drawing. Never blocks the app: English if anything fails. */
+export async function startLanguage(): Promise<void> {
+  const saved = rememberedLanguage();
+  if (saved && saved !== DEFAULT_LANGUAGE) await showLanguage(saved).catch((e) => console.warn('[language]', e));
+}
+
+/** A sample line in a language that is not active yet (onboarding preview). */
+export async function preview(next: string, text: string): Promise<string> {
+  return (await load(next).catch(() => null))?.t(text) ?? text;
+}

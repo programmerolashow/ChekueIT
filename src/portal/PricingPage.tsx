@@ -122,7 +122,7 @@ export function PricingPage() {
             ))}
           </div>
           <div className="mt-6 hidden md:block border border-line rounded-2xl overflow-x-auto bg-surface">
-            <table className="w-full text-left text-[14px]">
+            <table className="w-full text-start text-[14px]">
               <thead>
                 <tr className="border-b border-line align-bottom">
                   <th scope="col" className="p-5 text-[13px] font-medium text-ink-muted">Plan</th>

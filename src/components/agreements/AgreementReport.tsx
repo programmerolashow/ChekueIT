@@ -1,3 +1,4 @@
+import { dateLocale } from '../../i18n';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   AGREEMENT_DISCLAIMER,
@@ -61,7 +62,7 @@ const BAND_MEANING: Record<RiskBand, string> = {
 const RANK: Record<ConcernLevel, number> = { high: 3, unfavorable: 2, attention: 1, standard: 0 };
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString('en-NG', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleString(dateLocale('en-NG'), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 /* ------------------------------------------------------------- Building blocks */
@@ -94,7 +95,7 @@ function Section({
           aria-expanded={open}
           aria-controls={`${id}-panel`}
           onClick={onToggle}
-          className="w-full flex items-center gap-3 px-4 sm:px-5 py-4 text-left rounded-2xl hover:bg-sunken/60 transition-colors"
+          className="w-full flex items-center gap-3 px-4 sm:px-5 py-4 text-start rounded-2xl hover:bg-sunken/60 transition-colors"
         >
           <span className="size-7 rounded-full bg-sunken text-ink-muted text-xs font-semibold flex items-center justify-center shrink-0">{number}</span>
           <span className="min-w-0 flex-1">
@@ -118,7 +119,7 @@ function FindingRow({ f, onOpen }: { f: AgreementFinding; onOpen: (id: string) =
       <button
         type="button"
         onClick={() => onOpen(f.id)}
-        className="w-full flex items-start gap-3 py-2.5 text-left group"
+        className="w-full flex items-start gap-3 py-2.5 text-start group"
       >
         <Badge tone={CONCERN_TONE[f.concern]} className="mt-0.5">
           {CONCERN_LABEL[f.concern]}
@@ -147,7 +148,7 @@ function Labeled({ label, children }: { label: string; children: ReactNode }) {
 function FindingCard({ f, open, onToggle }: { f: AgreementFinding; open: boolean; onToggle: () => void }) {
   return (
     <li id={`finding-${f.id}`} className="scroll-mt-24 border border-line rounded-2xl">
-      <button type="button" aria-expanded={open} onClick={onToggle} className="w-full flex items-start gap-3 p-4 text-left">
+      <button type="button" aria-expanded={open} onClick={onToggle} className="w-full flex items-start gap-3 p-4 text-start">
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-1.5 mb-1.5">
             <Badge tone={CONCERN_TONE[f.concern]}>{CONCERN_LABEL[f.concern]}</Badge>
@@ -162,7 +163,7 @@ function FindingCard({ f, open, onToggle }: { f: AgreementFinding; open: boolean
       <div hidden={!open} className="px-4 pb-4 space-y-4 print:block">
         <figure className="m-0">
           <figcaption className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint mb-1">From the agreement</figcaption>
-          <blockquote className="m-0 border-l-2 border-line-strong pl-3 text-sm text-ink-muted italic leading-6 wrap-break-word">“{f.excerpt}”</blockquote>
+          <blockquote className="m-0 border-s-2 border-line-strong ps-3 text-sm text-ink-muted italic leading-6 wrap-break-word">“{f.excerpt}”</blockquote>
           {f.alsoAt && f.alsoAt.length > 0 && <p className="text-xs text-ink-faint mt-1.5">Also said in: {f.alsoAt.join('; ')}</p>}
         </figure>
         <Labeled label="What this means">{f.plainEnglish}</Labeled>
@@ -245,7 +246,7 @@ export function AgreementReport({
   return (
     <div className="space-y-4 sm:space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
-        <Button variant="ghost" icon={ArrowLeft} onClick={onBack} className="-ml-3">
+        <Button variant="ghost" icon={ArrowLeft} onClick={onBack} className="-ms-3">
           All agreements
         </Button>
         <div className="flex gap-2">
@@ -331,7 +332,7 @@ export function AgreementReport({
       {(r.source.truncated || r.source.notes.length > 0 || r.integrity.limitations.length > 0) && (
         <Notice tone={r.integrity.confidence === 'low' ? 'elevated' : 'neutral'} icon={InfoCircle}>
           <strong className="font-semibold">About this analysis.</strong>
-          <ul className="mt-1 space-y-0.5 list-disc pl-4">
+          <ul className="mt-1 space-y-0.5 list-disc ps-4">
             {Array.from(new Set([...r.source.notes, ...r.integrity.limitations])).map((n) => (
               <li key={n}>{n}</li>
             ))}
@@ -432,7 +433,7 @@ export function AgreementReport({
                     {c.findingIds.map((id) => {
                       const f = r.findings.find((x) => x.id === id);
                       return f ? (
-                        <button key={id} type="button" onClick={() => openFinding(id)} className="underline font-medium mr-2">
+                        <button key={id} type="button" onClick={() => openFinding(id)} className="underline font-medium me-2">
                           See “{f.title}”
                         </button>
                       ) : null;

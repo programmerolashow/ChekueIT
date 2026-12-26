@@ -52,7 +52,7 @@ export function ResultPrompt({ verificationId }: { verificationId: string }) {
         <p role="status" className="text-ink-muted">Thank you for your answer.</p>
       ) : helpful === null ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-ink mr-1">Was this result helpful?</span>
+          <span className="text-ink me-1">Was this result helpful?</span>
           <Button size="sm" disabled={busy} onClick={() => send(true)}>Yes</Button>
           <Button size="sm" disabled={busy} onClick={() => send(false)}>No</Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => { hide(); experienceApi.resultAsked(); }}>Not now</Button>

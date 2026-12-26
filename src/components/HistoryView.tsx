@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n';
 import { Archive, ClipboardList, Download, Search, ShieldAlert, Trash2, X } from './ui/icons';
 import { Button, Card, cx, EmptyState, IconButton, Input, Notice, SegmentedControl, Select } from './ui/primitives';
 import { useEffect, useRef, useState } from 'react';
@@ -241,7 +242,7 @@ export function HistoryView({
   };
 
   const formatDate = (iso: string) =>
-    new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    new Date(iso).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 
   const checkbox =
     'size-4.5 shrink-0 rounded border-line-strong accent-[var(--brand)] cursor-pointer';
@@ -272,7 +273,7 @@ export function HistoryView({
               aria-label="Search verification records"
             />
           </div>
-          <div className="min-w-0 lg:ml-auto">
+          <div className="min-w-0 lg:ms-auto">
             <SegmentedControl
               label="Filter by type"
               value={typeFilter}
@@ -430,9 +431,9 @@ export function HistoryView({
                       <button
                         type="button"
                         onClick={() => onSelectReport(rec)}
-                        className="w-full text-left"
+                        className="w-full text-start"
                       >
-                        <span className="block text-sm font-medium text-ink truncate">{rec.subjectTitle}</span>
+                        <span dir="auto" className="block text-sm font-medium text-ink truncate rtl:text-right">{rec.subjectTitle}</span>
                         <span className="block mt-0.5 font-mono text-[11.5px] text-ink-faint truncate">
                           {rec.referenceId} · {rec.type.toUpperCase()}
                         </span>
@@ -450,7 +451,7 @@ export function HistoryView({
                         label="Delete verification record"
                         disabled={deletingId === rec.id}
                         onClick={() => void handleDelete(rec.id)}
-                        className="-mr-1.5 hover:text-risk-critical-ink"
+                        className="-me-1.5 hover:text-risk-critical-ink"
                       />
                     </li>
                   );
@@ -460,10 +461,10 @@ export function HistoryView({
 
             {/* Tablet landscape & desktop: table, scrolls inside its own box */}
             <div className="hidden md:block relative overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-start border-collapse">
                 <thead>
                   <tr className="bg-sunken text-xs font-medium text-ink-muted">
-                    <th scope="col" className="py-3 pl-5 pr-2 w-10">
+                    <th scope="col" className="py-3 ps-5 pe-2 w-10">
                       <input
                         ref={selectAllRef}
                         type="checkbox"
@@ -478,7 +479,7 @@ export function HistoryView({
                     <th scope="col" className="py-3 px-3">Risk</th>
                     <th scope="col" className="py-3 px-3 hidden xl:table-cell">Reference</th>
                     <th scope="col" className="py-3 px-3">Date</th>
-                    <th scope="col" className="py-3 pl-3 pr-5 w-12"><span className="sr-only">Actions</span></th>
+                    <th scope="col" className="py-3 ps-3 pe-5 w-12"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line text-[13px]">
@@ -490,7 +491,7 @@ export function HistoryView({
                         onClick={() => onSelectReport(rec)}
                         className={cx('cursor-pointer transition-colors', isSelected ? 'bg-brand-soft/50' : 'hover:bg-sunken')}
                       >
-                        <td className="py-3 pl-5 pr-2" onClick={(e) => e.stopPropagation()}>
+                        <td className="py-3 ps-5 pe-2" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             aria-label={`Select ${rec.referenceId}`}
@@ -500,7 +501,7 @@ export function HistoryView({
                           />
                         </td>
                         <td className="py-3 px-3 max-w-[18rem]">
-                          <span className="block font-medium text-ink truncate">{rec.subjectTitle}</span>
+                          <span dir="auto" className="block font-medium text-ink truncate rtl:text-right">{rec.subjectTitle}</span>
                           <span className="block text-xs text-ink-faint uppercase">{rec.type}</span>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
@@ -513,7 +514,7 @@ export function HistoryView({
                           {rec.referenceId}
                         </td>
                         <td className="py-3 px-3 text-ink-muted tabular-nums whitespace-nowrap">{formatDate(rec.createdAtIso)}</td>
-                        <td className="py-3 pl-3 pr-5 text-right" onClick={(e) => e.stopPropagation()}>
+                        <td className="py-3 ps-3 pe-5 text-end" onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-1">
                           <ReportButton rec={rec} />
                           <IconButton

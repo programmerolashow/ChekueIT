@@ -96,7 +96,7 @@ export function Sidebar({
   onOpenPalette: () => void;
 }) {
   return (
-    <aside className="hidden lg:flex lg:flex-col w-64 bg-nav border-r border-nav-line lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 print:hidden">
+    <aside className="hidden lg:flex lg:flex-col w-64 bg-nav border-e border-nav-line lg:fixed lg:inset-y-0 lg:start-0 lg:z-30 print:hidden">
       <div className="h-16 px-5 flex items-center gap-2.5">
         <LogoMark />
         <Wordmark />
@@ -109,7 +109,7 @@ export function Sidebar({
           className="w-full h-10 flex items-center gap-2.5 px-3.5 rounded-full border border-nav-line text-nav-ink hover:text-nav-ink-active hover:bg-nav-active text-[13px] transition-colors"
         >
           <Search className="size-4 shrink-0" />
-          <span className="flex-1 text-left">Search or jump to…</span>
+          <span className="flex-1 text-start">Search or jump to…</span>
           <kbd className="font-mono text-[11px] text-ink-faint">Ctrl K</kbd>
         </button>
       </div>
@@ -173,7 +173,7 @@ export function Sidebar({
           onClick={() => onNavigate('settings')}
           aria-current={active === 'settings' ? 'page' : undefined}
           className={cx(
-            'w-full flex items-center gap-3 px-2.5 py-2 rounded-2xl text-left transition-colors',
+            'w-full flex items-center gap-3 px-2.5 py-2 rounded-2xl text-start transition-colors',
             active === 'settings' ? 'bg-nav-active' : 'hover:bg-nav-active/60'
           )}
         >
@@ -239,7 +239,7 @@ export function TopBar({
           {user.signedIn ? (
             <AccountMenu user={user} onNavigate={onNavigate} onSignOut={onSignOut} />
           ) : (
-            <Button variant="primary" size="sm" icon={LogIn} onClick={onSignIn} className="ml-1">
+            <Button variant="primary" size="sm" icon={LogIn} onClick={onSignIn} className="ms-1">
               Sign in
             </Button>
           )}
@@ -276,7 +276,7 @@ function AccountMenu({
   }, [open]);
 
   return (
-    <div ref={ref} className="relative ml-1">
+    <div ref={ref} className="relative ms-1">
       <button
         type="button"
         aria-haspopup="menu"
@@ -288,7 +288,7 @@ function AccountMenu({
         <Avatar name={user.displayName} />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 mt-2 w-72 bg-surface border border-line rounded-2xl p-2 z-50">
+        <div role="menu" className="absolute end-0 mt-2 w-72 bg-surface border border-line rounded-2xl p-2 z-50">
           <div className="flex items-center gap-3 px-2.5 py-2.5">
             <Avatar name={user.displayName} className="size-10" />
             <div className="min-w-0">
@@ -330,7 +330,7 @@ function MenuItem({ icon: Icon, label, onClick }: { icon: typeof Settings; label
       type="button"
       role="menuitem"
       onClick={onClick}
-      className="w-full h-10 flex items-center gap-3 px-2.5 rounded-xl text-sm text-ink hover:bg-sunken text-left"
+      className="w-full h-10 flex items-center gap-3 px-2.5 rounded-xl text-sm text-ink hover:bg-sunken text-start"
     >
       <Icon className="size-4.5 text-ink-muted" />
       {label}
@@ -415,7 +415,7 @@ function SheetLink({
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
       className={cx(
-        'w-full flex items-center gap-3.5 px-3 py-3 rounded-2xl text-left transition-colors',
+        'w-full flex items-center gap-3.5 px-3 py-3 rounded-2xl text-start transition-colors',
         active ? 'bg-brand-soft' : 'hover:bg-sunken active:bg-sunken'
       )}
     >
