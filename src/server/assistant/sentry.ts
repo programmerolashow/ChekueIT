@@ -213,7 +213,7 @@ const GUIDES: Array<{ test: RegExp; reply: string; followups: string[] }> = [
   {
     test: /\breport/i,
     reply:
-      'Open Community reports in ChekueIT (left menu, or the Community tab on your phone) and choose "Report a scam". Add the link, number or account, say what happened, and attach screenshots if you have them. A ChekueIT moderator reviews every report; once a scam is confirmed, anyone who checks that link or number is warned. Also tell your bank straight away if money or card details were involved.',
+      'Open Community reports in ChekueIT (left menu, or More on your phone) and choose "Report a scam". Add the link, number or account, say what happened, and attach screenshots if you have them. A ChekueIT moderator reviews every report; once a scam is confirmed, anyone who checks that link or number is warned. Also tell your bank straight away if money or card details were involved.',
     followups: ['Is this link safe?', 'I already clicked the link, what should I do?'],
   },
   {

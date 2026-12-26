@@ -354,7 +354,7 @@ function Hero({ signIn }: { signIn: SignIn }) {
       />
       <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-16 lg:pt-20 pb-14 sm:pb-24 grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-x-14 gap-y-8 sm:gap-y-10">
         <Reveal className="min-w-0">
-          <span className="inline-flex items-center gap-2 h-7 px-3 rounded-full border border-line bg-surface text-[12px] font-medium text-ink-muted">
+          <span className="inline-flex items-center gap-2 h-7 px-3 rounded-full border border-line bg-surface text-[11px] min-[360px]:text-[12px] whitespace-nowrap font-medium text-ink-muted">
             <span className="size-1.5 rounded-full bg-brand" /> Links · QR codes · Documents · Identities · Wi-Fi
           </span>
           <h1 className="mt-5 text-[40px] min-[380px]:text-[46px] leading-[1.02] sm:text-6xl lg:text-[70px] font-semibold tracking-[-0.035em] text-ink text-balance">

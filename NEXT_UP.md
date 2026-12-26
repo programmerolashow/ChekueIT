@@ -9,7 +9,7 @@ that commit; the server part is inferred from the deploy time). The webhook pass
 Details: `docs/document-intelligence.md`.
 
 The live site uses the main Neon database. `.env` points to the hackathon copy, so scripts that must see live data
-need `--env .env.staging`.
+need `--env .env.main-backup`.
 
 - [x] **Deploy the webhook only** (`a9f40c2`), add `VERYFI_CLIENT_SECRET_KEY`, test the live address.
 - [x] **Add `VERYFI_CLIENT_ID` and `VERYFI_API_KEY`** to the live Worker (2026-12-25). Nothing uses them until the
@@ -20,8 +20,8 @@ need `--env .env.staging`.
 - [ ] **Test the document check fix** on the live site, on a phone and a desktop.
 - [ ] **Remove the three test rows** from the main database: two `billing_events` rows (provider `veryfi`, reference
       `9179820126355720916`) and the test code in `system_settings` (`veryfi.webhook_pending`, unusable after 24 hours).
-- [ ] **Save the address in Veryfi** (owner): Settings, Keys, webhook URL. Run `npm run veryfi:secret -- --env .env.staging`, enter the
-      code within 24 hours, then run `npm run veryfi:secret -- --env .env.staging --clear`.
+- [ ] **Save the address in Veryfi** (owner): Settings, Keys, webhook URL. Run `npm run veryfi:secret -- --env .env.main-backup`, enter the
+      code within 24 hours, then run `npm run veryfi:secret -- --env .env.main-backup --clear`.
 - [ ] **Turn on the second reading** (owner decides): the code and keys are live. Switch it on in Administration,
       Settings, Second reading by Veryfi. Each document costs money.
       The account does return fraud analysis (checked with one made-up receipt on 2026-12-25).

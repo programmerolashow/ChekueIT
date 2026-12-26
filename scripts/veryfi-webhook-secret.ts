@@ -2,8 +2,8 @@
  * Shows the secret Veryfi sent when you saved the webhook URL, so you can
  * enter it in the Veryfi portal. It must read the database the live site uses:
  * name the file that holds it with --env. VERYFI_CLIENT_SECRET_KEY comes from .env.
- *   npm run veryfi:secret -- --env .env.staging           show it
- *   npm run veryfi:secret -- --env .env.staging --clear   delete it once Veryfi has accepted it
+ *   npm run veryfi:secret -- --env .env.main-backup           show it
+ *   npm run veryfi:secret -- --env .env.main-backup --clear   delete it once Veryfi has accepted it
  */
 import 'dotenv/config';
 import { readFileSync } from 'node:fs';
