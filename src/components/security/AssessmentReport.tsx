@@ -45,7 +45,7 @@ export function AssessmentReport({ report: r, change, onAgain }: { report: Secur
           <p className="mt-2 text-[13px] text-ink">
             {change.previousScore === null || r.score === null
               ? 'The risk scores cannot be compared, because one check did not have enough information.'
-              : change.previousScore === r.score ? `The risk score is still ${r.score}.` : `The risk score went ${r.score > change.previousScore ? 'up' : 'down'} from ${change.previousScore} to ${r.score}.`}
+              : change.previousScore === r.score ? `The risk score is still ${r.score}.` : r.score > change.previousScore ? `The risk score went up from ${change.previousScore} to ${r.score}.` : `The risk score went down from ${change.previousScore} to ${r.score}.`}
           </p>
           {([['New warnings', change.added], ['Did not come up this time', change.gone]] as const).map(([title, items]) => items.length > 0 && (
             <div key={title} className="mt-3">

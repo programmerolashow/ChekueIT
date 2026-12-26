@@ -326,7 +326,7 @@ function ImportPage({ org, onDone }: { org: Org; onDone: () => void }) {
       {problem && <Notice tone="critical" icon={AlertCircle}>{problem}</Notice>}
       {phase === 'done' ? (
         <Card>
-          <CardHeader title={`${added.toLocaleString('en-NG')} document${added === 1 ? '' : 's'} registered`} description={notAdded.length ? `${notAdded.length} row${notAdded.length === 1 ? ' was' : 's were'} not added.` : 'Every row was added.'} />
+          <CardHeader title={`${added.toLocaleString('en-NG')} document${added === 1 ? '' : 's'} registered`} description={notAdded.length ? notAdded.length === 1 ? '1 row was not added.' : `${notAdded.length} rows were not added.` : 'Every row was added.'} />
           {notAdded.length > 0 && (
             <ul className="mt-3 divide-y divide-line text-[13px]">
               {notAdded.slice(0, 50).map((r) => (

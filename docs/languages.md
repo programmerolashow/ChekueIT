@@ -38,6 +38,27 @@ npm run test:i18n
 
 A new language needs one row in `src/shared/languages.ts` and an import.
 
+## Coverage (26 Dec 2026)
+
+| Languages | Core app, Sentry, emails | Organisation workspace, agreements, Wi-Fi and device checks, server messages |
+| --- | --- | --- |
+| Pidgin, Yorùbá, Hausa, Igbo, French, Arabic | Yes | Yes |
+| Swahili, isiZulu, isiXhosa, Afrikaans, Twi, Ewe, Amharic | Yes | English for now |
+
+The landing page and pricing page body are English in every language for now.
+
+## For native speakers to check first
+
+- **All:** risk levels (above all "Elevated" and "High"), levels of concern in agreements, "potentially unfavorable",
+  issuer profile, signed claim, advance-fee request, analyst and viewer roles, "high velocity", phone and computer menu names.
+- **Pidgin:** "Pass Medium", "E fit no favour you", "Results wey dey careful", "Dem don send am go higher level".
+- **Yorùbá:** abala (clause), àníyàn levels, àpẹẹrẹ olùfúnni ìwé, ààbò ìsọdi-àṣírí (encryption), akérúkúrú líǹkì.
+- **Hausa:** damuwa levels, samfuri and samfoti, a buɗe ga haɗari; it addresses the reader as "ka".
+- **Igbo:** nkebi (clause), Nchegbu levels, zoro ezo and nzuzo (encryption), ọkpụkpọ òkù (invite).
+- **French:** Préoccupation levels, constat, jumeau maléfique, affirmation signée.
+- **Arabic:** مستوى مخاوف levels, نموذج (profile), الملاحظات (used for both findings and feedback), البيان الموقع.
+- **isiZulu, isiXhosa:** prefixes joined to numbers and names. **Twi, Ewe:** least certain overall.
+
 ## Not translated
 
 - Administration pages, API reference and developer pages, legal pages.

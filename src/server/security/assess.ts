@@ -248,7 +248,7 @@ export function assessDevice(input: DeviceInput): AssessmentResult {
     summary: inconclusive
       ? 'Too few questions were answered to rate this device.'
       : warnings.length
-        ? `${warnings.length === 1 ? 'One answer raises' : `${warnings.length} answers raise`} the risk. Start with the first step below.`
+        ? warnings.length === 1 ? 'One answer raises the risk. Start with the first step below.' : `${warnings.length} answers raise the risk. Start with the first step below.`
         : 'No warning signs in your answers. That is not proof that the device is safe.',
     findings: findings.sort((a, b) => b.weight - a.weight), gaps,
     actions: actions.length ? actions.sort((a, b) => b.weight - a.weight).map((a) => a.text) : ['Check again after a system update or when you get a new device.'],

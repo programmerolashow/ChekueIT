@@ -64,7 +64,7 @@ export function scoreAgreement(input: {
     factors.push({
       label: 'Missing or unclear information',
       points,
-      detail: `${input.missingCount} important topic${input.missingCount === 1 ? ' is' : 's are'} not clearly explained`,
+      detail: input.missingCount === 1 ? '1 important topic is not clearly explained' : `${input.missingCount} important topics are not clearly explained`,
     });
     raw += points;
   }

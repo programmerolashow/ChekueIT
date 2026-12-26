@@ -423,7 +423,7 @@ orgData.put('/:orgId/sharing', async (c) => {
         AND EXISTS (SELECT 1 FROM organization_members WHERE org_id = ${a.orgId} AND user_id = ${a.me.uid})`,
   ]);
   if (!rows.length) return c.json({ error: 'Only team members can share checks.' }, 409);
-  await orgAudit(a.me, a.orgId, on ? 'ORG_CHECK_SHARING_ON' : 'ORG_CHECK_SHARING_OFF', 'organization', a.orgId, `${on ? 'Started' : 'Stopped'} sharing checks with the team.`);
+  await orgAudit(a.me, a.orgId, on ? 'ORG_CHECK_SHARING_ON' : 'ORG_CHECK_SHARING_OFF', 'organization', a.orgId, on ? 'Started sharing checks with the team.' : 'Stopped sharing checks with the team.');
   return c.json({ ok: true, sharing: on });
 });
 

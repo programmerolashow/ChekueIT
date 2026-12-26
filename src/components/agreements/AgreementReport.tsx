@@ -511,7 +511,7 @@ export function AgreementReport({
             <p className="text-xs text-ink-faint">
               Every quote above was matched against the text you submitted.
               {r.integrity.findingsDiscarded > 0 &&
-                ` ${r.integrity.findingsDiscarded} suggested finding${r.integrity.findingsDiscarded === 1 ? ' was' : 's were'} left out because the quoted text could not be found in the document.`}
+                (r.integrity.findingsDiscarded === 1 ? ' 1 suggested finding was left out because the quoted text could not be found in the document.' : ` ${r.integrity.findingsDiscarded} suggested findings were left out because the quoted text could not be found in the document.`)}
             </p>
           </div>
         ) : (

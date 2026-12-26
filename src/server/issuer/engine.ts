@@ -258,7 +258,7 @@ export function evaluateIssuer(input: {
       headline: unknownToken ? 'Unrecognised verification code' : 'No issuer profile available',
       explanation: unknownToken
         ? 'The document carries a ChekueIT-style signed code, but it was not signed by any key registered to a verified issuer. Treat the code as unproven.'
-        : `${ctx.claimedIssuer ? `"${ctx.claimedIssuer}" has` : 'This issuer has'} not published an approved verification profile on ChekueIT. The generic checks below still apply; a missing profile is not a sign of fraud.`,
+        : ctx.claimedIssuer ? `"${ctx.claimedIssuer}" has not published an approved verification profile on ChekueIT. The generic checks below still apply; a missing profile is not a sign of fraud.` : 'This issuer has not published an approved verification profile on ChekueIT. The generic checks below still apply; a missing profile is not a sign of fraud.',
       matchedBy: 'none',
       claimedIssuer: ctx.claimedIssuer,
       signature,
