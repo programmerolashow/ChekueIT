@@ -30,6 +30,7 @@ import { experienceData } from './experienceRoutes.ts';
 import { orgApplicationData } from './orgApplicationRoutes.ts';
 import { developerData } from './developerRoutes.ts';
 import { issuersPublic } from './issuerPublicRoutes.ts';
+import { securityData } from './securityRoutes.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
@@ -171,6 +172,17 @@ async function checkDuplicateDocumentHash(
   }
 }
 
+/** Maintenance mode (DB setting): analysis is paused for everyone but admins. */
+const maintenanceGate: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const settings = await getSettings();
+  if (settings.maintenance_mode.enabled) {
+    const u = c.get('authUser');
+    const admin = !!u && u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
+    if (!admin) return c.json({ error: settings.maintenance_mode.message, code: 'maintenance' }, 503);
+  }
+  await next();
+};
+
 // ─── Routes ─────────────────────────────────────────────────────────────────
 
 app.get('/health', apiLimit, (c) =>
@@ -242,6 +254,9 @@ app.route('/data/organization-application', orgApplicationData);
 app.route('/data/org', orgData);
 app.route('/data/developer', developerData);
 app.route('/data/community', communityData);
+app.use('/data/security/wifi', analysisLimit, optionalAuth, maintenanceGate);
+app.use('/data/security/device', analysisLimit, optionalAuth, maintenanceGate);
+app.route('/data/security', securityData);
 app.route('/data/assistant', assistantData);
 app.route('/data/extension', extensionData);
 app.route('/data', data);
@@ -276,17 +291,6 @@ app.get('/providers', apiLimit, optionalAuth, async (c) => {
     return c.json({ providers: getProviderHealthStatus() });
   }
 });
-
-/** Maintenance mode (DB setting): analysis is paused for everyone but admins. */
-const maintenanceGate: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const settings = await getSettings();
-  if (settings.maintenance_mode.enabled) {
-    const u = c.get('authUser');
-    const admin = !!u && u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
-    if (!admin) return c.json({ error: settings.maintenance_mode.message, code: 'maintenance' }, 503);
-  }
-  await next();
-};
 
 /**
  * Usage limits for in-app checks (plan monthly limit, guest daily limit).

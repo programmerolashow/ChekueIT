@@ -10,7 +10,7 @@ import { db } from './db.ts';
 import { getSettings, reminderHours } from './settings.ts';
 
 export const FEATURES = [
-  'link_check', 'qr_check', 'document_check', 'certificate_check', 'identity_check', 'sentry', 'agreement', 'community_report', 'browser_guard',
+  'link_check', 'qr_check', 'document_check', 'certificate_check', 'identity_check', 'sentry', 'agreement', 'community_report', 'browser_guard', 'security_check',
   'api_key', 'api_request', 'webhook', 'bulk_check', 'issued_document', 'issuer_profile', 'signing_key',
 ] as const;
 export type Feature = (typeof FEATURES)[number];

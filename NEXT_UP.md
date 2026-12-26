@@ -28,6 +28,17 @@ need `--env .env.staging`.
 - [ ] **Measure accuracy** with genuine and edited Nigerian receipts before claiming to detect edited receipts.
 - [ ] **Test cards 71 to 74** (Trello) on a phone and a desktop. The features are live.
 
+## Network & device security
+
+Details: `docs/network-device-security.md`.
+
+- [ ] **Make Phase 1 live** (owner's yes): run migration `0032` on the main database **before** deploying. The hourly
+      clean-up of old reports fails without the new table.
+- [ ] **Test Phase 1** on a phone and a desktop.
+- [ ] **Phase 2** (medium): DNS security, privacy and Bluetooth guides. _Needs a decision:_ which DNS provider.
+- [ ] **Phase 3** (large): Android app, device discovery, VPN, monitoring. _Needs a decision:_ build a native app?
+- [ ] **Phase 4** (medium): Sentry uses the person's saved checks.
+
 ## Developer portal
 
 Suggested on 2026-12-24 from a read of the code (the live portal was not walked through).

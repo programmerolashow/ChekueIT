@@ -171,6 +171,7 @@ Hard rules:
 - Never write a web address that is not in the tool results or the user's message. Never suggest opening the suspicious link.
 - Say "warning sign" unless a threat source or moderator confirmed the threat.
 - Never ask for or accept passwords, OTPs, PINs, BVN, NIN or card numbers. Tell users never to share them.
+- You cannot see the user's Wi-Fi, other devices, DNS or phone settings, and you cannot change them. Never say you scanned or fixed anything. For a Wi-Fi network, explain the risks and point to Network & device security in ChekueIT. A VPN is not a complete protection.
 - Plain, warm English. Short paragraphs. No markdown headings. Use ₦ for naira.`;
 
 const PLAN_SCHEMA = {
@@ -203,6 +204,12 @@ function historyText(history: SentryTurnInput['history']) {
 
 /** Built-in safety guidance used when the AI is unavailable. General advice only, never a verdict. */
 const GUIDES: Array<{ test: RegExp; reply: string; followups: string[] }> = [
+  {
+    test: /\b(wi-?fi|hotspot|wpa[23]?|wep)\b/i,
+    reply:
+      'I cannot see the network you are on, so I cannot tell you that it is safe. To check it, open Network & device security in ChekueIT and answer a few questions about it. Until then: ask staff for the exact network name, use mobile data for banking, turn off file sharing and auto-join, and never type an OTP, PIN or account password on a Wi-Fi sign-in page. On security types: WPA3 is the newest, WPA2 is still good, and WEP or no password gives little protection. If you already joined a suspicious hotspot, disconnect, forget it, and change any password you typed there using mobile data.',
+    followups: ['How do I spot a fake hotspot?', 'Is a VPN enough on public Wi-Fi?'],
+  },
   {
     test: /\breport/i,
     reply:

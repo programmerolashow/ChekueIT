@@ -121,6 +121,10 @@ Organisations teach ChekueIT how to recognise their own documents, such as recei
 - **Results:** Confirmed official, Unverified, Suspicious, or Likely impersonation, with confidence, evidence, next steps, and what the check *cannot* establish. It never claims to verify a social-media account and never calls something fraud on similarity alone.
 - Deterministic (no AI); metered as a link check. `POST /api/analyze/identity`.
 
+### Network & device security (`#/security`)
+
+Checks a Wi-Fi network for warning signs (weak protection, copied hotspot names, sign-in pages that ask for too much) and how exposed a device is on a shared network. The Security centre turns finished checks into a score. A browser cannot scan Wi-Fi or read settings, so results rest on the person's answers and every finding says where it came from. Details and the plan for later phases: `docs/network-device-security.md`.
+
 ### Notifications
 
 The bell in the top bar shows unread notifications; the app checks every 15 seconds while it is open. A new scam alert also pops up at the top of whatever page the person is on and stays until they close it. Nothing else pops up. Everyone gets scam alerts (only when a moderator confirms a scam; approving a report alerts nobody) and announcements (Administration → Announcements). Each person also gets their own: report outcomes, organisation and issuer reviews, payments and plan changes, and check limits. A scam alert names the confirmed link, number or account, and shows the moderator's summary only for public reports.
@@ -352,6 +356,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0029_organization_applications.sql` | Applications for organisation accounts, with files, history and notes |
 | `0030_experience_feedback.sql` | Star ratings, feedback answers and "Was this result helpful?" |
 | `0031_feedback_engagement.sql` | When to ask for feedback: features used, reminders, answers |
+| `0032_security_assessments.sql` | Wi-Fi and device checks |
 
 ---
 
@@ -364,6 +369,8 @@ npm run test:issuer          # Issuer Verification Network engine
 npm run test:qr              # QR payload parsing and verdicts
 npm run test:destination     # destinations, official websites, redirects, SSRF, sharing privacy
 npm run test:identity        # identity and look-alike detection
+npm run test:security        # Wi-Fi and device risk engine, Security centre score
+npm run test:security-api    # Wi-Fi and device checks, end to end (uses the database in .env)
 npm run test:community       # community reporting and indicators
 npm run test:sentry          # Sentry routing and safety
 npm run test:extension       # Browser Guard parity with the server

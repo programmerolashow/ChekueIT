@@ -98,6 +98,8 @@ export const LogIn = icon('LoginIcon', 'LogIn');
 export const LogOut = icon('LogoutIcon', 'LogOut');
 
 // Objects
+export const Wifi = icon('WiFiRouterMinimalisticIcon', 'Wifi');
+export const Smartphone = icon('SmartphoneIcon', 'Smartphone');
 export const Camera = icon('CameraIcon', 'Camera');
 export const CameraOff = icon('CameraMinimalisticIcon', 'CameraOff');
 export const Link2 = icon('LinkMinimalistic2Icon', 'Link2');

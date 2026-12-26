@@ -38,6 +38,8 @@
     "test:docintel": "tsx scripts/docintel-test.mts",
     "veryfi:secret": "tsx scripts/veryfi-webhook-secret.ts",
     "test:destination": "tsx scripts/destination-test.mts",
+    "test:security": "tsx scripts/security-test.mts",
+    "test:security-api": "tsx scripts/security-api-test.mts",
     "test:community": "tsx scripts/community-test.mts",
     "test:sentry": "tsx scripts/sentry-test.mts",
     "build:extension": "node scripts/build-extension.mjs",
