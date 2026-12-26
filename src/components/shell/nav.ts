@@ -16,6 +16,7 @@ import {
   UserCheck,
   Users,
   Wallet,
+  Wifi,
   type IconComponent,
   ShieldCheck,
 } from '../ui/icons';
@@ -41,6 +42,7 @@ export const NAV: Record<NavPage, NavItem> = {
   identity: { id: 'identity', label: 'Check an identity', short: 'Identity', description: 'Is this website, email or sender who they claim to be?', Icon: UserCheck },
   community: { id: 'community', label: 'Community reports', short: 'Community', description: 'Report scams and see what others report', Icon: Users },
   extension: { id: 'extension', label: 'Browser Guard', short: 'Guard', description: 'Chrome extension that warns before confirmed scam links', Icon: ShieldCheck },
+  security: { id: 'security', label: 'Network & devices', short: 'Security', description: 'Wi-Fi, device, DNS, app privacy and Bluetooth', Icon: Wifi, requires: 'verify' },
   agreements: { id: 'agreements', label: 'Agreements', short: 'Agreement', description: 'Terms, privacy policies and contracts in plain English', Icon: Agreement, requires: 'verify' },
   history: { id: 'history', label: 'History', short: 'History', description: 'Your past checks', Icon: ClipboardList },
   reports: { id: 'reports', label: 'Results', short: 'Result', description: 'Full details of one check', Icon: FileText },
@@ -55,6 +57,7 @@ export const NAV: Record<NavPage, NavItem> = {
 export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
   { label: null, items: ['dashboard'] },
   { label: 'Verify', items: ['documents', 'qr', 'url', 'identity'] },
+  { label: 'Protect', items: ['security'] },
   { label: 'Understand', items: ['agreements'] },
   { label: 'Community', items: ['community', 'extension'] },
   { label: 'Records', items: ['history', 'reports'] },
@@ -63,9 +66,17 @@ export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
   { label: 'Account', items: ['billing'] },
 ];
 
-export const SCAN_PAGES: NavPage[] = ['documents', 'qr', 'url', 'identity'];
+/** The mobile "Verify" sheet. */
+export const SCAN_PAGES: NavPage[] = ['documents', 'qr', 'url', 'identity', 'security'];
 /** Pages reached from the mobile "Verify" sheet, under "Understand". */
 export const UNDERSTAND_PAGES: NavPage[] = ['agreements'];
+/** The mobile "More" sheet. Every page must be here, in the "Verify" sheet or on the tab bar, or phones cannot reach it. */
+export const MORE_GROUPS: Array<{ label: string; items: NavPage[] }> = [
+  { label: 'Community and protection', items: ['community', 'extension'] },
+  { label: 'Records', items: ['reports'] },
+  { label: 'Workspace', items: ['organization', 'integrations', 'audit'] },
+  { label: 'Account', items: ['billing', 'settings'] },
+];
 
 /** Navigation visibility only; the Worker enforces the same features on every route. */
 export function canSee(item: NavItem, features: readonly string[]): boolean {

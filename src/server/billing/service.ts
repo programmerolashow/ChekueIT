@@ -15,6 +15,7 @@
  *   fails, the subscription is past due and keeps its plan for the grace
  *   period (setting billing_grace_days), retried daily, then expires to free.
  *   Cancelling keeps the plan until the period ends. Data is never deleted.
+ *   People hear about a renewal three days before it.
  */
 import crypto from 'node:crypto';
 import { db } from '../db.ts';
@@ -22,7 +23,7 @@ import { publicOrigin } from '../config.ts';
 import { getSettings } from '../settings.ts';
 import { sendEmail } from '../email.ts';
 import { notifyUser } from '../notifications.ts';
-import { naira, receiptEmail, renewalFailedEmail, subscriptionEndedEmail } from '../emailTemplates.ts';
+import { naira, receiptEmail, renewalDueEmail, renewalFailedEmail, subscriptionEndedEmail } from '../emailTemplates.ts';
 import type { Audience } from '../plans.ts';
 import { decryptSecret, encryptSecret } from '../webhooks.ts';
 import { billingProvider, ProviderError, type ProviderTransaction } from './paystack.ts';
@@ -86,6 +87,10 @@ export interface PlanRow {
   ratePerMinute: number;
   maxKeys: number;
   maxWebhooks: number;
+  sentryMonthlyMessages: number | null;
+  historyDays: number | null;
+  maxMembers: number | null;
+  activityDays: number | null;
   sortOrder: number;
 }
 
@@ -107,7 +112,27 @@ export function planRow(r: Record<string, unknown>): PlanRow {
     ratePerMinute: Number(r.rate_per_minute),
     maxKeys: Number(r.max_keys),
     maxWebhooks: Number(r.max_webhooks),
+    sentryMonthlyMessages: r.sentry_monthly_messages == null ? null : Number(r.sentry_monthly_messages),
+    historyDays: r.history_days == null ? null : Number(r.history_days),
+    maxMembers: r.max_members == null ? null : Number(r.max_members),
+    activityDays: r.activity_days == null ? null : Number(r.activity_days),
     sortOrder: Number(r.sort_order),
+  };
+}
+
+/** The limits people see when they compare plans (public price list and billing page). */
+export function planLimits(p: PlanRow) {
+  return {
+    appMonthlyChecks: p.appMonthlyChecks,
+    checksPerMinute: p.checksPerMinute,
+    checksPerHour: p.checksPerHour,
+    sentryMonthlyMessages: p.sentryMonthlyMessages,
+    historyDays: p.historyDays,
+    ...(p.audience === 'organization' ? { maxMembers: p.maxMembers, activityDays: p.activityDays } : {}),
+    // Personal plans have no API access.
+    ...(p.audience !== 'personal'
+      ? { liveMonthlyQuota: p.liveMonthlyQuota, testMonthlyQuota: p.testMonthlyQuota, ratePerMinute: p.ratePerMinute, maxKeys: p.maxKeys, maxWebhooks: p.maxWebhooks }
+      : {}),
   };
 }
 
@@ -659,7 +684,29 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
     }
   }
 
-  // 4. Checkouts nobody finished. A late success still settles (abandoned is not final).
+  // 4. Renewals coming up in the next three days: say so once per period.
+  const soon = await sql`
+    SELECT s.* FROM subscriptions s
+    WHERE s.status = 'active' AND NOT s.cancel_at_period_end AND s.current_period_end > now() AND s.current_period_end <= now() + interval '3 days'
+      AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedupe_key = 'renewal_due:' || s.id || ':' || floor(extract(epoch FROM s.current_period_end))::bigint)
+    ORDER BY s.current_period_end LIMIT 50`;
+  for (const r of soon) {
+    const sub = subRow(r);
+    const plan = await loadPlan(sub.pendingPlanId ?? sub.planId);
+    const interval = sub.pendingInterval ?? sub.interval;
+    if (!plan || priceFor(plan, interval) <= 0) continue;
+    const total = priceFor(plan, interval) + vatOf(priceFor(plan, interval), settings.vat_percent);
+    const label = planLabel(plan, interval);
+    await notify(sub.userId, `renewal_due:${sub.id}:${Math.floor(sub.periodEnd.getTime() / 1000)}`, 'billing_renewal_due', {
+      title: 'Your plan renews soon',
+      body: sub.hasCard
+        ? `${label} renews on ${longDay(sub.periodEnd)}. We will charge ${naira(total)}, VAT included, to your saved card.`
+        : `${label} is due on ${longDay(sub.periodEnd)}: ${naira(total)}, VAT included. You have no saved card, so you will need to pay by hand.`,
+    }, (a) => renewalDueEmail({ ...a, planLabel: label, totalKobo: total, dueIso: sub.periodEnd.toISOString(), hasCard: sub.hasCard }));
+    bump('renewal_notice');
+  }
+
+  // 5. Checkouts nobody finished. A late success still settles (abandoned is not final).
   const stale = await sql`
     UPDATE payments SET status = 'abandoned', updated_at = now()
     WHERE status = 'pending' AND initiated_by = 'user' AND created_at < now() - interval '2 hours' RETURNING id`;

@@ -1,5 +1,5 @@
 /**
- * Report retention: deletes saved reports and agreement analyses older than
+ * Report retention: deletes saved reports, agreement analyses and security checks older than
  * their owner's chosen period (app_users.retention_days, set in Settings).
  *
  * - Runs hourly in small batches, so a backlog never holds the database.
@@ -14,9 +14,9 @@ const BATCH = 1000;
 const NOTICE_DAYS = 7;
 
 /** `onlyUsers` narrows the run to some accounts (tests). */
-export async function deleteExpiredReports(onlyUsers: string[] | null = null): Promise<{ reports: number; agreements: number }> {
+export async function deleteExpiredReports(onlyUsers: string[] | null = null): Promise<{ reports: number; agreements: number; security: number }> {
   const sql = db();
-  const [reports, agreements] = await Promise.all([
+  const [reports, agreements, security] = await Promise.all([
     sql`DELETE FROM verifications WHERE id IN (
           SELECT v.id FROM verifications v JOIN app_users u ON u.id = v.owner_id
           WHERE v.created_at < now() - make_interval(days => u.retention_days)
@@ -27,8 +27,13 @@ export async function deleteExpiredReports(onlyUsers: string[] | null = null): P
           WHERE a.created_at < now() - make_interval(days => u.retention_days)
             AND (${onlyUsers}::text[] IS NULL OR u.id = ANY(${onlyUsers}::text[]))
           ORDER BY a.created_at LIMIT ${BATCH}) RETURNING id`,
+    sql`DELETE FROM security_assessments WHERE id IN (
+          SELECT s.id FROM security_assessments s JOIN app_users u ON u.id = s.user_id
+          WHERE s.created_at < now() - make_interval(days => u.retention_days)
+            AND (${onlyUsers}::text[] IS NULL OR u.id = ANY(${onlyUsers}::text[]))
+          ORDER BY s.created_at LIMIT ${BATCH}) RETURNING id`,
   ]);
-  return { reports: reports.length, agreements: agreements.length };
+  return { reports: reports.length, agreements: agreements.length, security: security.length };
 }
 
 /** Tells owners whose reports will be deleted within a week. */
@@ -36,7 +41,8 @@ export async function warnBeforeDeletion(onlyUsers: string[] | null = null, now 
   const month = now.toISOString().slice(0, 7);
   const rows = await db()`
     SELECT u.id, u.retention_days, count(*)::int AS n FROM app_users u
-    JOIN (SELECT owner_id, created_at FROM verifications UNION ALL SELECT owner_id, created_at FROM agreement_analyses) r ON r.owner_id = u.id
+    JOIN (SELECT owner_id, created_at FROM verifications UNION ALL SELECT owner_id, created_at FROM agreement_analyses
+          UNION ALL SELECT user_id, created_at FROM security_assessments) r ON r.owner_id = u.id
     WHERE r.created_at < now() - make_interval(days => u.retention_days - ${NOTICE_DAYS}::int)
       AND (${onlyUsers}::text[] IS NULL OR u.id = ANY(${onlyUsers}::text[]))
       AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedupe_key = 'retention:' || u.id || ':' || ${month}::text)
@@ -54,6 +60,7 @@ export async function warnBeforeDeletion(onlyUsers: string[] | null = null, now 
 export async function reportsOlderThan(uid: string, days: number): Promise<number> {
   const [r] = await db()`
     SELECT (SELECT count(*) FROM verifications WHERE owner_id = ${uid} AND created_at < now() - make_interval(days => ${days}::int))
-         + (SELECT count(*) FROM agreement_analyses WHERE owner_id = ${uid} AND created_at < now() - make_interval(days => ${days}::int)) AS n`;
+         + (SELECT count(*) FROM agreement_analyses WHERE owner_id = ${uid} AND created_at < now() - make_interval(days => ${days}::int))
+         + (SELECT count(*) FROM security_assessments WHERE user_id = ${uid} AND created_at < now() - make_interval(days => ${days}::int)) AS n`;
   return Number(r.n);
 }

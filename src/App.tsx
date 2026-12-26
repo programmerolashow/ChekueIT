@@ -20,6 +20,7 @@ import { UrlCheckerView } from './components/UrlCheckerView';
 import { IdentityCheckerView } from './components/IdentityCheckerView';
 import { CommunityView } from './components/community/CommunityView';
 import { ExtensionView } from './components/extension/ExtensionView';
+import { SecurityView } from './components/security/SecurityView';
 import { SentryLauncher, SentryPanel } from './components/sentry/SentryPanel';
 import { hasSharedLink, takeSharedText } from './lib/pwa';
 import { CommandPalette } from './components/shell/CommandPalette';
@@ -611,6 +612,8 @@ export default function App() {
             {activePage === 'community' && <CommunityView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
             {activePage === 'extension' && <ExtensionView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 
+            {activePage === 'security' && <SecurityView onNavigate={setActivePage} />}
+
             {activePage === 'agreements' && <AgreementsView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
 
             {activePage === 'history' && (
@@ -696,7 +699,7 @@ export default function App() {
           if (window.matchMedia('(max-width: 1023px)').matches) toggleSentry(false);
         }}
       />
-      <ScanSheet open={scanSheetOpen} active={activePage} onClose={() => setScanSheetOpen(false)} onNavigate={setActivePage} />
+      <ScanSheet open={scanSheetOpen} active={activePage} features={features} onClose={() => setScanSheetOpen(false)} onNavigate={setActivePage} />
       <MoreSheet
         open={moreSheetOpen}
         active={activePage}

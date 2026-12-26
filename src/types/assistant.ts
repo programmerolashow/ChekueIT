@@ -1,6 +1,6 @@
 /** Sentry, the ChekueIT Assistant (server: src/server/assistant/sentry.ts). */
 
-export type SentryTool = 'check_link' | 'check_identity' | 'check_message';
+export type SentryTool = 'check_link' | 'check_identity' | 'check_message' | 'my_security';
 
 /** A check Sentry actually ran, rendered as a card. Built from the service's own report. */
 export interface SentryToolResult {
@@ -23,7 +23,7 @@ export interface SentryToolResult {
   /** True when the check looked for an official website and could not verify one. */
   noOfficialFound?: boolean;
   /** Page where the user can run the full check. */
-  page?: 'url' | 'identity' | 'qr' | 'documents' | 'community';
+  page?: 'url' | 'identity' | 'qr' | 'documents' | 'community' | 'security';
 }
 
 export interface SentryMessage {

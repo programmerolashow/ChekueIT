@@ -30,19 +30,21 @@ import { experienceData } from './experienceRoutes.ts';
 import { orgApplicationData } from './orgApplicationRoutes.ts';
 import { developerData } from './developerRoutes.ts';
 import { issuersPublic } from './issuerPublicRoutes.ts';
+import { securityData } from './securityRoutes.ts';
+import { savedSecurityFor } from '../server/security/store.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
 import { billing, billingWebhooks } from './billingRoutes.ts';
 import { veryfiWebhooks } from './veryfiRoutes.ts';
-import { planRow } from '../server/billing/service.ts';
+import { planLimits, planRow } from '../server/billing/service.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
 import { redactForSharing, redactText } from '../shared/destination.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
 import { getSettings } from '../server/settings.ts';
 import { analyzeUrl } from '../server/urlAnalyzer.ts';
-import { meterCheck, refundCheck, settleCheck, type CheckKind, type Reservation } from '../server/usage.ts';
+import { meterCheck, meterSentry, refundCheck, sentryUsageFor, settleCheck, type CheckKind, type Reservation } from '../server/usage.ts';
 import { lookupAuthoritativeHash, sniffDocumentType } from '../server/documentPipeline.ts';
 import type {
   AuthoritativeMatchInfo,
@@ -171,6 +173,17 @@ async function checkDuplicateDocumentHash(
   }
 }
 
+/** Maintenance mode (DB setting): analysis is paused for everyone but admins. */
+const maintenanceGate: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const settings = await getSettings();
+  if (settings.maintenance_mode.enabled) {
+    const u = c.get('authUser');
+    const admin = !!u && u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
+    if (!admin) return c.json({ error: settings.maintenance_mode.message, code: 'maintenance' }, 503);
+  }
+  await next();
+};
+
 // ─── Routes ─────────────────────────────────────────────────────────────────
 
 app.get('/health', apiLimit, (c) =>
@@ -212,19 +225,8 @@ app.get('/public-plans', apiLimit, async (c) => {
       isFree: p.isDefault,
       priceMonthlyKobo: p.priceMonthlyKobo,
       priceYearlyKobo: p.priceYearlyKobo,
-      appMonthlyChecks: p.appMonthlyChecks,
-      checksPerMinute: p.checksPerMinute,
-      checksPerHour: p.checksPerHour,
-      ...(p.audience !== 'personal'
-        ? {
-            liveMonthlyQuota: p.liveMonthlyQuota,
-            testMonthlyQuota: p.testMonthlyQuota,
-            ratePerMinute: p.ratePerMinute,
-            maxUploadMb: Number(rows.find((r) => r.id === p.id)?.max_upload_mb),
-            maxKeys: p.maxKeys,
-            maxWebhooks: p.maxWebhooks,
-          }
-        : {}),
+      ...planLimits(p),
+      maxUploadMb: Number(rows.find((r) => r.id === p.id)?.max_upload_mb),
     })),
   });
 });
@@ -242,6 +244,9 @@ app.route('/data/organization-application', orgApplicationData);
 app.route('/data/org', orgData);
 app.route('/data/developer', developerData);
 app.route('/data/community', communityData);
+app.use('/data/security/wifi', analysisLimit, optionalAuth, maintenanceGate);
+app.use('/data/security/device', analysisLimit, optionalAuth, maintenanceGate);
+app.route('/data/security', securityData);
 app.route('/data/assistant', assistantData);
 app.route('/data/extension', extensionData);
 app.route('/data', data);
@@ -276,17 +281,6 @@ app.get('/providers', apiLimit, optionalAuth, async (c) => {
     return c.json({ providers: getProviderHealthStatus() });
   }
 });
-
-/** Maintenance mode (DB setting): analysis is paused for everyone but admins. */
-const maintenanceGate: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const settings = await getSettings();
-  if (settings.maintenance_mode.enabled) {
-    const u = c.get('authUser');
-    const admin = !!u && u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
-    if (!admin) return c.json({ error: settings.maintenance_mode.message, code: 'maintenance' }, 503);
-  }
-  await next();
-};
 
 /**
  * Usage limits for in-app checks (plan monthly limit, guest daily limit).
@@ -394,7 +388,9 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
   if (message.length > 4000) return c.json({ error: 'That message is too long. Keep it under 4,000 characters.' }, 400);
 
   const u = c.get('authUser');
-  const persist = !!u && u.emailVerified === true;
+  // Each message uses AI, so it needs an account to count against.
+  if (!u) return c.json({ error: 'Sign in to chat with Sentry. It is free.', code: 'sign_in_required' }, 401);
+  const persist = u.emailVerified === true;
   let conversationId = typeof body?.conversationId === 'string' ? body.conversationId : null;
   let history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   if (persist && conversationId) {
@@ -411,6 +407,9 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
   }
 
   const settings = await getSettings();
+  const isAdmin = u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
+  const seat = await meterSentry(u.uid, isAdmin);
+  if (seat.ok === false) return c.json({ error: seat.message, code: 'quota_exceeded', scope: seat.scope, limit: seat.limit, used: seat.used, resetsAtIso: seat.resetsAtIso }, 429);
   let quota: Response | null = null;
   let quotaMessage = '';
   // Each check Sentry runs is metered exactly like the check pages.
@@ -440,6 +439,8 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
         checkLink: (target) =>
           metered(qrPayload && target === qrPayload ? 'qr' : 'url', async () =>
             signReport(await analyzeUrl({ rawInput: target.slice(0, 4096), minProvidersForSafe: settings.intel_min_providers_for_safe, disabledProviders: settings.providers_disabled }))),
+        // Reads saved results only, so it is not metered.
+        ...(persist ? { mySecurity: () => savedSecurityFor(u!.uid) } : {}),
         checkIdentity: (input) =>
           metered('url', () => checkIdentity({ ...input, message: input.message?.slice(0, 4000), disabledProviders: settings.providers_disabled })),
       },
@@ -460,8 +461,12 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
         return conversationId;
       });
     }
-    return c.json({ ...turn, conversationId: persist ? conversationId : null, quotaReached: !!quota });
+    // When the AI is down the person gets a standard reply, so the message is given back.
+    await (turn.usedAi ? settleCheck(seat.reservation) : refundCheck(seat.reservation)).catch((e) => console.error('[usage] settle failed:', e));
+    const messages = await sentryUsageFor(u.uid, isAdmin).catch(() => null);
+    return c.json({ ...turn, conversationId: persist ? conversationId : null, quotaReached: !!quota, messages });
   } catch (err) {
+    await refundCheck(seat.reservation).catch((e) => console.error('[usage] refund failed:', e));
     console.error('[sentry] turn failed:', err);
     return c.json({ error: 'Sentry could not answer just now. Please try again.' }, 500);
   }

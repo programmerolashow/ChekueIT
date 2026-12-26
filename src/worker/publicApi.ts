@@ -16,8 +16,6 @@ import {
   newRequestId,
   newVerificationId,
   parseApiKey,
-  periodEnd,
-  periodStart,
   planFor,
   releaseIdempotency,
   requestsLastMinute,
@@ -39,6 +37,7 @@ import { QrDecodeError, decodeQrImage } from '../server/qrDecode.ts';
 import { signReport } from '../server/reportIntegrity.ts';
 import { API_VERSION_DATE, openApiSpec } from '../shared/openapi.ts';
 import { getSettings } from '../server/settings.ts';
+import { lagosDay, usageWindow } from '../server/usage.ts';
 import { analyzeUrl } from '../server/urlAnalyzer.ts';
 import {
   WEBHOOK_EVENTS,
@@ -175,6 +174,9 @@ const authenticate: MiddlewareHandler<V1Env> = async (c, next) => {
     throw new ApiError(resolved.problem, messages[resolved.problem]);
   }
   c.set('apiKey', resolved.key);
+  // Every accepted request counts toward the monthly quota. Submitting a verification
+  // marks itself (submit()), so a repeated idempotent request is not counted twice.
+  if (!(c.req.method === 'POST' && /\/v1\/verify(\/|$)/.test(c.req.path))) c.set('billable', true);
 
   // Per-key rate limit from the plan (counts every request in the last 60 s).
   const plan = await planFor(resolved.key.ownerId);
@@ -206,19 +208,19 @@ const acceptVerification: MiddlewareHandler<V1Env> = async (c, next) => {
   const key = c.get('apiKey')!;
   const plan = await planFor(key.ownerId);
   const quota = key.environment === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota;
-  const used = await usedThisPeriod(key.ownerId, key.environment);
+  const [used, period] = await Promise.all([usedThisPeriod(key.ownerId, key.environment), usageWindow(key.ownerId)]);
   c.header('X-Quota-Limit', String(quota));
   c.header('X-Quota-Remaining', String(Math.max(0, quota - used)));
   if (used >= quota) {
-    throw new ApiError('QUOTA_EXCEEDED', `Monthly ${key.environment} quota of ${quota} verifications is used up. It resets on ${periodEnd().toISOString().slice(0, 10)}.`, {
+    throw new ApiError('QUOTA_EXCEEDED', `Monthly ${key.environment} quota of ${quota} requests is used up. It resets on ${lagosDay(period.end)}.`, {
       quota,
       used,
-      resets_at: periodEnd().toISOString(),
+      resets_at: period.end.toISOString(),
     });
   }
   await next();
   // Idempotent replays set no billable flag, so they never count here.
-  if (c.get('billable') === true && c.res.status < 300) background(c, alertQuota(key.ownerId, key.environment, used + 1, quota, periodEnd()));
+  if (c.get('billable') === true && c.res.status < 300) background(c, alertQuota(key.ownerId, key.environment, used + 1, quota, period.end));
 };
 
 v1.use('/verify/*', authenticate);
@@ -777,7 +779,8 @@ v1.get('/usage', scope('usage:read'), async (c) => {
   const key = c.get('apiKey')!;
   const plan = await planFor(key.ownerId);
   const sql = db();
-  const start = periodStart().toISOString();
+  const period = await usageWindow(key.ownerId);
+  const start = period.start.toISOString();
   const [totals] = await sql`
     SELECT count(*)::int AS requests,
            count(*) FILTER (WHERE status_code < 400)::int AS succeeded,
@@ -793,11 +796,11 @@ v1.get('/usage', scope('usage:read'), async (c) => {
   return ok(c, {
     object: 'usage',
     environment: key.environment,
-    period: { start, end: periodEnd().toISOString() },
+    period: { start, end: period.end.toISOString() },
     quota: { limit: quota, used: totals.billable, remaining: Math.max(0, quota - totals.billable) },
     requests: { total: totals.requests, succeeded: totals.succeeded, failed: totals.failed, average_duration_ms: totals.avg_ms },
     by_endpoint: byEndpoint,
-    billing_note: 'Only accepted verification requests count toward the quota. Rejected requests (auth, validation, rate limit) are free.',
+    billing_note: 'Every accepted request counts toward the quota, reads included. Rejected requests (auth, validation, rate limit) are free. Reads keep working after the quota is used up.',
   });
 });
 

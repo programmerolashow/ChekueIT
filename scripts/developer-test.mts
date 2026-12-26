@@ -70,10 +70,10 @@ try {
     assert.ok(rolled.json.secret.startsWith('whsec_') && rolled.json.endpoint.secretPrefix === rolled.json.secret.slice(0, 12));
   });
   await t('alerts: thresholds, once each, and off means off', async () => {
-    assert.deepEqual([quotaLevel(79, 100), quotaLevel(80, 100), quotaLevel(100, 100), quotaLevel(0, 0)], [null, 80, 100, null]);
+    assert.deepEqual([quotaLevel(49, 100), quotaLevel(50, 100), quotaLevel(80, 100), quotaLevel(100, 100), quotaLevel(0, 0)], [null, 50, 80, 100, null]);
     const count = async () => Number((await sql`SELECT count(*)::int AS n FROM notifications WHERE user_id = ${dev.id}`)[0].n);
     const resets = new Date('2027-01-01T00:00:00Z');
-    await alertQuota(dev.id, 'test', 50, 100, resets);
+    await alertQuota(dev.id, 'test', 49, 100, resets);
     eq(await count(), 0);
     await alertQuota(dev.id, 'test', 80, 100, resets);
     await alertQuota(dev.id, 'test', 81, 100, resets);

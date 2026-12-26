@@ -19,7 +19,12 @@ const agreement = (u: User, hex: string, daysOld: number) => sql`
 const left = async (u: User) => (await sql`SELECT subject_title FROM verifications WHERE owner_id = ${u.id} ORDER BY 1`).map((r) => r.subject_title);
 const notices = async (u: User) => (await sql`SELECT body FROM notifications WHERE user_id = ${u.id} AND title = 'Old reports will be deleted soon'`).map((r) => String(r.body));
 
+const security = (u: User, hex: string, daysOld: number) => sql`
+  INSERT INTO security_assessments (id, user_id, kind, subject, level, risk_score, report, created_at)
+  VALUES (${`nsa_${hex.repeat(20)}`}, ${u.id}, 'wifi', 'Test', 'low', 1, '{}'::jsonb, now() - make_interval(days => ${daysOld}::int, hours => 1))`;
+
 await Promise.all([
+  security(a, 'a', 5), security(a, 'b', 45),
   report(a, 'd10', 10), report(a, 'd25', 25), report(a, 'd29', 29), report(a, 'd31', 31),
   report(b, 'd31', 31), report(b, 'd89', 89), report(b, 'd91', 91), agreement(a, 'a', 5), agreement(a, 'b', 40),
 ]);
@@ -29,9 +34,9 @@ await t('the count shown before shortening the period', async () => {
   assert.deepEqual([(await count('30')).json.count, (await count('365')).json.count, (await count('0')).status], [3, 0, 400]);
 });
 await t('only reports past their own owner\'s period are deleted', async () => {
-  assert.deepEqual(await deleteExpiredReports(only), { reports: 2, agreements: 1 });
+  assert.deepEqual(await deleteExpiredReports(only), { reports: 2, agreements: 1, security: 1 });
   assert.deepEqual([await left(a), await left(b)], [['d10', 'd25', 'd29'], ['d31', 'd89']]);
-  assert.deepEqual(await deleteExpiredReports(only), { reports: 0, agreements: 0 });
+  assert.deepEqual(await deleteExpiredReports(only), { reports: 0, agreements: 0, security: 0 });
 });
 await t('a week\'s notice, once a month', async () => {
   await warnBeforeDeletion(only);

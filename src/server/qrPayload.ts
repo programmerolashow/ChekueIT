@@ -55,7 +55,7 @@ export function emvCrc(data: string): string {
 }
 
 /** Splits WIFI:T:WPA;S:name;P:pass;; honouring backslash escapes. */
-function parseWifi(payload: string): Record<string, string> {
+export function parseWifi(payload: string): Record<string, string> {
   const body = payload.replace(/^wifi:/i, '');
   const out: Record<string, string> = {};
   let key = '';

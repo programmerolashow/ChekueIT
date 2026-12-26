@@ -75,6 +75,7 @@ export function PrivacyPage() {
       <UL>
         <li><strong>Account details:</strong> name, email address, phone number, country and state, and your organisation’s details if you add them.</li>
         <li><strong>What you check:</strong> the links, QR contents, files and text you submit, and the reports we produce from them.</li>
+        <li><strong>Security checks:</strong> your answers about a Wi-Fi network or device become a report, which can include the network’s name. We never ask for the Wi-Fi password.</li>
         <li><strong>Document records:</strong> issuers register a reference number, recipient name, issue date, document type and file fingerprint. If an issuer allows public checks, anyone with a reference number can see its document type, issue date and whether it was revoked, and can ask if a name matches. We do not show the name.</li>
         <li><strong>Community reports:</strong> the details and screenshots you choose to submit.</li>
         <li><strong>Usage and security records:</strong> API requests, IP addresses, sign-ins and changes made to accounts.</li>
@@ -86,7 +87,7 @@ export function PrivacyPage() {
       <UL>
         <li><strong>Cloudflare</strong> hosts the service and stores report screenshots.</li>
         <li><strong>Neon</strong> hosts our database, in Frankfurt, Germany, and handles sign-in.</li>
-        <li><strong>Google</strong> provides sign-in, AI analysis (files and text you submit for analysis are sent to its Gemini API) and Safe Browsing.</li>
+        <li><strong>Google</strong> provides sign-in, AI analysis (files and text you submit for analysis are sent to its Gemini API, and so are the results of your security checks, without network names, when you ask Sentry about them) and Safe Browsing.</li>
         <li><strong>Veryfi</strong>, when we turn it on, reads the receipts, invoices and bills you submit for a second check. We ask it to delete its copy as soon as it has answered.</li>
         <li><strong>VirusTotal and URLhaus</strong> receive links so that they can be compared with known threats.</li>
         <li><strong>Paystack</strong> takes payments and <strong>Resend</strong> delivers email.</li>
@@ -94,7 +95,7 @@ export function PrivacyPage() {
       <P>These providers may process data outside Nigeria.</P>
       <H2>How long we keep it</H2>
       <UL>
-        <li>Saved reports and agreement analyses are kept for the period you choose in Settings (90 days unless you change it), then deleted. We tell you in the app a week before. You can delete them sooner.</li>
+        <li>Saved reports, agreement analyses and security checks are kept for the period you choose in Settings (90 days unless you change it), then deleted. We tell you in the app a week before. You can delete them sooner.</li>
         <li>Account, billing and security records are kept while your account is open and for as long as the law requires.</li>
       </UL>
       <H2>Sharing you control</H2>

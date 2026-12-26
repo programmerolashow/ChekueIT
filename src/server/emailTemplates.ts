@@ -222,6 +222,25 @@ export function receiptEmail(i: ReceiptInput): RenderedEmail {
   );
 }
 
+export function renewalDueEmail(i: { name: string; appUrl: string; planLabel: string; totalKobo: number; dueIso: string; hasCard: boolean }): RenderedEmail {
+  const app = i.appUrl.replace(/\/+$/, '');
+  return render(
+    `Your ${i.planLabel} plan renews on ${day(i.dueIso)}`,
+    `Hi ${i.name.trim() || 'there'},`,
+    [
+      {
+        kind: 'p',
+        text: i.hasCard
+          ? `Your ${i.planLabel} plan renews on ${day(i.dueIso)}. We will charge ${naira(i.totalKobo)}, VAT included, to your saved card.`
+          : `Your ${i.planLabel} plan is due on ${day(i.dueIso)}. The price is ${naira(i.totalKobo)}, VAT included. You have no saved card, so you will need to pay by hand.`,
+      },
+      { kind: 'p', text: 'You can change or cancel your plan at any time before then.' },
+      { kind: 'button', label: 'Open billing', href: `${app}/#/billing` },
+    ],
+    'You are getting this email because you have a paid ChekueIT plan.'
+  );
+}
+
 export function renewalFailedEmail(i: { name: string; appUrl: string; planLabel: string; amountKobo: number; graceUntilIso: string; reason: string | null }): RenderedEmail {
   const app = i.appUrl.replace(/\/+$/, '');
   return render(

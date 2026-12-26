@@ -111,6 +111,7 @@ export function draftFromIdentity(r: IdentityReport): ReportDraft | null {
 
 /** `said` is the person's own chat message: the card shows only its start. */
 export function draftFromSentry(r: SentryToolResult, said: string): ReportDraft | null {
+  if (r.tool === 'my_security') return null;
   // A link can be called suspicious while its score is still moderate.
   if (!r.ok || !(['elevated', 'high', 'critical'].includes(r.tone ?? '') || /^(suspicious|known malicious|high risk)/i.test(r.verdict ?? ''))) return null;
   const email = r.input.match(/[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+/)?.[0];

@@ -32,6 +32,7 @@ export type NavPage =
   | 'identity'
   | 'community'
   | 'extension'
+  | 'security'
   | 'agreements'
   | 'history'
   | 'reports'

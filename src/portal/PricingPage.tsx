@@ -1,6 +1,7 @@
 /** Developer plans and limits. Reads the same active plan rows checkout charges from. */
 import { useEffect, useState } from 'react';
 import { Notice, SegmentedControl, Skeleton } from '../components/ui/primitives';
+import { span } from '../lib/planText';
 import { Link } from './Link';
 
 interface Plan {
@@ -11,6 +12,9 @@ interface Plan {
   priceMonthlyKobo: number;
   priceYearlyKobo: number;
   appMonthlyChecks: number | null;
+  sentryMonthlyMessages: number | null;
+  maxMembers?: number | null;
+  activityDays?: number | null;
   liveMonthlyQuota?: number;
   testMonthlyQuota?: number;
   ratePerMinute?: number;
@@ -23,15 +27,25 @@ const fmt = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleStri
 const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
 
 const ROWS: Array<[string, (p: Plan) => string]> = [
-  ['Live verifications a month', (p) => fmt(p.liveMonthlyQuota)],
-  ['Test verifications a month', (p) => fmt(p.testMonthlyQuota)],
+  ['Live API requests a month', (p) => fmt(p.liveMonthlyQuota)],
+  ['Sandbox API requests a month', (p) => fmt(p.testMonthlyQuota)],
   ['Requests a minute, per key', (p) => fmt(p.ratePerMinute)],
   ['Largest upload', (p) => (p.maxUploadMb === undefined ? '—' : `${p.maxUploadMb} MB`)],
   ['API keys', (p) => fmt(p.maxKeys)],
   ['Webhook endpoints', (p) => fmt(p.maxWebhooks)],
 ];
 
-const TEAM_ROW: (typeof ROWS)[number] = ['Checks in the app a month, shared by the team', (p) => (p.appMonthlyChecks === null ? 'Unlimited' : fmt(p.appMonthlyChecks))];
+const orNone = (n: number | null | undefined) => (n == null ? 'No limit' : fmt(n));
+const APP_ROWS: typeof ROWS = [
+  ['Checks in the app a month', (p) => orNone(p.appMonthlyChecks)],
+  ['Sentry messages a month', (p) => orNone(p.sentryMonthlyMessages)],
+];
+const TEAM_ROWS: typeof ROWS = [
+  ['Checks a month, shared by the team', (p) => orNone(p.appMonthlyChecks)],
+  ['Sentry messages a month, shared', (p) => orNone(p.sentryMonthlyMessages)],
+  ['Team members', (p) => orNone(p.maxMembers)],
+  ['Activity log', (p) => (p.activityDays == null ? 'All of it' : span(p.activityDays))],
+];
 
 export function PricingPage() {
   const [data, setData] = useState<{ plans: Plan[]; vatPercent: number | null } | null>(null);
@@ -51,7 +65,7 @@ export function PricingPage() {
   }, []);
 
   const plans = (data?.plans ?? []).filter((p) => p.audience === audience);
-  const rows = audience === 'organization' ? [TEAM_ROW, ...ROWS] : ROWS;
+  const rows = audience === 'organization' ? [...TEAM_ROWS, ...ROWS] : [...ROWS, ...APP_ROWS];
   const price = (p: Plan) => (p.isFree ? '₦0' : naira(interval === 'yearly' ? p.priceYearlyKobo : p.priceMonthlyKobo));
   const per = interval === 'yearly' ? 'a year' : 'a month';
 
@@ -59,7 +73,7 @@ export function PricingPage() {
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
       <h1 className="text-[28px] font-semibold text-ink">Pricing and limits</h1>
       <p className="text-[15px] text-ink-muted mt-2 max-w-2xl leading-7">
-        Prices are in Naira{data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Test and live verifications are counted separately, and both reset
+        Prices are in Naira{data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Sandbox and live requests are counted separately, and both reset
         each month.
       </p>
       <div className="mt-6 flex flex-col sm:flex-row sm:justify-between gap-3">

@@ -1,0 +1,56 @@
+# Plans and limits
+
+All limits live in `api_plans` and are edited in Administration, Plans. The server enforces them. The numbers below
+are the ones set by migration `0034_plan_structure.sql`. Prices are before 7.5% VAT; a year costs 10% less.
+
+Nothing is sold as unlimited. The largest plan is called Scale.
+
+## Personal
+
+| | Free | Plus | Scale |
+| --- | --- | --- | --- |
+| Price a month | ₦0 | ₦2,000 | ₦5,000 |
+| Checks a month / hour / minute | 10 / 2 / 1 | 50 / 10 / 2 | 200 / 30 / 5 |
+| Sentry messages a month | 10 | 100 | 500 |
+| History shown | 30 days | 1 year | All |
+
+No API keys, webhooks or team.
+
+## Organisation (business and institution)
+
+| | Free | Plus | Pro | Scale |
+| --- | --- | --- | --- | --- |
+| Price a month | ₦0 | ₦10,000 | ₦25,000 | ₦50,000 |
+| Shared checks a month | 50 (5 a minute, 30 an hour) | 1,500 | 6,000 | 20,000 |
+| Shared Sentry messages a month | 10 | 250 | 1,000 | 3,000 |
+| Team members, pending invites included | 2 | 5 | 15 | 50 |
+| Activity log shown | 7 days | 90 days | 1 year | 2 years |
+| Live / sandbox API requests a month | 0 / 500 | 5,000 / 10,000 | 25,000 / 50,000 | 100,000 / 150,000 |
+| API requests a minute for each key | 10 | 60 | 120 | 300 |
+| API keys / webhooks | 1 sandbox key / 0 | 3 / 2 | 10 / 5 | 25 / 10 |
+
+## Developer
+
+| | Free | Plus | Pro | Scale |
+| --- | --- | --- | --- | --- |
+| Price a month | ₦0 | ₦5,070 | ₦12,150 | ₦25,000 |
+| Live / sandbox API requests a month | 250 / 1,000 | 10,000 / 10,000 | 50,000 / 50,000 | 150,000 / 150,000 |
+| API requests a minute for each key | 10 | 60 | 120 | 300 |
+| API keys / webhooks | 1 / 0 | 3 / 2 | 10 / 5 | 25 / 10 |
+| Checks in the app a month / hour / minute | 10 / 2 / 1 | 250 / 15 / 3 | 1,000 / 30 / 5 | 3,000 / 60 / 10 |
+| Sentry messages a month | 10 | 100 | 250 | 500 |
+
+## How counting works
+
+- **Month:** a paid plan counts from the day the subscription started. A free plan counts per calendar month in Lagos.
+  `usage_window()` in the database decides. Nothing carries over.
+- **Checks:** one per check, given back when the check fails on our side.
+- **Sentry:** one per message sent, given back when the AI could not answer. New chats share the same count.
+- **Teams:** the organisation's allowance is used first, then the member's own.
+- **API:** every accepted request counts, reads included. Refused requests (key, validation, rate limit) do not. When
+  the quota is used up, new verifications stop and reads keep working. API requests and checks in the app are separate.
+- **Notices** at 50%, 80% and 100%, once each per month.
+- **Hidden, never deleted:** history and activity older than the plan shows come back on a larger plan.
+- **Renewal:** a notice goes out three days before. A failed payment is tried again daily for three days.
+
+Tests: `npm run test:usage`, `npm run test:plans`, `npm run test:billing`.

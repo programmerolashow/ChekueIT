@@ -213,6 +213,10 @@ export interface AdminPlan {
   maxUploadMb: number;
   maxKeys: number;
   maxWebhooks: number;
+  sentryMonthlyMessages: number | null;
+  historyDays: number | null;
+  maxMembers: number | null;
+  activityDays: number | null;
   active: boolean;
   isDefault: boolean;
   audience: 'personal' | 'organization' | 'developer';

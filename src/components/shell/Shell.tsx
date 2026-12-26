@@ -18,7 +18,7 @@ import {
   Sun,
 } from '../ui/icons';
 import { Button, cx, IconButton, Sheet } from '../ui/primitives';
-import { canSee, NAV, NAV_GROUPS, ROLE_LABEL, SCAN_PAGES, UNDERSTAND_PAGES } from './nav';
+import { canSee, MORE_GROUPS, NAV, NAV_GROUPS, ROLE_LABEL, SCAN_PAGES, UNDERSTAND_PAGES } from './nav';
 
 export interface ShellUser {
   displayName: string;
@@ -436,21 +436,27 @@ function SheetLink({
   );
 }
 
+const SheetHeading = ({ children }: { children: ReactNode }) => (
+  <h3 className="mt-4 mb-1 px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">{children}</h3>
+);
+
 export function ScanSheet({
   open,
   active,
+  features,
   onClose,
   onNavigate,
 }: {
   open: boolean;
   active: NavPage;
+  features: readonly string[];
   onClose: () => void;
   onNavigate: (p: NavPage) => void;
 }) {
   return (
     <Sheet open={open} onClose={onClose} title="Verify or understand" description="Choose what you want to check.">
       <div className="space-y-1 -mx-1">
-        {SCAN_PAGES.map((id) => {
+        {SCAN_PAGES.filter((id) => canSee(NAV[id], features)).map((id) => {
           const item = NAV[id];
           return (
             <SheetLink
@@ -467,7 +473,7 @@ export function ScanSheet({
           );
         })}
       </div>
-      <div className="mt-4 mb-1 px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">Understand</div>
+      <SheetHeading>Understand</SheetHeading>
       <div className="space-y-1 -mx-1">
         {UNDERSTAND_PAGES.map((id) => {
           const item = NAV[id];
@@ -509,27 +515,35 @@ export function MoreSheet({
   onGiveFeedback: () => void;
   children?: ReactNode;
 }) {
-  const pages: NavPage[] = ['reports', 'organization', 'integrations', 'audit', 'billing', 'settings'];
   return (
     <Sheet open={open} onClose={onClose} title="More">
       {children}
+      {MORE_GROUPS.map((group) => {
+        const items = group.items.map((id) => NAV[id]).filter((i) => canSee(i, features));
+        if (items.length === 0) return null;
+        return (
+          <div key={group.label}>
+            <SheetHeading>{group.label}</SheetHeading>
+            <div className="space-y-1 -mx-1">
+              {items.map((item) => (
+                <SheetLink
+                  key={item.id}
+                  icon={item.Icon}
+                  title={item.label}
+                  description={item.id === 'extension' ? 'Scam warnings in Chrome on a computer' : item.description}
+                  active={active === item.id}
+                  onClick={() => {
+                    onClose();
+                    onNavigate(item.id);
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        );
+      })}
+      <SheetHeading>Help</SheetHeading>
       <div className="space-y-1 -mx-1">
-        {pages
-          .map((id) => NAV[id])
-          .filter((i) => canSee(i, features))
-          .map((item) => (
-            <SheetLink
-              key={item.id}
-              icon={item.Icon}
-              title={item.label}
-              description={item.description}
-              active={active === item.id}
-              onClick={() => {
-                onClose();
-                onNavigate(item.id);
-              }}
-            />
-          ))}
         <SheetLink
           icon={Star}
           title="Give Feedback"

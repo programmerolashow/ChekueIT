@@ -10,6 +10,7 @@
  * Sign-in and sign-up both call the existing signInWithGoogle(); Google creates
  * the account on first sign-in and the app's onboarding takes over from there.
  */
+import { span } from '../lib/planText';
 import { motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { signInWithGoogle } from '../lib/auth';
@@ -29,7 +30,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
   Copy,
   Diploma,
   Download,
@@ -50,6 +50,7 @@ import {
   Sun,
   UserCheck,
   Users,
+  Wifi,
   X,
   type IconComponent,
 } from '../components/ui/icons';
@@ -354,8 +355,8 @@ function Hero({ signIn }: { signIn: SignIn }) {
       />
       <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-16 lg:pt-20 pb-14 sm:pb-24 grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-x-14 gap-y-8 sm:gap-y-10">
         <Reveal className="min-w-0">
-          <span className="inline-flex items-center gap-2 h-7 px-3 rounded-full border border-line bg-surface text-[12px] font-medium text-ink-muted">
-            <span className="size-1.5 rounded-full bg-brand" /> Links · QR codes · Documents · Identities
+          <span className="inline-flex items-center gap-2 h-7 px-3 rounded-full border border-line bg-surface text-[11px] min-[360px]:text-[12px] whitespace-nowrap font-medium text-ink-muted">
+            <span className="size-1.5 rounded-full bg-brand" /> Links · QR codes · Documents · Identities · Wi-Fi
           </span>
           <h1 className="mt-5 text-[40px] min-[380px]:text-[46px] leading-[1.02] sm:text-6xl lg:text-[70px] font-semibold tracking-[-0.035em] text-ink text-balance">
             Verify Before You Trust.
@@ -444,7 +445,7 @@ function Situations() {
         <SectionHead
           eyebrow="Sound familiar?"
           title="Made for the moments you’re not sure."
-          intro="Most links, QR codes and documents are fine. ChekueIT helps you spot the ones that aren’t, before they cost you money or personal details."
+          intro="Most links, QR codes, documents and networks are fine. ChekueIT helps you spot the ones that aren’t, before they cost you money or personal details."
         />
         <div className="mt-10 sm:mt-12 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <SituationCard
@@ -507,6 +508,51 @@ function Situations() {
                 <div className="absolute -right-2 sm:-right-6 -bottom-3">
                   <Chip tone="elevated">2 things to double-check</Chip>
                 </div>
+              </div>
+            }
+          />
+          <SituationCard
+            delay={0.06}
+            tag="You’re about to join free Wi-Fi"
+            title="Is this really the hotel’s network?"
+            body="Anyone can create a hotspot with a familiar name. Tell ChekueIT what you see, and it points out warning signs before you connect."
+            art={
+              <div className="w-full max-w-[300px] space-y-2.5 transition-transform duration-500 group-hover:-translate-y-1">
+                <div className="rounded-2xl bg-surface border border-line divide-y divide-line text-[12.5px]">
+                  {[
+                    ['Hotel_Guest', 'Password needed'],
+                    ['Hotel-Guest Free', 'Open'],
+                  ].map(([name, lock]) => (
+                    <div key={name} className="flex items-center gap-2.5 px-3.5 h-11">
+                      <Wifi className="size-4 text-ink-muted shrink-0" />
+                      <span className="font-medium text-ink truncate flex-1">{name}</span>
+                      <span className="text-ink-faint shrink-0">{lock}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex justify-end">
+                  <Chip tone="high">
+                    <AlertTriangle className="size-3.5" weight="bold" /> Possible copied network
+                  </Chip>
+                </div>
+              </div>
+            }
+          />
+          <SituationCard
+            delay={0}
+            tag="You came across a scam"
+            title="Warn the next person"
+            body="Report it to the community. Once a moderator confirms it, ChekueIT warns people who check it, and Browser Guard stops it in Chrome."
+            art={
+              <div className="w-full max-w-[300px] rounded-2xl bg-surface border border-line p-4 transition-transform duration-500 group-hover:-translate-y-1">
+                <div className="font-mono text-[12px] text-ink truncate">free-data-bonus.example</div>
+                <ul className="mt-3 space-y-2 text-[12.5px] text-ink-muted">
+                  {['Reported by the community', 'Confirmed by a moderator', 'Stopped by Browser Guard'].map((s) => (
+                    <li key={s} className="flex items-center gap-2">
+                      <CheckCircle2 className="size-4 text-brand shrink-0" weight="bold" /> {s}
+                    </li>
+                  ))}
+                </ul>
               </div>
             }
           />
@@ -1142,13 +1188,13 @@ const CAPABILITIES: Array<{ Icon: IconComponent; title: string; body: string; is
   { Icon: QrCode, title: 'QR codes', body: 'Scan with your camera, or upload a photo or PDF. See what’s inside first, including NQR payment details and Wi-Fi codes.' },
   { Icon: FileCheck2, title: 'Documents', body: 'Certificates, IDs, letters, receipts and invoices are examined for signs of editing and details that don’t add up.' },
   { Icon: ShieldAlert, title: 'Identity and impersonation', body: 'Is that email, website or “bank officer” really who they say? ChekueIT compares them with official domains and spots look-alikes.', isNew: true },
+  { Icon: Wifi, title: 'Wi-Fi and device safety', body: 'Answer a few questions about a Wi-Fi network, your device, DNS, app privacy or Bluetooth. See the warning signs, a clear risk level and what to change.', isNew: true },
   { Icon: Users, title: 'Community scam reports', body: 'Report a scam you came across and see what others are reporting. A moderator confirms each one before it is used to warn people.', isNew: true },
   { Icon: ShieldCheck, title: 'Browser Guard for Chrome', body: 'A Chrome extension that stops confirmed scam sites before they load. The pages you visit stay on your device.', isNew: true },
   { Icon: Agreement, title: 'Agreements in plain English', body: 'Terms of service, privacy policies and contracts explained simply, with the clauses worth a second look.', isNew: true },
   { Icon: Download, title: 'Install it on your phone', body: 'Add ChekueIT to your home screen. On Android, share a link straight from WhatsApp, SMS or email to check it.', isNew: true },
   { Icon: Share2, title: 'Shareable reports', body: 'Send a result to family, friends or colleagues. Shared reports are signed by ChekueIT, so they can’t be faked.' },
-  { Icon: UserCheck, title: 'Your history in one place', body: 'Keep a record of everything you’ve checked, from SMS, WhatsApp, email and social media, and reopen any result.' },
-  { Icon: ClipboardList, title: 'Clear results', body: 'Every result explains what was found, what to do next, and what could not be checked, in plain language.' },
+  { Icon: UserCheck, title: 'Your history in one place', body: 'Keep a record of your checks and reopen any result to see what was found, what to do next and what could not be checked.' },
 ];
 
 function Features() {
@@ -1236,6 +1282,10 @@ interface PublicPlan {
   /** Rolling limits on in-app checks; null = no limit. */
   checksPerMinute: number | null;
   checksPerHour: number | null;
+  sentryMonthlyMessages: number | null;
+  /** Days of saved reports shown; null = all. */
+  historyDays: number | null;
+  maxMembers?: number | null;
   liveMonthlyQuota?: number;
 }
 const naira = (kobo: number) =>
@@ -1340,7 +1390,7 @@ function Pricing({ signIn }: { signIn: SignIn }) {
                   <ul className="mt-5 space-y-2 text-[13.5px] text-ink flex-1">
                     <li className="flex gap-2">
                       <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
-                      {p.appMonthlyChecks == null ? 'Unlimited checks' : `${fmt(p.appMonthlyChecks)} checks a month`}
+                      {p.appMonthlyChecks == null ? 'No monthly limit on checks' : `${fmt(p.appMonthlyChecks)} checks a month`}
                       {p.audience === 'organization' && ', shared by your team'}
                     </li>
                     {p.checksPerMinute != null && p.checksPerHour != null && (
@@ -1349,7 +1399,25 @@ function Pricing({ signIn }: { signIn: SignIn }) {
                         Up to {fmt(p.checksPerMinute)} checks a minute, {fmt(p.checksPerHour)} an hour
                       </li>
                     )}
-                    {p.liveMonthlyQuota != null && p.audience !== 'personal' && (
+                    {p.sentryMonthlyMessages != null && (
+                      <li className="flex gap-2">
+                        <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                        {`${fmt(p.sentryMonthlyMessages)} Sentry messages a month`}
+                      </li>
+                    )}
+                    {p.maxMembers != null && (
+                      <li className="flex gap-2">
+                        <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                        {`Up to ${fmt(p.maxMembers)} people in the team`}
+                      </li>
+                    )}
+                    {p.audience === 'personal' && (
+                      <li className="flex gap-2">
+                        <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                        {p.historyDays == null ? 'Full check history' : `Check history for ${span(p.historyDays)}`}
+                      </li>
+                    )}
+                    {!!p.liveMonthlyQuota && p.audience !== 'personal' && (
                       <li className="flex gap-2">
                         <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
                         {fmt(p.liveMonthlyQuota)} API requests a month
@@ -1559,6 +1627,11 @@ function Faq() {
       'What is Sentry?',
       'Sentry is ChekueIT’s AI assistant. Paste a link, a message, an email address or a photo of a QR code and ask your question. Sentry runs the right check and explains the result in plain language. Its verdicts always come from the check itself, never from guesswork.',
     ],
+    [
+      'Can ChekueIT scan my Wi-Fi?',
+      'No. A website can’t read your Wi-Fi or the other devices on it. You describe what you see, and ChekueIT explains the risk. It never asks for your Wi-Fi password.',
+    ],
+    ['Does Browser Guard work on my phone?', 'No. Browser Guard needs Chrome on a computer, because phone browsers don’t support extensions. On your phone, you can still check links, QR codes, documents and Wi-Fi in ChekueIT.'],
     ['How do I sign in?', 'With your Google account. Your first sign-in creates your ChekueIT account, then a short setup asks how you’ll use it.'],
   ];
   return (
@@ -1649,7 +1722,7 @@ function Footer() {
             <LogoMark className="size-7" />
             <span className="font-semibold text-ink">ChekueIT</span>
           </a>
-          <p className="mt-3 text-[13px] text-ink-muted max-w-xs">Verify Before You Trust. Check links, QR codes, documents and identities before you act on them, with Sentry by your side.</p>
+          <p className="mt-3 text-[13px] text-ink-muted max-w-xs">Verify Before You Trust. Check links, QR codes, documents, identities and Wi-Fi networks before you act on them, with Sentry by your side.</p>
         </div>
         <nav aria-label="Product">
           <div className="text-[12px] font-semibold text-ink">Product</div>

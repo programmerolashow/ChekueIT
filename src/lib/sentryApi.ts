@@ -32,9 +32,14 @@ export interface SentryReply {
   usedAi: boolean;
   conversationId: string | null;
   quotaReached: boolean;
+  messages: SentryUsage | null;
 }
 
+/** Sentry messages this month, team allowance included. null limit = no limit. */
+export interface SentryUsage { used: number; limit: number | null; remaining: number | null; resetsAtIso: string }
+
 export const sentryApi = {
+  usage: () => call<{ sentry: SentryUsage }>('/api/data/me/usage', { requireAuth: true }).then((r) => r.sentry),
   send: (p: { message: string; qrPayload?: string; conversationId?: string | null; history?: Array<Pick<SentryMessage, 'role' | 'content'>> }) =>
     call<SentryReply>('/api/assistant/message', { method: 'POST', body: p }),
   conversations: () => call<{ conversations: SentryConversationSummary[] }>('/api/data/assistant/conversations', { requireAuth: true }),

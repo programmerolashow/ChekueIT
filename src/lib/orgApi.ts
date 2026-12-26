@@ -121,7 +121,7 @@ export const orgApi = {
   saveSettings: (o: string, b: Record<string, string>) => call<{ organization: Org }>(`${base(o)}/settings`, 'PATCH', b),
   setPublicCheck: (o: string, enabled: boolean) => call(`${base(o)}/public-check`, 'PUT', { enabled }),
   replyToReviewer: (o: string, message: string) => call(`${base(o)}/review-reply`, 'POST', { message }),
-  activity: (o: string, page: number) => call<{ items: OrgActivity[]; total: number; pageSize: number }>(`${base(o)}/activity${query({ page })}`),
+  activity: (o: string, page: number) => call<{ items: OrgActivity[]; total: number; pageSize: number; shownDays: number | null }>(`${base(o)}/activity${query({ page })}`),
   checks: (o: string, q: { page: number; type?: string }) => call<{ sharing: boolean | null; total: number; pageSize: number; checks: SharedCheck[] }>(`${base(o)}/checks${query(q)}`),
   check: (o: string, id: string) => call<{ verification: UnifiedVerificationRecord }>(`${base(o)}/checks/${id}`).then((d) => d.verification),
   setSharing: (o: string, enabled: boolean) => call(`${base(o)}/sharing`, 'PUT', { enabled }),

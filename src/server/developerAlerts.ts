@@ -1,10 +1,11 @@
-/** Warnings for developers: API quota at 80% and 100%, and failing webhooks. Each goes out once. */
+/** Warnings for developers: API quota at 50%, 80% and 100%, and failing webhooks. Each goes out once. */
 import type { ApiEnvironment } from './apiPlatform.ts';
 import { publicOrigin } from './config.ts';
 import { db } from './db.ts';
 import { sendEmail } from './email.ts';
 import { developerAlertEmail } from './emailTemplates.ts';
 import { notifyUser } from './notifications.ts';
+import { lagosDay } from './usage.ts';
 
 export interface AlertPrefs { quotaApp: boolean; quotaEmail: boolean; webhookApp: boolean; webhookEmail: boolean }
 export const DEFAULT_ALERTS: AlertPrefs = { quotaApp: true, quotaEmail: false, webhookApp: true, webhookEmail: false };
@@ -42,20 +43,20 @@ async function send(uid: string, topic: 'quota' | 'webhook', key: string, title:
 }
 
 /** Which threshold has been reached, if any. */
-export function quotaLevel(used: number, quota: number): 80 | 100 | null {
+export function quotaLevel(used: number, quota: number): 50 | 80 | 100 | null {
   if (quota <= 0) return null;
-  return used >= quota ? 100 : used >= Math.ceil(quota * 0.8) ? 80 : null;
+  return used >= quota ? 100 : used >= Math.ceil(quota * 0.8) ? 80 : used >= Math.ceil(quota * 0.5) ? 50 : null;
 }
 
 export async function alertQuota(uid: string, env: ApiEnvironment, used: number, quota: number, resetsAt: Date): Promise<void> {
   const level = quotaLevel(used, quota);
   if (!level) return;
-  const period = resetsAt.toISOString().slice(0, 7);
+  const period = resetsAt.toISOString().slice(0, 10);
   const n = (x: number) => x.toLocaleString('en-US');
   await send(
     uid, 'quota', `dev_quota:${uid}:${env}:${period}:${level}:${quota}`,
-    level === 100 ? `Your ${env} API quota is used up` : `You've used 80% of your ${env} API quota`,
-    `${n(used)} of ${n(quota)} ${env} verifications used this month. ${level === 100 ? 'New verification requests are refused until' : 'The quota resets on'} ${resetsAt.toUTCString().slice(5, 16)}${level === 100 ? ', or until you move to a larger plan' : ''}.`
+    level === 100 ? `Your ${env} API quota is used up` : `You've used ${level}% of your ${env} API quota`,
+    `${n(used)} of ${n(quota)} ${env} API requests used this month. ${level === 100 ? 'New verification requests are refused until' : 'The quota resets on'} ${lagosDay(resetsAt)}${level === 100 ? ', or until you move to a larger plan' : ''}.`
   );
 }
 

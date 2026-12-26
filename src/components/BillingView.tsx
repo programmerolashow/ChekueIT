@@ -10,6 +10,7 @@ import {
   type BillingQuote,
   type Interval,
 } from '../lib/billingApi';
+import { span } from '../lib/planText';
 import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Lock, RefreshCw, Wallet } from './ui/icons';
 import { Badge, Button, Card, CardHeader, ConfirmDialog, cx, EmptyState, Notice, PageHeader, SegmentedControl, Sheet, Skeleton, type Tone } from './ui/primitives';
 
@@ -51,7 +52,7 @@ function clearPaymentFlag() {
 }
 
 function count(n: number | null | undefined, unit: string): string {
-  if (n === null || n === undefined) return `Unlimited ${unit}`;
+  if (n === null || n === undefined) return `No monthly limit on ${unit}`;
   return `${n.toLocaleString('en-NG')} ${unit}`;
 }
 
@@ -99,21 +100,26 @@ function PlanCard({
 }) {
   const price = interval === 'yearly' ? plan.priceYearlyKobo : plan.priceMonthlyKobo;
   const perMonth = interval === 'yearly' && price > 0 ? Math.round(price / 12) : null;
-  const checks = count(plan.appMonthlyChecks, 'checks a month in the app');
+  const checks = count(plan.appMonthlyChecks, plan.audience === 'organization' ? 'checks a month, shared by your team' : 'checks a month');
   const api =
     plan.liveMonthlyQuota !== undefined
       ? [
-          `${plan.liveMonthlyQuota.toLocaleString('en-NG')} live API requests a month`,
-          `${plan.ratePerMinute} API requests a minute`,
-          `${plan.maxKeys} API key${plan.maxKeys === 1 ? '' : 's'}, ${plan.maxWebhooks} webhook${plan.maxWebhooks === 1 ? '' : 's'}`,
+          ...(plan.liveMonthlyQuota > 0 ? [`${plan.liveMonthlyQuota.toLocaleString('en-NG')} live API requests a month`] : []),
+          `${(plan.testMonthlyQuota ?? 0).toLocaleString('en-NG')} sandbox API requests a month`,
+          `${plan.ratePerMinute} API requests a minute for each key`,
+          plan.liveMonthlyQuota > 0 ? `${plan.maxKeys} API key${plan.maxKeys === 1 ? '' : 's'}` : 'One API key, for the sandbox only',
+          plan.maxWebhooks ? `${plan.maxWebhooks} webhooks` : 'No webhooks',
         ]
       : [];
   const pace =
     plan.checksPerMinute != null && plan.checksPerHour != null
       ? [`Up to ${plan.checksPerMinute} checks a minute, ${plan.checksPerHour} an hour`]
       : [];
+  const sentry = count(plan.sentryMonthlyMessages, plan.audience === 'organization' ? 'Sentry messages a month, shared' : 'Sentry messages a month');
+  const team = plan.audience === 'organization' ? [plan.maxMembers ? `Up to ${plan.maxMembers} people in the team` : 'Any team size', plan.activityDays ? `Activity log for ${span(plan.activityDays)}` : 'Full activity log'] : [];
+  const history = plan.audience === 'organization' ? [] : [plan.historyDays ? `Check history for ${span(plan.historyDays)}` : 'Full check history'];
   // Developers buy API capacity first; everyone else buys checks first.
-  const features = plan.audience === 'developer' ? [...api, checks, ...pace] : [checks, ...(plan.audience === 'organization' ? ['Checks shared by your whole team'] : []), ...pace, ...api];
+  const features = plan.audience === 'developer' ? [...api, checks, ...pace, sentry, ...history] : [checks, ...pace, sentry, ...team, ...history, ...api];
   return (
     <div className={cx('flex flex-col rounded-2xl border p-4 sm:p-5', current ? 'border-brand bg-brand-soft/40' : 'border-line bg-surface')}>
       <div className="flex items-center justify-between gap-2">
@@ -286,6 +292,9 @@ export function BillingView({ uid }: { uid: string | null }) {
   const sub = data?.subscription ?? null;
   const active = sub && sub.inForce ? sub : null;
   const current = data?.plans.find((p) => p.id === data.currentPlanId) ?? null;
+  const nextPlan = active ? data?.plans.find((p) => p.id === (active.pendingPlanId ?? active.planId)) : undefined;
+  const nextPrice = nextPlan ? ((active!.pendingInterval ?? active!.interval) === 'yearly' ? nextPlan.priceYearlyKobo : nextPlan.priceMonthlyKobo) : null;
+  const nextAmount = nextPrice !== null && data ? nextPrice + Math.round((nextPrice * data.vatPercent) / 100) : null;
   const shownPlans = data?.plans.filter((p) => p.audience === data.audience) ?? [];
 
   const actionFor = useMemo(
@@ -449,6 +458,7 @@ export function BillingView({ uid }: { uid: string | null }) {
                       <p>
                         {active.card ? 'Renews' : 'Due for renewal'} on {longDate(active.currentPeriodEndIso)}
                         {active.card ? ` with ${active.card.brand ?? 'card'} •••• ${active.card.last4}` : '. You paid without a saved card, so we will email you to pay when it is due'}.
+                        {nextAmount !== null && ` Next payment: ${naira(nextAmount)}, VAT included.`}
                       </p>
                     )}
                     {active.pendingPlanName && (
@@ -493,7 +503,7 @@ export function BillingView({ uid }: { uid: string | null }) {
             </Card>
 
             <Card>
-              <CardHeader title="This month's usage" description={`Resets on ${longDate(data.usage.resetsAtIso)}.`} />
+              <CardHeader title="This month's usage" description={`${longDate(data.usage.periodStartIso)} to ${longDate(data.usage.resetsAtIso)}. Unused checks, messages and requests do not carry over.`} />
               <div className="mt-4 space-y-5">
                 {data.usage.team && (
                   <Meter label={`Shared with ${data.usage.team.orgName}`} used={data.usage.team.used} limit={data.usage.team.limit} note="Your checks come from here first, then from your own plan." />
@@ -504,7 +514,19 @@ export function BillingView({ uid }: { uid: string | null }) {
                   limit={data.usage.checksLimit}
                   note={data.usage.checksLimit !== null && data.usage.checksUsed >= data.usage.checksLimit ? "You've used all your checks this month. Upgrade to keep checking now, or wait for the reset." : undefined}
                 />
-                {data.usage.apiLiveLimit !== undefined && <Meter label="Live API requests" used={data.usage.apiLiveUsed ?? 0} limit={data.usage.apiLiveLimit} />}
+                <Meter
+                  label="Sentry messages"
+                  used={data.usage.sentry.used}
+                  limit={data.usage.sentry.limit}
+                  note={data.usage.team && data.usage.sentry.limit !== null ? "Your team's shared messages and your own, together." : undefined}
+                />
+                {!!data.usage.apiLiveLimit && <Meter label="Live API requests" used={data.usage.apiLiveUsed ?? 0} limit={data.usage.apiLiveLimit} />}
+                {!!data.usage.apiTestLimit && <Meter label="Sandbox API requests" used={data.usage.apiTestUsed ?? 0} limit={data.usage.apiTestLimit} />}
+                {!!data.usage.keysLimit && (
+                  <p className="text-[13px] text-ink-muted">
+                    {`API keys: ${data.usage.keysUsed ?? 0} of ${data.usage.keysLimit}. Webhooks: ${data.usage.webhooksUsed ?? 0} of ${data.usage.webhooksLimit ?? 0}.`}
+                  </p>
+                )}
               </div>
             </Card>
           </div>

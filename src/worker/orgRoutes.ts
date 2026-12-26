@@ -11,7 +11,7 @@ import { sendEmail } from '../server/email.ts';
 import { organizationInviteEmail } from '../server/emailTemplates.ts';
 import { notifyUser } from '../server/notifications.ts';
 import { LOCKED_FIELDS, LOCKED_STATUSES, REPLY_STATUSES, orgCan, validateRecord, type OrgAction, type OrgRole, type RecordInput } from '../server/org.ts';
-import { appUsageFor, monthPeriod, userSubject } from '../server/usage.ts';
+import { appUsageFor, usageWindow, userSubject } from '../server/usage.ts';
 import { toCsv } from '../shared/csv.ts';
 import { optionalAuth, orgOut, requireUser, verificationOut, type Caller, type DataEnv } from './dataRoutes.ts';
 import { orgRole } from './issuerRoutes.ts';
@@ -22,6 +22,7 @@ orgData.use('*', optionalAuth, requireUser);
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const DOMAIN = /^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** Team size when a plan sets none, and the most invites a day. */
 const MAX_TEAM = 50;
 const MAX_IMPORT = 200;
 const MAX_BATCH = 50;
@@ -39,6 +40,19 @@ export async function orgAudit(me: Caller, orgId: string, action: string, target
 }
 
 type Access = { orgId: string; role: OrgRole; status: string; name: string; me: Caller };
+
+/**
+ * The organisation's own limits, from its owner's plan. An owner on another
+ * kind of plan gets the free organisation limits.
+ */
+async function orgLimits(orgId: string): Promise<{ members: number; activityDays: number | null; planName: string }> {
+  const [r] = await db()`
+    SELECT p.name, p.max_members, p.activity_days FROM organizations o
+    JOIN api_plans own ON own.id = effective_plan_id(o.owner_id)
+    JOIN api_plans p ON p.id = CASE WHEN own.audience = 'organization' THEN own.id ELSE (SELECT id FROM api_plans WHERE audience = 'organization' AND is_default) END
+    WHERE o.id = ${orgId}`;
+  return { members: r?.max_members == null ? MAX_TEAM : Number(r.max_members), activityDays: r?.activity_days == null ? null : Number(r.activity_days), planName: String(r?.name ?? 'Free') };
+}
 
 /** Resolves the caller's role or returns the response that refuses them. */
 async function access(c: Context<DataEnv>, action: OrgAction): Promise<Access | Response> {
@@ -77,6 +91,12 @@ orgData.post('/invites/:id/:answer{accept|decline}', async (c) => {
   const me = c.get('caller')!;
   const accept = c.req.param('answer') === 'accept';
   const sql = db();
+  if (accept) {
+    // The plan may have changed since the invite was sent.
+    const [i] = await sql`SELECT i.org_id, (SELECT count(*)::int FROM organization_members m WHERE m.org_id = i.org_id) AS members
+      FROM organization_invites i WHERE i.id = ${c.req.param('id')} AND i.email = ${me.email} AND i.status = 'pending'`;
+    if (i && Number(i.members) >= (await orgLimits(String(i.org_id))).members) return c.json({ error: 'This team is full on its current plan. Ask the owner to upgrade or make room.', code: 'plan_limit' }, 409);
+  }
   // One statement: the invite is used once, and membership appears only with it.
   const rows = accept
     ? await sql`
@@ -147,7 +167,7 @@ orgData.get('/:orgId/team', async (c) => {
     sql`SELECT id, email, member_role, created_at, expires_at FROM organization_invites
         WHERE org_id = ${a.orgId} AND status = 'pending' AND expires_at > now() ORDER BY created_at DESC`,
   ]);
-  const period = monthPeriod();
+  const [{ period }, limits] = await Promise.all([usageWindow(String(org.owner_id)), orgLimits(a.orgId)]);
   const [plan, spent] = await Promise.all([
     appUsageFor(String(org.owner_id)),
     // Who used how many is for the owner, who pays for them.
@@ -160,7 +180,7 @@ orgData.get('/:orgId/team', async (c) => {
   return c.json({
     role: a.role,
     myUserId: a.me.uid,
-    limit: MAX_TEAM,
+    limit: limits.members,
     checks: { shared: org.audience === 'organization', planName: plan.planName, used: plan.used, limit: plan.limit, resetsAtIso: plan.resetsAtIso },
     members: members.map((m) => ({
       userId: m.user_id, email: m.email, name: m.display_name ?? null, role: m.member_role, addedAtIso: iso(m.added_at), sharesChecks: Boolean(m.share_checks_since),
@@ -185,7 +205,8 @@ orgData.post('/:orgId/invites', async (c) => {
       + (SELECT count(*)::int FROM organization_invites WHERE org_id = ${a.orgId} AND status = 'pending' AND expires_at > now()) AS seats,
     (SELECT count(*)::int FROM organization_invites WHERE org_id = ${a.orgId} AND created_at > now() - interval '1 day') AS today`;
   if (n.member) return c.json({ error: 'This person is already in the team.', field: 'email' }, 409);
-  if (n.seats >= MAX_TEAM) return c.json({ error: `A team can have up to ${MAX_TEAM} people, including pending invites.` }, 409);
+  const limits = await orgLimits(a.orgId);
+  if (n.seats >= limits.members) return c.json({ error: `The ${limits.planName} plan allows ${limits.members} people in a team, including pending invites. Upgrade to add more.`, code: 'plan_limit' }, 409);
   // Each invite can send an email, so a day's total is capped.
   if (n.today >= MAX_TEAM) return c.json({ error: 'Too many invites today. Try again tomorrow.' }, 429);
   const id = newId('inv');
@@ -347,9 +368,10 @@ orgData.get('/:orgId/activity', async (c) => {
   const a = await access(c, 'read');
   if (a instanceof Response) return a;
   const page = Math.max(0, Math.min(200, Number(c.req.query('page')) || 0));
+  const { activityDays } = await orgLimits(a.orgId);
   const rows = await db()`SELECT id, actor_email, action, details, created_at, count(*) OVER()::int AS total FROM audit_logs
-    WHERE org_id = ${a.orgId} ORDER BY created_at DESC, id LIMIT ${PAGE} OFFSET ${page * PAGE}`;
-  return c.json({ items: rows.map(activityOut), total: rows[0]?.total ?? 0, pageSize: PAGE });
+    WHERE org_id = ${a.orgId} AND (${activityDays}::int IS NULL OR created_at > now() - make_interval(days => ${activityDays}::int)) ORDER BY created_at DESC, id LIMIT ${PAGE} OFFSET ${page * PAGE}`;
+  return c.json({ items: rows.map(activityOut), total: rows[0]?.total ?? 0, pageSize: PAGE, shownDays: activityDays });
 });
 
 // ─── Shared checks ──────────────────────────────────────────────────────────
