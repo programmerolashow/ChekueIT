@@ -24,7 +24,10 @@ const TEXT_ATTRS = /^(title|placeholder|alt|label|description|aria-(label|descri
 const RAW_TAGS = /^(code|pre|kbd|samp|style|script|C|Code|CodeBlock)$/;
 const QUIET_CALLS = /^(console|Error\.captureStackTrace|document\.(querySelector|getElementById|createElement)|localStorage|sessionStorage|new URL|RegExp)/;
 const QUIET_PROPS = /^(className|tag|systemInstruction|prompt|schema|id|key|kind|type|code|method|href|url|icon|regex|pattern|env|dedupeKey|enum)$/;
-const PROMPT_NAMES = /SYSTEM|PROMPT|INSTRUCTION|SCHEMA|_SQL|EXAMPLE|SAMPLE/;
+/** These hold a code when they are a text, but may be the name of a group of ordinary texts. */
+const GROUP_PROPS = /^(url|id|key|kind|type|code|method|tag|icon)$/;
+const PROMPT_NAMES = /SYSTEM|PROMPT|INSTRUCTION|SCHEMA|_SQL/;
+const SAMPLE_NAMES = /EXAMPLE|SAMPLE/; // AI samples on the server; in pages they are drawn
 
 const clean = (s) => s.replace(/\s+/g, ' ').trim();
 const letters = (s) => (s.replace(/\{\d+\}/g, '').match(/\p{L}/gu) ?? []).length;
@@ -103,12 +106,17 @@ for (const file of walk('src').filter((f) => !SKIP.test(f))) {
       case 'TaggedTemplateExpression':
         return visit(n.quasi.expressions, quiet);
       case 'VariableDeclarator':
-        return visit(n.init, quiet || PROMPT_NAMES.test(nameOf(n.id)));
+        return visit(n.init, quiet || PROMPT_NAMES.test(nameOf(n.id)) || (!file.endsWith('x') && SAMPLE_NAMES.test(nameOf(n.id))));
       case 'JSXElement': case 'JSXFragment': {
         const tag = nameOf(n.openingElement?.name);
         if (RAW_TAGS.test(tag)) return;
         if (!quiet) visitKids(n.children);
-        visit(n.openingElement?.attributes, quiet);
+        // Our own components may show any property (eyebrow, tag, intro ...), so none is left out by name.
+        const own = /^[A-Z]/.test(tag);
+        for (const a of n.openingElement?.attributes ?? []) {
+          if (own && !quiet && a.type === 'JSXAttribute' && a.value?.type === 'Literal' && (a.name.name === 'tag' || !QUIET_PROPS.test(a.name.name))) add(a.value.value);
+          else visit(a, quiet);
+        }
         return n.children.forEach((k) => k.type !== 'JSXText' && visit(k, quiet));
       }
       case 'JSXAttribute': {
@@ -121,7 +129,7 @@ for (const file of walk('src').filter((f) => !SKIP.test(f))) {
       }
       case 'Property':
         if (n.computed) visit(n.key, quiet);
-        return visit(n.value, quiet || QUIET_PROPS.test(nameOf(n.key)));
+        return visit(n.value, quiet || (QUIET_PROPS.test(nameOf(n.key)) && !(/^(Object|Array)Expression$/.test(n.value?.type) && GROUP_PROPS.test(nameOf(n.key)))));
       case 'CallExpression': case 'NewExpression':
         return visit(n.arguments, quiet || QUIET_CALLS.test(nameOf(n.callee))) ?? visit(n.callee, quiet);
       case 'BinaryExpression':
@@ -145,7 +153,11 @@ for (const file of walk('src').filter((f) => !SKIP.test(f))) {
   visit(parseAst(fs.readFileSync(file, 'utf8'), { lang: file.endsWith('x') ? 'tsx' : 'ts', sourceType: 'module' }), false);
 }
 
-for (const s of ['Verify Before You Trust', 'Verify before you trust']) found.set(s, new Set(['core']));
+// Single small words are normally code, so the few that people read are named here.
+for (const s of ['Verify Before You Trust', 'Verify before you trust', 'forever', '/ month', '/ year', 'month', 'year']) found.set(s, new Set(['core']));
+// Plan notes live in the database; these are the ones the migrations put there.
+const planSql = fs.readFileSync('migrations/0034_plan_structure.sql', 'utf8');
+for (const [, s] of planSql.matchAll(/'(For [a-z][^']*\.)'/g)) found.set(s, new Set(['core']));
 const ORDER = ['core', 'app', 'results', 'email', 'site', 'developer', 'admin'];
 const out = Object.fromEntries(ORDER.map((a) => [a, []]));
 for (const [s, areas] of [...found].sort(([a], [b]) => (a < b ? -1 : 1))) out[ORDER.find((a) => areas.has(a))].push(s);

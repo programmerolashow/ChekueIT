@@ -130,7 +130,7 @@ export function LanguagePrompt({ onDone }: { onDone: (code: string) => void }) {
 /** Small menu for signed-out pages. Kept on this device until the person signs in. */
 export function LanguageMenu({ className }: { className?: string }) {
   return (
-    <Select aria-label="Language" translate="no" value={currentLanguage()} onChange={(e) => void showLanguage(e.target.value).catch(() => undefined)} className={cx('w-auto max-w-32 rounded-full', className)}>
+    <Select aria-label="Language" translate="no" value={currentLanguage()} onChange={(e) => void showLanguage(e.target.value).catch(() => undefined)} className={cx('w-auto max-w-40 rounded-full', className)}>
       {LANGUAGES.map((l) => (
         <option key={l.code} value={l.code} lang={l.code} translate="no">
           {l.native}

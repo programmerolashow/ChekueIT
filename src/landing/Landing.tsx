@@ -255,20 +255,21 @@ function Header({ signIn }: { signIn: SignIn }) {
           <LogoMark className="size-7" />
           <span className="font-semibold text-ink tracking-tight">ChekueIT</span>
         </a>
-        <nav className="hidden lg:flex items-center gap-0.5" aria-label="Main">
+        {/* One line in every language: items that do not fit are clipped, and are in the footer too. */}
+        <nav className="hidden lg:flex flex-1 min-w-0 flex-wrap h-9 overflow-hidden items-center gap-x-0.5" aria-label="Main">
           {NAV.map((n) =>
             n.external ? (
-              <a key={n.label} href={n.target} className="h-9 px-3 rounded-full text-[13px] font-medium text-ink-muted hover:text-ink hover:bg-sunken inline-flex items-center transition-colors">
+              <a key={n.label} href={n.target} className="h-9 px-2.5 rounded-full text-[13px] font-medium whitespace-nowrap text-ink-muted hover:text-ink hover:bg-sunken inline-flex items-center transition-colors">
                 {n.label}
               </a>
             ) : (
-              <button key={n.label} type="button" onClick={() => scrollToId(n.target)} className="h-9 px-3 rounded-full text-[13px] font-medium text-ink-muted hover:text-ink hover:bg-sunken transition-colors">
+              <button key={n.label} type="button" onClick={() => scrollToId(n.target)} className="h-9 px-2.5 rounded-full text-[13px] font-medium whitespace-nowrap text-ink-muted hover:text-ink hover:bg-sunken transition-colors">
                 {n.label}
               </button>
             )
           )}
         </nav>
-        <div className="ms-auto flex items-center gap-1 sm:gap-1.5">
+        <div className="ms-auto shrink-0 flex items-center gap-1 sm:gap-1.5">
           <div className="hidden sm:block"><LanguageMenu /></div>
           <button
             type="button"
@@ -282,7 +283,7 @@ function Header({ signIn }: { signIn: SignIn }) {
             type="button"
             onClick={signIn.signIn}
             disabled={signIn.busy}
-            className="hidden sm:inline-flex h-9 px-4 rounded-full items-center text-[13px] font-medium text-ink hover:bg-sunken disabled:opacity-60"
+            className="hidden sm:inline-flex h-9 px-3 rounded-full items-center whitespace-nowrap text-[13px] font-medium text-ink hover:bg-sunken disabled:opacity-60"
           >
             Sign in
           </button>
