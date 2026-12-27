@@ -36,6 +36,9 @@ node scripts/i18n.mjs import yo <folder> done.txt  # check and save (id<TAB>tran
 npm run test:i18n
 ```
 
+The percentages count only texts the catalogue knows. After adding a page, also look at it in another language: text that
+stays in English there was not found by `scripts/i18n-extract.mjs`.
+
 A new language needs one row in `src/shared/languages.ts` and an import.
 
 ## Coverage (27 Dec 2026)
@@ -59,6 +62,8 @@ landing and pricing pages. See "Not translated" for what stays in English.
 - **Afrikaans:** kommer levels, bose tweeling (evil twin), vooruitbetaling (advance fee), Android and Windows menu names.
 - **Amharic:** አሳሳቢነት levels, እውቅና ይሰርዙ (revoke), የተፈረመ መረጃ (signed claim), phone and computer menu names.
 - **Twi:** dadwene levels, nkyekyɛmu (clause), nhwɛsoɔ (profile). **Ewe:** dzitsitsi levels, kpukpui (clause), nɔnɔme (profile, status and format). Least certain overall.
+- **Hausa:** "kowane" in the renewal sentence should be "kowace" before "shekara" (year).
+- **isiXhosa, Ewe:** the words for "steal" (ukuba, fia) can also be read as "if" and "shows".
 - **Landing and pricing pages, all:** "degraded", "portal", "plans for", and the marketing lines.
 
 ## Not translated

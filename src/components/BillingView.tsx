@@ -134,7 +134,7 @@ function PlanCard({
           <>
             <div className="text-2xl font-semibold text-ink tabular-nums">
               {naira(price)}
-              <span className="text-sm font-normal text-ink-muted"> / {interval === 'yearly' ? 'year' : 'month'}</span>
+              <span className="text-sm font-normal text-ink-muted"> {interval === 'yearly' ? '/ year' : '/ month'}</span>
             </div>
             <div className="text-xs text-ink-faint mt-0.5">
               + VAT{perMonth ? ` · ${naira(perMonth)} a month, 10% off` : ''}
