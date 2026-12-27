@@ -23,7 +23,7 @@ export const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 export const staticLetters = (key: string) => (key.replace(SLOT, '').match(/\p{L}/gu) ?? []).length;
 /** A pattern this short could match ordinary writing, so its values must be numbers, elements or known words. */
 const SHORT = 12;
-const PLAIN_VALUE = /^(?:[\s\d.,:%/₦+\-–—]|\uE000\d+\uE001)*$/;
+const PLAIN_VALUE = /^(?:[\s\d.,:%/₦+\-–—]|CHK-[\w-]+|\uE000\d+\uE001)*$/;
 
 export function createTranslator(catalogue: Catalogue) {
   const exact = new Map<string, string>();

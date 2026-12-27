@@ -476,7 +476,7 @@ function RecentActivity({
                     <meta.Icon className="size-4.5 text-ink-muted" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span dir="auto" className="block text-sm font-medium text-ink truncate rtl:text-right">{r.subjectTitle}</span>
+                    <span dir="auto" className="block text-sm font-medium text-ink truncate">{r.subjectTitle}</span>
                     <span className="flex items-center gap-2 mt-1 flex-wrap">
                       <VerificationStatusBadge status={r.verificationStatus} />
                       <span className="text-xs text-ink-faint">

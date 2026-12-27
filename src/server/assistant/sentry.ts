@@ -92,6 +92,9 @@ export function routeDeterministically(message: string, qrPayload?: string): { a
 
 const clip = (t: string, n = 200) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
 
+/** Findings go out whole: the app translates them first and shortens them after (SentryPanel). */
+const FINDING_MAX = 700;
+
 const tone = (score: number): SentryToolResult['tone'] =>
   score >= 80 ? 'critical' : score >= 60 ? 'high' : score >= 40 ? 'elevated' : score >= 20 ? 'moderate' : 'low';
 
@@ -150,7 +153,7 @@ export function linkCard(input: string, r: UrlAnalysisReport): SentryToolResult 
     score: r.riskScore,
     summary: r.summary,
     ...destinationFacts(r),
-    findings: [...r.scoreFactors].sort((a, b) => b.impact - a.impact).slice(0, 4).map((f) => clip(`${f.factor}: ${f.evidence}`)),
+    findings: [...r.scoreFactors].sort((a, b) => b.impact - a.impact).slice(0, 4).map((f) => clip(`${f.factor}: ${f.evidence}`, FINDING_MAX)),
     nextSteps: r.recommendedActions.slice(0, 3),
     referenceId: r.referenceId,
     page: 'url',
@@ -172,7 +175,7 @@ export function identityCard(tool: 'check_identity' | 'check_message', input: st
     verdict: `${ID_LABEL[r.classification]} (${r.confidence} confidence)`,
     tone: r.classification === 'impersonating' ? 'critical' : r.classification === 'suspicious' ? 'elevated' : r.classification === 'confirmed' ? 'low' : 'neutral',
     summary: r.summary,
-    findings: r.findings.filter((f) => f.severity !== 'info').slice(0, 5).map((f) => clip(`${f.title}: ${f.detail}`)),
+    findings: r.findings.filter((f) => f.severity !== 'info').slice(0, 5).map((f) => clip(`${f.title}: ${f.detail}`, FINDING_MAX)),
     nextSteps: r.nextSteps.slice(0, 3),
     referenceId: r.referenceId,
     page: 'identity',

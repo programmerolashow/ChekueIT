@@ -320,7 +320,7 @@ export function SentryPanel({
           {messages.map((m, i) =>
             m.role === 'user' ? (
               <div key={i} className="flex justify-end">
-                <div className="max-w-[85%] rounded-3xl rounded-ee-lg bg-brand text-brand-ink px-4 py-2.5 text-sm whitespace-pre-wrap wrap-break-word" translate="no" dir="auto">{m.content}</div>
+                <div className="max-w-[85%] rounded-3xl rounded-br-lg bg-brand text-brand-ink px-4 py-2.5 text-sm whitespace-pre-wrap wrap-break-word" translate="no" dir="auto">{m.content}</div>
               </div>
             ) : (
               <div key={i} className="flex gap-2.5">
@@ -426,6 +426,13 @@ export function SentryPanel({
   );
 }
 
+/** "Title: detail", translated part by part and then kept short. */
+function findingText(finding: string, max = 200): string {
+  const at = finding.indexOf(': ');
+  const text = at > 0 ? `${tLong(finding.slice(0, at))}: ${tLong(finding.slice(at + 2))}` : tLong(finding);
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
 function ResultCard({ r, said, onOpen }: { r: SentryToolResult; said: string; onOpen: (p: string) => void }) {
   if (!r.ok) {
     return (
@@ -466,7 +473,7 @@ function ResultCard({ r, said, onOpen }: { r: SentryToolResult; said: string; on
         {r.findings && r.findings.length > 0 && (
           <ul className="space-y-1 text-xs text-ink-muted list-disc ps-4">
             {r.findings.slice(0, 3).map((f, i) => (
-              <li key={i}>{f}</li>
+              <li key={i}>{findingText(f)}</li>
             ))}
           </ul>
         )}

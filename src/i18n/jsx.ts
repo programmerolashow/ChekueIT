@@ -7,6 +7,7 @@
  */
 import { translateChildren } from './children';
 import { activeTranslator } from './active';
+import { holdsRtlText, isRtlLine } from './direction';
 
 type Props = Record<string, unknown>;
 const TEXT_PROPS = new Set([
@@ -26,5 +27,7 @@ export function translateProps(type: unknown, props: Props): Props {
     else if (typeof v === 'string' && TEXT_PROPS.has(k)) out = tr.lookup(v) ?? v;
     if (out !== v) (next ??= { ...props })[k] = out;
   }
+  if (typeof type === 'string' && holdsRtlText((next ?? props).children)) (next ??= { ...props })['data-rtl'] = '';
+  if (typeof type === 'string' && isRtlLine(type, next ?? props)) (next ??= { ...props })['data-rtl'] = 'line';
   return next ?? props;
 }

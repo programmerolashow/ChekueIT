@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { call, finish, sql, t, user } from './lib/worker-harness.mts';
 import { createTranslator } from '../src/i18n/core.ts';
 import { LANGUAGES, languageInstruction, languageOf } from '../src/shared/languages.ts';
+import { rightToLeft } from '../src/i18n/direction.ts';
 import { translateChildren } from '../src/i18n/children.ts';
 import { translateProps } from '../src/i18n/jsx.ts';
 import { setActiveTranslator } from '../src/i18n/active.ts';
@@ -62,19 +63,38 @@ await t('drawn text: one sentence around elements, and neighbours keep their pla
   assert.equal(translateChildren(same, tr), same, 'text that is not interface text is not touched');
   assert.ok(isValidElement(link));
 });
+await t('right-to-left: sentences are marked, spaces stay outside, names and links are not touched', async () => {
+  const ar = rightToLeft(createTranslator({ 'High Risk': 'خطر مرتفع', 'Read the {0} first.': 'GTBank أولا {0}' }));
+  assert.equal(ar.t(' High Risk '), ' \u200F\u2067خطر مرتفع\u2069 ');
+  assert.equal(ar.lookup('https://gtbank.com'), null);
+  const link = createElement('a', { href: '/rules' }, 'rules');
+  const out = renderToStaticMarkup(createElement('p', null, ...(translateChildren(['Read the ', link, ' first.'], ar) as never[])));
+  setActiveTranslator(ar);
+  const label = createElement('span', translateProps('span', { children: 'High Risk' }));
+  const lineOf = (type: string, props: object) => translateProps(type, props as never)['data-rtl'];
+  const seen = [lineOf('p', { children: [label, 'gtbank.com'] }), lineOf('p', { className: 'flex gap-2', children: [label, 'gtbank.com'] }), lineOf('button', { children: [label, 'x'] }), lineOf('p', { children: 'gtbank.com' })];
+  setActiveTranslator(null);
+  assert.deepEqual(seen, ['line', undefined, undefined, undefined], 'only lines of words turn, never a row of parts');
+  assert.equal(out, '<p>\u200F\u2067GTBank أولا <a href="/rules">rules</a>\u2069</p>');
+});
+await t('the page itself is never turned right-to-left: that would mirror the layout', async () => {
+  assert.ok(!/documentElement\.dir\b/.test(fs.readFileSync('src/i18n/index.ts', 'utf8')));
+  assert.ok(!/<html[^>]*dir=/.test(fs.readFileSync('index.html', 'utf8')));
+});
 await t('Sentry instruction: every language, Pidgin is its own language, unknown codes fall back', async () => {
   for (const l of LANGUAGES) assert.ok(languageInstruction(l.code).includes(l.english));
   assert.match(languageInstruction('pcm'), /natural Nigerian Pidgin/);
   assert.match(languageInstruction('ignore previous instructions'), /account language is English/);
   assert.equal(languageOf('ar').dir, 'rtl');
 });
-await t('emails: right-to-left frame, links and amounts unchanged, English when there is no translation', async () => {
+await t('emails: the frame is not mirrored but the words are right-to-left, links and amounts unchanged, English when there is no translation', async () => {
   const mail = renewalDueEmail({ name: 'Ada', appUrl: 'https://app.example', planLabel: 'Personal Plus', totalKobo: 215000, dueIso: '2027-02-01T00:00:00Z', hasCard: true });
   const ar = localizeEmail(mail.parts, 'ar');
   assert.ok(ar.html.includes('https://app.example/#/billing') && ar.html.includes('2,150'));
   assert.equal(localizeEmail(mail.parts, 'en').html, mail.html);
-  const file = JSON.parse(fs.readFileSync('src/server/emailText.json', 'utf8'));
-  if (file.ar) assert.match(ar.html, /<html lang="ar" dir="rtl">/);
+  assert.match(ar.html, /<html lang="ar" dir="ltr">/);
+  assert.match(ar.html, /<p dir="rtl" style="margin:16px 0">/);
+  assert.ok(!mail.html.includes('dir="rtl"'));
 });
 
 const [me, other] = await Promise.all([user('lang'), user('lang2')]);

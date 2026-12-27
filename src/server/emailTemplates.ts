@@ -31,22 +31,24 @@ const render = (subject: string, greeting: string, blocks: Block[], footer: stri
 
 export function renderEmail(parts: EmailParts, language: { code: string; dir: 'ltr' | 'rtl' } = { code: 'en', dir: 'ltr' }, tagline = 'Verify Before You Trust'): RenderedEmail {
   const { subject, greeting, blocks, footer } = parts;
-  const html = `<!doctype html><html lang="${language.code}" dir="${language.dir}"><body style="margin:0;padding:24px;background:#f5f7f6;font-family:Arial,Helvetica,sans-serif;color:#0f1f1a">
+  // The frame stays as it is in every language; only the words run right-to-left.
+  const dir = language.dir === 'rtl' ? ' dir="rtl"' : '';
+  const html = `<!doctype html><html lang="${language.code}" dir="ltr"><body style="margin:0;padding:24px;background:#f5f7f6;font-family:Arial,Helvetica,sans-serif;color:#0f1f1a">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e3e8e6;border-radius:16px">
 <tr><td style="padding:28px 28px 8px"><div style="font-size:18px;font-weight:bold;color:#0b5d47">ChekueIT</div><div style="font-size:12px;color:#6b7b75">${escapeHtml(tagline)}</div></td></tr>
 <tr><td style="padding:8px 28px 28px;font-size:15px;line-height:24px">
-<p style="margin:16px 0">${escapeHtml(greeting)}</p>
+<p${dir} style="margin:16px 0">${escapeHtml(greeting)}</p>
 ${blocks
   .map((b) =>
     b.kind === 'p'
-      ? `<p style="margin:12px 0">${escapeHtml(b.text)}</p>`
+      ? `<p${dir} style="margin:12px 0">${escapeHtml(b.text)}</p>`
       : b.kind === 'list'
-        ? `<ul style="margin:12px 0;padding-inline-start:20px">${b.items.map((i) => `<li style="margin:4px 0">${escapeHtml(i)}</li>`).join('')}</ul>`
-        : `<p style="margin:20px 0"><a href="${escapeHtml(b.href)}" style="display:inline-block;background:#0b5d47;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">${escapeHtml(b.label)}</a></p>`
+        ? `<ul${dir} style="margin:12px 0;padding-inline-start:20px">${b.items.map((i) => `<li style="margin:4px 0">${escapeHtml(i)}</li>`).join('')}</ul>`
+        : `<p style="margin:20px 0"><a${dir} href="${escapeHtml(b.href)}" style="display:inline-block;background:#0b5d47;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">${escapeHtml(b.label)}</a></p>`
   )
   .join('\n')}
-<p style="margin:24px 0 0;font-size:13px;color:#6b7b75">${escapeHtml(footer)}</p>
+<p${dir} style="margin:24px 0 0;font-size:13px;color:#6b7b75">${escapeHtml(footer)}</p>
 </td></tr></table></td></tr></table></body></html>`;
 
   const text = [

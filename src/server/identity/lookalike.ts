@@ -153,12 +153,13 @@ export interface LookalikeMatch {
   strength: 'high' | 'medium';
 }
 
-const KIND_TEXT: Record<LookalikeKind, string> = {
-  homoglyph: 'uses look-alike characters to spell',
-  typosquat: 'is a near-misspelling of',
-  combosquat: 'combines the brand name with extra words, imitating',
-  brand_in_subdomain: 'puts the brand name in front of an unrelated domain, imitating',
-  wrong_suffix: 'uses the brand name on a different domain ending than',
+/** Whole sentences, so each one can be translated. */
+const KIND_TEXT: Record<LookalikeKind, (host: string, brand: string, official: string) => string> = {
+  homoglyph: (host, brand, official) => `"${host}" uses look-alike characters to spell ${brand} (official: ${official}).`,
+  typosquat: (host, brand, official) => `"${host}" is a near-misspelling of ${brand} (official: ${official}).`,
+  combosquat: (host, brand, official) => `"${host}" combines the brand name with extra words, imitating ${brand} (official: ${official}).`,
+  brand_in_subdomain: (host, brand, official) => `"${host}" puts the brand name in front of an unrelated domain, imitating ${brand} (official: ${official}).`,
+  wrong_suffix: (host, brand, official) => `"${host}" uses the brand name on a different domain ending than ${brand} (official: ${official}).`,
 };
 
 function isOfficial(registrable: string, host: string, brand: KnownBrand): boolean {
@@ -195,7 +196,7 @@ export function findLookalike(hostname: string, extraBrands: KnownBrand[] = []):
     kind,
     host: registrable,
     strength,
-    evidence: `"${registrable}" ${KIND_TEXT[kind]} ${b.name} (official: ${b.domains.join(', ')}).`,
+    evidence: KIND_TEXT[kind](registrable, b.name, b.domains.join(', ')),
   });
 
   for (const b of brands) {

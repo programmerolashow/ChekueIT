@@ -262,6 +262,68 @@
   }
 }
 
+/*
+ * Right-to-left languages (Arabic). The layout is NOT mirrored: the page stays
+ * left-to-right, so the sidebar, Sentry, icons, buttons and labels keep their
+ * places. Only the words run the other way (see src/i18n/direction.ts).
+ */
+@layer base {
+  :root[data-text-dir="rtl"] {
+    /* A label starts where the English one does, whatever its own direction. */
+    body {
+      text-align: left;
+    }
+    :where(body *):not(svg, svg *) {
+      unicode-bidi: plaintext;
+    }
+    /* Lines of a longer text line up on the right. The box is only as wide as
+       its text, so a single line stays exactly where it was. */
+    :where(p, h1, h2, h3, h4, div, dd, span.block)[data-rtl]:not(
+        [class*="bg-"], [class*="border"], [class*="flex"], [class*="grid"],
+        [class*="text-center"] *, [class*="text-end"] *, button:not(.text-start) *,
+        .truncate, [class*="line-clamp"]
+      ) {
+      width: fit-content;
+      text-align: right;
+    }
+    [dir="auto"]:not(.truncate) {
+      text-align: start;
+    }
+    /* A shortened line loses its end, on the left, not its beginning. */
+    .truncate[data-rtl] {
+      direction: rtl;
+    }
+    /* An Arabic label followed by a name or a link: one line, read from the right. */
+    [data-rtl="line"] {
+      direction: rtl;
+      unicode-bidi: isolate;
+    }
+    select {
+      unicode-bidi: normal;
+    }
+    /* The bullet or number belongs beside the first word. */
+    :where(.list-disc, .list-decimal) {
+      direction: rtl;
+      width: fit-content;
+      text-align: right;
+    }
+  }
+}
+/* Outside the layers, to win over utility classes. */
+:root[data-text-dir="rtl"] {
+  /* "start" and "end" would follow the words; the places must not. */
+  .text-start:not([data-rtl]) {
+    text-align: left;
+  }
+  .text-end {
+    text-align: right;
+  }
+  /* Spacing between letters would break joined Arabic letters apart. */
+  body * {
+    letter-spacing: 0;
+  }
+}
+
 @utility tabular-nums {
   font-variant-numeric: tabular-nums;
 }

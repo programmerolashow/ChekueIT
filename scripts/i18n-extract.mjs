@@ -155,6 +155,14 @@ for (const file of walk('src').filter((f) => !SKIP.test(f))) {
 
 // Single small words are normally code, so the few that people read are named here.
 for (const s of ['Verify Before You Trust', 'Verify before you trust', 'forever', '/ month', '/ year', 'month', 'year']) found.set(s, new Set(['core']));
+// Sentences the pages put together from pieces, and names made from codes (lib/labels.ts), so the search above cannot see them.
+for (const s of [
+  '{0} checks a month, shared by your team', '{0} Sentry messages a month, shared', '{0} API keys', '1 API key', 'Webhooks: {0}', 'of {0}', '{0}: {1}', '{0}/100 · {1}',
+  'Low {0}, Moderate {1}, Elevated {2}, High {3}, Critical {4}', 'Organisation Free', 'Pro', 'Ref {0}', 'Try:', 'event', 'events', 'reporter', 'reporters',
+  'User login', 'User logout', 'Security alert triggered', 'User settings updated', 'Phone saved', 'Feedback submitted', 'Verify URL', 'Verify QR', 'Verify document',
+  'Organisation created', 'Organisation application submitted', 'Organisation application withdrawn', 'Issuer key registered', 'Issuer key revoked',
+  'Issuer profile created', 'Issuer profile deleted', 'Issuer profile submitted', 'Issuer profile updated',
+]) if (!found.has(s)) found.set(s, new Set(['core']));
 // Plan notes live in the database; these are the ones the migrations put there.
 const planSql = fs.readFileSync('migrations/0034_plan_structure.sql', 'utf8');
 for (const [, s] of planSql.matchAll(/'(For [a-z][^']*\.)'/g)) found.set(s, new Set(['core']));

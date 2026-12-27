@@ -16,13 +16,12 @@ export type IconWeight = 'outline' | 'bold';
 export type IconProps = Omit<SVGProps<SVGSVGElement>, 'ref'> & { weight?: IconWeight };
 export type IconComponent = ComponentType<IconProps>;
 
-/** `turns`: points along the reading direction, so it is mirrored in right-to-left languages. */
-function icon(name: keyof typeof Outline & keyof typeof Bold, displayName: string, turns = false): IconComponent {
+function icon(name: keyof typeof Outline & keyof typeof Bold, displayName: string): IconComponent {
   const OutlineIcon = Outline[name] as unknown as SolarComponent;
   const BoldIcon = Bold[name] as unknown as SolarComponent;
   const Component = ({ weight = 'outline', ...props }: IconProps) => {
     const Svg = weight === 'bold' ? BoldIcon : OutlineIcon;
-    return <Svg aria-hidden={props['aria-label'] ? undefined : true} {...props} className={turns ? `rtl:-scale-x-100 ${props.className ?? ''}` : props.className} />;
+    return <Svg aria-hidden={props['aria-label'] ? undefined : true} {...props} />;
   };
   Component.displayName = displayName;
   return Component;
@@ -71,13 +70,13 @@ export const UserCheck = icon('UserCheckRoundedIcon', 'UserCheck');
 export const Users = icon('UsersGroupRoundedIcon', 'Users');
 
 // Actions
-export const ArrowRight = icon('ArrowRightIcon', 'ArrowRight', true);
+export const ArrowRight = icon('ArrowRightIcon', 'ArrowRight');
 export const ArrowUp = icon('ArrowUpIcon', 'ArrowUp');
 export const ArrowDown = icon('ArrowDownIcon', 'ArrowDown');
 export const ArrowUpDown = icon('SortVerticalIcon', 'ArrowUpDown');
-export const ArrowLeft = icon('ArrowLeftIcon', 'ArrowLeft', true);
-export const ArrowUpRight = icon('ArrowRightUpIcon', 'ArrowUpRight', true);
-export const ChevronRight = icon('AltArrowRightIcon', 'ChevronRight', true);
+export const ArrowLeft = icon('ArrowLeftIcon', 'ArrowLeft');
+export const ArrowUpRight = icon('ArrowRightUpIcon', 'ArrowUpRight');
+export const ChevronRight = icon('AltArrowRightIcon', 'ChevronRight');
 export const ChevronDown = icon('AltArrowDownIcon', 'ChevronDown');
 export const Check = icon('CheckCircleIcon', 'Check');
 export const Copy = icon('CopyIcon', 'Copy');
