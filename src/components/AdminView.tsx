@@ -1468,7 +1468,7 @@ function VerificationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
                     <Badge tone={riskTone(v.riskScore)}>{v.verificationStatus}</Badge>
                     <span className="tabular-nums text-ink-muted w-12 text-end">{v.riskScore}/100</span>
                     {can('verifications.read_content') && (
-                      <Button size="sm" variant="ghost" onClick={() => view(v)}>Open</Button>
+                      <Button size="sm" variant="ghost" translate="no" onClick={() => view(v)}>Open</Button>
                     )}
                   </div>
                 </li>

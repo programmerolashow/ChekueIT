@@ -9,6 +9,8 @@ import { call, finish, sql, t, user } from './lib/worker-harness.mts';
 import { createTranslator } from '../src/i18n/core.ts';
 import { LANGUAGES, languageInstruction, languageOf } from '../src/shared/languages.ts';
 import { translateChildren } from '../src/i18n/children.ts';
+import { translateProps } from '../src/i18n/jsx.ts';
+import { setActiveTranslator } from '../src/i18n/active.ts';
 import { createElement, isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -40,6 +42,12 @@ await t('values stay exactly as they are, known words inside are translated', as
 await t('short patterns never touch ordinary names', async () => {
   assert.equal(tr.t('3 of 10'), '3 sur 10');
   assert.equal(tr.t('Bank of Nigeria'), 'Bank of Nigeria');
+});
+await t('text boxes: the hint is translated, what people typed is not', async () => {
+  setActiveTranslator(tr);
+  const box = translateProps('textarea', { placeholder: 'High Risk', value: 'High Risk', children: 'High Risk' });
+  setActiveTranslator(null);
+  assert.deepEqual(box, { placeholder: 'Risque élevé', value: 'High Risk', children: 'High Risk' });
 });
 await t('drawn text: one sentence around elements, and neighbours keep their place', async () => {
   const link = createElement('a', { href: '/rules' }, 'rules');

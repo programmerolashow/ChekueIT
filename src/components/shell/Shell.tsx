@@ -109,7 +109,7 @@ export function Sidebar({
           className="w-full h-10 flex items-center gap-2.5 px-3.5 rounded-full border border-nav-line text-nav-ink hover:text-nav-ink-active hover:bg-nav-active text-[13px] transition-colors"
         >
           <Search className="size-4 shrink-0" />
-          <span className="flex-1 text-start">Search or jump to…</span>
+          <span className="flex-1 min-w-0 truncate text-start">Search or jump to…</span>
           <kbd className="font-mono text-[11px] text-ink-faint">Ctrl K</kbd>
         </button>
       </div>

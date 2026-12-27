@@ -13,7 +13,7 @@ const TEXT_PROPS = new Set([
   'title', 'placeholder', 'alt', 'label', 'description', 'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext',
   'hint', 'help', 'error', 'text', 'note', 'message', 'caption', 'subtitle', 'heading', 'confirmLabel', 'cancelLabel', 'emptyText', 'lead', 'body', 'summary',
 ]);
-const RAW = new Set(['code', 'pre', 'kbd', 'samp', 'style', 'script', 'textarea', 'svg', 'path']);
+const RAW = new Set(['code', 'pre', 'kbd', 'samp', 'style', 'script', 'svg', 'path']);
 export function translateProps(type: unknown, props: Props): Props {
   const tr = activeTranslator();
   if (!tr || !props || (typeof type === 'string' && RAW.has(type)) || props.translate === 'no') return props;
@@ -22,7 +22,7 @@ export function translateProps(type: unknown, props: Props): Props {
   for (const k in props) {
     const v = props[k];
     let out = v;
-    if (k === 'children') out = translateChildren(v, tr);
+    if (k === 'children') out = type === 'textarea' ? v : translateChildren(v, tr); // a text box holds what people typed
     else if (typeof v === 'string' && TEXT_PROPS.has(k)) out = tr.lookup(v) ?? v;
     if (out !== v) (next ??= { ...props })[k] = out;
   }
