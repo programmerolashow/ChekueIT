@@ -40,6 +40,12 @@ await t('values stay exactly as they are, known words inside are translated', as
   assert.equal(tr.t('Result: High Risk for this link'), 'Résultat : Risque élevé pour ce lien');
   assert.equal(tr.t('3 documents registered'), '3 document(s) enregistré(s)');
 });
+await t('a known phrase inside a sentence is translated when its first letter was made small', async () => {
+  const fr = createTranslator({ 'The most important: {0}.': 'Le plus important : {0}.', 'Open network': 'Réseau ouvert', 'WEP security is broken': 'WEP est compromis' });
+  assert.equal(fr.t('The most important: open network.'), 'Le plus important : réseau ouvert.');
+  assert.equal(fr.t('The most important: wEP security is broken.'), 'Le plus important : WEP est compromis.', 'reports saved before the fix');
+  assert.equal(fr.t('The most important: open house.'), 'Le plus important : open house.');
+});
 await t('short patterns never touch ordinary names', async () => {
   assert.equal(tr.t('3 of 10'), '3 sur 10');
   assert.equal(tr.t('Bank of Nigeria'), 'Bank of Nigeria');

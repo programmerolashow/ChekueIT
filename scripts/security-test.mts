@@ -23,6 +23,10 @@ await t('home WPA3 is low, and is not called safe', () => {
   assert.equal(r.level, 'low');
   assert.match(r.summary, /not proof/);
 });
+await t('the summary names the main warning without breaking abbreviations', () => {
+  assert.match(wifi({ place: 'home', security: 'open' }).summary, /: open network\.$/);
+  assert.match(wifi({ place: 'home', security: 'wep' }).summary, /: WEP security is broken\.$/);
+});
 await t('risk grows in the expected order', () => {
   const cafe = wifi({ place: 'restaurant', security: 'open', nameConfirmed: 'yes' });
   const unconfirmed = wifi({ place: 'restaurant', security: 'open', nameConfirmed: 'no' });
