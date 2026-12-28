@@ -2,6 +2,7 @@
  * Account emails after onboarding, one per account type. Plain language; API
  * wording only in the developer email. Every user-supplied value is escaped.
  */
+import { money } from '../shared/currencies.ts';
 import type { AccountType } from '../shared/onboarding.ts';
 
 export interface WelcomeInput {
@@ -181,10 +182,6 @@ export function developerAlertEmail(input: { title: string; body: string; appUrl
 
 /* ───────────────────────────── Billing emails ───────────────────────────── */
 
-export function naira(kobo: number): string {
-  return `₦${(kobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
 function day(iso: string): string {
   return new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' });
 }
@@ -194,6 +191,7 @@ export interface ReceiptInput {
   appUrl: string;
   invoiceNumber: string;
   planLabel: string; // e.g. "Personal Plus (monthly)"
+  currency: string;
   subtotalKobo: number;
   creditKobo: number;
   vatRate: number;
@@ -207,10 +205,10 @@ export function receiptEmail(i: ReceiptInput): RenderedEmail {
   const app = i.appUrl.replace(/\/+$/, '');
   const lines = [
     `Plan: ${i.planLabel}`,
-    ...(i.creditKobo > 0 ? [`Credit for unused time: -${naira(i.creditKobo)}`] : []),
-    `Subtotal: ${naira(i.subtotalKobo)}`,
-    `VAT (${i.vatRate}%): ${naira(i.vatKobo)}`,
-    `Total paid: ${naira(i.totalKobo)}`,
+    ...(i.creditKobo > 0 ? [`Credit for unused time: -${money(i.creditKobo, i.currency, true)}`] : []),
+    `Subtotal: ${money(i.subtotalKobo, i.currency, true)}`,
+    `VAT (${i.vatRate}%): ${money(i.vatKobo, i.currency, true)}`,
+    `Total paid: ${money(i.totalKobo, i.currency, true)}`,
   ];
   return render(
     `Receipt ${i.invoiceNumber}: ${i.planLabel}`,
@@ -230,7 +228,7 @@ export function receiptEmail(i: ReceiptInput): RenderedEmail {
   );
 }
 
-export function renewalDueEmail(i: { name: string; appUrl: string; planLabel: string; totalKobo: number; dueIso: string; hasCard: boolean }): RenderedEmail {
+export function renewalDueEmail(i: { name: string; appUrl: string; planLabel: string; totalKobo: number; currency: string; dueIso: string; hasCard: boolean }): RenderedEmail {
   const app = i.appUrl.replace(/\/+$/, '');
   return render(
     `Your ${i.planLabel} plan renews on ${day(i.dueIso)}`,
@@ -239,8 +237,8 @@ export function renewalDueEmail(i: { name: string; appUrl: string; planLabel: st
       {
         kind: 'p',
         text: i.hasCard
-          ? `Your ${i.planLabel} plan renews on ${day(i.dueIso)}. We will charge ${naira(i.totalKobo)}, VAT included, to your saved card.`
-          : `Your ${i.planLabel} plan is due on ${day(i.dueIso)}. The price is ${naira(i.totalKobo)}, VAT included. You have no saved card, so you will need to pay by hand.`,
+          ? `Your ${i.planLabel} plan renews on ${day(i.dueIso)}. We will charge ${money(i.totalKobo, i.currency, true)}, VAT included, to your saved card.`
+          : `Your ${i.planLabel} plan is due on ${day(i.dueIso)}. The price is ${money(i.totalKobo, i.currency, true)}, VAT included. You have no saved card, so you will need to pay by hand.`,
       },
       { kind: 'p', text: 'You can change or cancel your plan at any time before then.' },
       { kind: 'button', label: 'Open billing', href: `${app}/#/billing` },
@@ -249,13 +247,13 @@ export function renewalDueEmail(i: { name: string; appUrl: string; planLabel: st
   );
 }
 
-export function renewalFailedEmail(i: { name: string; appUrl: string; planLabel: string; amountKobo: number; graceUntilIso: string; reason: string | null }): RenderedEmail {
+export function renewalFailedEmail(i: { name: string; appUrl: string; planLabel: string; amountKobo: number; currency: string; graceUntilIso: string; reason: string | null }): RenderedEmail {
   const app = i.appUrl.replace(/\/+$/, '');
   return render(
     `We couldn't renew your ${i.planLabel} plan`,
     `Hi ${i.name.trim() || 'there'},`,
     [
-      { kind: 'p', text: `We tried to charge ${naira(i.amountKobo)} to renew your ${i.planLabel} plan, but the payment did not go through${i.reason ? ` (${i.reason})` : ''}.` },
+      { kind: 'p', text: `We tried to charge ${money(i.amountKobo, i.currency, true)} to renew your ${i.planLabel} plan, but the payment did not go through${i.reason ? ` (${i.reason})` : ''}.` },
       { kind: 'p', text: `You keep your plan until ${day(i.graceUntilIso)}. After that your account moves to the free plan. Your history and data stay as they are.` },
       { kind: 'button', label: 'Pay now', href: `${app}/#/billing` },
     ],

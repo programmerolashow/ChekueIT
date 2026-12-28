@@ -72,7 +72,9 @@ import {
 import { RegionsTab } from './admin/RegionsTab';
 import { ExperienceTab } from './admin/ExperienceTab';
 import { OrgRequestsTab } from './admin/OrgRequestsTab';
-import { LoadState, Pager, useLoad, when } from './admin/shared';
+import { RegionalPricesPanel } from './admin/RegionalPricesPanel';
+import { money } from '../shared/currencies';
+import { LoadState, Pager, Toggle, useLoad, when } from './admin/shared';
 import { printInvoice, type BillingPayment, type InvoiceResponse } from '../lib/billingApi';
 import {
   Badge,
@@ -1722,24 +1724,6 @@ function SettingEditor({ s, canEdit, ask, onSaved }: { s: AdminSetting; canEdit:
   );
 }
 
-function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className="inline-flex items-center gap-2 text-[13px] text-ink disabled:opacity-60"
-    >
-      <span className={cx('relative inline-block shrink-0 h-6 w-11 rounded-full transition-colors', checked ? 'bg-brand' : 'bg-line-strong')}>
-        <span className={cx('absolute top-0.5 start-0.5 size-5 rounded-full bg-white transition-transform', checked && 'translate-x-5')} />
-      </span>
-      {label}
-    </button>
-  );
-}
-
 function SettingsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
   const { data, error, loading, reload } = useLoad(() => adminApi<{ settings: AdminSetting[] }>('/settings'), []);
   const canEdit = can('settings.manage');
@@ -1961,7 +1945,7 @@ function draftOf(p: AdminPlan): PlanDraft {
 }
 
 const AUDIENCE_LABEL: Record<AdminPlan['audience'], string> = { personal: 'Personal', organization: 'Organisations', developer: 'Developers' };
-const ngn = (kobo: number) => `₦${(kobo / 100).toLocaleString('en-NG', { minimumFractionDigits: kobo % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const ngn = (kobo: number) => money(kobo, 'NGN');
 
 const PLAN_NUMBERS: Array<{ key: keyof PlanDraft; label: string; hint?: string }> = [
   { key: 'appMonthlyChecks', label: 'Checks per month in the app', hint: 'Leave empty for no limit.' },
@@ -2161,7 +2145,7 @@ function PlansTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRe
       <div className="flex flex-col lg:flex-row lg:items-end gap-3 justify-between">
         <div>
           <h2 className="text-[17px] font-semibold text-ink">Plans & limits</h2>
-          <p className="text-[13px] text-ink-muted mt-0.5">Plans are grouped by who can buy them. Prices are in naira, before VAT.</p>
+          <p className="text-[13px] text-ink-muted mt-0.5">Plans are grouped by who can buy them. Prices are in naira, before VAT. Prices in other currencies follow them: see Billing, Regional prices.</p>
         </div>
         <div className="flex flex-col sm:flex-row gap-2">
           <SegmentedControl
@@ -2218,6 +2202,8 @@ interface AdminBillingOverview {
     refundedAllKobo: number;
     mrrKobo: number;
     byMonth: Array<{ month: string; grossKobo: number; payments: number }>;
+    /** The figures above are naira. Other currencies are listed one by one, never added up. */
+    otherCurrencies: Array<{ currency: string; gross: number; month: number; last30: number; refunded: number; vat: number; mrr: number }>;
   };
   payments: { paid30d: number; failed30d: number; abandoned30d: number };
   subscriptions: {
@@ -2244,6 +2230,7 @@ interface AdminSubscription {
   audience: AdminPlan['audience'];
   interval: 'monthly' | 'yearly';
   priceKobo: number;
+  currency: string;
   status: 'active' | 'past_due' | 'cancelled' | 'expired' | 'suspended';
   currentPeriodEndIso: string;
   cancelAtPeriodEnd: boolean;
@@ -2317,9 +2304,22 @@ function BillingOverviewPanel() {
         <Stat label="Churn (30 days)" value={`${data.churn30dPercent}%`} sub={`${data.subscriptions.ended30d} plans ended`} />
         <Stat label="Failed payments (30 days)" value={data.payments.failed30d} sub={`${data.payments.abandoned30d} checkouts not completed`} />
       </div>
+      {r.otherCurrencies.length > 0 && (
+        <Card>
+          <CardHeader title="Other currencies" description="The figures above are naira only. Each currency is counted on its own." />
+          <ul className="mt-3 divide-y divide-line text-[13px]">
+            {r.otherCurrencies.map((o) => (
+              <li key={o.currency} className="py-2 flex flex-col sm:flex-row sm:justify-between gap-1">
+                <span className="font-medium text-ink">{o.currency}</span>
+                <span className="tabular-nums text-ink-muted">{`${money(o.mrr, o.currency)} recurring a month · ${money(o.last30, o.currency)} in 30 days · ${money(o.gross, o.currency)} all time · ${money(o.refunded, o.currency)} refunded`}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <div className="grid md:grid-cols-2 gap-3">
         <Card>
-          <CardHeader title="Collected by month" description="Successful payments less refunds, incl. VAT." />
+          <CardHeader title="Collected by month" description="Successful naira payments less refunds, incl. VAT." />
           {r.byMonth.length === 0 ? (
             <p className="text-[13px] text-ink-muted mt-3">No payments yet.</p>
           ) : (
@@ -2416,7 +2416,7 @@ function SubscriptionsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r
                     {s.cancelAtPeriodEnd && s.status === 'active' && <Badge tone="neutral">Ending</Badge>}
                   </div>
                   <div className="text-ink-muted mt-0.5">
-                    {AUDIENCE_LABEL[s.audience]} {s.planName} · {ngn(s.priceKobo)} {s.interval} · {s.status === 'past_due' ? `grace until ${when(s.graceUntilIso)}` : `period ends ${when(s.currentPeriodEndIso)}`}
+                    {AUDIENCE_LABEL[s.audience]} {s.planName} · {money(s.priceKobo, s.currency)} {s.interval} · {s.status === 'past_due' ? `grace until ${when(s.graceUntilIso)}` : `period ends ${when(s.currentPeriodEndIso)}`}
                     {s.pendingPlanName ? ` · switching to ${s.pendingPlanName}` : ''} · {s.card ?? 'no saved card'}
                     {s.suspendedReason ? ` · ${s.suspendedReason}` : ''}
                   </div>
@@ -2449,7 +2449,7 @@ function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: Rea
   const providerName = (p: BillingPayment) => (p.provider === 'flutterwave' ? 'Flutterwave' : 'Paystack');
   const refund = (p: BillingPayment, endSubscription: boolean) =>
     ask({
-      title: `Refund ${ngn(p.totalKobo)} to ${p.email}?`,
+      title: `Refund ${money(p.totalKobo, p.currency)} to ${p.email}?`,
       description: endSubscription
         ? `${providerName(p)} refunds the full amount to the payer, and the plan this payment paid for ends now. This cannot be undone.`
         : `${providerName(p)} refunds the full amount to the payer. Their plan stays as it is. This cannot be undone.`,
@@ -2503,13 +2503,13 @@ function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: Rea
               <li key={p.id} className="py-3 flex flex-col lg:flex-row lg:items-center gap-2 justify-between">
                 <div className="min-w-0 text-[13px]">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-ink tabular-nums">{ngn(p.totalKobo)}</span>
+                    <span className="font-medium text-ink tabular-nums">{money(p.totalKobo, p.currency)}</span>
                     <Badge tone={PAY_STATUS[p.status].tone}>{PAY_STATUS[p.status].label}</Badge>
                     <span className="text-ink-muted truncate">{p.email}</span>
                   </div>
                   <div className="text-ink-muted mt-0.5">
-                    {p.planName} {p.interval} · {p.purpose}{p.initiatedBy === 'system' ? ' (automatic)' : ''} · {when(p.paidAtIso ?? p.createdAtIso)} · {ngn(p.subtotalKobo)} + {ngn(p.vatKobo)} VAT
-                    {p.creditKobo > 0 ? ` · ${ngn(p.creditKobo)} credit` : ''} · {providerName(p)} <code className="text-ink-faint">{p.reference}</code>
+                    {p.planName} {p.interval} · {p.purpose}{p.initiatedBy === 'system' ? ' (automatic)' : ''} · {when(p.paidAtIso ?? p.createdAtIso)} · {money(p.subtotalKobo, p.currency)} + {money(p.vatKobo, p.currency)} VAT
+                    {p.creditKobo > 0 ? ` · ${money(p.creditKobo, p.currency)} credit` : ''} · {providerName(p)} <code className="text-ink-faint">{p.reference}</code>
                     {p.failureReason ? ` · ${p.failureReason}` : ''}
                   </div>
                 </div>
@@ -2534,7 +2534,7 @@ function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: Rea
 }
 
 function BillingTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRequest) => void }) {
-  const [view, setView] = useState<'overview' | 'subscriptions' | 'payments'>('overview');
+  const [view, setView] = useState<'overview' | 'subscriptions' | 'payments' | 'regional'>('overview');
   return (
     <div className="space-y-4">
       <SegmentedControl
@@ -2545,11 +2545,13 @@ function BillingTab({ can, ask }: { can: (p: string) => boolean; ask: (r: Reason
           { value: 'overview', label: 'Overview' },
           { value: 'subscriptions', label: 'Subscriptions' },
           { value: 'payments', label: 'Payments' },
+          { value: 'regional', label: 'Regional prices' },
         ]}
       />
       {view === 'overview' && <BillingOverviewPanel />}
       {view === 'subscriptions' && <SubscriptionsPanel can={can} ask={ask} />}
       {view === 'payments' && <PaymentsPanel can={can} ask={ask} />}
+      {view === 'regional' && <RegionalPricesPanel can={can} ask={ask} />}
     </div>
   );
 }

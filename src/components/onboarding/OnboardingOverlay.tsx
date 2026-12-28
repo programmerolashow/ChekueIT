@@ -22,7 +22,7 @@ import { AlertCircle, ArrowLeft, ArrowRight, Building2, CheckCircle2, Diploma, T
 import { Button, cx, Field, Input, Notice, Select } from '../ui/primitives';
 import { LogoMark } from '../shell/Shell';
 import { deviceZone, suggestCountry } from '../../shared/regions';
-import { Chips, Choice, Grid, Region, Section, Text, useCountries, type Errors } from './fields';
+import { Chips, Choice, Grid, Region, Section, Text, useCountries, ZoneChoice, type Errors } from './fields';
 
 /**
  * Account setup. In "required" mode it covers the whole app, can't be closed,
@@ -107,6 +107,8 @@ export function OnboardingOverlay({
     region: pre?.region ?? '',
     phone: pre?.phone ?? '',
   });
+  /** Empty = the same as this device. */
+  const [zone, setZone] = useState(profile.timezone ?? '');
   const [developer, setDeveloper] = useState({
     developerType: '',
     primaryRole: '',
@@ -219,7 +221,7 @@ export function OnboardingOverlay({
 
   const payload = (): OnboardingSubmission => ({
     accountType: needsApproval ? 'personal' : accountType!,
-    timezone: deviceZone(),
+    timezone: zone || null,
     person: { ...person, region: person.region || undefined, phone: person.phone || undefined },
     developer: accountType === 'developer' ? developer : undefined,
     organization: isOrg
@@ -398,6 +400,7 @@ export function OnboardingOverlay({
                   <Choice id="person.country" label="Country" value={person.country} options={countries} onChange={(v) => setPerson({ ...person, country: v, region: '' })} errors={errors} />
                   <Region id="person.region" country={person.country} value={person.region} onChange={(v) => setPerson({ ...person, region: v })} errors={errors} optional={person.country !== 'NG'} />
                 </Grid>
+                <ZoneChoice id="ob-timezone" value={zone} onChange={setZone} />
                 <Text
                   id="person.phone"
                   label="Phone number"
@@ -540,6 +543,7 @@ export function OnboardingOverlay({
                   ['Email', profile.email],
                   ['Country', labelOf(countries, person.country)],
                   ['State / region', person.region || '—'],
+                  ['Time zone', zone ? zone.replace(/_/g, ' ') : `Same as this device (${deviceZone()})`],
                   ['Phone', person.phone || '—'],
                 ]}
               />

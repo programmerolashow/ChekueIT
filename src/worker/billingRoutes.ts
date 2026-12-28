@@ -17,7 +17,8 @@ import type { Audience } from '../server/plans.ts';
 import { appUsageFor, sentryUsageFor, teamUsageFor } from '../server/usage.ts';
 import { usedThisPeriod } from '../server/apiPlatform.ts';
 import { hasGlobalDataAccess } from '../server/rbac.ts';
-import { billingProvider, offeredProviders } from '../server/billing/providers.ts';
+import { marketFor, providersFor } from '../server/billing/pricing.ts';
+import { billingProvider } from '../server/billing/providers.ts';
 import {
   BillingError,
   INTERVALS,
@@ -34,6 +35,7 @@ import {
   startCheckout,
   subscriptionOut,
   undoScheduledChange,
+  withVat,
   type Interval,
 } from '../server/billing/service.ts';
 import { optionalAuth, requireUser, type DataEnv } from './dataRoutes.ts';
@@ -96,7 +98,7 @@ billing.get('/overview', async (c) => {
   const me = c.get('caller')!;
   const sql = db();
   const [[u], settings, sub, usage, liveUsed, testUsed, team, sentry, [counts]] = await Promise.all([
-    sql`SELECT plan_audience_of(id) AS audience, developer_enabled FROM app_users WHERE id = ${me.uid}`,
+    sql`SELECT plan_audience_of(id) AS audience, developer_enabled, country FROM app_users WHERE id = ${me.uid}`,
     getSettings(),
     loadSubscription(me.uid),
     appUsageFor(me.uid),
@@ -118,12 +120,18 @@ billing.get('/overview', async (c) => {
   const pendingPlan = sub?.pendingPlanId ? await loadPlan(sub.pendingPlanId) : null;
   const effective = eff?.id ? await loadPlan(String(eff.id)) : null;
   const showApi = audience !== 'personal';
-  const offered = offeredProviders(settings);
+  const current = subscriptionOut(sub, subPlan, pendingPlan);
+  const market = await marketFor(u?.country as string | null);
+  // A running subscription keeps its currency, even after a move to another country.
+  const payCurrency = current?.inForce ? current.currency : market.chargeCurrency;
+  const offered = await providersFor(payCurrency, current?.inForce ? billingProvider(sub!.provider) : undefined);
   return c.json({
     audience,
+    /** Prices are shown in `currency` and paid in `payCurrency`. */
+    market: { country: market.country, currency: market.currency, payCurrency, chargeCurrency: market.chargeCurrency },
     currentPlanId: effective?.id ?? null,
     /** Plan given by an administrator rather than a paid subscription. */
-    complimentary: !!effective && !effective.isDefault && !(sub && subscriptionOut(sub, subPlan, pendingPlan)?.inForce),
+    complimentary: !!effective && !effective.isDefault && !current?.inForce,
     plans: plans.map((p) => ({
       id: p.id,
       audience: p.audience,
@@ -132,9 +140,14 @@ billing.get('/overview', async (c) => {
       isFree: p.isDefault,
       priceMonthlyKobo: p.priceMonthlyKobo,
       priceYearlyKobo: p.priceYearlyKobo,
+      /** In the smallest unit of each currency. null = no price there. */
+      local: market.priceOf(p),
+      pay: market.priceOf(p, payCurrency),
       ...planLimits(p),
     })),
-    subscription: subscriptionOut(sub, subPlan, pendingPlan),
+    subscription: current,
+    /** The next renewal, VAT included. */
+    nextPayment: current?.inForce && current.nextPriceMinor ? { currency: current.currency, totalKobo: withVat(current.nextPriceMinor, settings.vat_percent) } : null,
     usage: {
       checksUsed: usage.used,
       checksLimit: me.adminRole ? null : usage.limit,
@@ -166,15 +179,18 @@ function readChoice(planId: unknown, interval: unknown): { planId: string; inter
 /** The chosen way to pay. The service checks that it is on offer. */
 const readProvider = (v: unknown): string | undefined => (typeof v === 'string' && v ? v.slice(0, 20) : undefined);
 
+/** The total on the person's screen. If it is no longer right they see the new one before paying. */
+const readShown = (b: Record<string, unknown>) => (typeof b.totalKobo === 'number' && typeof b.currency === 'string' ? { totalKobo: b.totalKobo, currency: b.currency } : undefined);
+
 billing.get('/quote', async (c) => {
   const me = c.get('caller')!;
   try {
     const { planId, interval } = readChoice(c.req.query('planId'), c.req.query('interval'));
     const q = await quote(me.uid, planId, interval);
     if (q.kind === 'cancel') return c.json({ kind: q.kind, effectiveIso: q.effectiveIso });
-    if (q.kind === 'downgrade') return c.json({ kind: q.kind, planId: q.plan.id, interval: q.interval, effectiveIso: q.effectiveIso });
+    if (q.kind === 'downgrade') return c.json({ kind: q.kind, planId: q.plan.id, interval: q.interval, currency: q.currency, priceKobo: q.priceKobo, effectiveIso: q.effectiveIso });
     const { plan, ...money } = q;
-    return c.json({ ...money, planId: plan.id });
+    return c.json({ ...money, planId: plan.id, renewalKobo: withVat(money.priceKobo, money.vatRate) });
   } catch (err) {
     return fail(c, err);
   }
@@ -188,7 +204,7 @@ billing.post('/checkout', async (c) => {
     const sql = db();
     const [recent] = await sql`SELECT count(*)::int AS n FROM payments WHERE user_id = ${me.uid} AND created_at > now() - interval '1 hour'`;
     if (Number(recent.n) >= 10) throw new BillingError('Too many payment attempts. Please wait a while and try again.', 409, 'too_many_attempts');
-    const result = await startCheckout(me.uid, planId, interval, publicOrigin(c.req.url), readProvider(body.provider));
+    const result = await startCheckout(me.uid, planId, interval, publicOrigin(c.req.url), readProvider(body.provider), readShown(body));
     return c.json(result);
   } catch (err) {
     return fail(c, err);
@@ -284,6 +300,7 @@ export function invoiceOut(i: Record<string, unknown>) {
     billToName: String(i.bill_to_name),
     billToEmail: String(i.bill_to_email),
     description: String(i.description),
+    currency: String(i.currency ?? 'NGN'),
     priceKobo: Number(i.price_kobo),
     creditKobo: Number(i.credit_kobo),
     subtotalKobo: Number(i.subtotal_kobo),

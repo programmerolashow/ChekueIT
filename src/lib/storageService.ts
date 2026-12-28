@@ -44,6 +44,8 @@ export interface UserProfileDoc {
   preferredLanguage?: string;
   /** False until the person has picked a language once. */
   languageChosen?: boolean;
+  /** False until the person has given their country and time zone once. */
+  regionConfirmed?: boolean;
   /** ISO country code of the account. Not a location. */
   country?: string | null;
   /** null = the device's own time zone. */
@@ -178,7 +180,8 @@ export async function saveLanguage(preferredLanguage: string): Promise<void> {
 
 /** Saves the country or time zone. null = follow the device's zone. */
 export async function saveRegion(change: { country?: string; timezone?: string | null }): Promise<{ country: string | null; timezone: string | null }> {
-  return api('/me/preferences', { method: 'PATCH', body: change });
+  const saved = await api<{ country: string | null; timezone: string | null }>('/me/preferences', { method: 'PATCH', body: change });
+  return { country: saved.country, timezone: saved.timezone };
 }
 
 /** Saves the person's data as one JSON file. A download cut short is refused, never saved as if complete. */

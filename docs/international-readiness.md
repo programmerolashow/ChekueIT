@@ -126,6 +126,11 @@ foreign sales tax, and whether Nigerian VAT applies to customers abroad.
 
 Global 4 and 5 can go before Global 3, because billing waits for the owner's prices and accounts.
 
+**Update, 28 December 2026:** regional prices are built, worked out from the naira prices (`docs/plans-and-limits.md`, Prices in other currencies).
+Payments, subscriptions and invoices carry a currency, and revenue is split by currency. Tried in the sandboxes that day: Paystack took naira
+only for our account; Flutterwave opened a payment page in 23 currencies, which is not approval. So only naira is charged. Left in Global 3:
+approval of a second currency by a payment company, chargebacks, tax advice, and billing dates that still use Lagos time.
+
 **Rules for every phase:** migrations only add; existing plans, prices and invoices keep their meaning; a currency appears only when it has
 a price and a working checkout; a country never blocks a feature.
 

@@ -43,6 +43,8 @@ ul { margin: 6px 0 0; padding-left: 18px; }
 li + li { margin-top: 3px; }
 .code { font: 700 22px/1 ui-monospace, Consolas, monospace; letter-spacing: 3px; text-align: center; padding: 12px; background: var(--sunken); border-radius: 14px; }
 .switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-select { font: inherit; border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; background: var(--surface); color: var(--ink); }
+select { font: inherit; border: 1px solid var(--line); border-radius: 999px; padding: 5px 28px 5px 12px; color: var(--ink); cursor: pointer; appearance: none;
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23788' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 10px center; }
+select:focus-visible { outline: 2px solid var(--brand, currentColor); outline-offset: 1px; }
 .hidden { display: none !important; }
 .error { color: var(--high-ink); }

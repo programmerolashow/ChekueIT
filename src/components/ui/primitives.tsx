@@ -11,15 +11,13 @@ import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { CONTROL, cx } from './base';
 import { ChevronDown, Loader2, X, type IconComponent } from './icons';
 
-export function cx(...parts: Array<string | false | null | undefined>): string {
-  return parts.filter(Boolean).join(' ');
-}
+export { cx };
 
 /* ------------------------------------------------------------------ Button */
 
@@ -217,10 +215,6 @@ export function riskTone(score: number): Tone {
 
 /* ----------------------------------------------------------------- Forms */
 
-const CONTROL =
-  'w-full bg-surface border border-line-strong rounded-xl text-ink placeholder:text-ink-faint ' +
-  'focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 transition-colors disabled:opacity-60';
-
 export function Field({
   label,
   hint,
@@ -266,16 +260,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   }
 );
 
-export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <div className="relative min-w-0">
-      <select className={cx(CONTROL, 'h-11 sm:h-10 ps-3.5 pe-9 text-sm appearance-none cursor-pointer', className)} {...rest}>
-        {children}
-      </select>
-      <ChevronDown className="size-4 text-ink-faint absolute end-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-    </div>
-  );
-}
+export { DateInput, Select, SuggestInput } from './dropdown';
 
 export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea className={cx(CONTROL, 'px-3.5 py-2.5 text-sm leading-6 resize-y', className)} {...rest} />;

@@ -2,7 +2,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { currentLanguage } from '../../i18n';
 import { languageOf } from '../../shared/languages';
-import { COUNTRY_CODES } from '../../shared/regions';
+import { COUNTRY_CODES, deviceZone } from '../../shared/regions';
 import { NIGERIAN_STATES, type Option } from '../../shared/onboarding';
 import { cx, Field, Input, Select } from '../ui/primitives';
 
@@ -94,6 +94,34 @@ export function Choice({
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
+        ))}
+      </Select>
+    </Field>
+  );
+}
+
+/** Browsers still list these zones under their former city names. */
+const CURRENT_NAME: Record<string, string> = {
+  'Asia/Calcutta': 'Asia/Kolkata',
+  'Asia/Katmandu': 'Asia/Kathmandu',
+  'Asia/Rangoon': 'Asia/Yangon',
+  'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+  'Europe/Kiev': 'Europe/Kyiv',
+};
+
+/** Every time zone, or "same as this device" (an empty value). */
+export function ZoneChoice({ id, value, disabled, onChange }: { id: string; value: string; disabled?: boolean; onChange: (v: string) => void }) {
+  const zones = useMemo(() => {
+    const all = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+    // A saved zone the browser lists under another name still has to show.
+    return [...new Set([...all.map((z) => CURRENT_NAME[z] ?? z), 'UTC', ...(value ? [value] : [])])].sort();
+  }, [value]);
+  return (
+    <Field label="Time zone" htmlFor={id}>
+      <Select id={id} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{`Same as this device (${deviceZone()})`}</option>
+        {zones.map((z) => (
+          <option key={z} value={z} translate="no">{z.replace(/_/g, ' ')}</option>
         ))}
       </Select>
     </Field>

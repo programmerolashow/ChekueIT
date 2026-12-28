@@ -100,7 +100,7 @@ await t('Sentry instruction: every language, Pidgin is its own language, unknown
   assert.equal(languageOf('ar').dir, 'rtl');
 });
 await t('emails: the frame is not mirrored but the words are right-to-left, links and amounts unchanged, English when there is no translation', async () => {
-  const mail = renewalDueEmail({ name: 'Ada', appUrl: 'https://app.example', planLabel: 'Personal Plus', totalKobo: 215000, dueIso: '2027-02-01T00:00:00Z', hasCard: true });
+  const mail = renewalDueEmail({ name: 'Ada', appUrl: 'https://app.example', planLabel: 'Personal Plus', totalKobo: 215000, currency: 'NGN', dueIso: '2027-02-01T00:00:00Z', hasCard: true });
   const ar = localizeEmail(mail.parts, 'ar');
   assert.ok(ar.html.includes('https://app.example/#/billing') && ar.html.includes('2,150'));
   assert.equal(localizeEmail(mail.parts, 'en').html, mail.html);
@@ -142,6 +142,19 @@ try {
     const p = (await call(me, 'POST', '/api/data/me/sync')).json.profile;
     assert.deepEqual([p.country, p.timezone, p.languageChosen], ['GB', null, true]);
     assert.equal((await sql`SELECT country FROM app_users WHERE id = ${other.id}`)[0].country, null);
+  });
+  await t('country and time zone are asked until both are given together; "same as this device" is an answer', async () => {
+    const asked = async () => (await call(other, 'POST', '/api/data/me/sync')).json.profile.regionConfirmed === false;
+    const save = (body: unknown) => call(other, 'PATCH', '/api/data/me/preferences', body);
+    assert.equal(await asked(), true);
+    await save({ country: 'KE' });
+    assert.equal(await asked(), true);
+    assert.equal((await save({ country: 'XX', timezone: null })).status, 400);
+    assert.equal(await asked(), true);
+    assert.equal((await save({ country: 'KE', timezone: null })).status, 200);
+    assert.equal(await asked(), false);
+    await save({ timezone: 'Africa/Nairobi' });
+    assert.equal(await asked(), false);
   });
 } finally {
   await finish();

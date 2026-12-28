@@ -233,7 +233,7 @@ export interface UnifiedVerificationRecord {
 export interface ProviderHealthInfo {
   id: string;
   name: string;
-  category: 'threat_intel' | 'domain_intel' | 'ai_engine';
+  category: 'threat_intel' | 'domain_intel' | 'ai_engine' | 'payments' | 'email' | 'platform';
   configured: boolean;
   mode: string;
   description: string;

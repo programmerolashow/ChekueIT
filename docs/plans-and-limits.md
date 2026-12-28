@@ -53,4 +53,23 @@ No API keys, webhooks or team.
 - **Hidden, never deleted:** history and activity older than the plan shows come back on a larger plan.
 - **Renewal:** a notice goes out three days before. A failed payment is tried again daily for three days.
 
-Tests: `npm run test:usage`, `npm run test:plans`, `npm run test:billing`.
+## Prices in other currencies
+
+- **Baseline:** the naira prices above. Nigeria always reads them straight from `api_plans`.
+- **Rule:** naira price x exchange rate x adjustment, rounded (`src/server/billing/pricing.ts`, whole numbers only). The year keeps the
+  naira plan's saving: the rounded month x 10.8, rounded down.
+- **Country to currency:** `src/shared/currencies.ts`, all 249 countries. North Korea has no rate, so it sees naira.
+- **Rates:** once a day from ExchangeRate-API's open endpoint, which asks for the link shown next to prices. A failure is recorded, tried
+  again after three hours, and leaves the last prices in use. Billing administrators are told after 72 hours.
+- **Versions:** people see the last published version. The schedule publishes a new one when the naira prices change or a rate moves 5%
+  or more (both are settings). A move of 25% or more waits for an administrator.
+- **Administration, Billing, Regional prices:** adjustment, lowest price, rounding, fixed price for a currency or one country, which
+  currencies are shown, who can charge them. Needs `billing.manage` and a reason; everything is in the audit trail.
+- **Shown is not charged:** a currency is charged only when it is switched on for a payment company in `provider_currencies`. Only naira is on.
+  Everyone else sees their own currency as a guide, with the naira amount they will pay.
+- **Existing subscribers:** `subscriptions.currency` and `price_minor` are what was agreed. Renewals charge that, whatever happens to prices,
+  rates or the person's country. To change currency, the plan has to end first.
+- **Amounts:** columns ending in `_kobo` hold the smallest unit of the row's currency. Currencies are never added together.
+- **VAT:** 7.5% is added for everyone, as before. Whether that is right outside Nigeria, and foreign sales tax, needs a tax adviser.
+
+Tests: `npm run test:usage`, `npm run test:plans`, `npm run test:billing`, `npm run test:pricing`.

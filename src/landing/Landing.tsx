@@ -11,6 +11,7 @@
  * the account on first sign-in and the app's onboarding takes over from there.
  */
 import { span } from '../lib/planText';
+import { currencyName, planPrice, PriceCountry, PriceNote, usePublicPlans, type PricedPlan } from '../lib/publicPlans';
 import { motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { currentLanguage, subscribeLanguage } from '../i18n';
@@ -1279,14 +1280,11 @@ function Business({ signIn }: { signIn: SignIn }) {
 
 /* ------------------------------------------------------------------ Pricing */
 
-interface PublicPlan {
+interface PublicPlan extends PricedPlan {
   id: string;
   audience: 'personal' | 'organization' | 'developer';
   name: string;
   description: string | null;
-  isFree: boolean;
-  priceMonthlyKobo: number;
-  priceYearlyKobo: number;
   appMonthlyChecks: number | null;
   /** Rolling limits on in-app checks; null = no limit. */
   checksPerMinute: number | null;
@@ -1297,8 +1295,6 @@ interface PublicPlan {
   maxMembers?: number | null;
   liveMonthlyQuota?: number;
 }
-const naira = (kobo: number) =>
-  `₦${(kobo / 100).toLocaleString('en-NG', { maximumFractionDigits: kobo % 100 ? 2 : 0, minimumFractionDigits: kobo % 100 ? 2 : 0 })}`;
 const AUDIENCE_TABS: Array<{ key: PublicPlan['audience']; label: string; short: string }> = [
   { key: 'personal', label: 'Personal', short: 'Personal' },
   { key: 'organization', label: 'Businesses & institutions', short: 'Business' },
@@ -1306,24 +1302,9 @@ const AUDIENCE_TABS: Array<{ key: PublicPlan['audience']; label: string; short: 
 ];
 
 function Pricing({ signIn }: { signIn: SignIn }) {
-  const [data, setData] = useState<{ plans: PublicPlan[]; vatPercent: number | null } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { data, failed, country, choose } = usePublicPlans<PublicPlan>();
   const [audience, setAudience] = useState<PublicPlan['audience']>('personal');
   const [yearly, setYearly] = useState(false);
-  useEffect(() => {
-    let off = false;
-    fetch('/api/public-plans', { headers: { Accept: 'application/json' } })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d) => {
-        if (!off) setData(d);
-      })
-      .catch(() => {
-        if (!off) setFailed(true);
-      });
-    return () => {
-      off = true;
-    };
-  }, []);
   const plans = (data?.plans ?? []).filter((p) => p.audience === audience).sort((a, b) => a.priceMonthlyKobo - b.priceMonthlyKobo);
   const fmt = (n: number) => n.toLocaleString('en-NG');
   return (
@@ -1334,7 +1315,7 @@ function Pricing({ signIn }: { signIn: SignIn }) {
           title="Start free. Upgrade when you need more."
           intro={
             <>
-              Prices in Nigerian naira (₦){data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Pay yearly and save 10%. Cancel any time and keep your
+              Prices in {currencyName(data?.market?.currency ?? 'NGN')}{data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Pay yearly and save 10%. Cancel any time and keep your
               plan until the end of the period.
             </>
           }
@@ -1372,6 +1353,11 @@ function Pricing({ signIn }: { signIn: SignIn }) {
           </div>
         </Reveal>
 
+        <div className="mt-4 space-y-2">
+          <PriceCountry id="landing-price-country" country={country} onChange={choose} />
+          <PriceNote market={data?.market ?? null} className="text-[12.5px] leading-relaxed text-ink-muted max-w-2xl space-y-1" />
+        </div>
+
         {failed ? (
           <p className="mt-8 text-[14px] text-ink-muted">Prices couldn’t load right now. You’ll see every plan after you sign in.</p>
         ) : !data ? (
@@ -1384,7 +1370,7 @@ function Pricing({ signIn }: { signIn: SignIn }) {
           <div className={cx('mt-8 grid grid-cols-1 sm:grid-cols-2 gap-3', plans.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
             {plans.map((p, i) => {
               const featured = !p.isFree && i === Math.min(1, plans.length - 1);
-              const price = yearly ? p.priceYearlyKobo : p.priceMonthlyKobo;
+              const price = planPrice(p, data.market, yearly);
               return (
                 <div key={p.id} className={cx('rounded-[24px] border bg-surface p-5 sm:p-6 flex flex-col min-w-0', featured ? 'border-brand' : 'border-line')}>
                   <div className="flex items-center justify-between gap-2">
@@ -1392,10 +1378,11 @@ function Pricing({ signIn }: { signIn: SignIn }) {
                     {featured && <span className="h-6 px-2.5 rounded-full bg-brand-soft text-brand-soft-ink text-[11px] font-semibold inline-flex items-center">Popular</span>}
                   </div>
                   <div className="mt-4 flex items-baseline gap-1.5 flex-wrap">
-                    <span className="text-3xl font-semibold tracking-tight text-ink tabular-nums">{p.isFree ? '₦0' : naira(price)}</span>
+                    <span className="text-3xl font-semibold tracking-tight text-ink tabular-nums">{price.main}</span>
                     <span className="text-[13px] text-ink-faint">{p.isFree ? 'forever' : yearly ? '/ year' : '/ month'}</span>
                   </div>
-                  {!p.isFree && yearly && <div className="mt-1 text-[12px] text-ink-faint">{naira(Math.round(price / 12))} a month, billed yearly</div>}
+                  {!p.isFree && yearly && <div className="mt-1 text-[12px] text-ink-faint">{price.perMonth} a month, billed yearly</div>}
+                  {price.pay && <div className="mt-1 text-[12px] text-ink-muted">{`You pay ${price.pay}`}</div>}
                   <ul className="mt-5 space-y-2 text-[13.5px] text-ink flex-1">
                     <li className="flex gap-2">
                       <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
@@ -1629,7 +1616,7 @@ function Faq() {
     ['Do I need to be technical to use ChekueIT?', 'No. Paste a link, scan a QR code or upload a document, and you’ll get a result in plain language with a suggested next step.'],
     [
       'Can I use ChekueIT outside Nigeria?',
-      'Yes. You can check links, QR codes, messages and documents from any country. ChekueIT knows some countries’ organisations better than others, and it tells you when it couldn’t confirm something. Paid plans are priced in Nigerian naira for now.',
+      'Yes. You can check links, QR codes, messages and documents from any country. ChekueIT knows some countries’ organisations better than others, and it tells you when it couldn’t confirm something. Prices are shown in your currency. Where you can’t pay in it yet, you pay in Nigerian naira.',
     ],
     ['Is it free?', 'Yes. Every account starts on a free plan with a monthly number of checks. Paid plans add more.'],
     [

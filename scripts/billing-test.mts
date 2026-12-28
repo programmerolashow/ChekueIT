@@ -369,7 +369,7 @@ await t('Paystack test API: initialise returns a checkout URL, unknown reference
   assert.equal(paystack.mode(), realKey.startsWith('sk_live_') ? 'live' : 'test');
   if (paystack.mode() !== 'test') return console.log('     (skipped: live key, not charging)');
   const reference = `chk_selftest_${crypto.randomBytes(5).toString('hex')}`;
-  const r = await paystack.initialize({ email, amountKobo: 10_000, reference, callbackUrl: `${ORIGIN}/api/billing/paystack/callback`, metadata: { selftest: true } });
+  const r = await paystack.initialize({ email, amountKobo: 10_000, currency: 'NGN', reference, callbackUrl: `${ORIGIN}/api/billing/paystack/callback`, metadata: { selftest: true } });
   assert.match(r.authorizationUrl, /^https:\/\/checkout\.paystack\.com\//);
   const tx = await paystack.verify(reference);
   assert.ok(tx, 'initialised transaction is known to Paystack');

@@ -22,7 +22,7 @@ const CHATTING_MS = 60_000;
 function screenIsFree(): boolean {
   if (document.visibilityState !== 'visible' || document.querySelector('[role="dialog"][aria-modal="true"], video, .animate-spin, [aria-busy="true"]')) return false;
   const at = document.activeElement;
-  if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at instanceof HTMLSelectElement) return false;
+  if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at?.getAttribute('role') === 'combobox' || document.querySelector('.dropdown-pop')) return false;
   if (document.querySelector('[data-result-ready]')) return true;
   return ![...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('#main textarea, #main input:not([type]), #main input[type="text"], #main input[type="url"], #main input[type="email"]')].some((el) => el.value.trim());
 }

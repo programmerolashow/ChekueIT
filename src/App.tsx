@@ -29,6 +29,7 @@ import { setRegion, showLanguage } from './i18n';
 import { LanguagePrompt } from './components/settings/LanguagePicker';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import { PhoneOverlay } from './components/onboarding/PhoneOverlay';
+import { RegionOverlay } from './components/onboarding/RegionOverlay';
 import { NAV, canSee } from './components/shell/nav';
 import { NotificationBell } from './components/shell/NotificationBell';
 import { SharedReportPage } from './components/SharedReportPage';
@@ -452,6 +453,8 @@ export default function App() {
     }
   };
 
+  /** Country and time zone, asked once. Before the phone number, which is read in the country's format. */
+  const regionRequired = !onboardingRequired && profile?.regionConfirmed === false;
   const phoneRequired = !onboardingRequired && profile?.onboarding?.phoneRequired === true;
 
   const handlePhoneDone = async (next: UserProfileDoc) => {
@@ -508,7 +511,7 @@ export default function App() {
   return (
     <>
     {/* While setup is required the app behind the overlay is inert: no clicks, focus or screen-reader access. */}
-    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || phoneRequired || accountTypeChangeOpen}>
+    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || regionRequired || phoneRequired || accountTypeChangeOpen}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-full focus:bg-brand focus:text-brand-ink"
@@ -746,7 +749,7 @@ export default function App() {
         onDismiss={handleDismissRiskAlert}
       />
 
-      {!onboardingRequired && !phoneRequired && (
+      {!onboardingRequired && !regionRequired && !phoneRequired && (
         <>
           <FeedbackPrompt
             page={activePage}
@@ -766,8 +769,16 @@ export default function App() {
         pageContext={activeNav.label}
       />
     </div>
-    {profile && phoneRequired && <PhoneOverlay email={profile.email} country={profile.country} onDone={handlePhoneDone} onSignOut={handleSignOut} />}
-    {profile && !phoneRequired && (onboardingRequired || accountTypeChangeOpen) && (
+    {profile && regionRequired && (
+      <RegionOverlay
+        country={profile.country}
+        timezone={profile.timezone}
+        onDone={(next) => setProfile((p) => p && { ...p, ...next, regionConfirmed: true })}
+        onSignOut={handleSignOut}
+      />
+    )}
+    {profile && phoneRequired && !regionRequired && <PhoneOverlay email={profile.email} country={profile.country} onDone={handlePhoneDone} onSignOut={handleSignOut} />}
+    {profile && !phoneRequired && !regionRequired && (onboardingRequired || accountTypeChangeOpen) && (
       <OnboardingOverlay
         profile={profile}
         mode={onboardingRequired ? 'required' : 'change'}

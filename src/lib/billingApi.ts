@@ -4,6 +4,7 @@
  * Paystack's or Flutterwave's page; we never see card details.
  */
 import { dateLocale } from '../i18n';
+import { money } from '../shared/currencies';
 import { getAuthToken } from './auth';
 
 export type Interval = 'monthly' | 'yearly';
@@ -17,6 +18,9 @@ export interface BillingPlan {
   isFree: boolean;
   priceMonthlyKobo: number;
   priceYearlyKobo: number;
+  /** In the smallest unit of market.currency and market.payCurrency. null = no price there. */
+  local: { monthly: number; yearly: number } | null;
+  pay: { monthly: number; yearly: number } | null;
   appMonthlyChecks: number | null;
   /** Rolling limits on in-app checks; null = no limit. */
   checksPerMinute: number | null;
@@ -38,6 +42,9 @@ export interface BillingSubscription {
   planId: string;
   planName: string;
   interval: Interval;
+  /** What was agreed when it was bought. */
+  currency: string;
+  priceMinor: number | null;
   status: 'active' | 'past_due' | 'cancelled' | 'expired' | 'suspended';
   inForce: boolean;
   currentPeriodStartIso: string;
@@ -60,6 +67,9 @@ export interface PayProvider {
 
 export interface BillingOverview {
   audience: Audience;
+  /** Prices are shown in `currency` and paid in `payCurrency`; `chargeCurrency` is what a new subscription would pay. */
+  market: { country: string | null; currency: string; payCurrency: string; chargeCurrency: string };
+  nextPayment: { currency: string; totalKobo: number } | null;
   currentPlanId: string | null;
   complimentary: boolean;
   plans: BillingPlan[];
@@ -75,8 +85,8 @@ export interface BillingOverview {
 }
 
 export type BillingQuote =
-  | { kind: 'new' | 'upgrade'; planId: string; interval: Interval; priceKobo: number; creditKobo: number; subtotalKobo: number; vatRate: number; vatKobo: number; totalKobo: number }
-  | { kind: 'downgrade'; planId: string; interval: Interval; effectiveIso: string }
+  | { kind: 'new' | 'upgrade'; planId: string; interval: Interval; currency: string; local: { currency: string; totalMinor: number } | null; renewalKobo: number; priceKobo: number; creditKobo: number; subtotalKobo: number; vatRate: number; vatKobo: number; totalKobo: number }
+  | { kind: 'downgrade'; planId: string; interval: Interval; currency: string; priceKobo: number; effectiveIso: string }
   | { kind: 'cancel'; effectiveIso: string };
 
 export type CheckoutResult =
@@ -92,6 +102,8 @@ export interface BillingPayment {
   planId: string;
   planName: string;
   interval: Interval;
+  /** Amounts are in the smallest unit of this. */
+  currency: string;
   priceKobo: number;
   creditKobo: number;
   subtotalKobo: number;
@@ -119,6 +131,7 @@ export interface Invoice {
   billToName: string;
   billToEmail: string;
   description: string;
+  currency: string;
   priceKobo: number;
   creditKobo: number;
   subtotalKobo: number;
@@ -160,7 +173,8 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
 export const billingApi = {
   overview: () => call<BillingOverview>('/overview'),
   quote: (planId: string, interval: Interval) => call<BillingQuote>(`/quote?planId=${encodeURIComponent(planId)}&interval=${interval}`),
-  checkout: (planId: string, interval: Interval, provider?: PayProviderId) => call<CheckoutResult>('/checkout', { method: 'POST', body: { planId, interval, provider } }),
+  checkout: (planId: string, interval: Interval, provider: PayProviderId, shown: { totalKobo: number; currency: string } | null) =>
+    call<CheckoutResult>('/checkout', { method: 'POST', body: { planId, interval, provider, ...(shown && { totalKobo: shown.totalKobo, currency: shown.currency }) } }),
   payOverdue: (provider?: PayProviderId) => call<CheckoutResult>('/pay-overdue', { method: 'POST', body: { provider } }),
   cancel: () => call<{ ok: true; endsAtIso: string }>('/cancel', { method: 'POST', body: {} }),
   resume: () => call<{ ok: true }>('/resume', { method: 'POST', body: {} }),
@@ -168,10 +182,6 @@ export const billingApi = {
   payments: () => call<{ payments: BillingPayment[] }>('/payments'),
   invoice: (id: string) => call<InvoiceResponse>(`/invoices/${encodeURIComponent(id)}`),
 };
-
-export function naira(kobo: number): string {
-  return `₦${(kobo / 100).toLocaleString('en-NG', { minimumFractionDigits: kobo % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
-}
 
 export function longDate(iso: string | null): string {
   if (!iso) return '—';
@@ -182,10 +192,10 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 /** Opens a print-ready invoice in a new tab (Print → Save as PDF works everywhere). */
 export function printInvoice({ invoice: i, seller }: InvoiceResponse): void {
-  const money = (k: number) => esc(naira(k));
+  const amount = (k: number) => esc(money(k, i.currency, true));
   const rows = [
-    `<tr><td>${esc(i.description)}<div class="muted">${esc(longDate(i.periodStartIso))} – ${esc(longDate(i.periodEndIso))}</div></td><td class="r">${money(i.priceKobo)}</td></tr>`,
-    i.creditKobo > 0 ? `<tr><td>Credit for unused time on your previous plan</td><td class="r">-${money(i.creditKobo)}</td></tr>` : '',
+    `<tr><td>${esc(i.description)}<div class="muted">${esc(longDate(i.periodStartIso))} – ${esc(longDate(i.periodEndIso))}</div></td><td class="r">${amount(i.priceKobo)}</td></tr>`,
+    i.creditKobo > 0 ? `<tr><td>Credit for unused time on your previous plan</td><td class="r">-${amount(i.creditKobo)}</td></tr>` : '',
   ].join('');
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Invoice ${esc(i.number)}</title>
 <style>
@@ -203,10 +213,10 @@ table{width:100%;border-collapse:collapse;margin-top:24px}td,th{padding:10px 0;b
 <div class="grid"><div><div class="muted">Billed to</div>${esc(i.billToName)}<br>${esc(i.billToEmail)}</div>
 <div style="text-align:right"><div class="muted">Issued</div>${esc(longDate(i.issuedAtIso))}<div class="muted" style="margin-top:6px">Paid</div>${esc(longDate(i.paidAtIso))}${i.channel ? ` by ${esc(i.channel)}` : ''}</div></div>
 <table><thead><tr><th>Description</th><th class="r">Amount</th></tr></thead><tbody>${rows}
-<tr><td class="r">Subtotal</td><td class="r">${money(i.subtotalKobo)}</td></tr>
-<tr><td class="r">VAT (${i.vatRate}%)</td><td class="r">${money(i.vatKobo)}</td></tr>
-<tr class="tot"><td class="r">Total paid (NGN)</td><td class="r">${money(i.totalKobo)}</td></tr>
-${i.refundedKobo > 0 ? `<tr><td class="r">Refunded</td><td class="r">-${money(i.refundedKobo)}</td></tr>` : ''}
+<tr><td class="r">Subtotal</td><td class="r">${amount(i.subtotalKobo)}</td></tr>
+<tr><td class="r">VAT (${i.vatRate}%)</td><td class="r">${amount(i.vatKobo)}</td></tr>
+<tr class="tot"><td class="r">Total paid (${esc(i.currency)})</td><td class="r">${amount(i.totalKobo)}</td></tr>
+${i.refundedKobo > 0 ? `<tr><td class="r">Refunded</td><td class="r">-${amount(i.refundedKobo)}</td></tr>` : ''}
 </tbody></table>
 <p class="muted" style="margin-top:24px">Payment reference: ${esc(i.reference)}. This payment was processed by ${esc(i.provider)}.</p>
 <button onclick="window.print()" style="margin-top:16px;padding:10px 20px;border-radius:999px;border:0;background:#0b5d47;color:#fff;font-weight:bold;cursor:pointer">Print or save as PDF</button>

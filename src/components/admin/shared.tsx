@@ -1,7 +1,7 @@
 /** Pieces shared by the administration sections. */
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle } from '../ui/icons';
-import { Button, Notice, Skeleton } from '../ui/primitives';
+import { Button, cx, Notice, Skeleton } from '../ui/primitives';
 
 export function when(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -65,4 +65,22 @@ export function LoadState({ loading, error, onRetry }: { loading: boolean; error
       </div>
     );
   return null;
+}
+
+export function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="inline-flex items-center gap-2 text-[13px] text-ink disabled:opacity-60"
+    >
+      <span className={cx('relative inline-block shrink-0 h-6 w-11 rounded-full transition-colors', checked ? 'bg-brand' : 'bg-line-strong')}>
+        <span className={cx('absolute top-0.5 start-0.5 size-5 rounded-full bg-white transition-transform', checked && 'translate-x-5')} />
+      </span>
+      {label}
+    </button>
+  );
 }
