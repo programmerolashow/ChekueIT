@@ -3,7 +3,7 @@ import { ACCOUNT_TYPES, type AccountType, type Option } from '../../shared/onboa
 import { CATEGORY_QUESTIONS, EASE, EXPECTATIONS, HELPFULNESS, MIN_SAMPLE, percent, RECOMMENDATION, STAR_LABELS, YES_NO, type Share } from '../../shared/experienceFeedback';
 import { adminExperienceApi, type AdminExperience } from '../../lib/experienceApi';
 import { AlertCircle, Download, MessageSquarePlus, Search } from '../ui/icons';
-import { Badge, Button, Card, CardHeader, EmptyState, Field, Input, Notice, Select } from '../ui/primitives';
+import { DateInput, Badge, Button, Card, CardHeader, EmptyState, Field, Input, Notice, Select } from '../ui/primitives';
 import { Stars } from '../ui/StarRating';
 import { LoadState, Pager, useLoad, when } from './shared';
 
@@ -84,8 +84,8 @@ export function ExperienceTab({ can }: { can: (p: string) => boolean }) {
             </Select>
           </Field>
           <Field label="Status" htmlFor="xf-status"><Select id="xf-status" value={f.status} onChange={(e) => change({ status: e.target.value })}><option value="">All</option><option value="new">New</option><option value="reviewed">Reviewed</option></Select></Field>
-          <Field label="From" htmlFor="xf-from"><Input id="xf-from" type="date" value={f.from} max={f.to || undefined} onChange={(e) => change({ from: e.target.value })} /></Field>
-          <Field label="To" htmlFor="xf-to"><Input id="xf-to" type="date" value={f.to} min={f.from || undefined} onChange={(e) => change({ to: e.target.value })} /></Field>
+          <Field label="From" htmlFor="xf-from"><DateInput id="xf-from" value={f.from} max={f.to || undefined} onChange={(e) => change({ from: e.target.value })} /></Field>
+          <Field label="To" htmlFor="xf-to"><DateInput id="xf-to" value={f.to} min={f.from || undefined} onChange={(e) => change({ to: e.target.value })} /></Field>
         </div>
         {can('user_feedback.manage') && !!list.data?.total && <div className="mt-4 flex justify-end"><Button size="sm" icon={Download} loading={busy} onClick={() => act(() => adminExperienceApi.export(f))}>Export CSV</Button></div>}
       </Card>

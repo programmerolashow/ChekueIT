@@ -241,13 +241,6 @@
     background-color: var(--ink-faint);
   }
 
-  /* Native dropdown lists follow the theme (color-scheme handles the popup chrome). */
-  select option,
-  select optgroup {
-    background-color: var(--surface);
-    color: var(--ink);
-  }
-
   /* <details> disclosure: no default triangle; components draw their own chevron. */
   summary {
     list-style: none;
@@ -350,6 +343,16 @@
     display: none;
   }
 }
+
+/* Dropdowns (src/components/ui/dropdown.tsx) */
+@keyframes dropdown-in {
+  from { opacity: 0; transform: scale(.98) translateY(-3px); }
+}
+@keyframes dropdown-out {
+  to { opacity: 0; transform: scale(.98); }
+}
+.dropdown-pop { animation: dropdown-in .13s ease-out; }
+.dropdown-pop[data-closing] { animation: dropdown-out .11s ease-in forwards; }
 
 /* Sentry assistant mascot (src/components/sentry/SentryMark.tsx) */
 /* A soft bounce: squash on landing, stretch on take-off, ease out at the top. */

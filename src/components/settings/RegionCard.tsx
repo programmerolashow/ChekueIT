@@ -1,29 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { saveRegion, type UserProfileDoc } from '../../lib/storageService';
-import { deviceZone } from '../../shared/regions';
-import { useCountries } from '../onboarding/fields';
+import { useCountries, ZoneChoice } from '../onboarding/fields';
 import { AlertCircle, CheckCircle2 } from '../ui/icons';
 import { Card, CardHeader, Field, Notice, Select } from '../ui/primitives';
-
-/** Browsers still list these zones under their former city names. */
-const CURRENT_NAME: Record<string, string> = {
-  'Asia/Calcutta': 'Asia/Kolkata',
-  'Asia/Katmandu': 'Asia/Kathmandu',
-  'Asia/Rangoon': 'Asia/Yangon',
-  'Asia/Saigon': 'Asia/Ho_Chi_Minh',
-  'Europe/Kiev': 'Europe/Kyiv',
-};
 
 type Change = { country?: string; timezone?: string | null };
 
 /** Country and time zone: two separate choices, saved as soon as they are picked. */
 export function RegionCard({ profile, onSaved }: { profile: UserProfileDoc; onSaved: (change: { country: string | null; timezone: string | null }) => void }) {
   const countries = useCountries();
-  const zones = useMemo(() => {
-    const all = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
-    // A saved zone the browser lists under another name still has to show.
-    return [...new Set([...all.map((z) => CURRENT_NAME[z] ?? z), 'UTC', ...(profile.timezone ? [profile.timezone] : [])])].sort();
-  }, [profile.timezone]);
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState<'saved' | 'failed' | null>(null);
   const save = async (change: Change) => {
@@ -51,14 +36,7 @@ export function RegionCard({ profile, onSaved }: { profile: UserProfileDoc; onSa
             ))}
           </Select>
         </Field>
-        <Field label="Time zone" htmlFor="region-zone">
-          <Select id="region-zone" value={profile.timezone ?? ''} disabled={busy} onChange={(e) => void save({ timezone: e.target.value || null })}>
-            <option value="">{`Same as this device (${deviceZone()})`}</option>
-            {zones.map((z) => (
-              <option key={z} value={z} translate="no">{z.replace(/_/g, ' ')}</option>
-            ))}
-          </Select>
-        </Field>
+        <ZoneChoice id="region-zone" value={profile.timezone ?? ''} disabled={busy} onChange={(v) => void save({ timezone: v || null })} />
       </div>
       <div aria-live="polite">
         {state === 'saved' && <Notice tone="low" icon={CheckCircle2}>Your country and time zone are saved.</Notice>}

@@ -1,6 +1,6 @@
 import { dateLocale, inZone } from '../i18n';
 import { Archive, ClipboardList, Download, Search, ShieldAlert, Trash2, X } from './ui/icons';
-import { Button, Card, cx, EmptyState, IconButton, Input, Notice, SegmentedControl, Select } from './ui/primitives';
+import { DateInput, Button, Card, cx, EmptyState, IconButton, Input, Notice, SegmentedControl, Select } from './ui/primitives';
 import { useEffect, useRef, useState } from 'react';
 import { exportBulkVerificationReportsZip } from '../lib/pdfExport';
 import { span } from '../lib/planText';
@@ -326,8 +326,7 @@ export function HistoryView({
             <option value="custom">Specific date</option>
           </Select>
           {dateRange === 'custom' && (
-            <Input
-              type="date"
+            <DateInput
               aria-label="Select exact date"
               value={customDate}
               onChange={(e) => setCustomDate(e.target.value)}

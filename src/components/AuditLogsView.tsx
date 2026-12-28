@@ -13,7 +13,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from './ui/icons';
-import { Select, Badge, Card, EmptyState, Skeleton, type Tone } from './ui/primitives';
+import { DateInput, Select, Badge, Card, EmptyState, Skeleton, type Tone } from './ui/primitives';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchAuditLogs, type AuditLogDoc } from '../lib/storageService';
 import type { UserRole } from '../types/security';
@@ -447,12 +447,11 @@ export function AuditLogsView({
             </Select>
 
             {dateRange === 'custom' && (
-              <input
-                type="date"
+              <DateInput
                 aria-label="Select exact audit date"
                 value={customDate}
                 onChange={(e) => setCustomDate(e.target.value)}
-                className="px-2.5 py-1 text-xs font-mono bg-white dark:bg-[#0F172A] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-44"
               />
             )}
           </div>

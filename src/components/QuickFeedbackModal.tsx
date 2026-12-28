@@ -209,6 +209,7 @@ export function QuickFeedbackModal({
                   {category === 'bug_report' ? 'Severity' : 'Priority'}
                 </label>
                 <Select
+                  aria-label={category === 'bug_report' ? 'Severity' : 'Priority'}
                   value={priority}
                   onChange={(e) => setPriority(e.target.value as FeedbackPriority)}
                   className="w-full"

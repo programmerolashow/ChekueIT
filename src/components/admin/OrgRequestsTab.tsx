@@ -3,7 +3,7 @@ import { ACCOUNT_TYPES, INSTITUTION_CATEGORIES, REGISTRATION_SCHEMES, type Optio
 import { APPLICATION_CATEGORIES, APPLICATION_STATUS, DOCUMENT_KINDS, isInstitutionCategory, type ApplicationStatus } from '../../shared/orgApplication';
 import { adminOrgRequestApi, type OrgRequest, type RequestDecision } from '../../lib/orgApplicationApi';
 import { AlertCircle, Building2, FileText, Search } from '../ui/icons';
-import { Badge, Button, Card, EmptyState, Field, Input, Notice, Select, Sheet, Skeleton, Textarea } from '../ui/primitives';
+import { DateInput, Badge, Button, Card, EmptyState, Field, Input, Notice, Select, Sheet, Skeleton, Textarea } from '../ui/primitives';
 import { LoadState, Pager, useLoad, when } from './shared';
 
 const label = (list: Option[], v: string | null | undefined) => (v ? list.find((o) => o.value === v)?.label ?? v : '—');
@@ -32,8 +32,8 @@ export function OrgRequestsTab({ can, currentUid }: { can: (p: string) => boolea
           <Field label="Search" htmlFor="req-q"><Input id="req-q" leadingIcon={Search} placeholder="Name, email or reference" value={typed} onChange={(e) => setTyped(e.target.value)} /></Field>
           <Field label="Status" htmlFor="req-status"><Select id="req-status" value={f.status} onChange={(e) => change({ status: e.target.value })}>{FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
           <Field label="Category" htmlFor="req-cat"><Select id="req-cat" value={f.category} onChange={(e) => change({ category: e.target.value })}><option value="">All</option>{APPLICATION_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</Select></Field>
-          <Field label="Submitted from" htmlFor="req-from"><Input id="req-from" type="date" value={f.from} max={f.to || undefined} onChange={(e) => change({ from: e.target.value })} /></Field>
-          <Field label="Submitted to" htmlFor="req-to"><Input id="req-to" type="date" value={f.to} min={f.from || undefined} onChange={(e) => change({ to: e.target.value })} /></Field>
+          <Field label="Submitted from" htmlFor="req-from"><DateInput id="req-from" value={f.from} max={f.to || undefined} onChange={(e) => change({ from: e.target.value })} /></Field>
+          <Field label="Submitted to" htmlFor="req-to"><DateInput id="req-to" value={f.to} min={f.from || undefined} onChange={(e) => change({ to: e.target.value })} /></Field>
         </div>
       </Card>
       {!data || error ? (

@@ -266,7 +266,18 @@ function AccountMenu({
     const onDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])];
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        ref.current?.querySelector<HTMLElement>('[aria-haspopup=menu]')?.focus();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const all = items();
+        const at = all.indexOf(document.activeElement as HTMLElement);
+        all[at < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
+      } else if (e.key === 'Tab') setOpen(false);
+    };
     document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -288,7 +299,7 @@ function AccountMenu({
         <Avatar name={user.displayName} />
       </button>
       {open && (
-        <div role="menu" className="absolute end-0 mt-2 w-72 bg-surface border border-line rounded-2xl p-2 z-50">
+        <div role="menu" className="dropdown-pop origin-top-right absolute end-0 mt-2 w-72 bg-surface border border-line-strong rounded-2xl p-2 z-50">
           <div className="flex items-center gap-3 px-2.5 py-2.5">
             <Avatar name={user.displayName} className="size-10" />
             <div className="min-w-0">
@@ -330,7 +341,7 @@ function MenuItem({ icon: Icon, label, onClick }: { icon: typeof Settings; label
       type="button"
       role="menuitem"
       onClick={onClick}
-      className="w-full h-10 flex items-center gap-3 px-2.5 rounded-xl text-sm text-ink hover:bg-sunken text-start"
+      className="w-full h-10 flex items-center gap-3 px-2.5 rounded-xl text-sm text-ink hover:bg-sunken focus-visible:bg-sunken focus:outline-none text-start"
     >
       <Icon className="size-4.5 text-ink-muted" />
       {label}

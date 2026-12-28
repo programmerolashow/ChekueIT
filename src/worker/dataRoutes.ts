@@ -252,6 +252,8 @@ function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboard
     country: (r.country as string | null) ?? null,
     /** null = the device's own time zone. */
     timezone: (r.timezone as string | null) ?? null,
+    /** False until the person has given both once; the app then asks. */
+    regionConfirmed: r.region_confirmed_at != null,
   };
 }
 
@@ -343,6 +345,7 @@ data.patch('/me/preferences', requireUser, async (c) => {
       region = CASE WHEN ${has('country')} AND country IS DISTINCT FROM ${(b.country as string) ?? null} THEN NULL ELSE region END,
       country = CASE WHEN ${has('country')} THEN ${(b.country as string) ?? null} ELSE country END,
       timezone = CASE WHEN ${has('timezone')} THEN ${(b.timezone as string | null) ?? null} ELSE timezone END,
+      region_confirmed_at = CASE WHEN ${has('country') && has('timezone')} THEN COALESCE(region_confirmed_at, now()) ELSE region_confirmed_at END,
       preferred_currency = CASE WHEN ${has('preferredCurrency')} THEN ${(b.preferredCurrency as string | null) ?? null} ELSE preferred_currency END,
       updated_at = now()
     WHERE id = ${c.get('caller')!.uid} RETURNING preferred_language, language_updated_at, country, timezone, preferred_currency`;
@@ -415,6 +418,9 @@ data.post('/me/onboarding', requireUser, async (c) => {
     phone = parsePhone(phone, v.person.country);
     if (!phone) return c.json({ error: PHONE_ERROR, field: 'person.phone', code: 'invalid_onboarding' }, 400);
   }
+  // null = same as the device. Left out by an older open page: keep what is saved, and the app asks later.
+  const sent = (raw as { timezone?: unknown } | null)?.timezone;
+  const zone = sent === null ? null : isTimeZone(sent) ? sent : undefined;
   const isPlatformAdmin = hasGlobalDataAccess(me.adminRole);
   // Account role column stays compatible with existing code: 'business' unlocks organisation tools.
   const legacyRole = current.role === 'admin' ? 'admin' : v.organization ? 'business' : 'user';
@@ -423,7 +429,8 @@ data.post('/me/onboarding', requireUser, async (c) => {
     sql`UPDATE app_users SET
           first_name = ${v.person.firstName}, last_name = ${v.person.lastName},
           display_name = ${v.person.displayName}, country = ${v.person.country},
-          region = ${v.person.region}, timezone = COALESCE(timezone, ${isTimeZone((raw as { timezone?: unknown } | null)?.timezone) ? (raw as { timezone: string }).timezone : null}),
+          region = ${v.person.region}, timezone = CASE WHEN ${zone === undefined} THEN timezone ELSE ${zone ?? null} END,
+          region_confirmed_at = CASE WHEN ${zone === undefined} THEN region_confirmed_at ELSE COALESCE(region_confirmed_at, now()) END,
           account_type = ${v.accountType}, role = ${legacyRole},
           developer_enabled = developer_enabled OR ${v.accountType === 'developer'},
           developer_enabled_at = CASE WHEN ${v.accountType === 'developer'} AND NOT developer_enabled THEN now() ELSE developer_enabled_at END,

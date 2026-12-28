@@ -5,7 +5,7 @@ import { computeSha256Hex } from '../../lib/clientMedia';
 import { downloadBlob, orgApi, orgError, type ImportResult, type Org, type RecordInput } from '../../lib/orgApi';
 import { parseCsv, toCsv } from '../../shared/csv';
 import { AlertCircle, ArrowLeft, CheckCircle2, Diploma, Download, FileUp, Plus, QrCode, Search, Upload } from '../ui/icons';
-import { Badge, Button, Card, CardHeader, EmptyState, Field, Input, Notice, Select, Sheet, Textarea } from '../ui/primitives';
+import { DateInput, SuggestInput, Badge, Button, Card, CardHeader, EmptyState, Field, Input, Notice, Select, Sheet, Textarea } from '../ui/primitives';
 import { QrPage } from './QrPage';
 import { ActivityList, Fact, LoadGate, Pager, day, dayTime, useLoad } from './shared';
 
@@ -150,11 +150,10 @@ function RegisterSheet({ org, open, categories, onClose, onDone }: { org: Org; o
         <Field label="Recipient" htmlFor="rec-who"><Input id="rec-who" required maxLength={140} value={form.recipientName} onChange={(e) => setForm({ ...form, recipientName: e.target.value })} /></Field>
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Document type" htmlFor="rec-cat">
-            <Input id="rec-cat" list="rec-cats" required minLength={2} maxLength={100} value={form.documentCategory} onChange={(e) => setForm({ ...form, documentCategory: e.target.value })} />
+            <SuggestInput id="rec-cat" suggestions={categories} required minLength={2} maxLength={100} value={form.documentCategory} onChange={(e) => setForm({ ...form, documentCategory: e.target.value })} />
           </Field>
-          <Field label="Issue date" htmlFor="rec-date"><Input id="rec-date" type="date" required value={form.issuedDate} onChange={(e) => setForm({ ...form, issuedDate: e.target.value })} /></Field>
+          <Field label="Issue date" htmlFor="rec-date"><DateInput id="rec-date" required value={form.issuedDate} onChange={(e) => setForm({ ...form, issuedDate: e.target.value })} /></Field>
         </div>
-        <datalist id="rec-cats">{categories.map((c) => <option key={c} value={c} />)}</datalist>
         {problem && <Notice tone="critical" icon={AlertCircle}>{problem}</Notice>}
         <Button type="submit" variant="primary" block loading={busy}>Register document</Button>
       </form>

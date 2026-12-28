@@ -143,6 +143,19 @@ try {
     assert.deepEqual([p.country, p.timezone, p.languageChosen], ['GB', null, true]);
     assert.equal((await sql`SELECT country FROM app_users WHERE id = ${other.id}`)[0].country, null);
   });
+  await t('country and time zone are asked until both are given together; "same as this device" is an answer', async () => {
+    const asked = async () => (await call(other, 'POST', '/api/data/me/sync')).json.profile.regionConfirmed === false;
+    const save = (body: unknown) => call(other, 'PATCH', '/api/data/me/preferences', body);
+    assert.equal(await asked(), true);
+    await save({ country: 'KE' });
+    assert.equal(await asked(), true);
+    assert.equal((await save({ country: 'XX', timezone: null })).status, 400);
+    assert.equal(await asked(), true);
+    assert.equal((await save({ country: 'KE', timezone: null })).status, 200);
+    assert.equal(await asked(), false);
+    await save({ timezone: 'Africa/Nairobi' });
+    assert.equal(await asked(), false);
+  });
 } finally {
   await finish();
 }

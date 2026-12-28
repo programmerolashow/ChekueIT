@@ -134,7 +134,7 @@ export const NIGERIAN_STATES = [
 export interface OnboardingSubmission {
   accountType: AccountType;
   /** The device's zone, kept only when the account has none yet. */
-  timezone?: string;
+  timezone?: string | null;
   person: {
     firstName: string;
     lastName: string;
