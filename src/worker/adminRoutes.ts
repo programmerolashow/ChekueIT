@@ -30,6 +30,7 @@ import { probeProviderHealth } from '../server/providerProbe.ts';
 import { ADMIN_ROLES, hasPermission, isAdminRole, permissionsFor, type Permission } from '../server/rbac.ts';
 import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, validateSetting } from '../server/settings.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
+import { platformProviderStatus, probePlatformProviders } from './platformProviders.ts';
 import { AUDIENCES, PLAN_ID, adminPlanOut, validatePlan, type Audience } from '../server/plans.ts';
 import { appUsageFor } from '../server/usage.ts';
 import { allProviders, billingProvider } from '../server/billing/providers.ts';
@@ -1297,9 +1298,9 @@ admin.get('/integrations', can('integrations.read'), async (c) => {
   const settings = await getSettings();
   let providers;
   try {
-    providers = await probeProviderHealth(refresh);
+    providers = (await Promise.all([probeProviderHealth(refresh), probePlatformProviders(refresh)])).flat();
   } catch {
-    providers = getProviderHealthStatus();
+    providers = [...getProviderHealthStatus(), ...(await platformProviderStatus())];
   }
   if (refresh) await adminAudit(c, 'INTEGRATIONS_PROBE', 'integration', 'all', { metadata: { count: providers.length } });
   return c.json({ providers, disabled: settings.providers_disabled, checkedAt: new Date().toISOString() });
@@ -1967,7 +1968,7 @@ admin.get('/notifications', async (c) => {
   const settings = await getSettings();
   if (settings.maintenance_mode.enabled) items.push({ id: 'maintenance', tone: 'warning', title: 'Maintenance mode is on', detail: 'Analysis is paused for non-admin users.', tab: 'settings' });
   if (!settings.registrations_open) items.push({ id: 'registrations', tone: 'info', title: 'New registrations are closed', detail: 'First-time sign-ins are refused.', tab: 'settings' });
-  const unconfigured = getProviderHealthStatus().filter((p) => !p.configured);
+  const unconfigured = [...getProviderHealthStatus(), ...(await platformProviderStatus())].filter((p) => !p.configured);
   if (unconfigured.length) items.push({ id: 'providers', tone: 'warning', title: `${unconfigured.length} provider${unconfigured.length === 1 ? '' : 's'} not configured`, detail: unconfigured.map((p) => p.name).join(', '), tab: 'integrations' });
   return c.json({ notifications: items });
 });

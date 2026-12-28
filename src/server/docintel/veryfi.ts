@@ -24,7 +24,7 @@ export function veryfiBase(): string {
   return 'https://api.veryfi.com/api/v8/partner/documents';
 }
 
-function headers(): Record<string, string> {
+export function veryfiHeaders(): Record<string, string> {
   const user = env('VERYFI_USERNAME');
   const key = env('VERYFI_API_KEY');
   return { Accept: 'application/json', 'CLIENT-ID': env('VERYFI_CLIENT_ID') ?? '', AUTHORIZATION: user ? `apikey ${user}:${key}` : `Bearer ${key}` };
@@ -116,7 +116,7 @@ export function readVeryfiDocument(raw: unknown): Omit<ProviderResult, 'deleted'
 
 async function remove(id: string): Promise<boolean> {
   try {
-    const res = await fetch(`${veryfiBase()}/${id}`, { method: 'DELETE', headers: headers(), redirect: 'manual', signal: AbortSignal.timeout(6000) });
+    const res = await fetch(`${veryfiBase()}/${id}`, { method: 'DELETE', headers: veryfiHeaders(), redirect: 'manual', signal: AbortSignal.timeout(6000) });
     res.body?.cancel().catch(() => {});
     if (res.ok) return true;
     console.error(`[veryfi] delete failed: HTTP ${res.status}, document ${id}`);
@@ -141,7 +141,7 @@ export const veryfi: DocumentIntelligenceProvider = {
       // Never the user's own file name: it can hold a person's name.
       form.append('file', new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeType }), `document.${ext}`);
       try {
-        res = await fetch(veryfiBase(), { method: 'POST', headers: { ...headers(), 'Idempotency-Key': idempotencyKey }, body: form, redirect: 'manual', signal });
+        res = await fetch(veryfiBase(), { method: 'POST', headers: { ...veryfiHeaders(), 'Idempotency-Key': idempotencyKey }, body: form, redirect: 'manual', signal });
       } catch {
         res = null;
         if (signal.aborted) throw new VeryfiError('timeout');

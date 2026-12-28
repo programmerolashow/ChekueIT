@@ -14,15 +14,12 @@ import { fetchWithTimeout, getOpenPhishCachedSize, getProviderHealthStatus, urlh
 
 const PROBE_TTL_MS = 60_000;
 const PROBE_MIN_REFRESH_MS = 15_000;
-const PROBE_TIMEOUT_MS = 5_000;
+export const PROBE_TIMEOUT_MS = 5_000;
 const PROBE_URL = 'https://example.com/';
 
-type ProbeOutcome = Pick<ProviderHealthInfo, 'health' | 'detail' | 'httpStatus'>;
+export type ProbeOutcome = Pick<ProviderHealthInfo, 'health' | 'detail' | 'httpStatus'>;
 
-let probeCache: { at: number; value: ProviderHealthInfo[] } | null = null;
-let probeInFlight: Promise<ProviderHealthInfo[]> | null = null;
-
-async function timed(run: () => Promise<ProbeOutcome>): Promise<ProbeOutcome & { latencyMs: number }> {
+export async function timed(run: () => Promise<ProbeOutcome>): Promise<ProbeOutcome & { latencyMs: number }> {
   const started = Date.now();
   try {
     const outcome = await run();
@@ -37,7 +34,7 @@ async function timed(run: () => Promise<ProbeOutcome>): Promise<ProbeOutcome & {
   }
 }
 
-function fromStatus(status: number, okDetail: string, authDetail: string): ProbeOutcome {
+export function fromStatus(status: number, okDetail: string, authDetail: string): ProbeOutcome {
   if (status >= 200 && status < 300) return { health: 'operational', detail: okDetail, httpStatus: status };
   if (status === 401 || status === 403) return { health: 'down', detail: authDetail, httpStatus: status };
   if (status === 429) {
@@ -143,20 +140,23 @@ async function runProbes(): Promise<ProviderHealthInfo[]> {
   );
 }
 
-export async function probeProviderHealth(force = false): Promise<ProviderHealthInfo[]> {
-  const age = probeCache ? Date.now() - probeCache.at : Infinity;
-  if (probeCache && (age < PROBE_MIN_REFRESH_MS || (!force && age < PROBE_TTL_MS))) {
-    return probeCache.value;
-  }
-  if (!probeInFlight) {
-    probeInFlight = runProbes()
+/** One shared result for everyone who asks: 60 s old at most, or 15 s when a fresh check is asked for. */
+export function cachedProbes(run: () => Promise<ProviderHealthInfo[]>): (force?: boolean) => Promise<ProviderHealthInfo[]> {
+  let cache: { at: number; value: ProviderHealthInfo[] } | null = null;
+  let inFlight: Promise<ProviderHealthInfo[]> | null = null;
+  return async (force = false) => {
+    const age = cache ? Date.now() - cache.at : Infinity;
+    if (cache && (age < PROBE_MIN_REFRESH_MS || (!force && age < PROBE_TTL_MS))) return cache.value;
+    inFlight ??= run()
       .then((value) => {
-        probeCache = { at: Date.now(), value };
+        cache = { at: Date.now(), value };
         return value;
       })
       .finally(() => {
-        probeInFlight = null;
+        inFlight = null;
       });
-  }
-  return probeInFlight;
+    return inFlight;
+  };
 }
+
+export const probeProviderHealth = cachedProbes(runProbes);

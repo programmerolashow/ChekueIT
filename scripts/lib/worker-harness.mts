@@ -18,6 +18,7 @@ export const files = new Map<string, { bytes: Uint8Array; type?: string }>();
   EVIDENCE_BUCKET: {
     put: async (k: string, bytes: Uint8Array, o?: { httpMetadata?: { contentType?: string } }) => void files.set(k, { bytes, type: o?.httpMetadata?.contentType }),
     get: async (k: string) => (files.has(k) ? { body: files.get(k)!.bytes, httpMetadata: { contentType: files.get(k)!.type } } : null),
+    head: async (k: string) => (files.has(k) ? { key: k } : null),
     delete: async (k: string) => void files.delete(k),
   },
 };
@@ -87,7 +88,9 @@ export async function makeAdmin(u: User, role: string) {
 }
 
 let failed = 0;
+let ran = 0;
 export async function t(name: string, fn: () => Promise<void>) {
+  ran++;
   try {
     await fn();
     console.log(`ok   ${name}`);
@@ -104,6 +107,10 @@ export async function finish(): Promise<never> {
   await sql`DELETE FROM neon_auth.account WHERE "userId"::text = ANY(${users})`;
   await sql`DELETE FROM neon_auth."user" WHERE id::text = ANY(${users})`;
   keys.close();
+  if (!ran) {
+    failed++; // an error before the first check must not look like a pass
+    console.error('FAIL no check ran: setup stopped with an error');
+  }
   console.log(failed ? `\n${failed} failed` : '\nAll passed');
   process.exit(failed ? 1 : 0);
 }
