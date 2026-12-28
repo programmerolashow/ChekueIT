@@ -1,3 +1,4 @@
+import { geminiKeys } from './geminiClient.ts';
 import crypto from 'node:crypto';
 import { domainToUnicode } from 'node:url';
 import { isIP } from './ip.ts';
@@ -412,7 +413,7 @@ async function evaluateContextAndPhishingWithAi(params: {
   aiReasoning: string;
   aiRecommendations: string[];
 }> {
-  if (!process.env.GEMINI_API_KEY) {
+  if (!geminiKeys().length) {
     return {
       contextMismatch: params.intendedPurpose
         ? {
