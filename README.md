@@ -322,6 +322,7 @@ Secrets are environment variables (`.env` locally, `wrangler secret put` in prod
 | `NEON_AUTH_BASE_URL` | yes | Neon Auth URL (public; served to the browser) |
 | `REPORT_SIGNING_SECRET` | yes | HMAC secret for report signatures, at least 32 characters |
 | `GEMINI_API_KEY` | yes in production | Document forensics, explanations and Sentry |
+| `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3` | optional | Backup keys, used in order when a key runs out of quota. Each needs its own Google project |
 | `RESEND_API_KEY` | optional | Account emails; without it emails are logged as skipped |
 | `URLHAUS_AUTH_KEY` | optional | URLhaus lookups (free key from abuse.ch) |
 | `GOOGLE_SAFE_BROWSING_API_KEY` | optional | Google Safe Browsing adapter |

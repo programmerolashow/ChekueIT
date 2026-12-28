@@ -1,3 +1,4 @@
+import { geminiKeys } from './geminiClient.ts';
 import type { ProviderHealthInfo } from '../types/security.ts';
 import { fetchWithTimeout, getOpenPhishCachedSize, getProviderHealthStatus, urlhausHeaders } from './threatIntel.ts';
 
@@ -48,13 +49,16 @@ function fromStatus(status: number, okDetail: string, authDetail: string): Probe
 
 const PROBES: Record<string, () => Promise<ProbeOutcome>> = {
   async gemini_forensics() {
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) return { health: 'not_configured', detail: 'Document analysis has not been set up yet.' };
-    const res = await fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(key)}`,
-      {},
-      PROBE_TIMEOUT_MS
+    const keys = geminiKeys();
+    if (!keys.length) return { health: 'not_configured', detail: 'Document analysis has not been set up yet.' };
+    const answers = await Promise.all(
+      keys.map((key) => fetchWithTimeout('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': key } }, PROBE_TIMEOUT_MS))
     );
+    const refused = answers.filter((r) => [400, 401, 403].includes(r.status)).length;
+    if (refused && refused < keys.length) {
+      return { health: 'degraded', detail: `Working, but ${refused} of ${keys.length} access keys were not accepted.`, httpStatus: 200 };
+    }
+    const res = answers.find((r) => r.ok) ?? answers[0];
     if (res.status === 400) return { health: 'down', detail: 'The document analysis service did not accept our access credentials.', httpStatus: 400 };
     return fromStatus(res.status, 'Connected and responding.', 'The document analysis service did not accept our access credentials.');
   },

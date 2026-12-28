@@ -50,6 +50,8 @@ One-time:
 npx wrangler login
 npx wrangler secret put REPORT_SIGNING_SECRET     # >= 32 chars
 npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put GEMINI_API_KEY_2           # optional backup key
+npx wrangler secret put GEMINI_API_KEY_3           # optional backup key
 npx wrangler secret put DATABASE_URL
 npx wrangler secret put NEON_AUTH_BASE_URL
 npx wrangler secret put URLHAUS_AUTH_KEY           # optional

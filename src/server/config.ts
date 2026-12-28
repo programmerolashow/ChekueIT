@@ -7,6 +7,7 @@
  * Nothing here is bundled into the frontend. The browser receives only the
  * public Neon Auth URL via GET /api/public-config.
  */
+import { geminiKeys } from './geminiClient.ts';
 function optional(name: string): string | undefined {
   const v = process.env[name]?.trim();
   return v ? v : undefined;
@@ -54,7 +55,7 @@ export function assertRequiredConfig(): void {
   }
   // Not fatal: URL analysis falls back to deterministic checks and document
   // analysis returns a clear error, but the app (sign-in, history) still works.
-  if (!optional('GEMINI_API_KEY')) {
+  if (!geminiKeys().length) {
     console.warn('[config] GEMINI_API_KEY not set: AI checks disabled, document analysis unavailable.');
   }
 }

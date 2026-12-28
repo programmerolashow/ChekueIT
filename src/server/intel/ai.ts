@@ -5,10 +5,11 @@
  * - Strict JSON output against a response schema.
  * - Each attempt has its own timeout, then the next model is tried; failures surface as a plain
  *   message (details are logged without any submitted content).
+ * - When a key's quota runs out, the same model is asked again with the next key first.
  * - Content parts (images, audio, video) can be passed alongside the prompt.
  */
 import { ThinkingLevel } from '@google/genai';
-import { getGeminiClient } from '../geminiClient.ts';
+import { geminiKeys, getGeminiClients, restGeminiKey, type GeminiClient } from '../geminiClient.ts';
 
 export { ThinkingLevel };
 
@@ -40,7 +41,7 @@ export interface GenerateJsonOptions {
 export class AiUnavailableError extends Error {}
 
 export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): Promise<T> {
-  const ai = getGeminiClient();
+  if (!geminiKeys().length) getGeminiClients(INTEL_MODEL); // throws the "not available" message
   // One attempt per model: the primary first, then each fallback in turn.
   const models = [INTEL_MODEL, ...FALLBACK_MODELS];
 
@@ -49,9 +50,9 @@ export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): P
     try {
       // Raced with the abort, in case the client does not stop by itself.
       const aborted = new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(new Error('timed out')), { once: true }));
-      const response = await Promise.race([
+      const ask = (client: GeminiClient) => Promise.race([
         aborted,
-        ai.models.generateContent({
+        client.ai.models.generateContent({
           model,
           contents: o.parts?.length ? { parts: [...o.parts, { text: prompt }] } : prompt,
           config: {
@@ -64,7 +65,19 @@ export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): P
           },
         }),
       ]);
-      return JSON.parse((response.text ?? '').trim()) as T;
+      const clients = getGeminiClients(model);
+      for (let i = 0; ; i++) {
+        try {
+          const response = await ask(clients[i]);
+          return JSON.parse((response.text ?? '').trim()) as T;
+        } catch (err) {
+          const quota = isQuotaError(err);
+          if (!quota && !isKeyError(err)) throw err;
+          restGeminiKey(clients[i], model, !quota || /PerDay/i.test(String(err)));
+          if (i + 1 >= clients.length || controller.signal.aborted) throw err;
+          console.warn(`[${o.tag}] ${clients[i].name} ${quota ? 'is out of quota' : 'was refused'} for ${model}, trying ${clients[i + 1].name}`);
+        }
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -97,7 +110,7 @@ export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): P
         (err) => {
           running.delete(controller);
           if (done) return;
-          // Quota is per model, so a 429 still moves on to the next model.
+          // Quota is per model, so when every key is out the next model can still answer.
           console.warn(`[${o.tag}] AI attempt ${n} (${model}) failed after ${Date.now() - started} ms:`, err instanceof Error ? err.message.slice(0, 200) : 'unknown');
           if (next < models.length) start();
           else if (!running.size) {
@@ -122,6 +135,11 @@ export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): P
 function isQuotaError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /\b429\b|RESOURCE_EXHAUSTED|exceeded your current quota/i.test(msg);
+}
+
+/** The key itself is wrong, revoked or not allowed; another key may still work. */
+function isKeyError(err: unknown): boolean {
+  return /API_KEY_INVALID|API key not valid|API key expired|PERMISSION_DENIED|UNAUTHENTICATED/i.test(err instanceof Error ? err.message : String(err));
 }
 
 export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {

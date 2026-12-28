@@ -1,15 +1,27 @@
 /** AI time limits and backup models (npm run test:ai). No network: Gemini is stubbed. */
 import assert from 'node:assert/strict';
 process.env.GEMINI_API_KEY = 'test';
+delete process.env.GEMINI_API_KEY_2;
+delete process.env.GEMINI_API_KEY_3;
 const { AiUnavailableError, generateJson, INTEL_MODEL } = await import('../src/server/intel/ai.ts');
 type Act = 'busy' | 'hang' | 'quota' | 'junk' | number;
 let plan: Act[] = [];
 let asked: string[] = [];
 let stopped = 0;
+// Backup keys: what each key answers, when set.
+let byKey: Record<string, 'day' | 'bad' | 'ok'> | null = null;
+let used: string[] = [];
 globalThis.fetch = (async (i: RequestInfo | URL, o?: RequestInit) => {
   const url = i instanceof Request ? i.url : String(i);
   const model = /models\/([^:]+)/.exec(url)![1];
   const act = plan[asked.push(model) - 1];
+  if (byKey) {
+    const key = new Headers(o?.headers ?? (i instanceof Request ? i.headers : undefined)).get('x-goog-api-key')!;
+    used.push(`${key} ${model}`);
+    if (byKey[key] === 'day') return new Response(JSON.stringify({ error: { code: 429, message: 'exceeded your current quota', status: 'RESOURCE_EXHAUSTED', details: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] } }), { status: 429 });
+    if (byKey[key] === 'bad') return new Response(JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }), { status: 400 });
+    return Response.json({ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify({ model }) }] } }] });
+  }
   const signal = o?.signal ?? (i instanceof Request ? i.signal : undefined);
   signal?.addEventListener('abort', () => stopped++, { once: true });
   if (act === 'busy') return new Response(JSON.stringify({ error: { code: 503, message: 'high demand', status: 'UNAVAILABLE' } }), { status: 503 });
@@ -51,5 +63,26 @@ r = await run(['hang', 5], { timeoutMs: 200 });
 assert.equal(r.value, asked[1], 'without hedging the time limit moves on');
 r = await run(['quota', 'quota', 'quota', 'quota'], {});
 assert.match(r.failed!.message, /at capacity/);
+
+// Backup keys
+process.env.GEMINI_API_KEY = 'k1'; process.env.GEMINI_API_KEY_2 = 'k2'; process.env.GEMINI_API_KEY_3 = 'k3';
+const M = INTEL_MODEL;
+byKey = { k1: 'day', k2: 'bad', k3: 'ok' };
+r = await run([], {});
+assert.equal(r.value, M, 'the best model still answers, with another key');
+assert.deepEqual(used, [`k1 ${M}`, `k2 ${M}`, `k3 ${M}`]);
+used = [];
+await run([], {});
+assert.deepEqual(used, [`k3 ${M}`], 'keys that ran out are skipped next time');
+const now = Date.now;
+Date.now = () => now() + 3_700_000;
+used = []; byKey = { k1: 'ok', k2: 'ok', k3: 'ok' };
+await run([], {});
+assert.deepEqual(used, [`k1 ${M}`], 'the first key is used again later');
+used = []; byKey = { k1: 'day', k2: 'day', k3: 'day' };
+r = await run([], {});
+assert.match(r.failed!.message, /at capacity/);
+assert.equal(used.length, 12, 'every key is tried on every model');
+Date.now = now;
 console.log('AI fallback tests passed');
 process.exit(0);

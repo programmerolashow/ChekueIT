@@ -1,3 +1,4 @@
+import { geminiKeys } from './geminiClient.ts';
 import type { ProviderHealthInfo, ThreatProviderResult } from '../types/security.ts';
 
 interface CacheEntry<T> {
@@ -482,8 +483,8 @@ export function getProviderHealthStatus(): ProviderHealthInfo[] {
       id: 'gemini_forensics',
       name: 'Gemini Multimodal Forensic Engine',
       category: 'ai_engine',
-      configured: Boolean(process.env.GEMINI_API_KEY),
-      mode: process.env.GEMINI_API_KEY ? 'Active' : 'Not set up',
+      configured: geminiKeys().length > 0,
+      mode: geminiKeys().length ? 'Active' : 'Not set up',
       description: 'Performs document OCR, layout/forgery analysis, and QR context-to-destination intent matching.',
       cacheEntries: 0,
     },
