@@ -37,7 +37,8 @@ communityData.post('/reports', async (c) => {
 
   let input: ReturnType<typeof parseReportInput>;
   try {
-    input = parseReportInput((await c.req.json().catch(() => null)) as Record<string, unknown> | null);
+    const [who] = await db()`SELECT country FROM app_users WHERE id = ${c.get('caller')!.uid}`;
+    input = parseReportInput((await c.req.json().catch(() => null)) as Record<string, unknown> | null, who?.country as string | null);
   } catch (e) {
     if (e instanceof CommunityInputError) return c.json({ error: e.message }, 400);
     throw e;

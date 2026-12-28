@@ -149,7 +149,7 @@ export function safeHref(url: string | null | undefined): string | null {
   }
 }
 
-const SECOND_LEVEL = new Set(['co', 'com', 'gov', 'edu', 'org', 'net', 'ac', 'sch', 'mil', 'ltd', 'plc', 'nom', 'name', 'mobi', 'info', 'or', 'ne', 'go']);
+const SECOND_LEVEL = new Set(['co', 'com', 'gov', 'edu', 'org', 'net', 'ac', 'sch', 'mil', 'ltd', 'plc', 'nom', 'name', 'mobi', 'info', 'or', 'ne', 'go', 'gob', 'gouv', 'govt', 'gub', 'nhs', 'nic', 'bank']);
 /** Registrable domain (country suffixes handled; not a full public suffix list). */
 export function registrable(host: string): string {
   const l = host.toLowerCase().replace(/\.$/, '').split('.').filter(Boolean);

@@ -1,4 +1,4 @@
-import { dateLocale } from '../i18n';
+import { dateLocale, inZone } from '../i18n';
 import { Archive, ClipboardList, Download, Search, ShieldAlert, Trash2, X } from './ui/icons';
 import { Button, Card, cx, EmptyState, IconButton, Input, Notice, SegmentedControl, Select } from './ui/primitives';
 import { useEffect, useRef, useState } from 'react';
@@ -242,7 +242,7 @@ export function HistoryView({
   };
 
   const formatDate = (iso: string) =>
-    new Date(iso).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+    new Date(iso).toLocaleString(dateLocale(), inZone({ dateStyle: 'medium', timeStyle: 'short' }));
 
   const checkbox =
     'size-4.5 shrink-0 rounded border-line-strong accent-[var(--brand)] cursor-pointer';

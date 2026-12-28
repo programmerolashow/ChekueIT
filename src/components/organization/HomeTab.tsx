@@ -1,4 +1,5 @@
 /** Organisation home: status, what to do next and what happened lately. Issuing leads for institutions, checking for businesses. */
+import { numberLocale } from '../../i18n';
 import { orgApi, type Org, type OrgHome } from '../../lib/orgApi';
 import { ArrowRight, CheckCircle2 } from '../ui/icons';
 import { Badge, Button, Card, CardHeader, cx } from '../ui/primitives';
@@ -66,7 +67,7 @@ export function HomeTab({ org, onOpen }: { org: Org; onOpen: (tab: OrgTab) => vo
         {stats.map((s) => (
           <button key={s.label} type="button" onClick={() => onOpen(s.tab)} className="text-start bg-surface border border-line rounded-2xl p-4 hover:bg-sunken transition-colors">
             <span className="block text-xs text-ink-muted">{s.label}</span>
-            <span className="block text-2xl font-semibold text-ink tabular-nums mt-1">{s.value.toLocaleString('en-NG')}</span>
+            <span className="block text-2xl font-semibold text-ink tabular-nums mt-1">{s.value.toLocaleString(numberLocale())}</span>
             <span className="block text-xs text-ink-faint mt-0.5">{s.note}</span>
           </button>
         ))}

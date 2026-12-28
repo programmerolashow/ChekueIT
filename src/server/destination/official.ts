@@ -74,7 +74,8 @@ export function matchOrganisation(q: OfficialQuery, verified: KnownBrand[]): { b
   const named = (text: string) => brands.filter((b) => b.name.length >= 3 && new RegExp(`(^|[^\\p{L}\\p{N}])${escape(b.name)}($|[^\\p{L}\\p{N}])`, 'iu').test(text));
   const inPurpose = named(q.intendedPurpose ?? '');
   if (inPurpose.length) return pick(inPurpose, (b) => `You said the link is for ${b.name}.`);
-  const inTitle = named(q.pageTitle ?? '');
+  // "Wise" or "Chase" in a title is usually just the word.
+  const inTitle = named(q.pageTitle ?? '').filter((b) => !b.generic || b.category !== 'global');
   if (inTitle.length) return pick(inTitle, (b) => `The page mentions ${b.name}, but it is not on ${b.name}'s own website.`);
   return null;
 }

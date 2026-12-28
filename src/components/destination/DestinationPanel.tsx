@@ -1,4 +1,4 @@
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone } from '../../i18n';
 import { useId, useState, type ReactNode } from 'react';
 import {
   DESTINATION_TYPE_LABEL, NO_OFFICIAL_TEXT, OFFICIAL_SOURCE_LABEL, safeHref, UNRESOLVED_TEXT, buildDestination,
@@ -12,11 +12,11 @@ const LINK_BUTTON = 'inline-flex items-center justify-center gap-2 min-h-11 px-5
 
 const when = (iso: string | null | undefined) => {
   const d = iso ? new Date(iso) : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleString(dateLocale(), inZone({ dateStyle: 'medium', timeStyle: 'short' })) : null;
 };
 const day = (iso: string | null | undefined) => {
   const d = iso ? new Date(iso) : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(dateLocale(), { dateStyle: 'medium' }) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(dateLocale(), inZone({ dateStyle: 'medium' })) : null;
 };
 
 /** Older saved reports have no destination block: the parts that can be derived still show. */

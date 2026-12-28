@@ -1,3 +1,4 @@
+import { numberLocale } from '../i18n';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   billingApi,
@@ -53,7 +54,7 @@ function clearPaymentFlag() {
 
 function count(n: number | null | undefined, unit: string): string {
   if (n === null || n === undefined) return `No monthly limit on ${unit}`;
-  return `${n.toLocaleString('en-NG')} ${unit}`;
+  return `${n.toLocaleString(numberLocale())} ${unit}`;
 }
 
 /* ------------------------------------------------------------- Usage bar */
@@ -66,7 +67,7 @@ function Meter({ label, used, limit, note }: { label: string; used: number; limi
       <div className="flex items-baseline justify-between gap-3 text-sm">
         <span className="text-ink">{label}</span>
         <span className="text-ink-muted tabular-nums">
-          {used.toLocaleString('en-NG')} {limit === null ? 'used · no limit' : `of ${limit.toLocaleString('en-NG')}`}
+          {used.toLocaleString(numberLocale())} {limit === null ? 'used · no limit' : `of ${limit.toLocaleString(numberLocale())}`}
         </span>
       </div>
       {limit !== null && (
@@ -104,8 +105,8 @@ function PlanCard({
   const api =
     plan.liveMonthlyQuota !== undefined
       ? [
-          ...(plan.liveMonthlyQuota > 0 ? [`${plan.liveMonthlyQuota.toLocaleString('en-NG')} live API requests a month`] : []),
-          `${(plan.testMonthlyQuota ?? 0).toLocaleString('en-NG')} sandbox API requests a month`,
+          ...(plan.liveMonthlyQuota > 0 ? [`${plan.liveMonthlyQuota.toLocaleString(numberLocale())} live API requests a month`] : []),
+          `${(plan.testMonthlyQuota ?? 0).toLocaleString(numberLocale())} sandbox API requests a month`,
           `${plan.ratePerMinute} API requests a minute for each key`,
           plan.liveMonthlyQuota > 0 ? `${plan.maxKeys} API key${plan.maxKeys === 1 ? '' : 's'}` : 'One API key, for the sandbox only',
           plan.maxWebhooks ? `${plan.maxWebhooks} webhooks` : 'No webhooks',

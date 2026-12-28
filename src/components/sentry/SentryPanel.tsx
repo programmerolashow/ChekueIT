@@ -3,7 +3,7 @@
  * the Sentry bot button. Docked beside the page on large screens, full screen
  * on phones. Every verdict shown in a card comes from a check that actually ran.
  */
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone, numberLocale, abroad } from '../../i18n';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { extractQrFromImageFile } from '../../lib/clientMedia';
 import { draftFromSentry } from '../../lib/reportDraft';
@@ -22,6 +22,11 @@ const STARTERS = [
   'I got an SMS saying I won ₦500,000 and must pay a ₦5,000 fee to claim it.',
   'Is hr.recruitment.kobokash@gmail.com a real recruiter?',
   'How do I spot a fake bank alert?',
+];
+const STARTERS_ABROAD = [
+  'Is this link safe? https://paypa1.com/login',
+  'I got a message saying my parcel is held and I must pay a small fee.',
+  STARTERS[2],
 ];
 
 const TOOL_LABEL: Record<SentryToolResult['tool'], string> = {
@@ -284,7 +289,7 @@ export function SentryPanel({
               <li key={c.id} className="flex items-center gap-1 rounded-2xl hover:bg-sunken">
                 <button type="button" onClick={() => void openConversation(c.id)} className="flex-1 min-w-0 text-start px-3 py-2.5">
                   <span className="block text-sm text-ink truncate">{c.title}</span>
-                  <span className="block text-xs text-ink-faint">{new Date(c.updatedAtIso).toLocaleString(dateLocale())}</span>
+                  <span className="block text-xs text-ink-faint">{new Date(c.updatedAtIso).toLocaleString(dateLocale(), inZone())}</span>
                 </button>
                 <IconButton icon={Trash2} label={`Delete “${c.title}”`} size="sm" onClick={() => void removeConversation(c.id)} />
               </li>
@@ -303,7 +308,7 @@ export function SentryPanel({
                 </p>
               </div>
               <div className="mt-5 space-y-2">
-                {STARTERS.map((s) => (
+                {(abroad() ? STARTERS_ABROAD : STARTERS).map((s) => (
                   <button
                     key={s}
                     type="button"
@@ -412,7 +417,7 @@ export function SentryPanel({
           {!signedIn && <p className="mt-1 px-1 text-[11px] text-ink-faint">Sign in to chat with Sentry. It is free.</p>}
           {usage && usage.limit !== null && usage.remaining !== null && (
             <p className={cx('mt-1 px-1 text-[11px]', usage.remaining <= usage.limit * 0.2 ? 'text-risk-elevated-ink' : 'text-ink-faint')}>
-              {`${usage.remaining.toLocaleString('en-NG')} of ${usage.limit.toLocaleString('en-NG')} messages left this month.`}{' '}
+              {`${usage.remaining.toLocaleString(numberLocale())} of ${usage.limit.toLocaleString(numberLocale())} messages left this month.`}{' '}
               {usage.remaining <= usage.limit * 0.2 && (
                 <button type="button" className="underline underline-offset-2" onClick={() => onNavigate('billing')}>
                   See plans

@@ -33,6 +33,9 @@ export const DOCUMENT_CATEGORIES = [
   'Employment Letter',
   'Business Registration Document',
   'Invoice / Financial Receipt',
+  'Bank Transfer Confirmation',
+  'Bank Statement',
+  'Utility Bill',
   'Other Digital Credential',
 ];
 
@@ -154,7 +157,10 @@ export function describePayload(payload: string): { kind: string; display: strin
   }
   if (/^WIFI:/i.test(p)) return { kind: 'Wi-Fi network', display: /S:([^;]+)/i.exec(p)?.[1] ?? 'Wi-Fi' };
   if (/^BEGIN:VCARD/i.test(p)) return { kind: 'Contact card', display: /FN:([^\n\r]+)/i.exec(p)?.[1] ?? 'vCard' };
-  if (/^(upi|bitcoin|ethereum|lightning|paypal):/i.test(p)) return { kind: 'Payment request', display: p.split(':')[0].toUpperCase() };
+  if (/^otpauth(-migration)?:/i.test(p) || /^FIDO:\//i.test(p)) return { kind: 'Sign-in code', display: 'Sign-in code' };
+  if (/^(BCD\r?\n|SPC\r?\n)/.test(p)) return { kind: 'Payment request', display: 'Bank transfer code' };
+  if (/^MECARD:/i.test(p)) return { kind: 'Contact card', display: /N:([^;]+)/i.exec(p)?.[1] ?? 'Contact card' };
+  if (/^(upi|bitcoin|ethereum|lightning|paypal|solana|litecoin|tron|payto|swish|wxp|dogecoin|monero):/i.test(p)) return { kind: 'Payment request', display: p.split(':')[0].toUpperCase() };
   if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(p)) return { kind: 'Link', display: p.split('/')[0] };
   // EMVCo / NQR merchant codes start with tag 00, length 02, value 01.
   if (/^000201\d{4}/.test(p)) return { kind: 'Payment request', display: 'Merchant payment code' };

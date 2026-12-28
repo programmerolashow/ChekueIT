@@ -1,4 +1,4 @@
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone } from '../../i18n';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   AGREEMENT_DISCLAIMER,
@@ -62,7 +62,7 @@ const BAND_MEANING: Record<RiskBand, string> = {
 const RANK: Record<ConcernLevel, number> = { high: 3, unfavorable: 2, attention: 1, standard: 0 };
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString(dateLocale('en-NG'), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleString(dateLocale('en-NG'), inZone({ day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
 }
 
 /* ------------------------------------------------------------- Building blocks */

@@ -64,4 +64,16 @@ test('brand by full name', () => assert.equal(matchBrandByName('Access Bank PLC'
 test('brand by token', () => assert.equal(matchBrandByName('GTBank Customer Care', KNOWN_BRANDS)?.name, 'GTBank'));
 test('unknown name', () => assert.equal(matchBrandByName('Mama Put Kitchen', KNOWN_BRANDS), null));
 
+console.log('other countries');
+for (const [h, brand] of [['hsbc-verify.com', 'HSBC'], ['barclays-login.co.uk', 'Barclays'], ['chase-secure.com', 'Chase'], ['royalmail-fee.com', 'Royal Mail'], ['usps-delivery.top', 'USPS'], ['irs-refund.com', 'IRS'], ['hmrc-refund.co.uk', 'HM Revenue & Customs'], ['safaricom-win.co.ke', 'Safaricom'], ['sbi-kyc.in', 'State Bank of India'], ['chase.com.login.top', 'Chase'], ['first-bank.ng', 'First Bank']] as const)
+  test(`${h} imitates ${brand}`, () => assert.equal(findLookalike(h)?.brand, brand));
+for (const h of ['unionbank.com', 'first-bank.com', 'fidelitybank.com', 'airtel.in', 'airtel.co.ke', 'immigration-services.com', 'revolt.com', 'wisecare.com', 'chase.org', 'ups.fr', 'hsbc.fr', 'sparkasse-koelnbonn.de', 'icici.bank.in', 'me.github.io', 'tax.service.gov.uk'])
+  test(`${h} is not flagged`, () => assert.equal(findLookalike(h), null));
+for (const [h, want] of [['a.x.gob.mx', 'x.gob.mx'], ['x.gouv.fr', 'x.gouv.fr'], ['x.nhs.uk', 'x.nhs.uk'], ['me.github.io', 'me.github.io'], ['www.x.com.br', 'x.com.br']] as const)
+  test(`${h} belongs to ${want}`, () => assert.equal(splitHost(h).registrable, want));
+test('people and other businesses are not mistaken for brands', () => {
+  for (const n of ['Chase Miller', 'Kabsa Grill', 'Otherwise Studio', 'Wise Owl Books']) assert.equal(matchBrandByName(n, KNOWN_BRANDS), null, n);
+  for (const [n, b] of [['Chase', 'Chase'], ['Absa Customer Care', 'Absa'], ['Royal Mail Delivery', 'Royal Mail'], ['HSBC UK', 'HSBC']]) assert.equal(matchBrandByName(n, KNOWN_BRANDS)?.name, b, n);
+});
+
 console.log(`\n${passed} passed`);

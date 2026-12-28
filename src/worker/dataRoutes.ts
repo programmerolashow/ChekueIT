@@ -25,6 +25,7 @@ import { sendEmail } from '../server/email.ts';
 import { redactForSharing, redactText } from '../shared/destination.ts';
 import { welcomeEmail } from '../server/emailTemplates.ts';
 import { publicOrigin } from '../server/config.ts';
+import { isCountry, isCurrency, isTimeZone } from '../shared/regions.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { listNotifications, markSeen } from '../server/notifications.ts';
 import { isLanguage, LANGUAGES, languageOf } from '../shared/languages.ts';
@@ -243,6 +244,9 @@ function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboard
     preferredLanguage: languageOf(r.preferred_language).code,
     /** False until the person has picked a language once. */
     languageChosen: r.language_updated_at != null,
+    country: (r.country as string | null) ?? null,
+    /** null = the device's own time zone. */
+    timezone: (r.timezone as string | null) ?? null,
   };
 }
 
@@ -303,34 +307,53 @@ async function freshProfile(me: Caller) {
   return profileOut(row, { ...me, features }, await onboardingFor(row, me.uid, onboardingRequired));
 }
 
-// ─── Language ───────────────────────────────────────────────────────────────
-// Only ever the caller's own row. Changes nothing but the language.
+// ─── Language, country, time zone, currency ───────────────────────────────────────────────────────────────
+// Only ever the caller's own row. Four separate choices: changing one never changes another.
 const preferencesOut = (r: Record<string, unknown>) => ({
   preferredLanguage: languageOf(r.preferred_language).code,
   languageUpdatedAtIso: r.language_updated_at ? iso(r.language_updated_at) : null,
+  country: (r.country as string | null) ?? null,
+  timezone: (r.timezone as string | null) ?? null,
+  preferredCurrency: (r.preferred_currency as string | null) ?? null,
 });
 
 data.get('/me/preferences', requireUser, async (c) => {
-  const [row] = await db()`SELECT preferred_language, language_updated_at FROM app_users WHERE id = ${c.get('caller')!.uid}`;
+  const [row] = await db()`SELECT preferred_language, language_updated_at, country, timezone, preferred_currency FROM app_users WHERE id = ${c.get('caller')!.uid}`;
   return c.json({ ...preferencesOut(row ?? {}), languages: LANGUAGES.map((l) => ({ code: l.code, name: l.native, dir: l.dir })) });
 });
 
 data.patch('/me/preferences', requireUser, async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null;
-  if (!isLanguage(body?.preferredLanguage)) return c.json({ error: 'Choose a language from the list.', field: 'preferredLanguage' }, 400);
-  const [row] = await db()`UPDATE app_users SET preferred_language = ${body.preferredLanguage}, language_updated_at = now()
-    WHERE id = ${c.get('caller')!.uid} RETURNING preferred_language, language_updated_at`;
+  const b = body ?? {};
+  const has = (k: string) => b[k] !== undefined;
+  if (!['preferredLanguage', 'country', 'timezone', 'preferredCurrency'].some(has)) return c.json({ error: 'Choose a language from the list.', field: 'preferredLanguage' }, 400);
+  if (has('preferredLanguage') && !isLanguage(b.preferredLanguage)) return c.json({ error: 'Choose a language from the list.', field: 'preferredLanguage' }, 400);
+  if (has('country') && !isCountry(b.country)) return c.json({ error: 'Choose a country.', field: 'country' }, 400);
+  if (has('timezone') && b.timezone !== null && !isTimeZone(b.timezone)) return c.json({ error: 'Choose a time zone from the list.', field: 'timezone' }, 400);
+  if (has('preferredCurrency') && b.preferredCurrency !== null && !isCurrency(b.preferredCurrency)) return c.json({ error: 'Choose a currency from the list.', field: 'preferredCurrency' }, 400);
+  // A state or region belongs to its country, so it is cleared when the country changes.
+  const [row] = await db()`UPDATE app_users SET
+      preferred_language = CASE WHEN ${has('preferredLanguage')} THEN ${(b.preferredLanguage as string) ?? null} ELSE preferred_language END,
+      language_updated_at = CASE WHEN ${has('preferredLanguage')} THEN now() ELSE language_updated_at END,
+      region = CASE WHEN ${has('country')} AND country IS DISTINCT FROM ${(b.country as string) ?? null} THEN NULL ELSE region END,
+      country = CASE WHEN ${has('country')} THEN ${(b.country as string) ?? null} ELSE country END,
+      timezone = CASE WHEN ${has('timezone')} THEN ${(b.timezone as string | null) ?? null} ELSE timezone END,
+      preferred_currency = CASE WHEN ${has('preferredCurrency')} THEN ${(b.preferredCurrency as string | null) ?? null} ELSE preferred_currency END,
+      updated_at = now()
+    WHERE id = ${c.get('caller')!.uid} RETURNING preferred_language, language_updated_at, country, timezone, preferred_currency`;
   if (!row) return c.json({ error: 'Finish signing in first.' }, 409);
   return c.json(preferencesOut(row));
 });
 
 // ─── Phone number ───────────────────────────────────────────────────────────
 // Stored with the id of the Google account the person signed in with.
+const PHONE_ERROR = 'Enter a valid phone number, e.g. 0803 000 0000 or +44 20 7946 0000.';
 data.post('/me/phone', requireUser, async (c) => {
   const me = c.get('caller')!;
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null;
-  const phone = parsePhone(body?.phone);
-  if (!phone) return c.json({ error: 'Enter a valid phone number, e.g. 0803 000 0000 or +44 20 7946 0000.', field: 'phone' }, 400);
+  const [who] = await db()`SELECT country FROM app_users WHERE id = ${me.uid}`;
+  const phone = parsePhone(body?.phone, who?.country as string | null);
+  if (!phone) return c.json({ error: PHONE_ERROR, field: 'phone' }, 400);
   await saveTypedPhone(me.uid, phone);
   await audit(me, 'PHONE_SAVED', 'userProfile', me.uid, 'Phone number entered and linked to the Google account.');
   return c.json({ profile: await freshProfile(me) });
@@ -384,8 +407,8 @@ data.post('/me/onboarding', requireUser, async (c) => {
   }
   let phone = v.person.phone;
   if (phone && phone !== current.phone) {
-    phone = parsePhone(phone);
-    if (!phone) return c.json({ error: 'Enter a valid phone number, e.g. 0803 000 0000 or +44 20 7946 0000.', field: 'person.phone', code: 'invalid_onboarding' }, 400);
+    phone = parsePhone(phone, v.person.country);
+    if (!phone) return c.json({ error: PHONE_ERROR, field: 'person.phone', code: 'invalid_onboarding' }, 400);
   }
   const isPlatformAdmin = hasGlobalDataAccess(me.adminRole);
   // Account role column stays compatible with existing code: 'business' unlocks organisation tools.
@@ -395,7 +418,7 @@ data.post('/me/onboarding', requireUser, async (c) => {
     sql`UPDATE app_users SET
           first_name = ${v.person.firstName}, last_name = ${v.person.lastName},
           display_name = ${v.person.displayName}, country = ${v.person.country},
-          region = ${v.person.region},
+          region = ${v.person.region}, timezone = COALESCE(timezone, ${isTimeZone((raw as { timezone?: unknown } | null)?.timezone) ? (raw as { timezone: string }).timezone : null}),
           account_type = ${v.accountType}, role = ${legacyRole},
           developer_enabled = developer_enabled OR ${v.accountType === 'developer'},
           developer_enabled_at = CASE WHEN ${v.accountType === 'developer'} AND NOT developer_enabled THEN now() ELSE developer_enabled_at END,

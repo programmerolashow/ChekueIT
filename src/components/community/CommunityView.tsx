@@ -1,4 +1,4 @@
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone } from '../../i18n';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { clearReportDraft, peekReportDraft, REPORT_DRAFT_EVENT } from '../../lib/reportDraft';
 import { CommunityApiError, communityApi, type NewReport } from '../../lib/communityApi';
@@ -281,7 +281,7 @@ function MyReports() {
           <p className="text-[13px] text-ink mt-2 wrap-anywhere">{r.description}</p>
           {r.moderatorNote && <Notice tone={r.status === 'needs_info' ? 'elevated' : 'neutral'} className="mt-3">Moderator: {r.moderatorNote}</Notice>}
           <p className="text-xs text-ink-faint mt-3">
-            {new Date(r.createdAtIso).toLocaleString(dateLocale())} · {r.visibility === 'public' ? 'Public if approved' : 'Private'}
+            {new Date(r.createdAtIso).toLocaleString(dateLocale(), inZone())} · {r.visibility === 'public' ? 'Public if approved' : 'Private'}
             {r.evidenceFiles > 0 && ` · ${r.evidenceFiles} screenshot(s)`}
             {r.indicatorStatus && ` · ${INDICATOR_STATUS_LABEL[r.indicatorStatus] ?? r.indicatorStatus}${r.reporters && r.reporters > 1 ? ` (${r.reporters} reporters)` : ''}`}
           </p>
@@ -399,7 +399,7 @@ function Dashboard({ onReport }: { onReport: () => void }) {
             {data.recent.map((r, i) => (
               <li key={i} className="text-[13px]">
                 <span className={cx('font-medium text-ink')}>{REPORT_CATEGORY_LABEL[r.category] ?? r.category}</span>
-                {r.atIso && <span className="text-ink-faint"> · {new Date(r.atIso).toLocaleDateString(dateLocale())}</span>}
+                {r.atIso && <span className="text-ink-faint"> · {new Date(r.atIso).toLocaleDateString(dateLocale(), inZone())}</span>}
                 <p className="text-ink-muted wrap-anywhere">{r.summary}</p>
               </li>
             ))}

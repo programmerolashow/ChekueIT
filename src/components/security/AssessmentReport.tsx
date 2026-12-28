@@ -1,4 +1,4 @@
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone } from '../../i18n';
 import { sectionHref } from '../../lib/router';
 import { checklistOf } from '../../shared/securityChecklists';
 import type { AreaStatus, AssessmentChange, EvidenceSource, RiskLevel, SecurityAssessment, SecurityFinding } from '../../shared/networkSecurity';
@@ -19,7 +19,7 @@ const SOURCE: Record<EvidenceSource, string> = { user: 'Your answer', measured: 
 const DOT: Record<SecurityFinding['severity'], string> = { positive: 'bg-risk-low', info: 'bg-ink-faint', warning: 'bg-risk-elevated', danger: 'bg-risk-critical' };
 const SEVERITY: Record<SecurityFinding['severity'], string> = { positive: 'Good', info: 'Note', warning: 'Warning', danger: 'Serious warning' };
 
-export const when = (iso: string) => new Date(iso).toLocaleString(dateLocale('en-NG'), { dateStyle: 'medium', timeStyle: 'short' });
+export const when = (iso: string) => new Date(iso).toLocaleString(dateLocale('en-NG'), inZone({ dateStyle: 'medium', timeStyle: 'short' }));
 export const kindLabel = (k: SecurityAssessment['kind']) => (k === 'wifi' ? 'Wi-Fi check' : `${checklistOf(k).label} check`);
 
 export function AssessmentReport({ report: r, change, onAgain }: { report: SecurityAssessment; change: AssessmentChange | null; onAgain: () => void }) {

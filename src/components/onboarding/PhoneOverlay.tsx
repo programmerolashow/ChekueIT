@@ -8,7 +8,7 @@ import { LogoMark } from '../shell/Shell';
  * (and Google didn't provide one). Can't be closed, but the person can always
  * sign out. New accounts give the number in OnboardingOverlay instead.
  */
-export function PhoneOverlay({ email, onDone, onSignOut }: { email: string; onDone: (next: UserProfileDoc) => void; onSignOut: () => void }) {
+export function PhoneOverlay({ email, country, onDone, onSignOut }: { email: string; country?: string | null; onDone: (next: UserProfileDoc) => void; onSignOut: () => void }) {
   const [phone, setPhone] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -59,13 +59,13 @@ export function PhoneOverlay({ email, onDone, onSignOut }: { email: string; onDo
         <h2 id="phone-title" className="text-xl font-semibold text-ink mt-5">Add your phone number</h2>
         <p className="text-sm text-ink-muted mt-1 wrap-anywhere">We'll save it with your Google account, {email}.</p>
         <div className="mt-5">
-          <Field label="Phone number" htmlFor="phone-number" hint="Outside Nigeria, start with your country code, e.g. +44." error={error ?? undefined}>
+          <Field label="Phone number" htmlFor="phone-number" hint="Use the local format for your country, or start with the country code, e.g. +44." error={error ?? undefined}>
             <Input
               ref={inputRef}
               id="phone-number"
               type="tel"
               autoComplete="tel"
-              placeholder="0803 000 0000"
+              placeholder={country && country !== 'NG' ? '+44 20 7946 0000' : '0803 000 0000'}
               value={phone}
               aria-invalid={error ? true : undefined}
               onChange={(e) => setPhone(e.target.value)}

@@ -36,13 +36,27 @@ const FREE_MAIL = new Set([
   'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'mail.com', 'zoho.com', 'yandex.com',
 ]);
 
-const MESSAGE_FLAGS: Array<{ re: RegExp; title: string; detail: string; weight: number }> = [
+/** True when a text of some length has almost none of the commonest English words. */
+export function notEnglish(text: string): boolean {
+  const words = text.toLowerCase().match(/[\p{L}\p{M}']+/gu) ?? [];
+  if (words.length < 6) return /[^\u0000-\u024f\u2000-\u20cf\ufe0f\u{1f000}-\u{1faff}\s]{6,}/u.test(text);
+  const common = words.filter((w) => /^(the|to|and|you|your|is|are|of|for|in|on|this|we|have|has|with|it|be|will|from|that|please|my|me|i|not)$/.test(w)).length;
+  return common / words.length < 0.08;
+}
+
+export const MESSAGE_FLAGS: Array<{ re: RegExp; title: string; detail: string; weight: number }> = [
   { re: /\b(otp|one[- ]time (pass(word)?|code)|pin|cvv|password)\b/i, title: 'Asks for a code, PIN or password', detail: 'Banks and real organisations never ask for your OTP, PIN, CVV or password.', weight: 3 },
   { re: /\b(bvn|nin)\b/i, title: 'Asks for BVN or NIN', detail: 'Requests for BVN or NIN over chat or email are a common identity-theft step.', weight: 2 },
+  { re: /\b(social security (number|no)|ssn|national insurance (number|no)|aadhaa?r|passport number|(photo|picture|copy) of your (id|passport|licen[cs]e))\b/i, title: 'Asks for an identity number or document', detail: 'Requests for identity numbers or documents over chat or email are a common identity-theft step.', weight: 2 },
+  { re: /\b(any ?desk|team ?viewer|quick ?support|remote access|(computer|device|pc) (has|is|have been|has been) (a virus|infected|hacked))\b/i, title: 'Asks for control of your device', detail: 'Fake support staff use remote-access apps to take money or passwords. Real companies do not call you about a virus.', weight: 3 },
+  { re: /\b(new|changed|updated|different) (bank|account|payment) (details|information|account|instructions)\b/i, title: 'Changed payment details', detail: 'Criminals send new bank details that look like they come from a supplier or manager. Call a number you already have before paying.', weight: 3 },
+  { re: /\b(guaranteed|risk[- ]free|fixed daily|double your)\b.{0,30}\b(returns?|profits?|income|investment|money)\b/i, title: 'Guaranteed profit', detail: 'No real investment can promise profit. This is the most common sign of investment fraud.', weight: 3 },
+  { re: /\b(overpaid|paid (you )?too much|sent (you )?too much|refund (me )?the (difference|excess|balance))\b/i, title: 'Asks you to refund an overpayment', detail: 'The first payment is often fake or reversed later. Wait until your bank confirms the money is yours.', weight: 3 },
+  { re: /\b(parcel|package|shipment|delivery)\b.{0,80}\b(on hold|held|customs|unpaid|could not be delivered|reschedule)\b/i, title: 'Parcel or customs problem', detail: 'Fake delivery messages lead to pages that collect card details. Check the tracking number on the courier’s own website.', weight: 2 },
   { re: /\b(processing|registration|activation|clearance|release|delivery|admin(istrative)?) fee\b/i, title: 'Upfront fee requested', detail: 'Paying a fee to receive a prize, job, loan or parcel is the classic advance-fee scam pattern.', weight: 3 },
   { re: /\b(you (have )?won|winner|congratulations|lucky draw|selected (as|for)|giveaway|cash prize)\b/i, title: 'Unexpected prize or selection', detail: 'Unsolicited wins and selections are used to lower your guard.', weight: 2 },
   { re: /\b(urgent(ly)?|immediately|within (24|48) hours|account (will be|has been) (blocked|suspended|restricted|closed)|final (notice|warning))\b/i, title: 'Pressure and deadlines', detail: 'Artificial urgency is used to stop you checking with anyone else.', weight: 2 },
-  { re: /\b(transfer|send|pay)\b.{0,40}\b(to (this|the following|my) (account|number)|account (no|number)|opay|palmpay|moniepoint|kuda)\b/i, title: 'Payment to a personal account', detail: 'Real organisations do not ask you to pay into personal or mobile-money accounts sent in a message.', weight: 3 },
+  { re: /\b(transfer|send|pay)\b.{0,40}\b(to (this|the following|my) (account|number)|account (no|number)|opay|palmpay|moniepoint|kuda|zelle|cash ?app|venmo|western union|moneygram|m-?pesa|momo|upi|pix|bizum)\b/i, title: 'Payment to a personal account', detail: 'Real organisations do not ask you to pay into personal or mobile-money accounts sent in a message.', weight: 3 },
   { re: /\b(gift ?card|itunes card|bitcoin|usdt|crypto(currency)?)\b/i, title: 'Payment in gift cards or crypto', detail: 'Requests for gift cards or crypto are almost always scams; the money cannot be recovered.', weight: 3 },
   { re: /\b(click (the|this) link|verify your (account|identity)|update your (details|account|information)|login to (confirm|avoid))\b/i, title: 'Link to "verify" your account', detail: 'Links asking you to verify or update details are the main way login details are stolen.', weight: 2 },
   { re: /\b(do not (tell|share|inform)|keep (this|it) (secret|confidential)|don'?t tell)\b/i, title: 'Asks for secrecy', detail: 'Being told not to tell anyone is a strong manipulation signal.', weight: 2 },
@@ -80,13 +94,17 @@ export function parseEmail(input: string): { address: string; domain: string; di
 /** Finds the brand a free-text name refers to ("GTBank", "Guaranty Trust", "Kobokash Demo Fintech"). */
 export function matchBrandByName(text: string, brands: KnownBrand[]): KnownBrand | null {
   const sk = skeleton(text);
+  const words = text.split(/[^\p{L}\p{N}]+/u).map(skeleton);
   if (sk.length < 3) return null;
   let best: { b: KnownBrand; len: number } | null = null;
   for (const b of brands) {
     for (const cand of [b.name, ...b.tokens]) {
       const c = skeleton(cand);
       if (c.length < 3) continue;
-      const hit = sk === c || (c.length >= 4 && sk.includes(c)) || (sk.length >= 5 && c.includes(sk));
+      // Short names must stand alone ("Absa", not "Kabsa Grill"); ordinary words must be the whole
+      // claim ("Chase", not the person "Chase Miller").
+      const inside = b.generic ? c.length >= 9 && sk.includes(c) : c.length >= 6 ? sk.includes(c) : words.includes(c);
+      const hit = sk === c || inside || (!b.generic && sk.length >= 5 && c.includes(sk));
       if (hit && (!best || c.length > best.len)) best = { b, len: c.length };
     }
   }
@@ -169,6 +187,10 @@ export async function checkIdentity(input: IdentityInput): Promise<IdentityRepor
 
   if (input.website && !websiteDomain) findings.push({ source: 'claim', severity: 'info', title: 'Website not understood', detail: 'The website could not be read as a domain name, so it was not checked.' });
   if (input.email && !email) findings.push({ source: 'email', severity: 'info', title: 'Email address not understood', detail: 'The email address could not be parsed, so it was not checked.' });
+
+  if (claimText && !claimed && (input.claimedOrganization ?? '').trim()) {
+    findings.push({ source: 'claim', severity: 'info', title: 'Organisation not on ChekueIT’s list', detail: 'ChekueIT does not know this organisation’s official website, so it cannot confirm or rule it out. That is not a warning sign by itself.' });
+  }
 
   // ── Website ───────────────────────────────────────────────────────────
   if (websiteDomain) {
@@ -307,6 +329,7 @@ export async function checkIdentity(input: IdentityInput): Promise<IdentityRepor
         findings.push({ source: 'message', severity: f.weight >= 3 ? 'danger' : 'warning', title: f.title, detail: f.detail });
       }
     }
+    if (notEnglish(message)) findings.push({ source: 'message', severity: 'info', title: 'Message may not be in English', detail: 'The automatic wording check knows mostly English phrases, so it can miss warning signs in this message.' });
     if (!messageWeight) findings.push({ source: 'message', severity: 'info', title: 'No common scam phrases found', detail: 'The message did not match ChekueIT’s list of known pressure and payment-request patterns. That does not make it genuine.' });
     score += Math.min(messageWeight, 8);
   }
@@ -341,7 +364,7 @@ export async function checkIdentity(input: IdentityInput): Promise<IdentityRepor
   const official = claimed ?? (lookalike ? brands.find((b) => b.name === lookalike!.brand) ?? null : null);
   const nextSteps: string[] = [];
   if (classification === 'impersonating' || classification === 'suspicious') {
-    nextSteps.push('Do not send money, codes, PINs, BVN/NIN or documents.');
+    nextSteps.push('Do not send money, codes, PINs, identity numbers or documents.');
     if (official) nextSteps.push(`Contact ${official.name} directly through ${official.domains[0]} or the number printed on your card or official documents.`);
     nextSteps.push('Report it in ChekueIT Community reports so others can be warned once a moderator confirms it.');
   } else if (classification === 'unverified') {

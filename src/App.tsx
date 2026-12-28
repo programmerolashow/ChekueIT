@@ -25,7 +25,7 @@ import { SentryLauncher, SentryPanel } from './components/sentry/SentryPanel';
 import { hasSharedLink, takeSharedText } from './lib/pwa';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { ErrorBoundary } from './components/shell/ErrorBoundary';
-import { showLanguage } from './i18n';
+import { setRegion, showLanguage } from './i18n';
 import { LanguagePrompt } from './components/settings/LanguagePicker';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import { PhoneOverlay } from './components/onboarding/PhoneOverlay';
@@ -99,6 +99,8 @@ export default function App() {
   const [authUser, setAuthUser] = useState<AppUser | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
+  // Set while drawing, so every date below already uses it.
+  setRegion(profile?.country, profile?.timezone);
   const [authError, setAuthError] = useState<string | null>(null);
   /** True once the stored session has been checked, so nobody is sent away mid-restore. */
   const [authResolved, setAuthResolved] = useState(false);
@@ -764,7 +766,7 @@ export default function App() {
         pageContext={activeNav.label}
       />
     </div>
-    {profile && phoneRequired && <PhoneOverlay email={profile.email} onDone={handlePhoneDone} onSignOut={handleSignOut} />}
+    {profile && phoneRequired && <PhoneOverlay email={profile.email} country={profile.country} onDone={handlePhoneDone} onSignOut={handleSignOut} />}
     {profile && !phoneRequired && (onboardingRequired || accountTypeChangeOpen) && (
       <OnboardingOverlay
         profile={profile}

@@ -7,18 +7,24 @@
  *   share it; otherwise they type it. app_users.phone_source records which.
  * - Always stored with the id of the Google account it belongs to.
  */
-import { normalisePhone } from './community/indicators.ts';
+import { isValidPhone, normalisePhone } from './community/indicators.ts';
 import { db } from './db.ts';
 import { getSettings } from './settings.ts';
 
 export const GOOGLE_PHONE_SCOPE = 'https://www.googleapis.com/auth/user.phonenumbers.read';
 
-/** E.164 ("+2348030000000"), or null. Without a country code only Nigerian mobiles are accepted. */
-export function parsePhone(raw: unknown): string | null {
+/**
+ * E.164 ("+2348030000000"), or null. `country` is the person's own country: a
+ * number without a country code is read as a local one from there. Without a
+ * country, only Nigerian mobiles are accepted in local form.
+ */
+export function parsePhone(raw: unknown, country?: string | null): string | null {
   if (typeof raw !== 'string') return null;
   const v = raw.trim().replace(/^00/, '+');
   if (!/^\+?[0-9 ().-]{7,24}$/.test(v)) return null;
+  if (country && country !== 'NG' && !v.startsWith('+')) return isValidPhone(v, country) ? normalisePhone(v, country) : null;
   const e164 = normalisePhone(v);
+  if (v.startsWith('+') && !v.startsWith('+234')) return isValidPhone(v) ? e164 : null;
   if (!e164 || !/^\+[1-9]\d{7,14}$/.test(e164)) return null;
   if (e164.startsWith('+234') && !/^\+234[789][01]\d{8}$/.test(e164)) return null;
   return v.startsWith('+') || e164.startsWith('+234') ? e164 : null;

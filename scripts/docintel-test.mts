@@ -9,7 +9,7 @@ process.env.GEMINI_API_KEY = 'test';
 process.env.VERYFI_CLIENT_ID = 'cid';
 process.env.VERYFI_API_KEY = 'secret-key';
 const { analyzeDocument } = await import('../src/server/documentAnalyzer.ts');
-const { isFinancialDocument, runDocumentIntelligence } = await import('../src/server/docintel/index.ts');
+const { amounts, isFinancialDocument, runDocumentIntelligence } = await import('../src/server/docintel/index.ts');
 const { readVeryfiDocument, veryfiBase } = await import('../src/server/docintel/veryfi.ts');
 const { documentResult } = await import('../src/server/apiResults.ts');
 
@@ -170,5 +170,9 @@ await t('not set up is said plainly; logs hold no document text or key', async (
   assert.equal(r.status, 'unavailable');
   assert.ok(logs.length > 0);
   assert.ok(!/Amina|25000|secret-key/.test(logs.join('\n')));
+});
+await t('amounts written the way other countries write them', () => {
+  for (const [a, n] of [['1,234.56', 1234.56], ['1.234,56', 1234.56], ['1 234,56 €', 1234.56], ["CHF 1'234.50", 1234.5], ['₹1,23,456.00', 123456], ['12,50', 12.5], ['250,000', 250000], ['250.000', 250000], ['1.234.567', 1234567], ['5000', 5000]] as const) assert.ok(amounts(a).includes(n), `${a}: ${amounts(a)}`);
+  assert.ok(!amounts('1,234.56').includes(123456) && !amounts('12,50').includes(1250));
 });
 console.log(`${passed} document intelligence tests passed`);
