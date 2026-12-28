@@ -37,7 +37,7 @@ import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
 import { billing, billingWebhooks } from './billingRoutes.ts';
 import { veryfiWebhooks } from './veryfiRoutes.ts';
-import { preferredLanguage } from '../server/language.ts';
+import { accountContext } from '../server/language.ts';
 import { planLimits, planRow } from '../server/billing/service.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
@@ -410,7 +410,7 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
   const settings = await getSettings();
   const isAdmin = u.emailVerified === true && (await isAdminUser(u.uid).catch(() => false));
   // From the account, not the request, so a message or page cannot change it.
-  const language = await preferredLanguage(u.uid).catch(() => 'en');
+  const { language, country } = await accountContext(u.uid).catch(() => ({ language: 'en', country: null }));
   const seat = await meterSentry(u.uid, isAdmin);
   if (seat.ok === false) return c.json({ error: seat.message, code: 'quota_exceeded', scope: seat.scope, limit: seat.limit, used: seat.used, resetsAtIso: seat.resetsAtIso }, 429);
   let quota: Response | null = null;
@@ -436,6 +436,7 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
   try {
     const turn = await sentryTurn({
       language,
+      country,
       message: message || 'Check this QR code.',
       qrPayload,
       history,

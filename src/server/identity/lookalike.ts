@@ -7,6 +7,7 @@
  * host on the brand's own official domain is never flagged.
  */
 import { domainToUnicode } from 'node:url';
+import { getPublicSuffix } from 'tldts';
 
 export interface KnownBrand {
   name: string;
@@ -81,9 +82,7 @@ const LURE_WORDS = [
   'official', 'app', 'web', 'mobile', 'alert', 'win', 'free', 'loan', 'cash', 'transfer', 'confirm', 'validate', 'center',
 ];
 
-const GOV_EDU_SUFFIX = /^(gov|edu|ac|mil|sch)\./;
-
-const SECOND_LEVEL = new Set(['co', 'com', 'gov', 'edu', 'org', 'net', 'ac', 'sch', 'mil', 'ltd', 'plc', 'nom', 'name', 'mobi', 'info', 'or', 'ne', 'go']);
+const GOV_EDU_SUFFIX = /^(?:(?:gov|govt|go|gob|gouv|gub|edu|ac|mil|sch)\.|(?:gov|edu|mil)$)/;
 
 /** Confusable characters folded to their Latin lookalike (TR39 subset + common digit swaps). */
 const CONFUSABLES: Record<string, string> = {
@@ -127,16 +126,21 @@ export function editDistance(a: string, b: string, max = 3): number {
   return d[a.length][b.length];
 }
 
-/** Splits a hostname into subdomain labels, the registrable label and its public suffix (ccTLD-aware, not a full PSL). */
+/**
+ * Splits a hostname into subdomain labels, the registrable label and its public
+ * suffix, by the public suffix list. Sites on a shared host count as separate
+ * owners: me.github.io belongs to "me", not to GitHub.
+ */
 export function splitHost(host: string): { sub: string[]; label: string; suffix: string; registrable: string } {
-  const labels = host.toLowerCase().replace(/\.$/, '').split('.').filter(Boolean);
+  const h = host.toLowerCase().replace(/\.$/, '');
+  const labels = h.split('.').filter(Boolean);
   if (labels.length < 2) return { sub: [], label: labels[0] ?? '', suffix: '', registrable: labels[0] ?? '' };
-  const tld = labels[labels.length - 1];
-  const sld = labels[labels.length - 2];
-  const suffixLen = tld.length === 2 && SECOND_LEVEL.has(sld) && labels.length >= 3 ? 2 : 1;
-  const suffix = labels.slice(-suffixLen).join('.');
-  const label = labels[labels.length - suffixLen - 1];
-  return { sub: labels.slice(0, labels.length - suffixLen - 1), label, suffix, registrable: `${label}.${suffix}` };
+  let suffix = getPublicSuffix(h, { allowPrivateDomains: true, validateHostname: false });
+  if (!suffix || suffix === h) suffix = getPublicSuffix(h, { validateHostname: false });
+  if (!suffix || suffix === h) suffix = labels[labels.length - 1];
+  const n = suffix.split('.').length;
+  const label = labels[labels.length - n - 1];
+  return { sub: labels.slice(0, labels.length - n - 1), label, suffix, registrable: `${label}.${suffix}` };
 }
 
 export type LookalikeKind = 'homoglyph' | 'typosquat' | 'combosquat' | 'brand_in_subdomain' | 'wrong_suffix';

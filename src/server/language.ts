@@ -10,6 +10,12 @@ export async function preferredLanguage(uid: string): Promise<string> {
   return languageOf(r?.preferred_language).code;
 }
 
+/** The account's language and home country, for Sentry. */
+export async function accountContext(uid: string): Promise<{ language: string; country: string | null }> {
+  const [r] = await db()`SELECT preferred_language, country FROM app_users WHERE id = ${uid}`;
+  return { language: languageOf(r?.preferred_language).code, country: (r?.country as string | null) ?? null };
+}
+
 /** For mail sent to an address: the language of the account that uses it, else English. */
 export async function languageForEmail(userId: string | null, email: string): Promise<string> {
   if (userId) return preferredLanguage(userId);

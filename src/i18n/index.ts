@@ -32,6 +32,8 @@ export function dateLocale(english?: string): string | undefined {
   if (code === 'fr' && country) return `fr-${country}`;
   return languageOf(code).locale;
 }
+/** Outside Nigeria, examples use names and amounts known everywhere. */
+export const abroad = () => country !== null && country !== 'NG';
 /** Date options in the person's chosen time zone, or the device's own. Times are stored in UTC. */
 export const inZone = (options: Intl.DateTimeFormatOptions = {}): Intl.DateTimeFormatOptions => (zone ? { ...options, timeZone: zone } : options);
 /** Locale for plain numbers. Other languages keep the grouping their translations were made with. */

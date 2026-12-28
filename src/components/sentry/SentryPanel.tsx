@@ -3,7 +3,7 @@
  * the Sentry bot button. Docked beside the page on large screens, full screen
  * on phones. Every verdict shown in a card comes from a check that actually ran.
  */
-import { dateLocale, inZone, numberLocale } from '../../i18n';
+import { dateLocale, inZone, numberLocale, abroad } from '../../i18n';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { extractQrFromImageFile } from '../../lib/clientMedia';
 import { draftFromSentry } from '../../lib/reportDraft';
@@ -22,6 +22,11 @@ const STARTERS = [
   'I got an SMS saying I won ₦500,000 and must pay a ₦5,000 fee to claim it.',
   'Is hr.recruitment.kobokash@gmail.com a real recruiter?',
   'How do I spot a fake bank alert?',
+];
+const STARTERS_ABROAD = [
+  'Is this link safe? https://paypa1.com/login',
+  'I got a message saying my parcel is held and I must pay a small fee.',
+  STARTERS[2],
 ];
 
 const TOOL_LABEL: Record<SentryToolResult['tool'], string> = {
@@ -303,7 +308,7 @@ export function SentryPanel({
                 </p>
               </div>
               <div className="mt-5 space-y-2">
-                {STARTERS.map((s) => (
+                {(abroad() ? STARTERS_ABROAD : STARTERS).map((s) => (
                   <button
                     key={s}
                     type="button"
