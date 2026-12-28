@@ -18,7 +18,9 @@ import 'dotenv/config';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { db } from '../src/server/db.ts';
-import { paystack, setBillingProviderForTests, type BillingProvider, type ProviderTransaction } from '../src/server/billing/paystack.ts';
+import { paystack } from '../src/server/billing/paystack.ts';
+import { setBillingProvidersForTests } from '../src/server/billing/providers.ts';
+import type { BillingProvider, ProviderTransaction } from '../src/server/billing/types.ts';
 import {
   addInterval,
   loadSubscription,
@@ -90,6 +92,7 @@ const charged: string[] = [];
 
 const fake: BillingProvider = {
   id: 'paystack',
+  name: 'Paystack',
   configured: () => true,
   mode: () => 'test',
   async initialize({ reference, amountKobo }) {
@@ -132,7 +135,7 @@ const fake: BillingProvider = {
   },
   verifyWebhook: () => true,
 };
-setBillingProviderForTests(fake);
+setBillingProvidersForTests({ paystack: fake });
 
 const tag = crypto.randomBytes(4).toString('hex');
 const personal = `test_billing_${tag}_p`;
@@ -353,7 +356,7 @@ try {
     await assert.rejects(quote(business, 'business_pro', 'monthly'), /suspended/);
   });
 } finally {
-  setBillingProviderForTests(null);
+  setBillingProvidersForTests({});
   await sql`DELETE FROM app_users WHERE id IN (${personal}, ${developer}, ${business})`;
   const left = await sql`SELECT count(*)::int AS n FROM payments WHERE user_id LIKE ${`test_billing_${tag}%`}`;
   console.log(`     cleanup: test accounts removed (${left[0].n} payments left)`);

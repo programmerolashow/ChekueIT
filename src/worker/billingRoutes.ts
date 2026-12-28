@@ -2,8 +2,9 @@
  * Subscription & Billing routes.
  *
  *   /api/billing/*            signed-in users: plans, quote, checkout, cancel, history
- *   /api/billing/paystack/callback   Paystack redirect after payment (verifies server-side)
+ *   /api/billing/{provider}/callback   where Paystack or Flutterwave sends people after paying (verified server-side)
  *   /api/webhooks/paystack    signed Paystack events (charge.success, refunds)
+ *   /api/webhooks/flutterwave Flutterwave events (charge.completed), proven by the secret hash
  *
  * The browser sends only a plan id and an interval. Prices, VAT, credit and
  * access are decided here and in server/billing/service.ts.
@@ -16,7 +17,7 @@ import type { Audience } from '../server/plans.ts';
 import { appUsageFor, sentryUsageFor, teamUsageFor } from '../server/usage.ts';
 import { usedThisPeriod } from '../server/apiPlatform.ts';
 import { hasGlobalDataAccess } from '../server/rbac.ts';
-import { billingProvider } from '../server/billing/paystack.ts';
+import { billingProvider, offeredProviders } from '../server/billing/providers.ts';
 import {
   BillingError,
   INTERVALS,
@@ -50,20 +51,24 @@ function fail(c: { json: (b: unknown, s: number) => Response }, err: unknown): R
 export const billing = new Hono<DataEnv>();
 billing.use('*', optionalAuth);
 
-/* ───────────────────── Paystack redirect (no session needed) ─────────────── */
+/* ───────────────────── Return from paying (no session needed) ─────────────── */
 
-// Paystack sends the person back here with ?reference=. We verify with
-// Paystack before anything changes, then return them to the Billing page.
-billing.get('/paystack/callback', async (c) => {
+// Paystack adds ?reference=, Flutterwave ?tx_ref=, transaction_id and status.
+// None of it is proof: we ask the provider before anything changes, then
+// return the person to the Billing page.
+const CALLBACK = /\/(paystack|flutterwave)\/callback$/;
+billing.get('/:provider{paystack|flutterwave}/callback', async (c) => {
   const origin = publicOrigin(c.req.url);
-  const reference = c.req.query('reference') || c.req.query('trxref') || '';
+  const reference = c.req.query('reference') || c.req.query('trxref') || c.req.query('tx_ref') || '';
   if (!REFERENCE.test(reference)) return c.redirect(`${origin}/#/billing?payment=unknown`, 302);
   let outcome = 'pending';
   try {
-    outcome = await settleByReference(reference, undefined, origin);
+    outcome = await settleByReference(reference, undefined, origin, c.req.query('transaction_id'));
   } catch (err) {
     console.error('[billing] callback verification failed:', err);
   }
+  // Left the payment page without trying: the provider has never heard of it.
+  if (outcome === 'unknown_reference' && c.req.query('status') === 'cancelled') outcome = 'failed';
   const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'failed' || outcome === 'mismatch' ? 'failed' : outcome === 'unknown_reference' ? 'unknown' : 'pending';
   return c.redirect(`${origin}/#/billing?payment=${result}`, 302);
 });
@@ -71,7 +76,7 @@ billing.get('/paystack/callback', async (c) => {
 /* ─────────────────────────────── Signed-in ──────────────────────────────── */
 
 billing.use('*', async (c, next) => {
-  if (c.req.path.endsWith('/paystack/callback')) return next();
+  if (CALLBACK.test(c.req.path)) return next();
   return requireUser(c, next);
 });
 
@@ -113,7 +118,7 @@ billing.get('/overview', async (c) => {
   const pendingPlan = sub?.pendingPlanId ? await loadPlan(sub.pendingPlanId) : null;
   const effective = eff?.id ? await loadPlan(String(eff.id)) : null;
   const showApi = audience !== 'personal';
-  const provider = billingProvider();
+  const offered = offeredProviders(settings);
   return c.json({
     audience,
     currentPlanId: effective?.id ?? null,
@@ -145,8 +150,10 @@ billing.get('/overview', async (c) => {
     vatPercent: settings.vat_percent,
     graceDays: settings.billing_grace_days,
     checkoutOpen: settings.billing_checkout_open,
-    paymentsReady: provider.configured(),
-    testMode: provider.mode() === 'test',
+    paymentsReady: offered.length > 0,
+    testMode: offered.some((p) => p.mode() === 'test'),
+    /** Ways to pay, the default first. */
+    providers: offered.map((p) => ({ id: p.id, name: p.name })),
   });
 });
 
@@ -155,6 +162,9 @@ function readChoice(planId: unknown, interval: unknown): { planId: string; inter
   if (typeof interval !== 'string' || !INTERVALS.includes(interval as Interval)) throw new BillingError('Choose monthly or yearly billing.');
   return { planId, interval: interval as Interval };
 }
+
+/** The chosen way to pay. The service checks that it is on offer. */
+const readProvider = (v: unknown): string | undefined => (typeof v === 'string' && v ? v.slice(0, 20) : undefined);
 
 billing.get('/quote', async (c) => {
   const me = c.get('caller')!;
@@ -178,7 +188,7 @@ billing.post('/checkout', async (c) => {
     const sql = db();
     const [recent] = await sql`SELECT count(*)::int AS n FROM payments WHERE user_id = ${me.uid} AND created_at > now() - interval '1 hour'`;
     if (Number(recent.n) >= 10) throw new BillingError('Too many payment attempts. Please wait a while and try again.', 409, 'too_many_attempts');
-    const result = await startCheckout(me.uid, planId, interval, publicOrigin(c.req.url));
+    const result = await startCheckout(me.uid, planId, interval, publicOrigin(c.req.url), readProvider(body.provider));
     return c.json(result);
   } catch (err) {
     return fail(c, err);
@@ -187,8 +197,9 @@ billing.post('/checkout', async (c) => {
 
 billing.post('/pay-overdue', async (c) => {
   const me = c.get('caller')!;
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   try {
-    return c.json(await payOverdue(me.uid, publicOrigin(c.req.url)));
+    return c.json(await payOverdue(me.uid, publicOrigin(c.req.url), readProvider(body.provider)));
   } catch (err) {
     return fail(c, err);
   }
@@ -258,7 +269,7 @@ billing.get('/invoices/:id', async (c) => {
   const sql = db();
   // Owners see their own invoices; staff with billing access use the admin API.
   const [i] = await sql`
-    SELECT i.*, p.reference, p.channel, p.paid_at, p.status AS payment_status, p.refunded_kobo
+    SELECT i.*, p.reference, p.provider, p.channel, p.paid_at, p.status AS payment_status, p.refunded_kobo
     FROM invoices i JOIN payments p ON p.id = i.payment_id WHERE i.id = ${id} AND i.user_id = ${me.uid}`;
   if (!i) return c.json({ error: 'Invoice not found.' }, 404);
   const settings = await getSettings();
@@ -282,6 +293,7 @@ export function invoiceOut(i: Record<string, unknown>) {
     refundedKobo: Number(i.refunded_kobo ?? 0),
     paymentStatus: String(i.payment_status ?? 'success'),
     reference: String(i.reference ?? ''),
+    provider: billingProvider(i.provider).name,
     channel: (i.channel as string | null) ?? null,
     periodStartIso: iso(i.period_start),
     periodEndIso: iso(i.period_end),
@@ -297,8 +309,7 @@ export const billingWebhooks = new Hono();
 billingWebhooks.post('/paystack', async (c) => {
   const raw = await c.req.text();
   if (raw.length > 200_000) return c.json({ error: 'Too large.' }, 413);
-  const provider = billingProvider();
-  if (!provider.verifyWebhook(raw, c.req.header('x-paystack-signature'))) {
+  if (!billingProvider('paystack').verifyWebhook(raw, c.req.header('x-paystack-signature'))) {
     return c.json({ error: 'Invalid signature.' }, 401);
   }
   let evt: { event?: string; data?: Record<string, unknown> };
@@ -340,6 +351,42 @@ billingWebhooks.post('/paystack', async (c) => {
     // Let Paystack retry: forget the claim so the retry is processed.
     await sql`DELETE FROM billing_events WHERE provider = 'paystack' AND event_key = ${key}`.catch(() => {});
     console.error('[billing] webhook processing failed:', err);
+    return c.json({ error: 'Processing failed.' }, 500);
+  }
+});
+
+billingWebhooks.post('/flutterwave', async (c) => {
+  // The header proves the sender but not the body, so check it before reading.
+  if (!billingProvider('flutterwave').verifyWebhook('', c.req.header('verif-hash'))) {
+    return c.json({ error: 'Invalid signature.' }, 401);
+  }
+  const raw = await c.req.text();
+  if (raw.length > 200_000) return c.json({ error: 'Too large.' }, 413);
+  let evt: { event?: string; data?: Record<string, unknown> | null };
+  try {
+    evt = JSON.parse(raw);
+  } catch {
+    return c.json({ error: 'Invalid JSON.' }, 400);
+  }
+  const type = String(evt?.event ?? 'unknown').slice(0, 60);
+  const d = evt?.data ?? {};
+  const reference = typeof d.tx_ref === 'string' ? d.tx_ref.slice(0, 100) : null;
+  const id = String(d.id ?? '').slice(0, 20);
+  const key = `${type}:${id || reference || ''}:${String(d.status ?? '').slice(0, 40)}`;
+  const sql = db();
+  const claimed = await sql`
+    INSERT INTO billing_events (provider, event_key, event_type, reference) VALUES ('flutterwave', ${key}, ${type}, ${reference})
+    ON CONFLICT DO NOTHING RETURNING 1`;
+  if (!claimed.length) return c.json({ ok: true, duplicate: true });
+  try {
+    // Only names a payment to look up: the amount and result come from Flutterwave's API.
+    const outcome = type === 'charge.completed' && reference ? await settleByReference(reference, undefined, publicOrigin(c.req.url), id) : 'ignored';
+    await sql`UPDATE billing_events SET outcome = ${outcome} WHERE provider = 'flutterwave' AND event_key = ${key}`;
+    return c.json({ ok: true });
+  } catch (err) {
+    // Let Flutterwave retry: forget the claim so the retry is processed.
+    await sql`DELETE FROM billing_events WHERE provider = 'flutterwave' AND event_key = ${key}`.catch(() => {});
+    console.error('[billing] flutterwave webhook failed:', err);
     return c.json({ error: 'Processing failed.' }, 500);
   }
 });

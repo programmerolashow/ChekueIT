@@ -13,6 +13,7 @@ import { assertRequiredConfig, config } from '../server/config.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
 import { db, isDbConfigured } from '../server/db.ts';
 import type { AuthUser } from '../server/neonAuth.ts';
+import { account } from './accountRoutes.ts';
 import { data, isAdminUser, optionalAuth, requireUser } from './dataRoutes.ts';
 import { AiUnavailableError } from '../server/intel/ai.ts';
 import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, type AgreementRequestBody } from './agreementRoutes.ts';
@@ -251,6 +252,7 @@ app.use('/data/security/device', analysisLimit, optionalAuth, maintenanceGate);
 app.route('/data/security', securityData);
 app.route('/data/assistant', assistantData);
 app.route('/data/extension', extensionData);
+app.route('/data', account);
 app.route('/data', data);
 app.use('/community/*', apiLimit);
 app.route('/community', communityPublic);
@@ -264,7 +266,8 @@ app.use('/admin/*', apiLimit, bodyLimit);
 app.route('/admin', admin);
 app.use('/billing/*', apiLimit, bodyLimit);
 app.route('/billing', billing);
-// Paystack webhooks: authenticated by HMAC signature, not by session.
+// Paystack and Flutterwave webhooks: authenticated by signature or secret hash, not by session.
+app.use('/webhooks/flutterwave', apiLimit);
 app.route('/webhooks', billingWebhooks);
 // Veryfi webhook: authenticated by its own HMAC signature.
 app.use('/webhooks/veryfi', apiLimit);

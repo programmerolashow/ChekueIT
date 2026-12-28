@@ -26,7 +26,8 @@ import { notifyUser } from '../notifications.ts';
 import { naira, receiptEmail, renewalDueEmail, renewalFailedEmail, subscriptionEndedEmail } from '../emailTemplates.ts';
 import type { Audience } from '../plans.ts';
 import { decryptSecret, encryptSecret } from '../webhooks.ts';
-import { billingProvider, ProviderError, type ProviderTransaction } from './paystack.ts';
+import { billingProvider, offeredProviders } from './providers.ts';
+import { ProviderError, type BillingProviderId, type ProviderTransaction } from './types.ts';
 
 export type Interval = 'monthly' | 'yearly';
 export const INTERVALS: Interval[] = ['monthly', 'yearly'];
@@ -165,6 +166,8 @@ export interface SubRow {
   suspendedReason: string | null;
   endedAt: Date | null;
   authorizationEnc: string | null;
+  /** Who holds the saved card. */
+  provider: BillingProviderId;
 }
 
 function subRow(r: Record<string, unknown>): SubRow {
@@ -189,6 +192,7 @@ function subRow(r: Record<string, unknown>): SubRow {
     suspendedReason: (r.suspended_reason as string | null) ?? null,
     endedAt: d(r.ended_at),
     authorizationEnc: (r.authorization_enc as string | null) ?? null,
+    provider: r.provider as BillingProviderId,
   };
 }
 
@@ -320,23 +324,26 @@ async function createPaymentAndRedirect(
   uid: string,
   email: string,
   origin: string,
+  providerId: string | undefined,
   p: { purpose: 'new' | 'upgrade' | 'renewal'; plan: PlanRow; interval: Interval; priceKobo: number; creditKobo: number; subtotalKobo: number; vatRate: number; vatKobo: number; totalKobo: number; periodStart?: Date; periodEnd?: Date }
 ): Promise<CheckoutResult> {
-  const provider = billingProvider();
-  if (!provider.configured()) throw new BillingError('Payments are not set up yet. Please try again later.', 503, 'provider_unconfigured');
+  const offered = offeredProviders(await getSettings());
+  if (!offered.length) throw new BillingError('Payments are not set up yet. Please try again later.', 503, 'provider_unconfigured');
+  const provider = providerId ? offered.find((x) => x.id === providerId) : offered[0];
+  if (!provider) throw new BillingError('That way to pay is not available right now. Choose another one.', 409, 'provider_unavailable');
   const sql = db();
   const id = newId('pay');
   const reference = newReference();
   await sql`
-    INSERT INTO payments (id, user_id, reference, purpose, plan_id, billing_interval, price_kobo, credit_kobo, subtotal_kobo, vat_rate, vat_kobo, total_kobo, period_start, period_end)
-    VALUES (${id}, ${uid}, ${reference}, ${p.purpose}, ${p.plan.id}, ${p.interval}, ${p.priceKobo}, ${p.creditKobo}, ${p.subtotalKobo}, ${p.vatRate}, ${p.vatKobo}, ${p.totalKobo},
+    INSERT INTO payments (id, user_id, reference, provider, purpose, plan_id, billing_interval, price_kobo, credit_kobo, subtotal_kobo, vat_rate, vat_kobo, total_kobo, period_start, period_end)
+    VALUES (${id}, ${uid}, ${reference}, ${provider.id}, ${p.purpose}, ${p.plan.id}, ${p.interval}, ${p.priceKobo}, ${p.creditKobo}, ${p.subtotalKobo}, ${p.vatRate}, ${p.vatKobo}, ${p.totalKobo},
             ${p.periodStart?.toISOString() ?? null}, ${p.periodEnd?.toISOString() ?? null})`;
   try {
     const { authorizationUrl } = await provider.initialize({
       email,
       amountKobo: p.totalKobo,
       reference,
-      callbackUrl: `${origin}/api/billing/paystack/callback`,
+      callbackUrl: `${origin}/api/billing/${provider.id}/callback`,
       metadata: { payment_id: id, user_id: uid, plan_id: p.plan.id, interval: p.interval, purpose: p.purpose },
     });
     return { action: 'redirect', authorizationUrl, reference, totalKobo: p.totalKobo };
@@ -348,7 +355,7 @@ async function createPaymentAndRedirect(
   }
 }
 
-export async function startCheckout(uid: string, planId: string, interval: Interval, origin: string): Promise<CheckoutResult> {
+export async function startCheckout(uid: string, planId: string, interval: Interval, origin: string, providerId?: string): Promise<CheckoutResult> {
   const q = await quote(uid, planId, interval);
   const sql = db();
   if (q.kind === 'cancel') {
@@ -360,11 +367,11 @@ export async function startCheckout(uid: string, planId: string, interval: Inter
     return { action: 'scheduled', planId: q.plan.id, interval: q.interval, effectiveIso: q.effectiveIso };
   }
   const account = await loadAccount(uid);
-  return createPaymentAndRedirect(uid, account.email, origin, { purpose: q.kind, ...q });
+  return createPaymentAndRedirect(uid, account.email, origin, providerId, { purpose: q.kind, ...q });
 }
 
 /** Pays an overdue renewal by hand (new card, bank transfer, USSD...). */
-export async function payOverdue(uid: string, origin: string): Promise<CheckoutResult> {
+export async function payOverdue(uid: string, origin: string, providerId?: string): Promise<CheckoutResult> {
   const sub = await loadSubscription(uid);
   if (!sub || sub.status !== 'past_due' || !inForce(sub)) throw new BillingError('There is no overdue payment on your account.', 409, 'no_overdue');
   const plan = await loadPlan(sub.pendingPlanId ?? sub.planId);
@@ -374,7 +381,7 @@ export async function payOverdue(uid: string, origin: string): Promise<CheckoutR
   const price = priceFor(plan, interval);
   const vat = vatOf(price, vat_percent);
   const account = await loadAccount(uid);
-  return createPaymentAndRedirect(uid, account.email, origin, {
+  return createPaymentAndRedirect(uid, account.email, origin, providerId, {
     purpose: 'renewal',
     plan,
     interval,
@@ -421,18 +428,18 @@ export async function undoScheduledChange(uid: string): Promise<SubRow> {
 export type SettleOutcome = 'settled' | 'already_settled' | 'failed' | 'pending' | 'unknown_reference' | 'mismatch';
 
 /**
- * Confirms a payment with Paystack and, the first time it succeeds, applies it
+ * Confirms a payment with the company that took it and, the first time it succeeds, applies it
  * (subscription + invoice) in one transaction. Safe to call any number of
  * times, from the callback, the webhook or the renewal job.
  */
-export async function settleByReference(reference: string, known?: ProviderTransaction, origin?: string): Promise<SettleOutcome> {
+export async function settleByReference(reference: string, known?: ProviderTransaction, origin?: string, transactionId?: string): Promise<SettleOutcome> {
   const sql = db();
   const [pay] = await sql`SELECT * FROM payments WHERE reference = ${reference}`;
   if (!pay) return 'unknown_reference';
   if (pay.status === 'success' || pay.status === 'refunded' || pay.status === 'partially_refunded') return 'already_settled';
 
-  // Always confirm with Paystack: a webhook body or redirect alone is never proof.
-  const tx = known && known.status !== 'success' ? known : await billingProvider().verify(reference);
+  // Always confirm with the provider: a webhook body or redirect alone is never proof.
+  const tx = known && known.status !== 'success' ? known : await billingProvider(pay.provider).verify(reference, transactionId);
   if (!tx) return 'unknown_reference';
   if (tx.status === 'pending') return 'pending';
   if (tx.status !== 'success') {
@@ -472,15 +479,17 @@ export async function settleByReference(reference: string, known?: ProviderTrans
           failure_reason = NULL, period_start = ${periodStart.toISOString()}, period_end = ${periodEnd.toISOString()}, updated_at = ${stamp}
         WHERE id = ${pay.id} AND status IN ('pending', 'abandoned', 'failed')`,
     sql`INSERT INTO subscriptions (id, user_id, plan_id, billing_interval, status, current_period_start, current_period_end,
-          authorization_enc, card_brand, card_last4, card_exp, customer_code)
+          provider, authorization_enc, card_brand, card_last4, card_exp, customer_code)
         SELECT ${newId('sub')}, p.user_id, p.plan_id, p.billing_interval, 'active', ${periodStart.toISOString()}, ${periodEnd.toISOString()},
-          ${authEnc}, ${auth?.brand ?? null}, ${auth?.last4 ?? null}, ${auth?.exp ?? null}, ${tx.customerCode}
+          p.provider, ${authEnc}, ${auth?.brand ?? null}, ${auth?.last4 ?? null}, ${auth?.exp ?? null}, ${tx.customerCode}
         FROM payments p WHERE p.id = ${pay.id} AND p.updated_at = ${stamp}
         ON CONFLICT (user_id) DO UPDATE SET
           plan_id = EXCLUDED.plan_id, billing_interval = EXCLUDED.billing_interval, status = 'active',
           current_period_start = EXCLUDED.current_period_start, current_period_end = EXCLUDED.current_period_end,
           cancel_at_period_end = false, pending_plan_id = NULL, pending_interval = NULL, grace_until = NULL,
           renewal_attempts = 0, renewal_attempt_at = NULL, ended_at = NULL, suspended_reason = NULL,
+          -- The provider goes with the saved card: an older card kept here stays with its own.
+          provider = CASE WHEN EXCLUDED.authorization_enc IS NULL AND subscriptions.authorization_enc IS NOT NULL THEN subscriptions.provider ELSE EXCLUDED.provider END,
           authorization_enc = COALESCE(EXCLUDED.authorization_enc, subscriptions.authorization_enc),
           card_brand = CASE WHEN EXCLUDED.authorization_enc IS NULL THEN subscriptions.card_brand ELSE EXCLUDED.card_brand END,
           card_last4 = CASE WHEN EXCLUDED.authorization_enc IS NULL THEN subscriptions.card_last4 ELSE EXCLUDED.card_last4 END,
@@ -589,7 +598,8 @@ async function renewOne(sub: SubRow, graceDays: number, vatRate: number): Promis
     if (outcome === 'pending') return 'charge_pending';
   }
 
-  if (!sub.authorizationEnc) {
+  const provider = billingProvider(sub.provider);
+  if (!sub.authorizationEnc || !provider.configured()) {
     await markPastDue('no saved card', price + vat);
     return 'past_due_no_card';
   }
@@ -598,16 +608,17 @@ async function renewOne(sub: SubRow, graceDays: number, vatRate: number): Promis
   const reference = newReference();
   const periodEnd = addInterval(periodStart, interval);
   await sql`
-    INSERT INTO payments (id, user_id, reference, purpose, plan_id, billing_interval, price_kobo, credit_kobo, subtotal_kobo, vat_rate, vat_kobo, total_kobo, period_start, period_end, initiated_by)
-    VALUES (${id}, ${sub.userId}, ${reference}, 'renewal', ${plan.id}, ${interval}, ${price}, 0, ${price}, ${vatRate}, ${vat}, ${price + vat},
+    INSERT INTO payments (id, user_id, reference, provider, purpose, plan_id, billing_interval, price_kobo, credit_kobo, subtotal_kobo, vat_rate, vat_kobo, total_kobo, period_start, period_end, initiated_by)
+    VALUES (${id}, ${sub.userId}, ${reference}, ${provider.id}, 'renewal', ${plan.id}, ${interval}, ${price}, 0, ${price}, ${vatRate}, ${vat}, ${price + vat},
             ${periodStart.toISOString()}, ${periodEnd.toISOString()}, 'system')`;
   let tx: ProviderTransaction;
   try {
-    tx = await billingProvider().chargeAuthorization({
+    tx = await provider.chargeAuthorization({
       email: account.email,
       amountKobo: price + vat,
       reference,
       authorizationCode: decryptSecret(sub.authorizationEnc),
+      callbackUrl: `${publicOrigin()}/api/billing/${provider.id}/callback`,
       metadata: { payment_id: id, user_id: sub.userId, plan_id: plan.id, interval, purpose: 'renewal' },
     });
   } catch (err) {
@@ -706,10 +717,28 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
     bump('renewal_notice');
   }
 
-  // 5. Checkouts nobody finished. A late success still settles (abandoned is not final).
+  // 5. Checkouts nobody came back from. Ask the provider once more, in case the
+  // person paid, closed the page and the webhook never arrived.
+  const open = await sql`
+    SELECT reference FROM payments
+    WHERE status = 'pending' AND initiated_by = 'user' AND created_at BETWEEN now() - interval '24 hours' AND now() - interval '2 hours'
+    ORDER BY created_at LIMIT 10`;
+  const unreachable: string[] = [];
+  for (const r of open) {
+    try {
+      const outcome = await settleByReference(String(r.reference));
+      if (outcome === 'settled') bump('settled_late');
+    } catch (err) {
+      unreachable.push(String(r.reference)); // Still pending: the next run asks again.
+      console.error('[billing] late check failed:', err instanceof Error ? err.message : err);
+    }
+  }
+  // A late success still settles (abandoned is not final).
   const stale = await sql`
     UPDATE payments SET status = 'abandoned', updated_at = now()
-    WHERE status = 'pending' AND initiated_by = 'user' AND created_at < now() - interval '2 hours' RETURNING id`;
+    WHERE status = 'pending' AND initiated_by = 'user' AND created_at < now() - interval '2 hours'
+      AND (created_at < now() - interval '24 hours' OR reference = ANY(${open.map((r) => String(r.reference)).filter((x) => !unreachable.includes(x))}::text[]))
+    RETURNING id`;
   if (stale.length) counts.abandoned = stale.length;
   return counts;
 }
@@ -743,6 +772,7 @@ export function paymentOut(r: Record<string, unknown>) {
   return {
     id: String(r.id),
     reference: String(r.reference),
+    provider: String(r.provider),
     purpose: String(r.purpose),
     planId: String(r.plan_id),
     planName: r.plan_name ? String(r.plan_name) : String(r.plan_id),

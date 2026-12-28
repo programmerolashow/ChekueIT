@@ -282,7 +282,7 @@ function Tap({ x, y, show }: { x: number; y: number; show: boolean }) {
 
 /* ------------------------------------------------------------------ Screens */
 
-const SCAM_LINK = 'https://nairagift-promo.example/claim';
+const SCAM_LINK = 'https://megagift-promo.example/claim';
 
 function MessagesScreen({ step, sub }: { step: number; sub: number }) {
   const arrived = step > 0 || sub >= 1;
@@ -292,9 +292,9 @@ function MessagesScreen({ step, sub }: { step: number; sub: number }) {
     <div className="absolute inset-0 flex flex-col bg-sunken">
       <div className="h-[60px] px-3 flex items-center gap-2.5 bg-surface border-b border-line">
         <ArrowLeft className="size-5 text-ink" />
-        <span className="size-9 rounded-full bg-brand-soft text-brand-soft-ink inline-flex items-center justify-center text-[12px] font-semibold">+234</span>
+        <span className="size-9 rounded-full bg-brand-soft text-brand-soft-ink inline-flex items-center justify-center text-[12px] font-semibold">+44</span>
         <div className="min-w-0">
-          <div className="text-[15px] font-semibold text-ink leading-tight">+234 813 ••• 4417</div>
+          <div className="text-[15px] font-semibold text-ink leading-tight">+44 7700 ••• 417</div>
           <div className="text-[12px] text-ink-faint">Text message</div>
         </div>
       </div>
@@ -316,13 +316,13 @@ function MessagesScreen({ step, sub }: { step: number; sub: number }) {
             animate={{ opacity: 1, y: 0 }}
             className={cx('relative self-start max-w-[86%] rounded-[18px] rounded-bl-md bg-surface border px-3.5 py-2.5 text-[14px] leading-relaxed text-ink', menu ? 'border-brand z-20' : 'border-line')}
           >
-            🎉 Congratulations! Your number won <b>₦50,000</b> in the NairaGift anniversary promo. Claim before midnight:{' '}
+            🎉 Congratulations! Your number won <b>$500</b> in the MegaGift anniversary promo. Claim before midnight:{' '}
             <span className={cx('underline break-all', menu ? 'bg-brand/15 text-brand' : 'text-brand')}>{SCAM_LINK}</span>
             <div className="mt-2 rounded-xl bg-sunken border border-line p-2.5 flex items-center gap-2.5">
-              <span className="size-9 rounded-lg bg-risk-elevated-soft text-risk-elevated-ink inline-flex items-center justify-center text-[15px]">₦</span>
+              <span className="size-9 rounded-lg bg-risk-elevated-soft text-risk-elevated-ink inline-flex items-center justify-center text-[15px]">$</span>
               <div className="min-w-0">
-                <div className="text-[12px] font-semibold text-ink truncate">NAIRAGIFT ANNIVERSARY</div>
-                <div className="text-[11px] text-ink-faint truncate">Claim your ₦50,000 now</div>
+                <div className="text-[12px] font-semibold text-ink truncate">MEGAGIFT ANNIVERSARY</div>
+                <div className="text-[11px] text-ink-faint truncate">Claim your $500 now</div>
               </div>
             </div>
             <div className="text-[10px] text-ink-faint text-right mt-1">10:07</div>
@@ -548,7 +548,7 @@ function ResultScreen() {
       <div className="px-3.5 pt-3">
         <div className="rounded-2xl border border-line bg-surface p-4">
           {reveal(0, <div className="font-mono text-[11px] text-ink-faint">CHK-20261206-7A2F9C · URL · 10:08 AM</div>)}
-          {reveal(1, <div className="mt-1.5 text-[19px] font-semibold text-ink break-all leading-snug">nairagift-promo.example</div>)}
+          {reveal(1, <div className="mt-1.5 text-[19px] font-semibold text-ink break-all leading-snug">megagift-promo.example</div>)}
           {reveal(
             2,
             <p className="mt-1.5 text-[13px] text-ink-muted leading-snug">Reported as a phishing site. The website was registered 2 days ago and asks for card details.</p>

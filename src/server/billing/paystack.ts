@@ -9,38 +9,9 @@
  *   transaction with Paystack before it changes a subscription.
  */
 import crypto from 'node:crypto';
+import { ProviderError, type BillingProvider, type ProviderTransaction } from './types.ts';
 
 const BASE = 'https://api.paystack.co';
-
-export interface ProviderTransaction {
-  reference: string;
-  status: 'success' | 'failed' | 'abandoned' | 'pending' | 'reversed';
-  amountKobo: number;
-  currency: string;
-  channel: string | null;
-  gatewayResponse: string | null;
-  paidAtIso: string | null;
-  customerCode: string | null;
-  /** Present when the payment left a card that can be charged again. */
-  authorization: { code: string; reusable: boolean; brand: string | null; last4: string | null; exp: string | null } | null;
-}
-
-export interface BillingProvider {
-  readonly id: 'paystack';
-  configured(): boolean;
-  mode(): 'test' | 'live' | 'unset';
-  initialize(input: { email: string; amountKobo: number; reference: string; callbackUrl: string; metadata: Record<string, unknown> }): Promise<{ authorizationUrl: string }>;
-  verify(reference: string): Promise<ProviderTransaction | null>;
-  chargeAuthorization(input: { email: string; amountKobo: number; reference: string; authorizationCode: string; metadata: Record<string, unknown> }): Promise<ProviderTransaction>;
-  refund(input: { reference: string; amountKobo?: number }): Promise<{ status: string }>;
-  verifyWebhook(rawBody: string, signature: string | undefined): boolean;
-}
-
-export class ProviderError extends Error {
-  constructor(message: string, readonly status: number | null = null) {
-    super(message);
-  }
-}
 
 function secretKey(): string | undefined {
   const k = (process.env.PAYSTACK_SECRET_KEY || process.env.PAYSTACK_TEST_SECRET_KEY || '').trim();
@@ -110,6 +81,7 @@ function txOut(d: PaystackTx): ProviderTransaction {
 
 export const paystack: BillingProvider = {
   id: 'paystack',
+  name: 'Paystack',
 
   configured: () => Boolean(secretKey()),
 
@@ -182,15 +154,3 @@ export const paystack: BillingProvider = {
     return given.length === expected.length && crypto.timingSafeEqual(given, expected);
   },
 };
-
-let override: BillingProvider | null = null;
-
-/** The active provider. Flutterwave or Stripe would be added here behind the same interface. */
-export function billingProvider(): BillingProvider {
-  return override ?? paystack;
-}
-
-/** Tests only (scripts/billing-test.mts): swap in a fake provider. */
-export function setBillingProviderForTests(p: BillingProvider | null): void {
-  override = p;
-}

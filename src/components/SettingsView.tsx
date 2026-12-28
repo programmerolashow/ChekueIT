@@ -14,6 +14,7 @@ import {
   type UserProfileDoc,
 } from '../lib/storageService';
 import type { UserRole } from '../types/security';
+import { YourDataCard } from './settings/YourDataCard';
 import { RegionCard } from './settings/RegionCard';
 import { LanguageCard } from './settings/LanguagePicker';
 import { ExperienceCard } from './settings/ExperienceCard';
@@ -273,6 +274,8 @@ export function SettingsView({
         onCancel={() => setToDelete(null)}
         onConfirm={() => void handleSaveSettings(true)}
       />
+
+      {profile && <YourDataCard profile={profile} />}
 
       {/* Audit trail */}
       <Card padded={false} className="overflow-hidden">

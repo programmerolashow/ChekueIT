@@ -90,7 +90,7 @@ so totals must be split by currency in the same release.
 1. Keep Paystack for naira and add dollars through it first. It is the smallest step and uses the integration we have.
 2. For pounds, euros and the rest, use a provider that sells on our behalf and handles foreign tax. Ask **Paddle** first (more
    currencies confirmed), with **Polar** second (Nigerian payout confirmed).
-3. Do not add Flutterwave now: it repeats what Paystack does and leaves foreign tax with us.
+3. Flutterwave was added on 28 December 2026 as a second way to pay in naira, by the owner's decision. It does not settle foreign tax: that stays with us.
 
 Still to confirm in writing: Paddle's payout to Nigeria, and whether Paystack can charge a saved card in dollars for renewals.
 Paystack's developer pages could not be read.

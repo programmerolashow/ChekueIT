@@ -56,7 +56,7 @@ export async function user(name: string): Promise<User> {
 }
 
 const ctx = { waitUntil: () => undefined, passThroughOnException: () => undefined, props: {} };
-export async function fetchRaw(u: User | null, method: string, path: string, body?: unknown): Promise<Response> {
+export async function fetchRaw(u: User | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return (worker.fetch as unknown as (r: Request, e: unknown, c: unknown) => Promise<Response>)(
     new Request(`http://localhost${path}`, {
       method,
@@ -64,6 +64,7 @@ export async function fetchRaw(u: User | null, method: string, path: string, bod
         'content-type': 'application/json',
         ...(u ? { authorization: `Bearer ${u.token}` } : {}),
         ...(u?.session ? { 'x-admin-session': u.session } : {}),
+        ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     }), {}, ctx);

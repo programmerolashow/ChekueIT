@@ -6,6 +6,7 @@ import type {
   UserRole,
   VerificationType,
 } from '../types/security';
+import { downloadBlob } from './orgApi';
 import { getAuthToken, getGoogleAccessToken, type AppUser } from './auth';
 import type { AdminRole } from './adminApi';
 
@@ -178,6 +179,26 @@ export async function saveLanguage(preferredLanguage: string): Promise<void> {
 /** Saves the country or time zone. null = follow the device's zone. */
 export async function saveRegion(change: { country?: string; timezone?: string | null }): Promise<{ country: string | null; timezone: string | null }> {
   return api('/me/preferences', { method: 'PATCH', body: change });
+}
+
+/** Saves the person's data as one JSON file. A download cut short is refused, never saved as if complete. */
+export async function downloadMyData(): Promise<void> {
+  const token = await getAuthToken();
+  if (!token) throw new Error('Your session has expired. Please sign in again.');
+  const res = await fetch('/api/data/me/export', { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error || 'The download could not be prepared. Please try again.');
+  const text = await res.text();
+  try {
+    JSON.parse(text);
+  } catch {
+    throw new Error('The download was cut short. Please try again.');
+  }
+  downloadBlob(new Blob([text], { type: 'application/json' }), `chekueit-data-${new Date().toISOString().slice(0, 10)}.json`);
+}
+
+/** Deletes the account for good. `email` is what the person typed to confirm. */
+export async function deleteMyAccount(email: string): Promise<void> {
+  await api('/me/delete', { method: 'POST', body: { email } });
 }
 
 export async function countReportsOlderThan(days: number): Promise<number> {

@@ -12,7 +12,9 @@
  */
 import { span } from '../lib/planText';
 import { motion, useReducedMotion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { currentLanguage, subscribeLanguage } from '../i18n';
+import { setPageMeta } from '../lib/pageMeta';
 import { signInWithGoogle } from '../lib/auth';
 import { exampleMeta, exampleUrlVerification } from '../shared/openapi';
 import { LanguageMenu } from '../components/settings/LanguagePicker';
@@ -1145,7 +1147,7 @@ function MeetSentry({ signIn }: { signIn: SignIn }) {
             <div className="relative px-5 pb-5 pt-6 space-y-4">
               <div className="flex justify-end">
                 <div className="max-w-[85%] rounded-[20px] rounded-ee-md bg-brand text-brand-ink px-4 py-2.5 text-[13.5px] leading-relaxed">
-                  Is this link safe? <span className="font-mono break-all">gtbank-verify.com/login</span>
+                  Is this link safe? <span className="font-mono break-all">hsbc-verify.com/login</span>
                 </div>
               </div>
               <div className="flex gap-2.5 items-start">
@@ -1156,7 +1158,7 @@ function MeetSentry({ signIn }: { signIn: SignIn }) {
                       <span className="font-medium">Link check</span>
                       <span>Risk 48/100</span>
                     </div>
-                    <div className="mt-1 font-mono text-[12px] text-ink truncate">https://gtbank-verify.com/login</div>
+                    <div className="mt-1 font-mono text-[12px] text-ink truncate">https://hsbc-verify.com/login</div>
                     <div className="mt-2.5">
                       <Chip tone="elevated">
                         <AlertTriangle className="size-3.5" weight="bold" /> Suspicious destination
@@ -1165,7 +1167,7 @@ function MeetSentry({ signIn }: { signIn: SignIn }) {
                     <ul className="mt-3 space-y-1.5 text-[12.5px] leading-relaxed text-ink-muted">
                       <li className="flex gap-2">
                         <span className={cx('mt-1.5 size-1.5 rounded-full shrink-0', BAND_STYLE.high.mark)} />
-                        Looks like GTBank, but adds “-verify” to the name. GTBank’s official site is gtbank.com.
+                        Looks like HSBC, but adds “-verify” to the name. HSBC’s official site is hsbc.com.
                       </li>
                       <li className="flex gap-2">
                         <span className={cx('mt-1.5 size-1.5 rounded-full shrink-0', BAND_STYLE.elevated.mark)} />
@@ -1174,7 +1176,7 @@ function MeetSentry({ signIn }: { signIn: SignIn }) {
                     </ul>
                   </div>
                   <p className="text-[13.5px] leading-relaxed text-ink">
-                    This link imitates GTBank, so don’t sign in or enter any details. Open your banking app or type <span className="font-mono">gtbank.com</span>{' '}
+                    This link imitates HSBC, so don’t sign in or enter any details. Open your banking app or type <span className="font-mono">hsbc.com</span>{' '}
                     yourself instead.
                   </p>
                 </div>
@@ -1192,7 +1194,7 @@ function MeetSentry({ signIn }: { signIn: SignIn }) {
 const CAPABILITIES: Array<{ Icon: IconComponent; title: string; body: string; isNew?: boolean }> = [
   { Icon: MessageSquarePlus, title: 'Sentry, your AI assistant', body: 'Paste anything you’re unsure about and ask in your own words. Sentry runs the right check and explains the result.', isNew: true },
   { Icon: Globe, title: 'Links and websites', body: 'See where a link really goes, how old the website is, and whether it has been reported for scams or stealing details.' },
-  { Icon: QrCode, title: 'QR codes', body: 'Scan with your camera, or upload a photo or PDF. See what’s inside first, including NQR payment details and Wi-Fi codes.' },
+  { Icon: QrCode, title: 'QR codes', body: 'Scan with your camera, or upload a photo or PDF. See what’s inside first, including payment details and Wi-Fi codes.' },
   { Icon: FileCheck2, title: 'Documents', body: 'Certificates, IDs, letters, receipts and invoices are examined for signs of editing and details that don’t add up.' },
   { Icon: ShieldAlert, title: 'Identity and impersonation', body: 'Is that email, website or “bank officer” really who they say? ChekueIT compares them with official domains and spots look-alikes.', isNew: true },
   { Icon: Wifi, title: 'Wi-Fi and device safety', body: 'Answer a few questions about a Wi-Fi network, your device, DNS, app privacy or Bluetooth. See the warning signs, a clear risk level and what to change.', isNew: true },
@@ -1332,7 +1334,7 @@ function Pricing({ signIn }: { signIn: SignIn }) {
           title="Start free. Upgrade when you need more."
           intro={
             <>
-              Prices in Naira{data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Pay yearly and save 10%. Cancel any time and keep your
+              Prices in Nigerian naira (₦){data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Pay yearly and save 10%. Cancel any time and keep your
               plan until the end of the period.
             </>
           }
@@ -1537,7 +1539,7 @@ function Trust() {
     { title: 'We tell you what we couldn’t check', body: 'If part of a check couldn’t be completed, the result says so. A missing check is never shown as safe.' },
     { title: 'Results can’t be faked', body: 'Reports are signed by ChekueIT, and only signed reports can be shared under our name.' },
     { title: 'Private networks stay private', body: 'ChekueIT refuses links that point into private or internal networks instead of opening them.' },
-    { title: 'Card details stay with Paystack', body: 'Subscriptions are paid on Paystack’s secure page. ChekueIT never sees your card number.' },
+    { title: 'Card details stay with the payment company', body: 'You pay for a plan on Paystack’s or Flutterwave’s secure page. ChekueIT never sees your card number.' },
   ];
   return (
     <section className="py-16 sm:py-28">
@@ -1625,6 +1627,10 @@ function Team() {
 function Faq() {
   const items: Array<[string, string]> = [
     ['Do I need to be technical to use ChekueIT?', 'No. Paste a link, scan a QR code or upload a document, and you’ll get a result in plain language with a suggested next step.'],
+    [
+      'Can I use ChekueIT outside Nigeria?',
+      'Yes. You can check links, QR codes, messages and documents from any country. ChekueIT knows some countries’ organisations better than others, and it tells you when it couldn’t confirm something. Paid plans are priced in Nigerian naira for now.',
+    ],
     ['Is it free?', 'Yes. Every account starts on a free plan with a monthly number of checks. Paid plans add more.'],
     [
       'Does a good result mean it’s definitely safe?',
@@ -1767,9 +1773,14 @@ function Footer() {
 
 export default function Landing() {
   const signIn = useSignIn();
+  const language = useSyncExternalStore(subscribeLanguage, currentLanguage);
   useEffect(() => {
-    document.title = 'ChekueIT — Check links, QR codes and documents before you trust them';
-  }, []);
+    setPageMeta({
+      title: 'ChekueIT — Check links, QR codes and documents before you trust them',
+      description: 'Check suspicious links, messages, QR codes, documents, senders and Wi-Fi networks from any country before you click, pay or sign. ChekueIT explains the risk in plain language.',
+      path: '/',
+    });
+  }, [language]);
   return (
     <div className="min-h-dvh bg-canvas text-ink">
       <a

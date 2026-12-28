@@ -32,6 +32,8 @@ export interface PlatformSettings {
   billing_grace_days: number;
   /** Lets people start new paid subscriptions. Off = existing ones still renew. */
   billing_checkout_open: boolean;
+  /** Offer Flutterwave next to Paystack at checkout. Existing Flutterwave plans renew either way. */
+  flutterwave_enabled: boolean;
   /** Google sign-ins after this time need a phone number (ISO date and time). Empty = never. */
   phone_required_since: string;
   /** Ask Google for the phone number at sign-in. Needs our own Google app with that permission approved. */
@@ -58,6 +60,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   vat_percent: 7.5,
   billing_grace_days: 3,
   billing_checkout_open: true,
+  flutterwave_enabled: true,
   phone_required_since: '',
   google_phone_enabled: false,
   org_application_wait_days: 0,
@@ -112,6 +115,11 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
   billing_checkout_open: {
     label: 'Accept new subscriptions',
     description: 'When off, nobody can start or upgrade a paid plan. Existing subscriptions keep renewing.',
+    sensitive: true,
+  },
+  flutterwave_enabled: {
+    label: 'Offer Flutterwave at checkout',
+    description: 'People can choose Paystack or Flutterwave when they pay. When off, only Paystack is offered; plans already paid with Flutterwave keep renewing.',
     sensitive: true,
   },
   phone_required_since: {
@@ -229,6 +237,7 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
     case 'google_phone_enabled':
     case 'document_intelligence_enabled':
     case 'billing_checkout_open':
+    case 'flutterwave_enabled':
       return typeof value === 'boolean' ? { ok: true, value } : { ok: false, error: 'Must be true or false.' };
     default:
       return { ok: false, error: 'Unknown setting.' };

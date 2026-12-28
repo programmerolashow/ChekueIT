@@ -1,6 +1,6 @@
 # ChekueIT: Verify Before You Trust
 
-ChekueIT is a digital-safety and verification platform built for Nigeria, Africa, and the entire nations in general. It helps people and organisations check links, QR codes, documents, receipts, senders and agreements **before** they trust them, and it explains every result in plain language.
+ChekueIT is a digital-safety and verification platform for people and organisations in any country. It started in Nigeria, which is still its home market. It helps people and organisations check links, QR codes, documents, receipts, senders and agreements **before** they trust them, and it explains every result in plain language.
 
 - **Live app:** https://chekueit.olanrewajuillias.workers.dev
 - **Developer portal and API reference:** served by the same app (Developers → API portal)
@@ -189,7 +189,7 @@ A public page for every verified organisation. If the owner turns it on, anyone 
 
 ### Plans and billing (`#/billing`)
 
-Plans per account type in Naira (yearly billing 10% off, VAT added), Paystack checkout, renewals and invoices. Checks, Sentry messages and API requests are metered on the server against the plan's limits. All numbers and rules: `docs/plans-and-limits.md`.
+Plans per account type in Naira (yearly billing 10% off, VAT added), Paystack or Flutterwave checkout, renewals and invoices. Checks, Sentry messages and API requests are metered on the server against the plan's limits. All numbers and rules: `docs/plans-and-limits.md`.
 
 ### Languages
 
@@ -260,7 +260,7 @@ Browser ──▶ Neon Auth (Better Auth, Google sign-in) ── JWT ──▶ /
 | Sign-in | Neon Auth (Managed Better Auth, Google) |
 | Files | Cloudflare R2, private bucket `chekueit-evidence` (`EVIDENCE_BUCKET`) |
 | AI | Google Gemini through a shared layer that reports quota errors as "AI unavailable" |
-| Payments | Paystack |
+| Payments | Paystack and Flutterwave |
 | Email | Resend |
 | Rate limiting | Cloudflare rate-limit bindings (`ANALYSIS_LIMITER`, `API_LIMITER`) |
 
@@ -328,6 +328,8 @@ Secrets are environment variables (`.env` locally, `wrangler secret put` in prod
 | `GOOGLE_SAFE_BROWSING_API_KEY` | optional | Google Safe Browsing adapter |
 | `VIRUSTOTAL_API_KEY` | optional | VirusTotal adapter |
 | `PAYSTACK_SECRET_KEY` / `PAYSTACK_TEST_SECRET_KEY` | for billing | Paystack checkout and signed webhooks |
+| `FLUTTERWAVE_SECRET_KEY` | for billing | Flutterwave (v3) checkout, card renewals and refunds. Test keys are ignored once Paystack has a live key |
+| `FLUTTERWAVE_SECRET_HASH` | with Flutterwave | The secret hash set in Flutterwave's dashboard under Webhooks. Webhook address: `/api/webhooks/flutterwave`. Without it webhooks are refused and payments are confirmed on return or by the scheduled check |
 
 ---
 

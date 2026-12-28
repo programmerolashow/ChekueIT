@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /api/public-plans
+Disallow: /api/
+
+Sitemap: https://chekueit.olanrewajuillias.workers.dev/sitemap.xml

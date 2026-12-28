@@ -73,7 +73,7 @@ export function PricingPage() {
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
       <h1 className="text-[28px] font-semibold text-ink">Pricing and limits</h1>
       <p className="text-[15px] text-ink-muted mt-2 max-w-2xl leading-7">
-        Prices are in Naira{data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Sandbox and live requests are counted separately, and both reset
+        Prices are in Nigerian naira (₦){data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Sandbox and live requests are counted separately, and both reset
         each month.
       </p>
       <div className="mt-6 flex flex-col sm:flex-row sm:justify-between gap-3">

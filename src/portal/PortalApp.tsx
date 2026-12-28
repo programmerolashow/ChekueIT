@@ -5,7 +5,9 @@
  */
 import { LanguageMenu } from '../components/settings/LanguagePicker';
 import type { ReactNode } from 'react';
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { currentLanguage, subscribeLanguage } from '../i18n';
+import { setPageMeta } from '../lib/pageMeta';
 import { cx } from '../components/ui/primitives';
 import { ChevronDown } from '../components/ui/icons';
 import { ApiReference } from './ApiReference';
@@ -19,13 +21,13 @@ import { StatusPage } from './StatusPage';
 import { SupportPage } from './SupportPage';
 
 /** Standalone pages (everything that is not a documentation article). */
-const PAGES: Record<string, { title: string; render: () => ReactNode }> = {
-  '/status': { title: 'Status', render: () => <StatusPage /> },
-  '/developers/pricing': { title: 'Pricing and limits', render: () => <PricingPage /> },
-  '/developers/support': { title: 'Support', render: () => <SupportPage /> },
-  '/issuers': { title: 'Check a certificate', render: () => <IssuerSearchPage /> },
-  '/terms': { title: 'Terms of service', render: () => <TermsPage /> },
-  '/privacy': { title: 'Privacy policy', render: () => <PrivacyPage /> },
+const PAGES: Record<string, { title: string; description: string; render: () => ReactNode }> = {
+  '/status': { title: 'Status', description: 'Live status of the ChekueIT website, checks and API.', render: () => <StatusPage /> },
+  '/developers/pricing': { title: 'Pricing and limits', description: 'ChekueIT API plans, prices and request limits.', render: () => <PricingPage /> },
+  '/developers/support': { title: 'Support', description: 'Get help with ChekueIT, its API or your account.', render: () => <SupportPage /> },
+  '/issuers': { title: 'Check a certificate', description: 'Check whether a certificate, receipt or letter was really issued by an organisation verified on ChekueIT.', render: () => <IssuerSearchPage /> },
+  '/terms': { title: 'Terms of service', description: 'The rules for using ChekueIT, its website, browser extension and API.', render: () => <TermsPage /> },
+  '/privacy': { title: 'Privacy policy', description: 'What ChekueIT collects, why, who it is shared with and the choices you have.', render: () => <PrivacyPage /> },
 };
 
 const SECTIONS: Array<{ title: string; slugs: string[] }> = [
@@ -151,15 +153,23 @@ function decodeURIComponentSafe(s: string): string {
 
 export default function PortalApp() {
   const path = usePathname().replace(/(.)\/$/, '$1');
+  const language = useSyncExternalStore(subscribeLanguage, currentLanguage);
   const issuerId = path.startsWith('/issuers/') ? decodeURIComponentSafe(path.slice('/issuers/'.length)) : null;
   const docSlug = path.startsWith('/developers/docs') ? path.replace(/^\/developers\/docs\/?/, '').replace(/\/$/, '') || 'quickstart' : null;
 
   useEffect(() => {
     if (issuerId) return; // the issuer page sets its own title
-    const title =
-      PAGES[path] ? PAGES[path].title : docSlug ? (DOC_PAGES[docSlug]?.title ?? 'Not found') : 'Developers';
-    document.title = `${title} · ChekueIT`;
-  }, [path, docSlug, issuerId]);
+    const page = PAGES[path];
+    const doc = docSlug ? DOC_PAGES[docSlug] : undefined;
+    const known = page ?? doc ?? (path === '/developers' ? { title: 'Developers' } : null);
+    setPageMeta({
+      title: known?.title ?? 'Not found',
+      suffix: true,
+      description: page?.description ?? 'Documentation for the ChekueIT API: check links, QR codes and documents from your own product.',
+      path: path === '/developers/docs' ? '/developers/docs/quickstart' : path,
+      index: known !== null,
+    });
+  }, [path, docSlug, issuerId, language]);
 
   let body: ReactNode;
   if (PAGES[path]) body = PAGES[path].render();
