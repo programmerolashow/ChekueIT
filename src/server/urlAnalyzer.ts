@@ -407,6 +407,7 @@ async function evaluateContextAndPhishingWithAi(params: {
   sensitiveInputSignals: string[];
   domainAgeDays: number | null;
   threatIntelSummary: string;
+  quick?: boolean;
 }): Promise<{
   contextMismatch?: ContextMismatchResult;
   aiPhishingScoreAdjustment: number;
@@ -473,7 +474,8 @@ Telemetry:
       thinking: ThinkingLevel.LOW,
       // Extra context for a link, so it never holds the result up for long.
       timeoutMs: 20_000,
-      hedgeMs: 6_000,
+      hedgeMs: params.quick ? 3_000 : 6_000,
+      quick: params.quick,
       systemInstruction:
         'You are a cybersecurity threat analyst for ChekueIT. Return strict JSON. Be evidence-based, conservative, and avoid claiming authenticity without authoritative proof.',
       schema: {
@@ -560,6 +562,8 @@ export async function analyzeUrl(params: {
   minProvidersForSafe?: number;
   /** Platform setting `providers_disabled`. */
   disabledProviders?: readonly string[];
+  /** Chat: use the quickest AI model for the extra context. The other checks are the same. */
+  quick?: boolean;
 }): Promise<UrlAnalysisReport> {
   const referenceId = generateReferenceId();
   const timestamp = new Date().toISOString();
@@ -1025,6 +1029,7 @@ export async function analyzeUrl(params: {
         sensitiveInputSignals: httpResult.sensitiveInputSignals,
         domainAgeDays: rdapInfo.domainAgeDays,
         threatIntelSummary: intelSummary,
+        quick: params.quick,
       });
 
   if (aiEval.contextMismatch) {

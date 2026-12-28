@@ -442,7 +442,7 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
       tools: {
         checkLink: (target) =>
           metered(qrPayload && target === qrPayload ? 'qr' : 'url', async () =>
-            signReport(await analyzeUrl({ rawInput: target.slice(0, 4096), minProvidersForSafe: settings.intel_min_providers_for_safe, disabledProviders: settings.providers_disabled }))),
+            signReport(await analyzeUrl({ rawInput: target.slice(0, 4096), quick: true, minProvidersForSafe: settings.intel_min_providers_for_safe, disabledProviders: settings.providers_disabled }))),
         // Reads saved results only, so it is not metered.
         ...(persist ? { mySecurity: () => savedSecurityFor(u!.uid) } : {}),
         checkIdentity: (input) =>
