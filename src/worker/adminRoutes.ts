@@ -24,6 +24,8 @@ import { CORROBORATION_THRESHOLD, redactPII } from '../server/community/indicato
 import { ProfileValidationError, validateDefinition } from '../server/issuer/profile.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
+import { DELETED_LIKE } from '../server/accountData.ts';
+import { languageOf } from '../shared/languages.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { ADMIN_ROLES, hasPermission, isAdminRole, permissionsFor, type Permission } from '../server/rbac.ts';
 import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, validateSetting } from '../server/settings.ts';
@@ -321,7 +323,7 @@ admin.get('/overview', can('analytics.read'), async (c) => {
                count(*) FILTER (WHERE status = 'suspended')::int AS suspended,
                count(*) FILTER (WHERE created_at > now() - interval '7 days')::int AS new_7d,
                count(*) FILTER (WHERE last_seen_at > now() - interval '30 days')::int AS active_30d
-        FROM app_users`,
+        FROM app_users WHERE email NOT LIKE ${DELETED_LIKE}`,
     sql`SELECT verification_status AS key, count(*)::int AS n FROM organizations GROUP BY 1`,
     sql`SELECT org_type AS key, count(*)::int AS n FROM organizations GROUP BY 1`,
     sql`SELECT type AS key, count(*)::int AS n FROM verifications GROUP BY 1`,
@@ -348,6 +350,51 @@ admin.get('/overview', can('analytics.read'), async (c) => {
     admins: toMap(admins),
     providers: getProviderHealthStatus().map((p) => ({ id: p.id, name: p.name, configured: p.configured })),
     generatedAt: new Date().toISOString(),
+  });
+});
+
+// ─── Countries ─────────────────────────────────────────────────────────
+
+/** Where people are and what they use, by country. Money is never added up across currencies. */
+admin.get('/regions', can('analytics.read'), async (c) => {
+  const sql = db();
+  const money = permissionsFor(c.get('caller')!.adminRole).includes('billing.read');
+  const [people, checks, scams, languages, payments, renewals] = await Promise.all([
+    sql`SELECT country, count(*)::int AS users, count(*) FILTER (WHERE last_seen_at > now() - interval '30 days')::int AS active
+        FROM app_users WHERE email NOT LIKE ${DELETED_LIKE} GROUP BY 1`,
+    sql`SELECT u.country, count(*)::int AS checks, count(*) FILTER (WHERE v.risk_score >= 60)::int AS high_risk
+        FROM verifications v JOIN app_users u ON u.id = v.owner_id WHERE v.created_at > now() - interval '30 days' GROUP BY 1`,
+    sql`SELECT country, sum(n)::int AS reports, (array_agg(category ORDER BY n DESC, category))[1] AS top_category
+        FROM (SELECT u.country, r.category, count(*) AS n FROM community_reports r JOIN app_users u ON u.id = r.reporter_id
+              WHERE r.created_at > now() - interval '30 days' AND r.status <> 'rejected' GROUP BY 1, 2) x GROUP BY 1`,
+    sql`SELECT preferred_language AS code, count(*)::int AS users FROM app_users WHERE email NOT LIKE ${DELETED_LIKE} GROUP BY 1 ORDER BY 2 DESC, 1`,
+    money
+      ? sql`SELECT currency, provider,
+                   count(*) FILTER (WHERE status IN ('success', 'refunded', 'partially_refunded'))::int AS paid,
+                   count(*) FILTER (WHERE status = 'failed')::int AS failed,
+                   COALESCE(sum(total_kobo - refunded_kobo) FILTER (WHERE status IN ('success', 'refunded', 'partially_refunded')), 0)::bigint AS net_minor
+            FROM payments WHERE created_at > now() - interval '30 days' GROUP BY 1, 2 ORDER BY 1, 2`
+      : [],
+    money
+      ? sql`SELECT count(*)::int AS n FROM subscriptions WHERE status = 'active' AND NOT cancel_at_period_end AND current_period_end BETWEEN now() AND now() + interval '30 days'`
+      : [],
+  ]);
+  type Row = { country: string | null; users: number; active: number; checks: number; highRisk: number; reports: number; topCategory: string | null };
+  const byCountry = new Map<string | null, Row>();
+  const at = (r: Record<string, unknown>) => {
+    const country = (r.country as string | null) ?? null;
+    if (!byCountry.has(country)) byCountry.set(country, { country, users: 0, active: 0, checks: 0, highRisk: 0, reports: 0, topCategory: null });
+    return byCountry.get(country)!;
+  };
+  for (const r of people) Object.assign(at(r), { users: r.users, active: r.active });
+  for (const r of checks) Object.assign(at(r), { checks: r.checks, highRisk: r.high_risk });
+  for (const r of scams) Object.assign(at(r), { reports: r.reports, topCategory: r.top_category });
+  return c.json({
+    countries: [...byCountry.values()].sort((a, b) => b.users - a.users || b.checks - a.checks),
+    languages: languages.map((l) => ({ code: l.code, name: languageOf(l.code).english, users: l.users })),
+    money: money
+      ? { renewals: Number(renewals[0]?.n ?? 0), payments: payments.map((p) => ({ currency: p.currency, provider: p.provider, paid: p.paid, failed: p.failed, netMinor: Number(p.net_minor) })) }
+      : null,
   });
 });
 
@@ -393,7 +440,7 @@ admin.get('/users', can('users.read'), async (c) => {
            (SELECT count(*) FROM verifications v WHERE v.owner_id = u.id) AS verification_count,
            count(*) OVER() AS total
     FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id
-    WHERE (${like}::text IS NULL OR lower(u.email) LIKE ${like} OR lower(u.display_name) LIKE ${like})
+    WHERE u.email NOT LIKE ${DELETED_LIKE} AND (${like}::text IS NULL OR lower(u.email) LIKE ${like} OR lower(u.display_name) LIKE ${like})
       AND (${st}::text IS NULL OR u.status = ${st})
       AND (${at}::text IS NULL OR u.account_type = ${at})
       AND (${ob}::text IS NULL OR (${ob} = 'complete') = (u.onboarding_completed_at IS NOT NULL))
@@ -522,7 +569,7 @@ admin.post('/users/:id/reactivate', can('users.suspend'), async (c) => {
   if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
   if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
   const sql = db();
-  const rows = await sql`UPDATE app_users SET status = 'active', suspended_reason = NULL, updated_at = now() WHERE id = ${id} RETURNING email`;
+  const rows = await sql`UPDATE app_users SET status = 'active', suspended_reason = NULL, updated_at = now() WHERE id = ${id} AND email NOT LIKE ${DELETED_LIKE} RETURNING email`;
   if (!rows.length) return c.json({ error: 'User not found.' }, 404);
   await adminAudit(c, 'USER_REACTIVATE', 'user', id, { reason, metadata: { email: rows[0].email } });
   return c.json({ ok: true });

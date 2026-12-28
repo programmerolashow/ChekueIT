@@ -6,6 +6,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Building2, Search, ShieldCheck } from '../components/ui/icons';
 import { Badge, Button, Card, CardHeader, EmptyState, Field, Input, Notice, Skeleton } from '../components/ui/primitives';
+import { setPageMeta } from '../lib/pageMeta';
 import { Link } from './Link';
 
 interface Issuer { id: string; name: string; legalName: string; officialDomain: string | null; category: 'business' | 'institution'; region: string | null; certificateCheck: boolean }
@@ -87,7 +88,7 @@ export function IssuerPage({ id }: { id: string }) {
       .then((d) => {
         if (!live) return;
         setData(d);
-        document.title = `${d.issuer.name} · ChekueIT`;
+        setPageMeta({ title: d.issuer.name, suffix: true, description: 'Check whether a certificate, receipt or letter was really issued by an organisation verified on ChekueIT.', path: `/issuers/${encodeURIComponent(id)}` });
       })
       .catch((e: unknown) => live && setError(message(e)));
     return () => {

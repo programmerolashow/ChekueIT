@@ -6,6 +6,7 @@ import { isPortalPath } from './portal/router';
 import { captureInstallPrompt, captureShareTarget, registerServiceWorker } from './lib/pwa';
 import { LanguageRoot } from './i18n/LanguageRoot';
 import { startLanguage } from './i18n';
+import { hideFromSearch } from './lib/pageMeta';
 import { mountInstallBanner } from './components/shell/InstallBanner';
 
 captureShareTarget();
@@ -58,7 +59,8 @@ if (isPortalPath(window.location.pathname)) {
     // is a shared report link (?share=), which the app shows without an account.
     // Signed-in users get the app exactly as before.
     const isShareLink = new URLSearchParams(window.location.search).has('share');
-    if (!isShareLink) {
+    if (isShareLink) hideFromSearch();
+    else {
       const session = await getCurrentSession().catch(() => null);
       if (!session) {
         if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);

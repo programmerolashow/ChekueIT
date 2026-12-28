@@ -30,6 +30,7 @@ import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../s
 import { listNotifications, markSeen } from '../server/notifications.ts';
 import { isLanguage, LANGUAGES, languageOf } from '../shared/languages.ts';
 import { appUsageFor, historyDaysFor, sentryUsageFor, teamUsageFor, usageWindow } from '../server/usage.ts';
+import { isDeletedEmail } from '../server/accountData.ts';
 import { reportsOlderThan } from '../server/retention.ts';
 import { LOCKED_STATUSES } from '../server/org.ts';
 import { heldOrgTypes } from '../server/orgApplications.ts';
@@ -76,6 +77,8 @@ function len(s: string, min: number, max: number): boolean {
 export async function loadAccess(uid: string): Promise<{
   adminRole: AdminRole | null;
   suspended: boolean;
+  /** The owner deleted this account; its last sign-in token may still be valid for a few minutes. */
+  deleted: boolean;
   suspendedReason: string | null;
   features: Feature[];
   /** True for a non-exempt account that hasn't finished onboarding (ADMIN / SUPER_ADMIN are exempt). */
@@ -87,7 +90,7 @@ export async function loadAccess(uid: string): Promise<{
   const phoneSince = (await getSettings()).phone_required_since || null;
   const [r] = await sql`
     SELECT (SELECT role FROM admin_roles WHERE user_id = ${uid}) AS admin_role,
-           u.status, u.suspended_reason, u.role AS account_type, u.developer_enabled, u.onboarding_completed_at,
+           u.email, u.status, u.suspended_reason, u.role AS account_type, u.developer_enabled, u.onboarding_completed_at,
            CASE WHEN ${phoneSince}::timestamptz IS NULL OR u.phone IS NOT NULL THEN false ELSE
              EXISTS (SELECT 1 FROM neon_auth.account a WHERE a."userId"::text = ${uid} AND a."providerId" = 'google')
              AND EXISTS (SELECT 1 FROM neon_auth.session s WHERE s."userId"::text = ${uid} AND s."createdAt" >= ${phoneSince}::timestamptz)
@@ -99,6 +102,7 @@ export async function loadAccess(uid: string): Promise<{
   return {
     adminRole,
     suspended: r?.status === 'suspended',
+    deleted: isDeletedEmail(r?.email),
     suspendedReason: (r?.suspended_reason as string | null) ?? null,
     features: featuresFor({
       accountType: r?.account_type === 'business' ? 'business' : 'user',
@@ -167,6 +171,7 @@ export const requireUser: MiddlewareHandler<DataEnv> = async (c, next) => {
   }
   const email = u.email.toLowerCase();
   const access = await loadAccess(u.uid);
+  if (access.deleted) return c.json({ error: 'This account was deleted.', code: 'account_deleted' }, 403);
   if (access.suspended) {
     return c.json(
       {

@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { C, Callout, H1, H2, P, UL } from './docs';
 import { Link } from './Link';
 
-const UPDATED = '24 December 2026';
+const UPDATED = '28 December 2026';
 
 function Legal({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
   return (
@@ -56,7 +56,7 @@ export function TermsPage() {
       </P>
       <H2>Plans and payment</H2>
       <UL>
-        <li>Prices are in Naira. VAT is added at checkout. Payments are handled by Paystack.</li>
+        <li>Prices are in Nigerian naira. VAT is added at checkout. Payments are handled by Paystack.</li>
         <li>Paid plans renew until you cancel. After you cancel, you keep the plan until the end of the period you paid for.</li>
         <li>If a renewal payment fails, the account moves to the free plan after a short grace period. Your data is not deleted because of this.</li>
       </UL>
@@ -92,20 +92,25 @@ export function PrivacyPage() {
         <li><strong>VirusTotal and URLhaus</strong> receive links so that they can be compared with known threats.</li>
         <li><strong>Paystack</strong> takes payments and <strong>Resend</strong> delivers email.</li>
       </UL>
-      <P>These providers may process data outside Nigeria.</P>
+      <P>These providers may process data outside the country you live in, including in the European Union and the United States.</P>
       <H2>How long we keep it</H2>
       <UL>
         <li>Saved reports, agreement analyses and security checks are kept for the period you choose in Settings (90 days unless you change it), then deleted. We tell you in the app a week before. You can delete them sooner.</li>
         <li>Account, billing and security records are kept while your account is open and for as long as the law requires.</li>
       </UL>
+      <H2>When you delete your account</H2>
+      <P>
+        We delete your profile, saved reports, shared links, chats, uploaded files, API keys and sign-in at once. We keep payments and invoices for as long as tax law requires, checks you made
+        for an organisation, and a record of administrator actions. Scam reports keep the reported address or number, without your name, words or screenshots. Backups are overwritten in time.
+      </P>
       <H2>Sharing you control</H2>
       <P>
-        A report becomes viewable by others only when you create a share link. Anyone with that link can open the report, even after your own copy is deleted.
+        A report becomes viewable by others only when you create a share link. Anyone with that link can open the report, even after your own copy is deleted. Deleting your account removes the links you shared.
       </P>
       <H2>Your rights</H2>
       <P>
-        You can ask to see, correct, export or delete your personal data, or object to how we use it. Send the request through the support form from the email
-        address on your account. You may also complain to the Nigeria Data Protection Commission.
+        You can download a copy of your data, or delete your account, in Settings. To correct something, object to how we use your data or ask anything else, use the support
+        form from the email address on your account. You may also complain to the data protection authority where you live. In Nigeria, that is the Nigeria Data Protection Commission.
       </P>
       <H2>On your device</H2>
       <P>

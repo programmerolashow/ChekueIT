@@ -66,8 +66,10 @@ import {
   Diploma,
   Star,
   FileText,
+  Globe,
   type IconComponent,
 } from './ui/icons';
+import { RegionsTab } from './admin/RegionsTab';
 import { ExperienceTab } from './admin/ExperienceTab';
 import { OrgRequestsTab } from './admin/OrgRequestsTab';
 import { LoadState, Pager, useLoad, when } from './admin/shared';
@@ -94,10 +96,11 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'users' | 'organisations' | 'requests' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'experience' | 'announcements';
+type TabId = 'overview' | 'regions' | 'users' | 'organisations' | 'requests' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'experience' | 'announcements';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string | null }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
+  { id: 'regions', label: 'Countries', Icon: Globe, permission: 'analytics.read' },
   { id: 'users', label: 'Users', Icon: UserCheck, permission: 'users.read' },
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
   { id: 'requests', label: 'Organization Upgrade Requests', Icon: Diploma, permission: 'org_requests.read' },
@@ -3001,6 +3004,7 @@ function AdminPanel({
       </div>
       <section aria-label={active?.label}>
         {tab === 'overview' && <OverviewTab can={can} onOpen={setTab} />}
+        {tab === 'regions' && <RegionsTab />}
         {tab === 'users' && <UsersTab can={can} currentUid={currentUid} ask={setRequest} />}
         {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}
         {tab === 'requests' && <OrgRequestsTab can={can} currentUid={currentUid} />}
