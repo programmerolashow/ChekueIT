@@ -56,7 +56,7 @@ export function TermsPage() {
       </P>
       <H2>Plans and payment</H2>
       <UL>
-        <li>Prices are in Nigerian naira. VAT is added at checkout. Payments are handled by Paystack.</li>
+        <li>Prices are in Nigerian naira. VAT is added at checkout. Payments are handled by Paystack or Flutterwave, whichever you choose.</li>
         <li>Paid plans renew until you cancel. After you cancel, you keep the plan until the end of the period you paid for.</li>
         <li>If a renewal payment fails, the account moves to the free plan after a short grace period. Your data is not deleted because of this.</li>
       </UL>
@@ -79,7 +79,7 @@ export function PrivacyPage() {
         <li><strong>Document records:</strong> issuers register a reference number, recipient name, issue date, document type and file fingerprint. If an issuer allows public checks, anyone with a reference number can see its document type, issue date and whether it was revoked, and can ask if a name matches. We do not show the name.</li>
         <li><strong>Community reports:</strong> the details and screenshots you choose to submit.</li>
         <li><strong>Usage and security records:</strong> API requests, IP addresses, sign-ins and changes made to accounts.</li>
-        <li><strong>Billing records:</strong> plans, payments and invoices. Card details go to Paystack; we do not receive the full card number.</li>
+        <li><strong>Billing records:</strong> plans, payments and invoices. Card details go to Paystack or Flutterwave, whichever you pay with; we do not receive the full card number.</li>
       </UL>
       <H2>Why we use it</H2>
       <P>To run the checks you ask for, protect the service and its users, provide support, take payment, and meet legal duties. We do not sell personal data.</P>
@@ -90,7 +90,7 @@ export function PrivacyPage() {
         <li><strong>Google</strong> provides sign-in, AI analysis (files and text you submit for analysis are sent to its Gemini API, and so are the results of your security checks, without network names, when you ask Sentry about them) and Safe Browsing.</li>
         <li><strong>Veryfi</strong>, when we turn it on, reads the receipts, invoices and bills you submit for a second check. We ask it to delete its copy as soon as it has answered.</li>
         <li><strong>VirusTotal and URLhaus</strong> receive links so that they can be compared with known threats.</li>
-        <li><strong>Paystack</strong> takes payments and <strong>Resend</strong> delivers email.</li>
+        <li><strong>Paystack</strong> and <strong>Flutterwave</strong> take payments, and <strong>Resend</strong> delivers email.</li>
       </UL>
       <P>These providers may process data outside the country you live in, including in the European Union and the United States.</P>
       <H2>How long we keep it</H2>

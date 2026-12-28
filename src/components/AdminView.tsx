@@ -1670,7 +1670,7 @@ function SettingEditor({ s, canEdit, ask, onSaved }: { s: AdminSetting; canEdit:
       </div>
     );
   } else if (typeof s.default === 'boolean') {
-    control = <Toggle checked={Boolean(value)} disabled={!canEdit} onChange={setValue} label={s.key === 'google_phone_enabled' || s.key === 'document_intelligence_enabled' ? (value ? 'On' : 'Off') : value ? 'Open' : 'Closed'} />;
+    control = <Toggle checked={Boolean(value)} disabled={!canEdit} onChange={setValue} label={s.key === 'google_phone_enabled' || s.key === 'document_intelligence_enabled' || s.key === 'flutterwave_enabled' ? (value ? 'On' : 'Off') : value ? 'Open' : 'Closed'} />;
   } else if (typeof s.default === 'number') {
     control = (
       <Input type="number" className="w-28" value={String(value)} disabled={!canEdit} onChange={(e) => setValue(Number(e.target.value))} aria-label={s.label} />
@@ -2208,7 +2208,7 @@ function PlansTab({ can, ask }: { can: (p: string) => boolean; ask: (r: ReasonRe
 /* ---------------------------------------------------------------- Billing */
 
 interface AdminBillingOverview {
-  provider: { id: string; configured: boolean; mode: 'test' | 'live' | 'unset' };
+  providers: Array<{ id: string; name: string; configured: boolean; mode: 'test' | 'live' | 'unset' }>;
   revenue: {
     grossAllKobo: number;
     netOfVatAllKobo: number;
@@ -2286,12 +2286,14 @@ function BillingSummaryCard() {
           <div className="flex justify-between gap-3"><dt className="text-ink-muted">Collected this month</dt><dd className="tabular-nums">{ngn(data.revenue.grossThisMonthKobo)}</dd></div>
           <div className="flex justify-between gap-3"><dt className="text-ink-muted">Paying accounts</dt><dd className="tabular-nums">{data.payingAccounts}</dd></div>
           <div className="flex justify-between gap-3"><dt className="text-ink-muted">Past due</dt><dd className="tabular-nums">{data.subscriptions.pastDue}</dd></div>
-          {data.provider.mode === 'test' && <p className="text-xs text-ink-faint pt-1">Paystack is in test mode: figures are test payments.</p>}
+          {data.providers.some((p) => p.mode === 'test') && <p className="text-xs text-ink-faint pt-1">{testProviders(data)} in test mode: figures include test payments.</p>}
         </dl>
       )}
     </Card>
   );
 }
+
+const testProviders = (d: AdminBillingOverview) => d.providers.filter((p) => p.mode === 'test').map((p) => p.name).join(' and ');
 
 function BillingOverviewPanel() {
   const { data, error, loading, reload } = useLoad(() => adminApi<AdminBillingOverview>('/billing/overview'), []);
@@ -2300,10 +2302,10 @@ function BillingOverviewPanel() {
   const maxMonth = Math.max(1, ...r.byMonth.map((m) => m.grossKobo));
   return (
     <div className="space-y-4">
-      {!data.provider.configured ? (
-        <Notice tone="elevated" icon={AlertCircle}>Paystack is not configured: set the PAYSTACK_SECRET_KEY Worker secret. Nobody can pay until then.</Notice>
-      ) : data.provider.mode === 'test' ? (
-        <Notice tone="neutral" icon={AlertCircle}>Paystack is in test mode. These figures come from test payments; no real money has moved.</Notice>
+      {!data.providers.some((p) => p.configured) ? (
+        <Notice tone="elevated" icon={AlertCircle}>No payment company is set up: add the PAYSTACK_SECRET_KEY or FLUTTERWAVE_SECRET_KEY Worker secret. Nobody can pay until then.</Notice>
+      ) : data.providers.some((p) => p.mode === 'test') ? (
+        <Notice tone="neutral" icon={AlertCircle}>In test mode: {testProviders(data)}. Test payments are included in these figures; no real money moved for them.</Notice>
       ) : null}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat label="Monthly recurring revenue" value={ngn(r.mrrKobo)} sub="Active plans not set to cancel, before VAT" />
@@ -2444,17 +2446,18 @@ function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: Rea
       ),
     [status, query, offset]
   );
+  const providerName = (p: BillingPayment) => (p.provider === 'flutterwave' ? 'Flutterwave' : 'Paystack');
   const refund = (p: BillingPayment, endSubscription: boolean) =>
     ask({
       title: `Refund ${ngn(p.totalKobo)} to ${p.email}?`,
       description: endSubscription
-        ? 'Paystack refunds the full amount to the payer, and the plan this payment paid for ends now. This cannot be undone.'
-        : 'Paystack refunds the full amount to the payer. Their plan stays as it is. This cannot be undone.',
+        ? `${providerName(p)} refunds the full amount to the payer, and the plan this payment paid for ends now. This cannot be undone.`
+        : `${providerName(p)} refunds the full amount to the payer. Their plan stays as it is. This cannot be undone.`,
       confirmLabel: endSubscription ? 'Refund and end plan' : 'Refund',
       tone: 'danger',
       run: async (reason) => {
         const r = await adminApi<{ providerStatus: string; subscriptionEnded: boolean }>(`/billing/payments/${p.id}/refund`, { method: 'POST', body: { reason, endSubscription } });
-        setNote(`Refund sent to Paystack (${r.providerStatus}).${r.subscriptionEnded ? ' The plan has ended.' : ''}`);
+        setNote(`Refund sent to ${providerName(p)} (${r.providerStatus}).${r.subscriptionEnded ? ' The plan has ended.' : ''}`);
         reload();
       },
     });
@@ -2462,10 +2465,10 @@ function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: Rea
     setNote(null);
     try {
       const r = await adminApi<{ outcome: string }>(`/billing/payments/${p.id}/verify`, { method: 'POST', body: {} });
-      setNote(`Checked with Paystack: ${r.outcome.replace(/_/g, ' ')}.`);
+      setNote(`Checked with ${providerName(p)}: ${r.outcome.replace(/_/g, ' ')}.`);
       reload();
     } catch (e) {
-      setNote(e instanceof Error ? e.message : 'Could not check with Paystack.');
+      setNote(e instanceof Error ? e.message : `Could not check with ${providerName(p)}.`);
     }
   };
   const invoice = async (id: string) => {
@@ -2481,7 +2484,7 @@ function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: Rea
       {note && <Notice tone="neutral" icon={AlertCircle} className="mt-3">{note}</Notice>}
       <div className="mt-3 flex flex-col lg:flex-row gap-2">
         <form className="flex-1 flex gap-2" onSubmit={(e) => { e.preventDefault(); setOffset(0); setQuery(q.trim()); }}>
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Email, Paystack reference or invoice number" leadingIcon={Search} />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Email, payment reference or invoice number" leadingIcon={Search} />
           <Button type="submit">Search</Button>
         </form>
         <Select value={status} onChange={(e) => { setOffset(0); setStatus(e.target.value as typeof status); }} aria-label="Status">
@@ -2506,13 +2509,13 @@ function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: Rea
                   </div>
                   <div className="text-ink-muted mt-0.5">
                     {p.planName} {p.interval} · {p.purpose}{p.initiatedBy === 'system' ? ' (automatic)' : ''} · {when(p.paidAtIso ?? p.createdAtIso)} · {ngn(p.subtotalKobo)} + {ngn(p.vatKobo)} VAT
-                    {p.creditKobo > 0 ? ` · ${ngn(p.creditKobo)} credit` : ''} · <code className="text-ink-faint">{p.reference}</code>
+                    {p.creditKobo > 0 ? ` · ${ngn(p.creditKobo)} credit` : ''} · {providerName(p)} <code className="text-ink-faint">{p.reference}</code>
                     {p.failureReason ? ` · ${p.failureReason}` : ''}
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
                   {p.invoiceId && <Button size="sm" icon={FileText} onClick={() => void invoice(p.invoiceId!)}>{p.invoiceNumber}</Button>}
-                  {can('billing.manage') && ['pending', 'abandoned', 'failed'].includes(p.status) && <Button size="sm" onClick={() => void reconcile(p)}>Check with Paystack</Button>}
+                  {can('billing.manage') && ['pending', 'abandoned', 'failed'].includes(p.status) && <Button size="sm" onClick={() => void reconcile(p)}>Check with {providerName(p)}</Button>}
                   {can('billing.manage') && p.status === 'success' && (
                     <>
                       <Button size="sm" onClick={() => refund(p, false)}>Refund</Button>

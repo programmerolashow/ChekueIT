@@ -11,7 +11,9 @@ const { sentrySubject, usageWindow } = await import('../src/server/usage.ts');
 const [dev, org, me] = await Promise.all([user('dev'), user('org'), user('me')]);
 await sql`UPDATE app_users SET account_type = 'developer', developer_enabled = true WHERE id = ${dev.id}`;
 await sql`UPDATE app_users SET account_type = 'business', developer_enabled = true WHERE id = ${org.id}`;
-await sql`UPDATE app_users SET account_type = 'personal' WHERE id = ${me.id}`;
+// The history check moves its account to a bigger plan, so it has one of its own.
+const reader = await user('reader');
+await sql`UPDATE app_users SET account_type = 'personal' WHERE id IN (${me.id}, ${reader.id})`;
 const key = (u: User, environment: 'test' | 'live') => call(u, 'POST', '/api/data/api-keys', { name: `Plan test ${environment}`, environment });
 const hook = (u: User) => call(u, 'POST', '/api/data/developer/webhooks', { url: 'https://example.com/hook', events: ['verification.completed'] });
 const wait = async (n: number) => {
@@ -66,12 +68,12 @@ try {
       const fresh = `ver_new${run}`;
       for (const [id, days] of [[old, 40], [fresh, 1]] as const) {
         await sql`INSERT INTO verifications (id, reference_id, owner_id, type, subject_title, risk_score, risk_classification, verification_status, summary, report_payload, created_at)
-          VALUES (${id}, ${id}, ${me.id}, 'url', 'Plan test', 5, 'Low Risk', 'SAFE INDICATORS', 'Plan test', '{}'::jsonb, now() - make_interval(days => ${days}::int))`;
+          VALUES (${id}, ${id}, ${reader.id}, 'url', 'Plan test', 5, 'Low Risk', 'SAFE INDICATORS', 'Plan test', '{}'::jsonb, now() - make_interval(days => ${days}::int))`;
       }
-      const list = async () => (await call(me, 'GET', '/api/data/verifications')).json.verifications.map((v: { id: string }) => v.id);
+      const list = async () => (await call(reader, 'GET', '/api/data/verifications')).json.verifications.map((v: { id: string }) => v.id);
       assert.deepEqual(await list(), [fresh]);
-      assert.equal((await call(me, 'GET', '/api/data/me/usage')).json.hiddenReports, 1);
-      await sql`INSERT INTO api_accounts (user_id, plan_id) VALUES (${me.id}, 'personal_plus')`;
+      assert.equal((await call(reader, 'GET', '/api/data/me/usage')).json.hiddenReports, 1);
+      await sql`INSERT INTO api_accounts (user_id, plan_id) VALUES (${reader.id}, 'personal_plus')`;
       assert.deepEqual(await list(), [fresh, old]);
     }),
     t('public price list has no unlimited plan and no API limits on personal plans', async () => {

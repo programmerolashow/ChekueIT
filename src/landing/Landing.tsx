@@ -1539,7 +1539,7 @@ function Trust() {
     { title: 'We tell you what we couldn’t check', body: 'If part of a check couldn’t be completed, the result says so. A missing check is never shown as safe.' },
     { title: 'Results can’t be faked', body: 'Reports are signed by ChekueIT, and only signed reports can be shared under our name.' },
     { title: 'Private networks stay private', body: 'ChekueIT refuses links that point into private or internal networks instead of opening them.' },
-    { title: 'Card details stay with Paystack', body: 'Subscriptions are paid on Paystack’s secure page. ChekueIT never sees your card number.' },
+    { title: 'Card details stay with the payment company', body: 'You pay for a plan on Paystack’s or Flutterwave’s secure page. ChekueIT never sees your card number.' },
   ];
   return (
     <section className="py-16 sm:py-28">

@@ -32,7 +32,7 @@ import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, v
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
 import { AUDIENCES, PLAN_ID, adminPlanOut, validatePlan, type Audience } from '../server/plans.ts';
 import { appUsageFor } from '../server/usage.ts';
-import { billingProvider } from '../server/billing/paystack.ts';
+import { allProviders, billingProvider } from '../server/billing/providers.ts';
 import { paymentOut, settleByReference } from '../server/billing/service.ts';
 import { invoiceOut } from './billingRoutes.ts';
 import { ORG_TYPES, optionalAuth, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
@@ -1487,10 +1487,9 @@ admin.get('/billing/overview', can('billing.read'), async (c) => {
       FROM api_plans p LEFT JOIN subscriptions s ON s.plan_id = p.id
       WHERE NOT p.is_default GROUP BY p.id ORDER BY p.audience, p.sort_order`,
   ]);
-  const provider = billingProvider();
   const paying = subs.active + subs.past_due;
   return c.json({
-    provider: { id: provider.id, configured: provider.configured(), mode: provider.mode() },
+    providers: allProviders().map((p) => ({ id: p.id, name: p.name, configured: p.configured(), mode: p.mode() })),
     revenue: {
       grossAllKobo: Number(money.gross_all),
       netOfVatAllKobo: Number(money.net_all),
@@ -1592,19 +1591,19 @@ admin.get('/billing/invoices/:id', can('billing.read'), async (c) => {
   if (!/^inv_[a-f0-9]{24}$/.test(id)) return c.json({ error: 'Invoice not found.' }, 404);
   const sql = db();
   const [i] = await sql`
-    SELECT i.*, p.reference, p.channel, p.paid_at, p.status AS payment_status, p.refunded_kobo
+    SELECT i.*, p.reference, p.provider, p.channel, p.paid_at, p.status AS payment_status, p.refunded_kobo
     FROM invoices i JOIN payments p ON p.id = i.payment_id WHERE i.id = ${id}`;
   if (!i) return c.json({ error: 'Invoice not found.' }, 404);
   const settings = await getSettings();
   return c.json({ invoice: invoiceOut(i), seller: { name: 'ChekueIT', supportEmail: settings.support_email || null } });
 });
 
-/** Re-checks a payment with Paystack and applies it if it succeeded (reconciliation). */
+/** Re-checks a payment with the company that took it and applies it if it succeeded (reconciliation). */
 admin.post('/billing/payments/:id/verify', can('billing.manage'), async (c) => {
   const id = c.req.param('id');
   if (!PAY_ID.test(id)) return c.json({ error: 'Payment not found.' }, 404);
   const sql = db();
-  const [p] = await sql`SELECT reference, status FROM payments WHERE id = ${id}`;
+  const [p] = await sql`SELECT reference, status, provider FROM payments WHERE id = ${id}`;
   if (!p) return c.json({ error: 'Payment not found.' }, 404);
   try {
     const outcome = await settleByReference(String(p.reference));
@@ -1612,11 +1611,11 @@ admin.post('/billing/payments/:id/verify', can('billing.manage'), async (c) => {
     return c.json({ outcome });
   } catch (err) {
     console.error('[admin] reconcile failed:', err);
-    return c.json({ error: 'Paystack could not be reached. Try again.' }, 502);
+    return c.json({ error: `${billingProvider(p.provider).name} could not be reached. Try again.` }, 502);
   }
 });
 
-/** Full refund through Paystack. Optionally ends the subscription the payment paid for. */
+/** Full refund through the company that took the payment. Optionally ends the subscription the payment paid for. */
 admin.post('/billing/payments/:id/refund', can('billing.manage'), async (c) => {
   const id = c.req.param('id');
   if (!PAY_ID.test(id)) return c.json({ error: 'Payment not found.' }, 404);
@@ -1628,7 +1627,7 @@ admin.post('/billing/payments/:id/refund', can('billing.manage'), async (c) => {
   if (!p) return c.json({ error: 'Payment not found.' }, 404);
   if (p.status !== 'success') return c.json({ error: 'Only a successful payment that has not been refunded can be refunded.' }, 409);
   try {
-    const r = await billingProvider().refund({ reference: String(p.reference) });
+    const r = await billingProvider(p.provider).refund({ reference: String(p.reference) });
     await sql`UPDATE payments SET refunded_kobo = total_kobo, status = 'refunded', updated_at = now() WHERE id = ${id} AND status = 'success'`;
     let ended = false;
     if (body.endSubscription === true) {
@@ -1642,7 +1641,7 @@ admin.post('/billing/payments/:id/refund', can('billing.manage'), async (c) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     await adminAudit(c, 'PAYMENT_REFUND', 'payment', id, { reason, metadata: { reference: p.reference, error: msg }, result: 'failed' }).catch(() => {});
-    return c.json({ error: `Paystack refused the refund: ${msg}` }, 502);
+    return c.json({ error: `${billingProvider(p.provider).name} refused the refund: ${msg}` }, 502);
   }
 });
 

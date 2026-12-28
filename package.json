@@ -22,6 +22,7 @@
     "test:onboarding": "tsx scripts/onboarding-test.mts",
     "test:email": "tsx scripts/email-test.mts",
     "test:billing": "tsx scripts/billing-test.mts",
+    "test:flutterwave": "tsx scripts/flutterwave-test.mts",
     "test:usage": "tsx scripts/usage-test.mts",
     "test:account-data": "tsx scripts/account-data-test.mts",
     "test:seo": "tsx scripts/seo-test.mts",

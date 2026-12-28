@@ -122,7 +122,7 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
     return { ok: false, field: 'priceYearly', error: 'Set both prices for a paid plan, or leave both at 0 for a free plan.' };
   }
   if (priceMonthlyKobo > 0 && priceMonthlyKobo < 10_000) {
-    return { ok: false, field: 'priceMonthly', error: 'Paid plans must cost at least ₦100 a month (Paystack minimum).' };
+    return { ok: false, field: 'priceMonthly', error: 'Paid plans must cost at least ₦100 a month (the lowest amount we can charge).' };
   }
   const sortOrder = b.sortOrder === undefined || b.sortOrder === '' ? 0 : Number(b.sortOrder);
   if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 100) return { ok: false, field: 'sortOrder', error: 'Order must be a whole number from 0 to 100.' };

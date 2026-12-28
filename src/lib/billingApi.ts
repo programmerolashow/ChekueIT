@@ -1,7 +1,7 @@
 /**
  * Subscription & Billing client. The browser sends a plan id and an interval;
  * prices, VAT, credit and access are decided by the Worker. Payment happens on
- * Paystack's page; we never see card details.
+ * Paystack's or Flutterwave's page; we never see card details.
  */
 import { dateLocale } from '../i18n';
 import { getAuthToken } from './auth';
@@ -52,6 +52,12 @@ export interface BillingSubscription {
   endedAtIso: string | null;
 }
 
+export type PayProviderId = 'paystack' | 'flutterwave';
+export interface PayProvider {
+  id: PayProviderId;
+  name: string;
+}
+
 export interface BillingOverview {
   audience: Audience;
   currentPlanId: string | null;
@@ -64,6 +70,8 @@ export interface BillingOverview {
   checkoutOpen: boolean;
   paymentsReady: boolean;
   testMode: boolean;
+  /** Ways to pay, the default first. */
+  providers: PayProvider[];
 }
 
 export type BillingQuote =
@@ -79,6 +87,7 @@ export type CheckoutResult =
 export interface BillingPayment {
   id: string;
   reference: string;
+  provider: PayProviderId;
   purpose: 'new' | 'upgrade' | 'renewal';
   planId: string;
   planName: string;
@@ -119,6 +128,8 @@ export interface Invoice {
   refundedKobo: number;
   paymentStatus: string;
   reference: string;
+  /** Name of the company that took the payment. */
+  provider: string;
   channel: string | null;
   periodStartIso: string | null;
   periodEndIso: string | null;
@@ -149,8 +160,8 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
 export const billingApi = {
   overview: () => call<BillingOverview>('/overview'),
   quote: (planId: string, interval: Interval) => call<BillingQuote>(`/quote?planId=${encodeURIComponent(planId)}&interval=${interval}`),
-  checkout: (planId: string, interval: Interval) => call<CheckoutResult>('/checkout', { method: 'POST', body: { planId, interval } }),
-  payOverdue: () => call<CheckoutResult>('/pay-overdue', { method: 'POST', body: {} }),
+  checkout: (planId: string, interval: Interval, provider?: PayProviderId) => call<CheckoutResult>('/checkout', { method: 'POST', body: { planId, interval, provider } }),
+  payOverdue: (provider?: PayProviderId) => call<CheckoutResult>('/pay-overdue', { method: 'POST', body: { provider } }),
   cancel: () => call<{ ok: true; endsAtIso: string }>('/cancel', { method: 'POST', body: {} }),
   resume: () => call<{ ok: true }>('/resume', { method: 'POST', body: {} }),
   undoChange: () => call<{ ok: true }>('/undo-change', { method: 'POST', body: {} }),
@@ -197,7 +208,7 @@ table{width:100%;border-collapse:collapse;margin-top:24px}td,th{padding:10px 0;b
 <tr class="tot"><td class="r">Total paid (NGN)</td><td class="r">${money(i.totalKobo)}</td></tr>
 ${i.refundedKobo > 0 ? `<tr><td class="r">Refunded</td><td class="r">-${money(i.refundedKobo)}</td></tr>` : ''}
 </tbody></table>
-<p class="muted" style="margin-top:24px">Payment reference: ${esc(i.reference)}. Payments are processed by Paystack.</p>
+<p class="muted" style="margin-top:24px">Payment reference: ${esc(i.reference)}. This payment was processed by ${esc(i.provider)}.</p>
 <button onclick="window.print()" style="margin-top:16px;padding:10px 20px;border-radius:999px;border:0;background:#0b5d47;color:#fff;font-weight:bold;cursor:pointer">Print or save as PDF</button>
 </body></html>`;
   const w = window.open('', '_blank');

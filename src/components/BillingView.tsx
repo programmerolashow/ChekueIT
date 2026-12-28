@@ -10,6 +10,8 @@ import {
   type BillingPlan,
   type BillingQuote,
   type Interval,
+  type PayProvider,
+  type PayProviderId,
 } from '../lib/billingApi';
 import { span } from '../lib/planText';
 import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Lock, RefreshCw, Wallet } from './ui/icons';
@@ -43,7 +45,7 @@ const PAYMENT_STATUS: Record<BillingPayment['status'], { label: string; tone: To
   partially_refunded: { label: 'Part refunded', tone: 'neutral' },
 };
 
-/** ?payment=… set by the Paystack callback redirect. */
+/** ?payment=… set when the payment page sends the person back. */
 function readPaymentFlag(): string | null {
   const q = window.location.hash.split('?')[1];
   return q ? new URLSearchParams(q).get('payment') : null;
@@ -161,6 +163,19 @@ function PlanCard({
   );
 }
 
+/* ------------------------------------------------------------ Way to pay */
+
+/** Shown only when there is a choice. */
+function PayWith({ providers, value, onChange }: { providers: PayProvider[]; value: PayProviderId; onChange: (id: PayProviderId) => void }) {
+  if (providers.length < 2) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-sm text-ink-muted">Pay with</span>
+      <SegmentedControl label="Pay with" value={value} onChange={onChange} options={providers.map((p) => ({ value: p.id, label: p.name }))} />
+    </div>
+  );
+}
+
 /* --------------------------------------------------------- Confirm sheet */
 
 function QuoteSheet({
@@ -168,6 +183,9 @@ function QuoteSheet({
   interval,
   quote,
   testMode,
+  providers,
+  payWith,
+  onPayWith,
   onClose,
   onConfirm,
   busy,
@@ -177,6 +195,9 @@ function QuoteSheet({
   interval: Interval;
   quote: BillingQuote;
   testMode: boolean;
+  providers: PayProvider[];
+  payWith: PayProviderId;
+  onPayWith: (id: PayProviderId) => void;
   onClose: () => void;
   onConfirm: () => void;
   busy: boolean;
@@ -232,13 +253,16 @@ function QuoteSheet({
                 <dd className="tabular-nums">{naira(paid.totalKobo)}</dd>
               </div>
             </dl>
+            <PayWith providers={providers} value={payWith} onChange={onPayWith} />
             <p className="text-[13px] text-ink-muted leading-5">
               {paid.kind === 'upgrade' ? 'Your new plan starts as soon as the payment is confirmed. ' : 'Your plan starts as soon as the payment is confirmed. '}
-              If you pay by card, it renews automatically every {interval === 'yearly' ? 'year' : 'month'} until you cancel. You pay on Paystack's secure page.
+              If you pay by card, it renews automatically every {interval === 'yearly' ? 'year' : 'month'} until you cancel. {payWith === 'flutterwave' ? "You pay on Flutterwave's secure page." : "You pay on Paystack's secure page."}
             </p>
             {testMode && (
               <Notice tone="neutral" icon={AlertTriangle}>
-                Test mode: no real money moves. Use Paystack's test card 4084 0840 8408 4081, any future expiry date, CVV 408.
+                {payWith === 'flutterwave'
+                  ? "Test mode: no real money moves. Use Flutterwave's test card 5531 8866 5214 2950, expiry 09/32, CVV 564, PIN 3310, code 12345."
+                  : "Test mode: no real money moves. Use Paystack's test card 4084 0840 8408 4081, any future expiry date, CVV 408."}
               </Notice>
             )}
           </>
@@ -269,6 +293,7 @@ export function BillingView({ uid }: { uid: string | null }) {
   const [confirm, setConfirm] = useState<'cancel' | null>(null);
   const [flag, setFlag] = useState<string | null>(() => readPaymentFlag());
   const [message, setMessage] = useState<string | null>(null);
+  const [picked, setPicked] = useState<PayProviderId | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -292,6 +317,8 @@ export function BillingView({ uid }: { uid: string | null }) {
 
   const sub = data?.subscription ?? null;
   const active = sub && sub.inForce ? sub : null;
+  const providers = data?.providers ?? [];
+  const payWith = picked ?? providers[0]?.id ?? 'paystack';
   const current = data?.plans.find((p) => p.id === data.currentPlanId) ?? null;
   const nextPlan = active ? data?.plans.find((p) => p.id === (active.pendingPlanId ?? active.planId)) : undefined;
   const nextPrice = nextPlan ? ((active!.pendingInterval ?? active!.interval) === 'yearly' ? nextPlan.priceYearlyKobo : nextPlan.priceMonthlyKobo) : null;
@@ -334,7 +361,7 @@ export function BillingView({ uid }: { uid: string | null }) {
       const r =
         choosing.quote.kind === 'cancel'
           ? await billingApi.cancel().then((x) => ({ action: 'cancelling' as const, effectiveIso: x.endsAtIso }))
-          : await billingApi.checkout(choosing.plan!.id, interval);
+          : await billingApi.checkout(choosing.plan!.id, interval, payWith);
       if (r.action === 'redirect') {
         window.location.assign(r.authorizationUrl);
         return;
@@ -406,7 +433,7 @@ export function BillingView({ uid }: { uid: string | null }) {
       )}
       {(flag === 'pending' || flag === 'unknown') && (
         <Notice tone="neutral" icon={AlertTriangle} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
-          We haven't had confirmation from Paystack yet. If you completed the payment, your plan updates within a few minutes. Refresh to check.
+          We haven't had confirmation of your payment yet. If you completed the payment, your plan updates within a few minutes. Refresh to check.
         </Notice>
       )}
       {message && (
@@ -478,10 +505,15 @@ export function BillingView({ uid }: { uid: string | null }) {
                   </p>
                 )}
               </div>
+              {active?.status === 'past_due' && (
+                <div className="mt-4">
+                  <PayWith providers={providers} value={payWith} onChange={setPicked} />
+                </div>
+              )}
               {active && (
                 <div className="mt-4 flex flex-wrap gap-2">
                   {active.status === 'past_due' && (
-                    <Button variant="primary" size="sm" icon={Lock} loading={busy === 'overdue'} onClick={() => run('overdue', billingApi.payOverdue, 'Payment started.')}>
+                    <Button variant="primary" size="sm" icon={Lock} loading={busy === 'overdue'} onClick={() => run('overdue', () => billingApi.payOverdue(payWith), 'Payment started.')}>
                       Pay now
                     </Button>
                   )}
@@ -614,6 +646,9 @@ export function BillingView({ uid }: { uid: string | null }) {
           interval={interval}
           quote={choosing.quote}
           testMode={data.testMode}
+          providers={providers}
+          payWith={payWith}
+          onPayWith={setPicked}
           busy={busy === 'confirm'}
           error={actionError}
           onClose={() => {

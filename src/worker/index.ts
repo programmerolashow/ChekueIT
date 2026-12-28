@@ -266,7 +266,8 @@ app.use('/admin/*', apiLimit, bodyLimit);
 app.route('/admin', admin);
 app.use('/billing/*', apiLimit, bodyLimit);
 app.route('/billing', billing);
-// Paystack webhooks: authenticated by HMAC signature, not by session.
+// Paystack and Flutterwave webhooks: authenticated by signature or secret hash, not by session.
+app.use('/webhooks/flutterwave', apiLimit);
 app.route('/webhooks', billingWebhooks);
 // Veryfi webhook: authenticated by its own HMAC signature.
 app.use('/webhooks/veryfi', apiLimit);
