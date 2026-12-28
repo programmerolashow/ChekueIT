@@ -4,7 +4,7 @@ ChekueIT is a digital-safety and verification platform for people and organisati
 
 - **Live app:** https://chekueit.olanrewajuillias.workers.dev
 - **Developer portal and API reference:** served by the same app (Developers → API portal)
-- **Built by:** Core Technologies LTD
+- **Built by:** Illias Olanrewaju (Founder and Chief Technology Officer)
 
 ---
 
