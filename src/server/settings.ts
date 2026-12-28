@@ -34,6 +34,10 @@ export interface PlatformSettings {
   billing_checkout_open: boolean;
   /** Offer Flutterwave next to Paystack at checkout. Existing Flutterwave plans renew either way. */
   flutterwave_enabled: boolean;
+  /** Publish new regional prices by itself when rates or naira prices change. */
+  regional_auto_publish: boolean;
+  /** How far a rate must move from the published one before that happens, in percent. */
+  regional_drift_percent: number;
   /** Google sign-ins after this time need a phone number (ISO date and time). Empty = never. */
   phone_required_since: string;
   /** Ask Google for the phone number at sign-in. Needs our own Google app with that permission approved. */
@@ -61,6 +65,8 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   billing_grace_days: 3,
   billing_checkout_open: true,
   flutterwave_enabled: true,
+  regional_auto_publish: true,
+  regional_drift_percent: 5,
   phone_required_since: '',
   google_phone_enabled: false,
   org_application_wait_days: 0,
@@ -120,6 +126,16 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
   flutterwave_enabled: {
     label: 'Offer Flutterwave at checkout',
     description: 'People can choose Paystack or Flutterwave when they pay. When off, only Paystack is offered; plans already paid with Flutterwave keep renewing.',
+    sensitive: true,
+  },
+  regional_auto_publish: {
+    label: 'Update regional prices automatically',
+    description: 'Publishes new prices in other currencies when the naira prices change or exchange rates move. Moves of 25% or more always wait for you. Existing subscribers keep their price.',
+    sensitive: true,
+  },
+  regional_drift_percent: {
+    label: 'Rate change before regional prices update',
+    description: 'How far an exchange rate must move from the published one, in percent (1 to 20).',
     sensitive: true,
   },
   phone_required_since: {
@@ -209,6 +225,10 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
         ? { ok: true, value: n }
         : { ok: false, error: 'Must be a percentage from 0 to 50 with at most two decimals.' };
     }
+    case 'regional_drift_percent': {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 1 && n <= 20 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 1 to 20.' };
+    }
     case 'billing_grace_days': {
       const n = Number(value);
       return Number.isInteger(n) && n >= 0 && n <= 14 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 14.' };
@@ -238,6 +258,7 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
     case 'document_intelligence_enabled':
     case 'billing_checkout_open':
     case 'flutterwave_enabled':
+    case 'regional_auto_publish':
       return typeof value === 'boolean' ? { ok: true, value } : { ok: false, error: 'Must be true or false.' };
     default:
       return { ok: false, error: 'Unknown setting.' };

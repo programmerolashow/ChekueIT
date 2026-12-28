@@ -6,7 +6,8 @@
  * - prunes expired idempotency keys and old health rows;
  * - hourly, deletes reports past their owner's retention period, after a week's notice;
  * - hourly, reminds people who asked to repeat their security checks;
- * - every 5 minutes, runs the billing cycle (renewals, cancellations, expiries).
+ * - every 5 minutes, runs the billing cycle (renewals, cancellations, expiries);
+ * - every 5 minutes, checks whether exchange rates or regional prices are due (once a day).
  */
 import { db, isDbConfigured } from '../server/db.ts';
 import { recordServiceHealth } from '../server/serviceHealth.ts';
@@ -14,6 +15,7 @@ import { deleteExpiredReports, warnBeforeDeletion } from '../server/retention.ts
 import { remindSecurityChecks } from '../server/security/store.ts';
 import { processDueDeliveries } from '../server/webhooks.ts';
 import { processQueuedJobs } from './publicApi.ts';
+import { runPricing } from '../server/billing/pricing.ts';
 import { runBillingCycle } from '../server/billing/service.ts';
 
 export async function runScheduledMaintenance(now = new Date()): Promise<void> {
@@ -33,6 +35,11 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
     tasks.push(
       runBillingCycle().then((counts) => {
         if (Object.keys(counts).length) console.log('[cron] billing:', JSON.stringify(counts));
+      })
+    );
+    tasks.push(
+      runPricing(now).then((did) => {
+        if (did.length) console.log('[cron] regional prices:', did.join(', '));
       })
     );
   }

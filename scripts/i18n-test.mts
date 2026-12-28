@@ -100,7 +100,7 @@ await t('Sentry instruction: every language, Pidgin is its own language, unknown
   assert.equal(languageOf('ar').dir, 'rtl');
 });
 await t('emails: the frame is not mirrored but the words are right-to-left, links and amounts unchanged, English when there is no translation', async () => {
-  const mail = renewalDueEmail({ name: 'Ada', appUrl: 'https://app.example', planLabel: 'Personal Plus', totalKobo: 215000, dueIso: '2027-02-01T00:00:00Z', hasCard: true });
+  const mail = renewalDueEmail({ name: 'Ada', appUrl: 'https://app.example', planLabel: 'Personal Plus', totalKobo: 215000, currency: 'NGN', dueIso: '2027-02-01T00:00:00Z', hasCard: true });
   const ar = localizeEmail(mail.parts, 'ar');
   assert.ok(ar.html.includes('https://app.example/#/billing') && ar.html.includes('2,150'));
   assert.equal(localizeEmail(mail.parts, 'en').html, mail.html);

@@ -1,16 +1,14 @@
 /** Developer plans and limits. Reads the same active plan rows checkout charges from. */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Notice, SegmentedControl, Skeleton } from '../components/ui/primitives';
 import { span } from '../lib/planText';
+import { currencyName, planPrice, PriceCountry, PriceNote, usePublicPlans, type PricedPlan } from '../lib/publicPlans';
 import { Link } from './Link';
 
-interface Plan {
+interface Plan extends PricedPlan {
   id: string;
   audience: 'personal' | 'organization' | 'developer';
   name: string;
-  isFree: boolean;
-  priceMonthlyKobo: number;
-  priceYearlyKobo: number;
   appMonthlyChecks: number | null;
   sentryMonthlyMessages: number | null;
   maxMembers?: number | null;
@@ -24,7 +22,6 @@ interface Plan {
 }
 
 const fmt = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString('en-NG'));
-const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
 
 const ROWS: Array<[string, (p: Plan) => string]> = [
   ['Live API requests a month', (p) => fmt(p.liveMonthlyQuota)],
@@ -48,32 +45,21 @@ const TEAM_ROWS: typeof ROWS = [
 ];
 
 export function PricingPage() {
-  const [data, setData] = useState<{ plans: Plan[]; vatPercent: number | null } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { data, failed, country, choose } = usePublicPlans<Plan>();
   const [audience, setAudience] = useState<'developer' | 'organization'>('developer');
   const [interval, setInterval] = useState<'monthly' | 'yearly'>('monthly');
 
-  useEffect(() => {
-    let live = true;
-    fetch('/api/public-plans')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d) => live && setData(d))
-      .catch(() => live && setFailed(true));
-    return () => {
-      live = false;
-    };
-  }, []);
-
   const plans = (data?.plans ?? []).filter((p) => p.audience === audience);
   const rows = audience === 'organization' ? [...TEAM_ROWS, ...ROWS] : [...ROWS, ...APP_ROWS];
-  const price = (p: Plan) => (p.isFree ? '₦0' : naira(interval === 'yearly' ? p.priceYearlyKobo : p.priceMonthlyKobo));
+  const price = (p: Plan) => planPrice(p, data?.market ?? null, interval === 'yearly').main;
+  const pay = (p: Plan) => planPrice(p, data?.market ?? null, interval === 'yearly').pay;
   const per = interval === 'yearly' ? 'a year' : 'a month';
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
       <h1 className="text-[28px] font-semibold text-ink">Pricing and limits</h1>
       <p className="text-[15px] text-ink-muted mt-2 max-w-2xl leading-7">
-        Prices are in Nigerian naira (₦){data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Sandbox and live requests are counted separately, and both reset
+        Prices are in {currencyName(data?.market?.currency ?? 'NGN')}{data?.vatPercent != null ? `, plus ${data.vatPercent}% VAT at checkout` : ''}. Sandbox and live requests are counted separately, and both reset
         each month.
       </p>
       <div className="mt-6 flex flex-col sm:flex-row sm:justify-between gap-3">
@@ -97,6 +83,11 @@ export function PricingPage() {
         />
       </div>
 
+      <div className="mt-4 space-y-2">
+        <PriceCountry id="portal-price-country" country={country} onChange={choose} />
+        <PriceNote market={data?.market ?? null} className="text-[13px] leading-6 text-ink-muted max-w-2xl" />
+      </div>
+
       {failed && <Notice tone="critical" className="mt-6">Prices could not be loaded. Refresh the page to try again.</Notice>}
       {!data && !failed && <Skeleton className="h-72 rounded-2xl mt-6" />}
       {data && plans.length === 0 && <p className="mt-6 text-[14px] text-ink-muted">No plans are on sale here right now.</p>}
@@ -110,6 +101,7 @@ export function PricingPage() {
                 <p className="mt-1 text-2xl font-semibold text-ink tabular-nums">
                   {price(p)} {!p.isFree && <span className="text-[13px] font-normal text-ink-faint">{per}</span>}
                 </p>
+                {pay(p) && <p className="mt-1 text-[13px] text-ink-muted">{`You pay ${pay(p)}`}</p>}
                 <dl className="mt-4 space-y-2 text-[13px]">
                   {rows.map(([label, get]) => (
                     <div key={label} className="flex justify-between gap-3">
@@ -131,6 +123,7 @@ export function PricingPage() {
                       <span className="block text-[15px] font-semibold text-ink">{p.name}</span>
                       <span className="block text-xl font-semibold text-ink tabular-nums mt-1">{price(p)}</span>
                       <span className="block text-xs font-normal text-ink-faint">{p.isFree ? 'No card needed' : per}</span>
+                      {pay(p) && <span className="block text-xs font-normal text-ink-muted mt-0.5">{`You pay ${pay(p)}`}</span>}
                     </th>
                   ))}
                 </tr>

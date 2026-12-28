@@ -56,7 +56,7 @@ export function TermsPage() {
       </P>
       <H2>Plans and payment</H2>
       <UL>
-        <li>Prices are in Nigerian naira. VAT is added at checkout. Payments are handled by Paystack or Flutterwave, whichever you choose.</li>
+        <li>Prices are set in Nigerian naira and shown in your currency where we can. The checkout page shows the currency and the full amount you pay, VAT included, before you pay. A plan keeps the currency and price it was bought at when it renews, unless we tell you beforehand. Payments are handled by Paystack or Flutterwave, whichever you choose.</li>
         <li>Paid plans renew until you cancel. After you cancel, you keep the plan until the end of the period you paid for.</li>
         <li>If a renewal payment fails, the account moves to the free plan after a short grace period. Your data is not deleted because of this.</li>
       </UL>

@@ -45,6 +45,7 @@ import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
 import { redactForSharing, redactText } from '../shared/destination.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
+import { marketFor } from '../server/billing/pricing.ts';
 import { getSettings } from '../server/settings.ts';
 import { analyzeUrl } from '../server/urlAnalyzer.ts';
 import { meterCheck, meterSentry, refundCheck, sentryUsageFor, settleCheck, type CheckKind, type Reservation } from '../server/usage.ts';
@@ -212,14 +213,17 @@ app.get('/public-config', apiLimit, async (c) => {
 // Public price list for the landing page: active plans only, the same rows
 // checkout charges from. Read-only, cached, no account data.
 app.get('/public-plans', apiLimit, async (c) => {
-  if (!isDbConfigured()) return c.json({ plans: [], vatPercent: null });
-  const [rows, settings] = await Promise.all([
+  if (!isDbConfigured()) return c.json({ plans: [], vatPercent: null, market: null });
+  const [rows, settings, market] = await Promise.all([
+    // ?country=KE is the person's own choice on the page. Never guessed from their address.
     db()`SELECT * FROM api_plans WHERE active ORDER BY audience, sort_order, price_monthly_kobo`,
     getSettings(),
+    marketFor(c.req.query('country')),
   ]);
   c.header('Cache-Control', 'public, max-age=300');
   return c.json({
     vatPercent: settings.vat_percent,
+    market: { country: market.country, currency: market.currency, payCurrency: market.chargeCurrency },
     plans: rows.map(planRow).map((p) => ({
       id: p.id,
       audience: p.audience,
@@ -228,6 +232,7 @@ app.get('/public-plans', apiLimit, async (c) => {
       isFree: p.isDefault,
       priceMonthlyKobo: p.priceMonthlyKobo,
       priceYearlyKobo: p.priceYearlyKobo,
+      local: market.priceOf(p),
       ...planLimits(p),
       maxUploadMb: Number(rows.find((r) => r.id === p.id)?.max_upload_mb),
     })),

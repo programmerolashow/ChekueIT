@@ -95,7 +95,7 @@ export const paystack: BillingProvider = {
     const { httpStatus, json } = await call<{ authorization_url?: string }>('POST', '/transaction/initialize', {
       email: input.email,
       amount: input.amountKobo,
-      currency: 'NGN',
+      currency: input.currency,
       reference: input.reference,
       callback_url: input.callbackUrl,
       metadata: input.metadata,
@@ -117,7 +117,7 @@ export const paystack: BillingProvider = {
     const { httpStatus, json } = await call<PaystackTx>('POST', '/transaction/charge_authorization', {
       email: input.email,
       amount: input.amountKobo,
-      currency: 'NGN',
+      currency: input.currency,
       reference: input.reference,
       authorization_code: input.authorizationCode,
       metadata: input.metadata,
@@ -128,7 +128,7 @@ export const paystack: BillingProvider = {
       reference: input.reference,
       status: httpStatus >= 500 ? 'pending' : 'failed',
       amountKobo: input.amountKobo,
-      currency: 'NGN',
+      currency: input.currency,
       channel: 'card',
       gatewayResponse: (json.message || `HTTP ${httpStatus}`).slice(0, 300),
       paidAtIso: null,

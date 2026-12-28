@@ -12,6 +12,7 @@
  *   two are stored together.
  */
 import crypto from 'node:crypto';
+import { decimalsOf } from '../../shared/currencies.ts';
 import { ProviderError, type BillingProvider, type ProviderTransaction } from './types.ts';
 
 const BASE = 'https://api.flutterwave.com/v3';
@@ -48,20 +49,22 @@ export type FlutterwaveTx = {
   meta?: { authorization?: { mode?: string; redirect?: string } | null } | null;
 };
 
-const toKobo = (naira: unknown) => Math.round(Number(naira) * 100);
-const toNaira = (kobo: number) => kobo / 100;
+// Flutterwave counts in whole units (5450.25), we count in the smallest one.
+const toMinor = (amount: unknown, currency: string) => Math.round(Number(amount) * 10 ** decimalsOf(currency));
+const toMajor = (minor: number, currency: string) => minor / 10 ** decimalsOf(currency);
 
 /** Exported for the tests. */
 export function flutterwaveTx(d: FlutterwaveTx): ProviderTransaction {
   const s = String(d.status);
   const card = d.card;
   const email = d.customer?.email;
+  const currency = String(d.currency || '');
   return {
     reference: String(d.tx_ref),
     status: s === 'successful' ? 'success' : s === 'failed' ? 'failed' : 'pending',
     // The lower of the two, so paying less than the price can never pass.
-    amountKobo: Math.min(toKobo(d.amount), d.charged_amount == null ? Infinity : toKobo(d.charged_amount)),
-    currency: String(d.currency || ''),
+    amountKobo: Math.min(toMinor(d.amount, currency), d.charged_amount == null ? Infinity : toMinor(d.charged_amount, currency)),
+    currency,
     channel: d.payment_type ?? null,
     gatewayResponse: d.processor_response ? String(d.processor_response).slice(0, 300) : null,
     paidAtIso: d.created_at && !Number.isNaN(Date.parse(d.created_at)) ? new Date(d.created_at).toISOString() : null,
@@ -111,8 +114,8 @@ export const flutterwave: BillingProvider = {
   async initialize(input) {
     const { httpStatus, json } = await call<{ link?: string }>('POST', '/payments', {
       tx_ref: input.reference,
-      amount: toNaira(input.amountKobo),
-      currency: 'NGN',
+      amount: toMajor(input.amountKobo, input.currency),
+      currency: input.currency,
       redirect_url: input.callbackUrl,
       customer: { email: input.email },
       meta: input.metadata,
@@ -134,9 +137,9 @@ export const flutterwave: BillingProvider = {
     const { httpStatus, json } = await call<FlutterwaveTx>('POST', '/tokenized-charges', {
       token: saved.token,
       email: saved.email,
-      currency: 'NGN',
-      country: 'NG',
-      amount: toNaira(input.amountKobo),
+      currency: input.currency,
+      country: 'NG', // where our merchant account is
+      amount: toMajor(input.amountKobo, input.currency),
       tx_ref: input.reference,
       redirect_url: input.callbackUrl,
       meta: input.metadata,
@@ -145,7 +148,7 @@ export const flutterwave: BillingProvider = {
       reference: input.reference,
       status: httpStatus >= 500 ? 'pending' : 'failed',
       amountKobo: input.amountKobo,
-      currency: 'NGN',
+      currency: input.currency,
       channel: 'card',
       gatewayResponse: why.slice(0, 300),
       paidAtIso: null,
@@ -165,7 +168,7 @@ export const flutterwave: BillingProvider = {
     if (!d) throw new ProviderError('Flutterwave has no record of this payment.');
     if (d.status !== 'successful') throw new ProviderError('Flutterwave does not show this payment as successful.');
     const { httpStatus, json } = await call<{ status?: string } | string>('POST', `/transactions/${d.id}/refund`, {
-      amount: input.amountKobo ? toNaira(input.amountKobo) : d.amount,
+      amount: input.amountKobo ? toMajor(input.amountKobo, d.currency) : d.amount,
     });
     if (json.status !== 'success') {
       // The reason, such as "Insufficient Wallet Balance", comes in data.

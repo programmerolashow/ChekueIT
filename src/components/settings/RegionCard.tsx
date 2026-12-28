@@ -26,7 +26,7 @@ export function RegionCard({ profile, onSaved }: { profile: UserProfileDoc; onSa
   };
   return (
     <Card className="space-y-4">
-      <CardHeader title="Country and time zone" description="Used to show dates, times, numbers and local phone numbers. It does not limit what you can use." />
+      <CardHeader title="Country and time zone" description="Used to show dates, times, numbers and local phone numbers, and the currency of plan prices. It does not limit what you can use, and a plan you already pay for keeps its currency and price." />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Country" htmlFor="region-country">
           <Select id="region-country" value={profile.country ?? ''} disabled={busy} onChange={(e) => e.target.value && void save({ country: e.target.value })}>

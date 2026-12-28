@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   billingApi,
   longDate,
-  naira,
   printInvoice,
   type BillingOverview,
   type BillingPayment,
@@ -13,6 +12,8 @@ import {
   type PayProvider,
   type PayProviderId,
 } from '../lib/billingApi';
+import { money } from '../shared/currencies';
+import { currencyName, RatesCredit } from '../lib/publicPlans';
 import { span } from '../lib/planText';
 import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Lock, RefreshCw, Wallet } from './ui/icons';
 import { Badge, Button, Card, CardHeader, ConfirmDialog, cx, EmptyState, Notice, PageHeader, SegmentedControl, Sheet, Skeleton, type Tone } from './ui/primitives';
@@ -86,6 +87,7 @@ function Meter({ label, used, limit, note }: { label: string; used: number; limi
 
 function PlanCard({
   plan,
+  market,
   interval,
   current,
   scheduled,
@@ -94,6 +96,7 @@ function PlanCard({
   busy,
 }: {
   plan: BillingPlan;
+  market: BillingOverview['market'];
   interval: Interval;
   current: boolean;
   scheduled: boolean;
@@ -101,7 +104,9 @@ function PlanCard({
   onChoose: () => void;
   busy: boolean;
 }) {
-  const price = interval === 'yearly' ? plan.priceYearlyKobo : plan.priceMonthlyKobo;
+  const shown = plan.local ?? plan.pay ?? { monthly: plan.priceMonthlyKobo, yearly: plan.priceYearlyKobo };
+  const currency = plan.local ? market.currency : plan.pay ? market.payCurrency : 'NGN';
+  const price = shown[interval];
   const perMonth = interval === 'yearly' && price > 0 ? Math.round(price / 12) : null;
   const checks = count(plan.appMonthlyChecks, plan.audience === 'organization' ? 'checks a month, shared by your team' : 'checks a month');
   const api =
@@ -136,12 +141,13 @@ function PlanCard({
         ) : (
           <>
             <div className="text-2xl font-semibold text-ink tabular-nums">
-              {naira(price)}
+              {money(price, currency)}
               <span className="text-sm font-normal text-ink-muted"> {interval === 'yearly' ? '/ year' : '/ month'}</span>
             </div>
             <div className="text-xs text-ink-faint mt-0.5">
-              + VAT{perMonth ? ` · ${naira(perMonth)} a month, 10% off` : ''}
+              + VAT{perMonth ? ` · ${money(perMonth, currency)} a month, 10% off` : ''}
             </div>
+            {plan.pay && market.payCurrency !== currency && <div className="text-xs text-ink-muted mt-0.5">{`You pay ${money(plan.pay[interval], market.payCurrency)}`}</div>}
           </>
         )}
       </div>
@@ -204,6 +210,7 @@ function QuoteSheet({
   error: string | null;
 }) {
   const paid = quote.kind === 'new' || quote.kind === 'upgrade' ? quote : null;
+  const amount = (minor: number) => money(minor, paid?.currency ?? 'NGN');
   const title =
     quote.kind === 'cancel'
       ? 'Move to the free plan?'
@@ -224,7 +231,7 @@ function QuoteSheet({
             Not now
           </Button>
           <Button variant="primary" onClick={onConfirm} loading={busy} block className="sm:w-auto" icon={paid ? Lock : undefined}>
-            {paid ? `Pay ${naira(paid.totalKobo)}` : quote.kind === 'cancel' ? 'Cancel my plan' : 'Schedule the change'}
+            {paid ? `Pay ${amount(paid.totalKobo)}` : quote.kind === 'cancel' ? 'Cancel my plan' : 'Schedule the change'}
           </Button>
         </>
       }
@@ -236,27 +243,30 @@ function QuoteSheet({
             <dl className="divide-y divide-line">
               <div className="flex justify-between py-2">
                 <dt className="text-ink-muted">{plan?.name} ({interval})</dt>
-                <dd className="tabular-nums">{naira(paid.priceKobo)}</dd>
+                <dd className="tabular-nums">{amount(paid.priceKobo)}</dd>
               </div>
               {paid.creditKobo > 0 && (
                 <div className="flex justify-between py-2">
                   <dt className="text-ink-muted">Credit for unused time</dt>
-                  <dd className="tabular-nums">-{naira(paid.creditKobo)}</dd>
+                  <dd className="tabular-nums">-{amount(paid.creditKobo)}</dd>
                 </div>
               )}
               <div className="flex justify-between py-2">
                 <dt className="text-ink-muted">VAT ({paid.vatRate}%)</dt>
-                <dd className="tabular-nums">{naira(paid.vatKobo)}</dd>
+                <dd className="tabular-nums">{amount(paid.vatKobo)}</dd>
               </div>
               <div className="flex justify-between py-2 font-semibold">
                 <dt>Total today</dt>
-                <dd className="tabular-nums">{naira(paid.totalKobo)}</dd>
+                <dd className="tabular-nums">{amount(paid.totalKobo)}</dd>
               </div>
             </dl>
+            {paid.local && (
+              <p className="text-[13px] text-ink-muted leading-5">{`This is about ${money(paid.local.totalMinor, paid.local.currency)}. You are charged in ${currencyName(paid.currency)}, and your bank converts it at its own rate.`}</p>
+            )}
             <PayWith providers={providers} value={payWith} onChange={onPayWith} />
             <p className="text-[13px] text-ink-muted leading-5">
               {paid.kind === 'upgrade' ? 'Your new plan starts as soon as the payment is confirmed. ' : 'Your plan starts as soon as the payment is confirmed. '}
-              If you pay by card, it renews automatically every {interval === 'yearly' ? 'year' : 'month'} until you cancel. {payWith === 'flutterwave' ? "You pay on Flutterwave's secure page." : "You pay on Paystack's secure page."}
+              If you pay by card, it renews automatically every {interval === 'yearly' ? 'year' : 'month'} at {amount(paid.renewalKobo)}, VAT included, until you cancel. {payWith === 'flutterwave' ? "You pay on Flutterwave's secure page." : "You pay on Paystack's secure page."}
             </p>
             {testMode && (
               <Notice tone="neutral" icon={AlertTriangle}>
@@ -268,7 +278,7 @@ function QuoteSheet({
           </>
         ) : quote.kind === 'downgrade' ? (
           <p className="text-ink-muted leading-6">
-            You keep your current plan until {longDate(quote.effectiveIso)}. From then on you move to {plan?.name} ({interval}) and are charged its price. Nothing is charged today.
+            You keep your current plan until {longDate(quote.effectiveIso)}. From then on you move to {plan?.name} ({interval}) at {money(quote.priceKobo, quote.currency)} + VAT. Nothing is charged today.
           </p>
         ) : quote.kind === 'cancel' ? (
           <p className="text-ink-muted leading-6">
@@ -320,9 +330,9 @@ export function BillingView({ uid }: { uid: string | null }) {
   const providers = data?.providers ?? [];
   const payWith = picked ?? providers[0]?.id ?? 'paystack';
   const current = data?.plans.find((p) => p.id === data.currentPlanId) ?? null;
-  const nextPlan = active ? data?.plans.find((p) => p.id === (active.pendingPlanId ?? active.planId)) : undefined;
-  const nextPrice = nextPlan ? ((active!.pendingInterval ?? active!.interval) === 'yearly' ? nextPlan.priceYearlyKobo : nextPlan.priceMonthlyKobo) : null;
-  const nextAmount = nextPrice !== null && data ? nextPrice + Math.round((nextPrice * data.vatPercent) / 100) : null;
+  const market = data?.market;
+  /** The local currency can be paid in, but this subscription was bought in another one. */
+  const keepsCurrency = !!active && !!market && market.chargeCurrency !== active.currency;
   const shownPlans = data?.plans.filter((p) => p.audience === data.audience) ?? [];
 
   const actionFor = useMemo(
@@ -361,7 +371,7 @@ export function BillingView({ uid }: { uid: string | null }) {
       const r =
         choosing.quote.kind === 'cancel'
           ? await billingApi.cancel().then((x) => ({ action: 'cancelling' as const, effectiveIso: x.endsAtIso }))
-          : await billingApi.checkout(choosing.plan!.id, interval, payWith);
+          : await billingApi.checkout(choosing.plan!.id, interval, payWith, 'totalKobo' in choosing.quote ? choosing.quote : null);
       if (r.action === 'redirect') {
         window.location.assign(r.authorizationUrl);
         return;
@@ -417,7 +427,7 @@ export function BillingView({ uid }: { uid: string | null }) {
     <div className="space-y-6">
       <PageHeader
         title="Subscription & billing"
-        description="Your plan, what you've used this month, and your payments. Prices are in naira; VAT is added at checkout."
+        description="Your plan, what you've used this month, and your payments. VAT is added at checkout."
         actions={<Button size="sm" icon={RefreshCw} onClick={() => void load()}>Refresh</Button>}
       />
 
@@ -474,7 +484,7 @@ export function BillingView({ uid }: { uid: string | null }) {
                 {active ? (
                   <div className="text-sm text-ink-muted mt-1 space-y-1">
                     <p>
-                      {naira(active.interval === 'yearly' ? current?.priceYearlyKobo ?? 0 : current?.priceMonthlyKobo ?? 0)} + VAT, billed {active.interval}.
+                      {money(active.priceMinor ?? 0, active.currency)} + VAT, billed {active.interval}.
                     </p>
                     {active.status === 'past_due' ? (
                       <p className="text-risk-elevated-ink">
@@ -486,7 +496,7 @@ export function BillingView({ uid }: { uid: string | null }) {
                       <p>
                         {active.card ? 'Renews' : 'Due for renewal'} on {longDate(active.currentPeriodEndIso)}
                         {active.card ? ` with ${active.card.brand ?? 'card'} •••• ${active.card.last4}` : '. You paid without a saved card, so we will email you to pay when it is due'}.
-                        {nextAmount !== null && ` Next payment: ${naira(nextAmount)}, VAT included.`}
+                        {data.nextPayment && ` Next payment: ${money(data.nextPayment.totalKobo, data.nextPayment.currency)}, VAT included.`}
                       </p>
                     )}
                     {active.pendingPlanName && (
@@ -582,6 +592,17 @@ export function BillingView({ uid }: { uid: string | null }) {
                 ]}
               />
             </div>
+            {market && !market.country && <p className="text-[13px] text-ink-muted">Prices are in Nigerian naira. Set your country in Settings to see them in your currency.</p>}
+            {market && keepsCurrency && (
+              <Notice tone="neutral" icon={AlertCircle}>
+                {`Your plan stays in ${currencyName(active!.currency)}, the currency you bought it in. To pay in ${currencyName(market.chargeCurrency)}, cancel your plan, let it end, then subscribe again.`}
+              </Notice>
+            )}
+            {market && !keepsCurrency && market.currency !== market.payCurrency && (
+              <Notice tone="neutral" icon={AlertCircle}>
+                {`Prices in ${currencyName(market.currency)} are a guide. You can't pay in this currency yet, so you are charged in ${currencyName(market.payCurrency)}.`}
+              </Notice>
+            )}
             {!data.paymentsReady && <Notice tone="neutral" icon={AlertTriangle}>Payments aren't switched on yet. You can see the plans, but can't subscribe right now.</Notice>}
             {data.paymentsReady && !data.checkoutOpen && <Notice tone="neutral" icon={AlertTriangle}>New subscriptions are paused for a moment. Please check back soon.</Notice>}
             <div className={cx('grid gap-4 sm:grid-cols-2', shownPlans.length >= 4 ? 'xl:grid-cols-4' : 'lg:grid-cols-3')}>
@@ -591,6 +612,7 @@ export function BillingView({ uid }: { uid: string | null }) {
                   <PlanCard
                     key={p.id}
                     plan={p}
+                    market={data.market}
                     interval={interval}
                     current={isCurrent}
                     scheduled={!!active?.pendingPlanId && active.pendingPlanId === p.id && active.pendingInterval === interval}
@@ -601,6 +623,7 @@ export function BillingView({ uid }: { uid: string | null }) {
                 );
               })}
             </div>
+            {data.market.currency !== 'NGN' && <p className="text-xs text-ink-faint"><RatesCredit /></p>}
           </section>
 
           <Card>
@@ -622,7 +645,7 @@ export function BillingView({ uid }: { uid: string | null }) {
                           {p.purpose === 'upgrade' && <span className="text-xs text-ink-faint">Upgrade</span>}
                         </div>
                         <div className="text-xs text-ink-muted mt-0.5">
-                          {longDate(p.paidAtIso ?? p.createdAtIso)} · {naira(p.totalKobo)} incl. VAT
+                          {longDate(p.paidAtIso ?? p.createdAtIso)} · {money(p.totalKobo, p.currency)} incl. VAT
                           {p.failureReason && p.status === 'failed' ? ` · ${p.failureReason}` : ''}
                         </div>
                       </div>

@@ -36,6 +36,7 @@ import { appUsageFor } from '../server/usage.ts';
 import { allProviders, billingProvider } from '../server/billing/providers.ts';
 import { paymentOut, settleByReference } from '../server/billing/service.ts';
 import { invoiceOut } from './billingRoutes.ts';
+import { regionalPricingRoutes } from './regionalPricingRoutes.ts';
 import { ORG_TYPES, optionalAuth, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
 import {
   ADMIN_SESSION_MINUTES,
@@ -48,6 +49,9 @@ import {
   sha256Hex,
   verifyPassword,
 } from '../server/adminAuth.ts';
+
+/** What the admin routes kept in other files need from this one. */
+export type AdminTools = { can: typeof can; readBody: typeof readBody; requireReason: typeof requireReason; adminAudit: typeof adminAudit };
 
 export const admin = new Hono<DataEnv>();
 
@@ -1449,11 +1453,14 @@ const PAY_STATUSES = ['pending', 'success', 'failed', 'abandoned', 'refunded', '
 const SUB_ID = /^sub_[a-f0-9]{24}$/;
 const PAY_ID = /^pay_[a-f0-9]{24}$/;
 
+admin.route('/billing/regional', regionalPricingRoutes({ can, readBody, requireReason, adminAudit }));
+
 admin.get('/billing/overview', can('billing.read'), async (c) => {
   const sql = db();
-  const [[money], [subs], monthly, byPlan] = await Promise.all([
+  // One line per currency: amounts in different currencies are never added up.
+  const [moneyRows, [subs], monthly, byPlan, recurring] = await Promise.all([
     sql`
-      SELECT
+      SELECT currency,
         COALESCE(sum(total_kobo - refunded_kobo) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded')), 0)::bigint AS gross_all,
         COALESCE(sum(subtotal_kobo - LEAST(refunded_kobo, subtotal_kobo)) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded')), 0)::bigint AS net_all,
         COALESCE(sum(vat_kobo) FILTER (WHERE status IN ('success', 'partially_refunded')), 0)::bigint AS vat_all,
@@ -1463,7 +1470,7 @@ admin.get('/billing/overview', can('billing.read'), async (c) => {
         count(*) FILTER (WHERE status = 'success' AND paid_at >= now() - interval '30 days')::int AS paid_30d,
         count(*) FILTER (WHERE status = 'failed' AND created_at >= now() - interval '30 days')::int AS failed_30d,
         count(*) FILTER (WHERE status = 'abandoned' AND created_at >= now() - interval '30 days')::int AS abandoned_30d
-      FROM payments`,
+      FROM payments GROUP BY currency ORDER BY currency`,
     sql`
       SELECT
         count(*) FILTER (WHERE s.status = 'active')::int AS active,
@@ -1474,34 +1481,46 @@ admin.get('/billing/overview', can('billing.read'), async (c) => {
         count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND p.audience = 'personal')::int AS personal,
         count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND p.audience = 'organization')::int AS organization,
         count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND p.audience = 'developer')::int AS developer,
-        COALESCE(sum(CASE WHEN s.billing_interval = 'yearly' THEN p.price_yearly_kobo / 12.0 ELSE p.price_monthly_kobo END)
-          FILTER (WHERE s.status IN ('active', 'past_due') AND NOT s.cancel_at_period_end), 0)::bigint AS mrr,
         (SELECT count(*) FROM app_users)::int AS accounts
       FROM subscriptions s JOIN api_plans p ON p.id = s.plan_id`,
     sql`
       SELECT to_char(date_trunc('month', paid_at AT TIME ZONE 'Africa/Lagos'), 'YYYY-MM') AS month,
              sum(total_kobo - refunded_kobo)::bigint AS gross, count(*)::int AS payments
-      FROM payments WHERE status IN ('success', 'partially_refunded', 'refunded') AND paid_at >= now() - interval '12 months'
+      FROM payments WHERE status IN ('success', 'partially_refunded', 'refunded') AND currency = 'NGN' AND paid_at >= now() - interval '12 months'
       GROUP BY 1 ORDER BY 1`,
     sql`
       SELECT p.id, p.name, p.audience, count(s.*) FILTER (WHERE s.status IN ('active', 'past_due'))::int AS subscribers
       FROM api_plans p LEFT JOIN subscriptions s ON s.plan_id = p.id
       WHERE NOT p.is_default GROUP BY p.id ORDER BY p.audience, p.sort_order`,
+    sql`
+      SELECT s.currency, sum(COALESCE(s.price_minor, CASE WHEN s.billing_interval = 'yearly' THEN p.price_yearly_kobo ELSE p.price_monthly_kobo END)
+               / CASE WHEN s.billing_interval = 'yearly' THEN 12.0 ELSE 1 END)::bigint AS mrr
+      FROM subscriptions s JOIN api_plans p ON p.id = s.plan_id
+      WHERE s.status IN ('active', 'past_due') AND NOT s.cancel_at_period_end GROUP BY 1`,
   ]);
+  const inCurrency = (currency: string) => {
+    const m = moneyRows.find((r) => r.currency === currency) ?? {};
+    return { gross: Number(m.gross_all ?? 0), net: Number(m.net_all ?? 0), vat: Number(m.vat_all ?? 0), month: Number(m.gross_month ?? 0), last30: Number(m.gross_30d ?? 0), refunded: Number(m.refunded_all ?? 0), mrr: Number(recurring.find((r) => r.currency === currency)?.mrr ?? 0) };
+  };
+  const count = (key: string) => moneyRows.reduce((n, r) => n + Number(r[key]), 0);
+  const naira = inCurrency('NGN');
+  const others = [...new Set([...moneyRows, ...recurring].map((r) => String(r.currency)))].filter((x) => x !== 'NGN').sort();
   const paying = subs.active + subs.past_due;
   return c.json({
     providers: allProviders().map((p) => ({ id: p.id, name: p.name, configured: p.configured(), mode: p.mode() })),
     revenue: {
-      grossAllKobo: Number(money.gross_all),
-      netOfVatAllKobo: Number(money.net_all),
-      vatAllKobo: Number(money.vat_all),
-      grossThisMonthKobo: Number(money.gross_month),
-      gross30dKobo: Number(money.gross_30d),
-      refundedAllKobo: Number(money.refunded_all),
-      mrrKobo: Number(subs.mrr),
+      grossAllKobo: naira.gross,
+      netOfVatAllKobo: naira.net,
+      vatAllKobo: naira.vat,
+      grossThisMonthKobo: naira.month,
+      gross30dKobo: naira.last30,
+      refundedAllKobo: naira.refunded,
+      mrrKobo: naira.mrr,
       byMonth: monthly.map((m) => ({ month: String(m.month), grossKobo: Number(m.gross), payments: Number(m.payments) })),
+      /** Everything above is naira. The rest, each on its own. */
+      otherCurrencies: others.map((currency) => ({ currency, ...inCurrency(currency) })),
     },
-    payments: { paid30d: money.paid_30d, failed30d: money.failed_30d, abandoned30d: money.abandoned_30d },
+    payments: { paid30d: count('paid_30d'), failed30d: count('failed_30d'), abandoned30d: count('abandoned_30d') },
     subscriptions: {
       active: subs.active,
       pastDue: subs.past_due,
@@ -1529,7 +1548,7 @@ admin.get('/billing/subscriptions', can('billing.read'), async (c) => {
   const sql = db();
   const rows = await sql`
     SELECT s.*, u.email, u.display_name, u.account_type, p.name AS plan_name, p.audience,
-           CASE WHEN s.billing_interval = 'yearly' THEN p.price_yearly_kobo ELSE p.price_monthly_kobo END AS price_kobo,
+           COALESCE(s.price_minor, CASE WHEN s.billing_interval = 'yearly' THEN p.price_yearly_kobo ELSE p.price_monthly_kobo END) AS price_kobo,
            pp.name AS pending_plan_name, count(*) OVER() AS total
     FROM subscriptions s JOIN app_users u ON u.id = s.user_id JOIN api_plans p ON p.id = s.plan_id
     LEFT JOIN api_plans pp ON pp.id = s.pending_plan_id
@@ -1549,6 +1568,7 @@ admin.get('/billing/subscriptions', can('billing.read'), async (c) => {
       audience: String(r.audience),
       interval: String(r.billing_interval),
       priceKobo: Number(r.price_kobo),
+      currency: String(r.currency),
       status: String(r.status),
       currentPeriodEndIso: iso(r.current_period_end),
       cancelAtPeriodEnd: r.cancel_at_period_end === true,
@@ -1637,7 +1657,7 @@ admin.post('/billing/payments/:id/refund', can('billing.manage'), async (c) => {
         WHERE user_id = ${p.user_id} AND status IN ('active', 'past_due') AND current_period_end = ${p.period_end} RETURNING id`;
       ended = rows.length > 0;
     }
-    await adminAudit(c, 'PAYMENT_REFUND', 'payment', id, { reason, metadata: { reference: p.reference, amountKobo: Number(p.total_kobo), providerStatus: r.status, subscriptionEnded: ended } });
+    await adminAudit(c, 'PAYMENT_REFUND', 'payment', id, { reason, metadata: { reference: p.reference, amountKobo: Number(p.total_kobo), currency: p.currency, providerStatus: r.status, subscriptionEnded: ended } });
     return c.json({ ok: true, providerStatus: r.status, subscriptionEnded: ended });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
