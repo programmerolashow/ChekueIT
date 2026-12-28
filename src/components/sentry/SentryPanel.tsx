@@ -3,7 +3,7 @@
  * the Sentry bot button. Docked beside the page on large screens, full screen
  * on phones. Every verdict shown in a card comes from a check that actually ran.
  */
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone, numberLocale } from '../../i18n';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { extractQrFromImageFile } from '../../lib/clientMedia';
 import { draftFromSentry } from '../../lib/reportDraft';
@@ -284,7 +284,7 @@ export function SentryPanel({
               <li key={c.id} className="flex items-center gap-1 rounded-2xl hover:bg-sunken">
                 <button type="button" onClick={() => void openConversation(c.id)} className="flex-1 min-w-0 text-start px-3 py-2.5">
                   <span className="block text-sm text-ink truncate">{c.title}</span>
-                  <span className="block text-xs text-ink-faint">{new Date(c.updatedAtIso).toLocaleString(dateLocale())}</span>
+                  <span className="block text-xs text-ink-faint">{new Date(c.updatedAtIso).toLocaleString(dateLocale(), inZone())}</span>
                 </button>
                 <IconButton icon={Trash2} label={`Delete “${c.title}”`} size="sm" onClick={() => void removeConversation(c.id)} />
               </li>
@@ -412,7 +412,7 @@ export function SentryPanel({
           {!signedIn && <p className="mt-1 px-1 text-[11px] text-ink-faint">Sign in to chat with Sentry. It is free.</p>}
           {usage && usage.limit !== null && usage.remaining !== null && (
             <p className={cx('mt-1 px-1 text-[11px]', usage.remaining <= usage.limit * 0.2 ? 'text-risk-elevated-ink' : 'text-ink-faint')}>
-              {`${usage.remaining.toLocaleString('en-NG')} of ${usage.limit.toLocaleString('en-NG')} messages left this month.`}{' '}
+              {`${usage.remaining.toLocaleString(numberLocale())} of ${usage.limit.toLocaleString(numberLocale())} messages left this month.`}{' '}
               {usage.remaining <= usage.limit * 0.2 && (
                 <button type="button" className="underline underline-offset-2" onClick={() => onNavigate('billing')}>
                   See plans

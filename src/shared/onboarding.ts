@@ -133,6 +133,8 @@ export const NIGERIAN_STATES = [
 /** Payload the onboarding form posts to POST /api/data/me/onboarding. */
 export interface OnboardingSubmission {
   accountType: AccountType;
+  /** The device's zone, kept only when the account has none yet. */
+  timezone?: string;
   person: {
     firstName: string;
     lastName: string;

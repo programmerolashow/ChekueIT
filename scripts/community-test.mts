@@ -27,6 +27,15 @@ test('phone 080… = +23480… = 23480…', () => {
   assert.equal(h('phone', '+234 803 123 4567').hash, a);
   assert.equal(h('phone', '2348031234567').hash, a);
 });
+test('foreign local phone uses the reporter\'s country', () => {
+  assert.equal(normalisePhone('07123 456789', 'GB'), '+447123456789');
+  assert.equal(guessKind('(415) 555-2671', 'US'), 'phone');
+});
+test('foreign personal data is masked', () => {
+  for (const v of ['DE89 3704 0044 0532 0130 00', 'GB29NWBK60161331926819', '123-45-6789', '1234 5678 9012', 'sort code 20-00-00', '07123 456789', '(415) 555-2671', '415-555-2671'])
+    assert.ok(!redactPII(`Pay ${v} now`).includes(v), `${v} -> ${redactPII(`Pay ${v} now`)}`);
+  assert.equal(redactPII('Sent on 28 December 2026 at 10:30, asked for 250,000.'), 'Sent on 28 December 2026 at 10:30, asked for 250,000.');
+});
 test('Nigerian phone normalised', () => assert.equal(normalisePhone('0803-123-4567'), '+2348031234567'));
 test('URL: case, www, query and trailing slash ignored', () =>
   assert.equal(h('url', 'HTTPS://WWW.Evil-Bank.com/login/?utm=1#x').hash, h('url', 'evil-bank.com/login').hash));

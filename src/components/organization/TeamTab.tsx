@@ -1,3 +1,4 @@
+import { numberLocale } from '../../i18n';
 import { useState, type FormEvent } from 'react';
 import { orgApi, orgError, type Org, type OrgTeam } from '../../lib/orgApi';
 import { AlertCircle, CheckCircle2, Plus, Send } from '../ui/icons';
@@ -13,7 +14,7 @@ const ROLE_HELP = [
 function teamChecks(c: OrgTeam['checks']): string {
   if (!c.shared) return "Each person uses their own plan's checks.";
   if (c.limit === null) return `There is no monthly limit on checks on the ${c.planName} plan.`;
-  return `Everyone shares ${c.limit.toLocaleString('en-NG')} checks a month on the ${c.planName} plan; ${c.used.toLocaleString('en-NG')} used so far.`;
+  return `Everyone shares ${c.limit.toLocaleString(numberLocale())} checks a month on the ${c.planName} plan; ${c.used.toLocaleString(numberLocale())} used so far.`;
 }
 
 export function TeamTab({ org, onLeft }: { org: Org; onLeft: () => void }) {

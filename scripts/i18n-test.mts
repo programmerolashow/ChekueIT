@@ -8,12 +8,18 @@ import fs from 'node:fs';
 import { call, finish, sql, t, user } from './lib/worker-harness.mts';
 import { createTranslator } from '../src/i18n/core.ts';
 import { LANGUAGES, languageInstruction, languageOf } from '../src/shared/languages.ts';
+import { COUNTRY_CODES, isCountry, isTimeZone, suggestCountry } from '../src/shared/regions.ts';
 import { rightToLeft } from '../src/i18n/direction.ts';
 import { translateChildren } from '../src/i18n/children.ts';
 import { translateProps } from '../src/i18n/jsx.ts';
 import { setActiveTranslator } from '../src/i18n/active.ts';
 import { createElement, isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+
+await t('country names, suggestions and formats follow the account', async () => {
+  assert.deepEqual([COUNTRY_CODES.length, isCountry('GB'), isCountry('EU'), suggestCountry('Europe/London'), suggestCountry('Europe/Madrid')], [249, true, false, 'GB', '']);
+  assert.ok(isTimeZone('Asia/Kolkata') && !isTimeZone('Asia/Nowhere'));
+});
 
 // Loaded after the harness has set its environment.
 const { localizeEmail, preferredLanguage } = await import('../src/server/language.ts');
@@ -119,6 +125,23 @@ try {
     assert.deepEqual((await sql`SELECT role, account_type, developer_enabled FROM app_users WHERE id = ${me.id}`)[0], before);
     const p = (await call(me, 'POST', '/api/data/me/sync')).json.profile;
     assert.deepEqual([p.preferredLanguage, p.languageChosen], ['yo', true]);
+  });
+  await t('country, time zone and currency: separate choices, checked, only your own', async () => {
+    const save = (body: unknown) => call(me, 'PATCH', '/api/data/me/preferences', body);
+    await sql`UPDATE app_users SET region = 'Lagos', country = 'NG' WHERE id = ${me.id}`;
+    for (const bad of [{}, { country: 'XX' }, { country: 'gb' }, { country: null }, { timezone: 'Mars/Base' }, { timezone: 5 }, { preferredCurrency: 'XYZ' }, { country: 'GB', timezone: 'nope' }])
+      assert.equal((await save(bad)).status, 400, JSON.stringify(bad));
+    assert.equal((await sql`SELECT country FROM app_users WHERE id = ${me.id}`)[0].country, 'NG');
+    const pick = (j: Record<string, unknown>) => [j.preferredLanguage, j.country, j.timezone, j.preferredCurrency];
+    assert.deepEqual(pick((await save({ timezone: 'Europe/London' })).json), ['yo', 'NG', 'Europe/London', null]);
+    assert.equal((await sql`SELECT region FROM app_users WHERE id = ${me.id}`)[0].region, 'Lagos');
+    assert.deepEqual(pick((await save({ country: 'GB' })).json), ['yo', 'GB', 'Europe/London', null]);
+    assert.equal((await sql`SELECT region FROM app_users WHERE id = ${me.id}`)[0].region, null);
+    assert.deepEqual(pick((await save({ preferredCurrency: 'GBP' })).json), ['yo', 'GB', 'Europe/London', 'GBP']);
+    assert.deepEqual(pick((await save({ timezone: null, preferredCurrency: null })).json), ['yo', 'GB', null, null]);
+    const p = (await call(me, 'POST', '/api/data/me/sync')).json.profile;
+    assert.deepEqual([p.country, p.timezone, p.languageChosen], ['GB', null, true]);
+    assert.equal((await sql`SELECT country FROM app_users WHERE id = ${other.id}`)[0].country, null);
   });
 } finally {
   await finish();

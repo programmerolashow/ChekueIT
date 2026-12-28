@@ -43,6 +43,10 @@ export interface UserProfileDoc {
   preferredLanguage?: string;
   /** False until the person has picked a language once. */
   languageChosen?: boolean;
+  /** ISO country code of the account. Not a location. */
+  country?: string | null;
+  /** null = the device's own time zone. */
+  timezone?: string | null;
 }
 
 export interface ApiKeyDoc {
@@ -169,6 +173,11 @@ export async function updateUserProfileSettings(
 /** Saves the language on the account, so it follows the person to every device. */
 export async function saveLanguage(preferredLanguage: string): Promise<void> {
   await api('/me/preferences', { method: 'PATCH', body: { preferredLanguage } });
+}
+
+/** Saves the country or time zone. null = follow the device's zone. */
+export async function saveRegion(change: { country?: string; timezone?: string | null }): Promise<{ country: string | null; timezone: string | null }> {
+  return api('/me/preferences', { method: 'PATCH', body: change });
 }
 
 export async function countReportsOlderThan(days: number): Promise<number> {

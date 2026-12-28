@@ -1,4 +1,5 @@
 /** Issued documents: list, one document's page, single registration and bulk import. */
+import { numberLocale } from '../../i18n';
 import { useEffect, useState, type FormEvent } from 'react';
 import { computeSha256Hex } from '../../lib/clientMedia';
 import { downloadBlob, orgApi, orgError, type ImportResult, type Org, type RecordInput } from '../../lib/orgApi';
@@ -48,7 +49,7 @@ function DocumentList({ org, onOpen }: { org: Org; onOpen: (view: string) => voi
     try {
       const { blob, total } = await orgApi.exportRecords(org.id, filter);
       downloadBlob(blob, `issued-documents-${today()}.csv`);
-      if (total > 10_000) setNotice({ tone: 'elevated', text: `The file holds the newest 10,000 of ${total.toLocaleString('en-NG')} documents. Filter by type or status to export the rest.` });
+      if (total > 10_000) setNotice({ tone: 'elevated', text: `The file holds the newest 10,000 of ${total.toLocaleString(numberLocale())} documents. Filter by type or status to export the rest.` });
     } catch (e) {
       setNotice({ tone: 'critical', text: orgError(e) });
     } finally {
@@ -246,7 +247,7 @@ function readRows(text: string): { rows: Row[]; error?: string } {
   if (missing.length) return { rows: [], error: `Missing column${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Start from the template.` };
   if (at.file_name < 0 && at.sha256 < 0) return { rows: [], error: 'Add a file_name column (and choose the files) or a sha256 column.' };
   if (!body.length) return { rows: [], error: 'The file has a header but no rows.' };
-  if (body.length > MAX_ROWS) return { rows: [], error: `Import up to ${MAX_ROWS.toLocaleString('en-NG')} rows at a time. This file has ${body.length.toLocaleString('en-NG')}.` };
+  if (body.length > MAX_ROWS) return { rows: [], error: `Import up to ${MAX_ROWS.toLocaleString(numberLocale())} rows at a time. This file has ${body.length.toLocaleString(numberLocale())}.` };
   const get = (r: string[], c: (typeof COLUMNS)[number]) => (at[c] >= 0 ? r[at[c]] ?? '' : '');
   return {
     rows: body.map((r, i) => ({
@@ -326,7 +327,7 @@ function ImportPage({ org, onDone }: { org: Org; onDone: () => void }) {
       {problem && <Notice tone="critical" icon={AlertCircle}>{problem}</Notice>}
       {phase === 'done' ? (
         <Card>
-          <CardHeader title={`${added.toLocaleString('en-NG')} document${added === 1 ? '' : 's'} registered`} description={notAdded.length ? notAdded.length === 1 ? '1 row was not added.' : `${notAdded.length} rows were not added.` : 'Every row was added.'} />
+          <CardHeader title={`${added.toLocaleString(numberLocale())} document${added === 1 ? '' : 's'} registered`} description={notAdded.length ? notAdded.length === 1 ? '1 row was not added.' : `${notAdded.length} rows were not added.` : 'Every row was added.'} />
           {notAdded.length > 0 && (
             <ul className="mt-3 divide-y divide-line text-[13px]">
               {notAdded.slice(0, 50).map((r) => (
@@ -347,7 +348,7 @@ function ImportPage({ org, onDone }: { org: Org; onDone: () => void }) {
           <Card>
             <CardHeader title="1. Your list" description="A CSV file with one document per line. Dates must look like 2026-07-01." action={<Button size="sm" icon={Download} onClick={template}>Template</Button>} />
             <div className="mt-4">
-            <Field label="CSV file" htmlFor="imp-csv" hint={rows.length ? `${rows.length.toLocaleString('en-NG')} rows read.` : undefined}>
+            <Field label="CSV file" htmlFor="imp-csv" hint={rows.length ? `${rows.length.toLocaleString(numberLocale())} rows read.` : undefined}>
               <input id="imp-csv" type="file" accept=".csv,text/csv" className="mt-1 block w-full text-sm text-ink-muted file:me-3 file:h-10 file:px-4 file:rounded-full file:border-0 file:bg-sunken file:text-ink file:font-medium"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
@@ -374,7 +375,7 @@ function ImportPage({ org, onDone }: { org: Org; onDone: () => void }) {
           )}
           {rows.length > 0 && (
             <Button variant="primary" icon={Upload} loading={phase === 'sending'} disabled={phase !== 'edit' || unmatched.length === rows.length} onClick={() => void send()}>
-              {phase === 'sending' ? `Registering… ${Math.round(progress * 100)}%` : `Register ${(rows.length - unmatched.length).toLocaleString('en-NG')} documents`}
+              {phase === 'sending' ? `Registering… ${Math.round(progress * 100)}%` : `Register ${(rows.length - unmatched.length).toLocaleString(numberLocale())} documents`}
             </Button>
           )}
           {rows.length > 0 && unmatched.length > 0 && unmatched.length < rows.length && <p className="text-xs text-ink-muted">Rows without a file will be listed in the error report.</p>}

@@ -37,7 +37,8 @@ export interface ReportInput {
   files: Array<{ base64: string }>;
 }
 
-export function parseReportInput(body: Record<string, unknown> | null): ReportInput & { indicator: NormalisedIndicator | null } {
+/** `country` is the reporter's own, for phone numbers written in local form. */
+export function parseReportInput(body: Record<string, unknown> | null, country?: string | null): ReportInput & { indicator: NormalisedIndicator | null } {
   if (!body) throw new CommunityInputError('Invalid request.');
   const category = String(body.category ?? '');
   if (!(REPORT_CATEGORIES as readonly string[]).includes(category)) throw new CommunityInputError('Choose what kind of scam this is.');
@@ -53,10 +54,10 @@ export function parseReportInput(body: Record<string, unknown> | null): ReportIn
   let indicator: NormalisedIndicator | null = null;
   const allowed = CATEGORY_KINDS[category];
   if (subject) {
-    const requested = typeof body.subjectKind === 'string' && (INDICATOR_KINDS as readonly string[]).includes(body.subjectKind) ? (body.subjectKind as IndicatorKind) : guessKind(subject);
+    const requested = typeof body.subjectKind === 'string' && (INDICATOR_KINDS as readonly string[]).includes(body.subjectKind) ? (body.subjectKind as IndicatorKind) : guessKind(subject, country);
     const kind = allowed.includes(requested) ? requested : allowed[0];
     try {
-      indicator = normaliseIndicator(kind, subject);
+      indicator = normaliseIndicator(kind, subject, country);
     } catch (e) {
       if (e instanceof IndicatorError) throw new CommunityInputError(e.message);
       throw e;

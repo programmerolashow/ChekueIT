@@ -1,4 +1,5 @@
 /** Makes QR codes to print on certificates: a link to the public check, or a code signed with the organisation's own key. */
+import { numberLocale } from '../../i18n';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { certificateLink, loadSigner, type Signer } from '../../lib/issuerCodes';
 import { issuerApi } from '../../lib/issuerApi';
@@ -171,7 +172,7 @@ function ManyCodes({ fields, make }: { fields: CodeField[]; make: (v: Record<str
       const missing = fields.filter((f, i) => f.required && at[i] < 0);
       if (missing.length) throw new Error(`Missing column: ${missing.map((f) => f.claim).join(', ')}. Start from the template.`);
       if (!rows.length) throw new Error('The file has a header but no rows.');
-      if (rows.length > MAX_ROWS) throw new Error(`Up to ${MAX_ROWS.toLocaleString('en-NG')} rows at a time.`);
+      if (rows.length > MAX_ROWS) throw new Error(`Up to ${MAX_ROWS.toLocaleString(numberLocale())} rows at a time.`);
       const out: string[][] = [];
       for (const [i, r] of rows.entries()) {
         const values = Object.fromEntries(columns.map((k, n) => [k, at[n] < 0 ? '' : (r[at[n]] ?? '').trim()]).filter(([, v]) => v));
@@ -180,7 +181,7 @@ function ManyCodes({ fields, make }: { fields: CodeField[]; make: (v: Record<str
         out.push([...r.slice(0, head.length), ...Array(Math.max(0, head.length - r.length)).fill(''), await make(values)]);
       }
       downloadBlob(new Blob([toCsv([[...head, 'qr_content'], ...out])], { type: 'text/csv;charset=utf-8' }), 'certificate-qr-codes.csv');
-      setDone(`${out.length.toLocaleString('en-NG')} codes created.`);
+      setDone(`${out.length.toLocaleString(numberLocale())} codes created.`);
     } catch (e) {
       setProblem(orgError(e));
     } finally {

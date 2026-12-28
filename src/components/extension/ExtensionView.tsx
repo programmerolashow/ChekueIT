@@ -2,7 +2,7 @@
  * ChekueIT Browser Guard: approve a browser's link code and manage linked browsers.
  * The extension shows an 8-character code; the signed-in user confirms it here.
  */
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone } from '../../i18n';
 import { useEffect, useState, type FormEvent } from 'react';
 import { getAuthToken } from '../../lib/auth';
 import { Button, Card, Field, Input, Notice, PageHeader } from '../ui/primitives';
@@ -162,7 +162,7 @@ export function ExtensionView({ signedIn, onSignIn }: { signedIn: boolean; onSig
                   <div className="min-w-0 flex-1">
                     <div className="text-sm text-ink">{d.name}</div>
                     <div className="text-xs text-ink-faint">
-                      Linked {new Date(d.linkedAtIso).toLocaleString(dateLocale())} · {d.lastUsedAtIso ? `last check ${new Date(d.lastUsedAtIso).toLocaleString(dateLocale())}` : 'no checks yet'}
+                      Linked {new Date(d.linkedAtIso).toLocaleString(dateLocale(), inZone())} · {d.lastUsedAtIso ? `last check ${new Date(d.lastUsedAtIso).toLocaleString(dateLocale(), inZone())}` : 'no checks yet'}
                     </div>
                   </div>
                   <Button size="sm" icon={Trash2} onClick={() => void revoke(d)}>

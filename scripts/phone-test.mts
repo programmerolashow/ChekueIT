@@ -55,6 +55,13 @@ try {
       assert.equal(parsePhone('+1 (202) 555-0123'), '+12025550123');
       for (const bad of ['', '12345', 'call me', '202 555 0123', '+234 803 000', '0000000000', null, 8030000000]) assert.equal(parsePhone(bad), null, String(bad));
     }),
+    t('local numbers are read as the person\'s own country, never as Nigerian', () => {
+      for (const [raw, country, want] of [
+        ['07123 456789', 'GB', '+447123456789'], ['9012345678', 'IN', '+919012345678'], ['0712 345678', 'KE', '+254712345678'],
+        ['024 412 3456', 'GH', '+233244123456'], ['(415) 555-2671', 'US', '+14155552671'], ['0803 000 0000', 'NG', '+2348030000000'],
+        ['+234 803 000 0000', 'GB', '+2348030000000'], ['0803 000 0000', 'GB', null], ['+44 123', 'GB', null],
+      ] as const) assert.equal(parsePhone(raw, country), want, `${raw} ${country}`);
+    }),
     t('Google profile: primary, then mobile; empty profile = none', () => {
       assert.equal(pickGooglePhone({ phoneNumbers: [{ value: '0803 111 1111', type: 'home' }, { canonicalForm: '+2348032222222', type: 'mobile' }] }), '+2348032222222');
       assert.equal(pickGooglePhone({ phoneNumbers: [{ canonicalForm: '+2348032222222', type: 'mobile' }, { value: '0803 111 1111', metadata: { primary: true } }] }), '+2348031111111');

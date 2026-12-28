@@ -5,6 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { domainToASCII } from 'node:url';
+import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js';
 
 export const INDICATOR_KINDS = ['url', 'domain', 'phone', 'email', 'handle', 'payment_account', 'message'] as const;
 export type IndicatorKind = (typeof INDICATOR_KINDS)[number];
@@ -28,15 +29,30 @@ export interface NormalisedIndicator {
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
-/** Nigerian numbers to +234…; others keep their digits with a leading +. */
-export function normalisePhone(v: string): string | null {
-  const digits = v.replace(/[^\d+]/g, '');
-  const d = digits.replace(/\+/g, '');
+/**
+ * One form per number, so reports about it are grouped. `country` (ISO code) is
+ * where a number written without its country code comes from. Without it, only
+ * Nigerian mobiles are recognised; other numbers keep their digits.
+ */
+export function normalisePhone(v: string, country?: string | null): string | null {
+  const text = v.trim().replace(/^00/, '+');
+  const d = text.replace(/\D/g, '');
   if (d.length < 7 || d.length > 15) return null;
+  if (text.startsWith('+') || (country && country !== 'NG')) {
+    const p = parsePhoneNumberFromString(text, (country || undefined) as CountryCode | undefined);
+    if (p?.isValid()) return p.number;
+    return `+${d}`;
+  }
   if (/^0[789][01]\d{8}$/.test(d)) return `+234${d.slice(1)}`;
   if (/^234[789][01]\d{8}$/.test(d)) return `+${d}`;
   if (/^[789][01]\d{8}$/.test(d)) return `+234${d}`;
   return `+${d}`;
+}
+
+/** A complete, valid number: written with its country code, or in the local form of `country`. */
+export function isValidPhone(v: string, country?: string | null): boolean {
+  const p = parsePhoneNumberFromString(v.trim().replace(/^00/, '+'), (country || undefined) as CountryCode | undefined);
+  return p?.isValid() === true;
 }
 
 function normaliseUrl(v: string): { kind: 'url' | 'domain'; value: string } | null {
@@ -55,11 +71,12 @@ function normaliseUrl(v: string): { kind: 'url' | 'domain'; value: string } | nu
 }
 
 /** Guesses the indicator kind for a value when the reporter did not say. */
-export function guessKind(value: string): IndicatorKind {
+export function guessKind(value: string, country?: string | null): IndicatorKind {
   const t = value.trim();
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return 'email';
   if (/^@[A-Za-z0-9_.]{2,40}$/.test(t)) return 'handle';
   if (/^\+?[\d\s()-]{7,20}$/.test(t)) {
+    if (country && country !== 'NG' && isValidPhone(t, country)) return 'phone';
     const d = t.replace(/\D/g, '');
     return d.length === 10 && !t.startsWith('+') && !/^[789][01]/.test(d) ? 'payment_account' : 'phone';
   }
@@ -67,7 +84,7 @@ export function guessKind(value: string): IndicatorKind {
   return 'message';
 }
 
-export function normaliseIndicator(kind: IndicatorKind, value: string): NormalisedIndicator {
+export function normaliseIndicator(kind: IndicatorKind, value: string, country?: string | null): NormalisedIndicator {
   const raw = value.trim().slice(0, 4000);
   if (!raw) throw new IndicatorError('Enter what you are reporting.');
   let k: IndicatorKind = kind;
@@ -82,7 +99,7 @@ export function normaliseIndicator(kind: IndicatorKind, value: string): Normalis
       break;
     }
     case 'phone':
-      normalized = normalisePhone(raw);
+      normalized = normalisePhone(raw, country);
       if (!normalized) throw new IndicatorError('That does not look like a phone number.');
       break;
     case 'email':
@@ -109,16 +126,24 @@ export function normaliseIndicator(kind: IndicatorKind, value: string): Normalis
 
 /**
  * Masks personal data before text is shown to anyone but the reporter and
- * moderators: emails, phone numbers, 10–11 digit account/BVN/NIN numbers and
- * card-like numbers. The reported identifier itself is published only once confirmed.
+ * moderators: emails, phone numbers, cards, bank accounts (with IBANs and sort
+ * codes) and identity numbers such as BVN, NIN, SSN and Aadhaar. It would rather
+ * hide too much. The reported identifier itself is published only once confirmed.
  */
 export function redactPII(text: string): string {
   return text
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
+    .replace(/\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,3})?\b/g, '[account number]')
+    .replace(/\bsort(?: code)?:? ?\d{2}[- ]?\d{2}[- ]?\d{2}\b/gi, '[sort code]')
+    .replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[number]')
     .replace(/\b(?:\d[ -]?){13,19}\b/g, '[card number]')
+    .replace(/\b\d{4}[ -]\d{4}[ -]\d{4}\b/g, '[number]')
     .replace(/(?:\+?234|0)[789][01]\d(?:[ -]?\d){7}\b/g, '[phone]')
-    .replace(/\b\d{10,11}\b/g, '[number]')
-    .replace(/\+\d[\d ()-]{7,}\d/g, '[phone]');
+    .replace(/\+\d[\d ()-]{7,}\d/g, '[phone]')
+    .replace(/\(\d{2,5}\)[ -]?\d{3,4}[ -]?\d{3,4}\b/g, '[phone]')
+    .replace(/\b\d{3}[-. ]\d{3}[-. ]\d{4}\b/g, '[phone]')
+    .replace(/\b0\d{2,4}[ -]\d{3,4}(?:[ -]?\d{3,4})\b/g, '[phone]')
+    .replace(/\b\d{8,12}\b/g, '[number]');
 }
 
 /** Public display: a confirmed indicator is shown in full; anything else never. */

@@ -1,4 +1,4 @@
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone, numberLocale } from '../../i18n';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { orgError, type OrgActivity, type OrgRole, type OrgStatus } from '../../lib/orgApi';
 import { humanizeCode } from '../../lib/labels';
@@ -33,8 +33,8 @@ export function LoadGate({ error, onRetry, rows = 3 }: { error: string | null; o
   return <div className="space-y-3" aria-busy="true">{Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-16 rounded-2xl" />)}</div>;
 }
 
-export const day = (isoDate: string) => new Date(isoDate).toLocaleDateString(dateLocale('en-NG'), { day: 'numeric', month: 'short', year: 'numeric' });
-export const dayTime = (isoDate: string) => new Date(isoDate).toLocaleString(dateLocale('en-NG'), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+export const day = (isoDate: string) => new Date(isoDate).toLocaleDateString(dateLocale('en-NG'), inZone({ day: 'numeric', month: 'short', year: 'numeric' }));
+export const dayTime = (isoDate: string) => new Date(isoDate).toLocaleString(dateLocale('en-NG'), inZone({ day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
 
 export const ROLE_TEXT: Record<OrgRole, string> = { owner: 'Owner', analyst: 'Analyst', viewer: 'Viewer', admin: 'Platform admin' };
 
@@ -73,7 +73,7 @@ export function Pager({ page, pageSize, total, onPage }: { page: number; pageSiz
   if (total <= pageSize) return null;
   return (
     <nav aria-label="Pages" className="flex items-center justify-between gap-3 text-[13px] text-ink-muted">
-      <span>{page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} of {total.toLocaleString('en-NG')}</span>
+      <span>{page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} of {total.toLocaleString(numberLocale())}</span>
       <span className="flex gap-2">
         <Button size="sm" disabled={page === 0} onClick={() => onPage(page - 1)}>Previous</Button>
         <Button size="sm" disabled={(page + 1) * pageSize >= total} onClick={() => onPage(page + 1)}>Next</Button>

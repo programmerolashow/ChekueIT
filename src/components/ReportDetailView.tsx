@@ -1,4 +1,4 @@
-import { dateLocale } from '../i18n';
+import { dateLocale, inZone } from '../i18n';
 import {
   AlertTriangle,
   ArrowRight,
@@ -246,7 +246,7 @@ export function ReportDetailView({
               <span aria-hidden="true">·</span>
               <span className="uppercase">{record.type}</span>
               <span aria-hidden="true">·</span>
-              <span>{new Date(record.createdAtIso).toLocaleString(dateLocale())}</span>
+              <span>{new Date(record.createdAtIso).toLocaleString(dateLocale(), inZone())}</span>
             </div>
             <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 break-words">{record.subjectTitle}</h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl">{record.summary}</p>

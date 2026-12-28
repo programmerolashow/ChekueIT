@@ -1,34 +1,20 @@
 /** Form pieces shared by account setup and the organisation application. */
 import { useMemo, type ReactNode } from 'react';
+import { currentLanguage } from '../../i18n';
+import { languageOf } from '../../shared/languages';
+import { COUNTRY_CODES } from '../../shared/regions';
 import { NIGERIAN_STATES, type Option } from '../../shared/onboarding';
 import { cx, Field, Input, Select } from '../ui/primitives';
 
 export type Errors = Record<string, string>;
 
-/** Countries from the browser's own region names (ISO 3166-1 alpha-2), Nigeria first. */
+/** Every country, named in the language on screen (English where the browser has no name). */
 export function useCountries(): Option[] {
+  const language = currentLanguage();
   return useMemo(() => {
-    const names = new Intl.DisplayNames(['en'], { type: 'region' });
-    const skip = new Set(['EU', 'EZ', 'UN', 'QO', 'XA', 'XB', 'ZZ']);
-    const out: Option[] = [];
-    for (let a = 65; a <= 90; a++) {
-      for (let b = 65; b <= 90; b++) {
-        const code = String.fromCharCode(a, b);
-        if (skip.has(code)) continue;
-        let name: string | undefined;
-        try {
-          name = names.of(code);
-        } catch {
-          name = undefined;
-        }
-        if (name && name !== code) out.push({ value: code, label: name });
-      }
-    }
-    out.sort((x, y) => x.label.localeCompare(y.label));
-    const ng = out.findIndex((o) => o.value === 'NG');
-    if (ng > 0) out.unshift(...out.splice(ng, 1));
-    return out;
-  }, []);
+    const names = new Intl.DisplayNames([languageOf(language).locale, 'en'], { type: 'region' });
+    return COUNTRY_CODES.map((value) => ({ value, label: names.of(value) ?? value })).sort((x, y) => x.label.localeCompare(y.label, language));
+  }, [language]);
 }
 
 export function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {

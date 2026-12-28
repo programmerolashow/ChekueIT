@@ -6,6 +6,7 @@
  * Nothing a user submits here can grant an admin role, mark an organisation
  * verified, or change a plan: those fields are not read.
  */
+import { isCountry } from '../shared/regions.ts';
 import {
   ACCOUNT_TYPES,
   BUSINESS_USES,
@@ -117,7 +118,7 @@ function manyOf(o: Record<string, unknown>, key: string, field: string, allowed:
 }
 export function country(o: Record<string, unknown>, field: string): string {
   const v = typeof o.country === 'string' ? o.country.trim().toUpperCase() : '';
-  if (!/^[A-Z]{2}$/.test(v)) throw new Invalid(field, 'Choose a country.');
+  if (!isCountry(v)) throw new Invalid(field, 'Choose a country.');
   return v;
 }
 export function region(o: Record<string, unknown>, field: string, countryCode: string, required: boolean): string | null {
@@ -136,7 +137,7 @@ export function phone(o: Record<string, unknown>, key: string, field: string, re
     if (required) throw new Invalid(field, 'Phone number is required.');
     return null;
   }
-  if (!PHONE.test(v)) throw new Invalid(field, 'Enter a valid phone number, e.g. +234 803 000 0000.');
+  if (!PHONE.test(v)) throw new Invalid(field, 'Enter a valid phone number, e.g. +44 20 7946 0000.');
   return v;
 }
 export function url(o: Record<string, unknown>, key: string, field: string, label: string): string | null {

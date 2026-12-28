@@ -3,6 +3,7 @@
  * the person is signed in; localStorage only avoids a flash of English.
  */
 import { DEFAULT_LANGUAGE, isLanguage, languageOf } from '../shared/languages';
+import { isCountry, isTimeZone } from '../shared/regions';
 import { activeTranslator, setActiveTranslator } from './active';
 import { createTranslator, type Catalogue, type Translator } from './core';
 import { rightToLeft } from './direction';
@@ -15,8 +16,26 @@ let code = DEFAULT_LANGUAGE;
 const listeners = new Set<() => void>();
 
 export const currentLanguage = () => code;
-/** Locale for dates. English keeps what the page asked for, or the device's own setting. */
-export const dateLocale = (english?: string): string | undefined => (code === DEFAULT_LANGUAGE ? english : languageOf(code).locale);
+/** The account's country and time zone, set by App from the profile. Empty when signed out. */
+let country: string | null = null;
+let zone: string | null = null;
+export function setRegion(nextCountry?: string | null, nextZone?: string | null) {
+  country = isCountry(nextCountry) ? nextCountry : null;
+  zone = isTimeZone(nextZone) ? nextZone : null;
+}
+/**
+ * Locale for dates: the language, written the way the person's country writes it.
+ * English without a country keeps what the page asked for, or the device's setting.
+ */
+export function dateLocale(english?: string): string | undefined {
+  if (code === DEFAULT_LANGUAGE) return country ? `en-${country}` : english;
+  if (code === 'fr' && country) return `fr-${country}`;
+  return languageOf(code).locale;
+}
+/** Date options in the person's chosen time zone, or the device's own. Times are stored in UTC. */
+export const inZone = (options: Intl.DateTimeFormatOptions = {}): Intl.DateTimeFormatOptions => (zone ? { ...options, timeZone: zone } : options);
+/** Locale for plain numbers. Other languages keep the grouping their translations were made with. */
+export const numberLocale = () => (code === DEFAULT_LANGUAGE && country ? `en-${country}` : 'en-NG');
 export const subscribeLanguage = (fn: () => void) => {
   listeners.add(fn);
   return () => void listeners.delete(fn);

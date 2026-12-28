@@ -1,4 +1,4 @@
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone } from '../../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { extractAgreementFile, MAX_AGREEMENT_FILE_MB, type ExtractedAgreement } from '../../lib/agreementExtract';
 import {
@@ -52,7 +52,7 @@ function idFromHash(): string | null {
 }
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(dateLocale('en-NG'), { day: 'numeric', month: 'short', year: 'numeric' });
+  return new Date(iso).toLocaleDateString(dateLocale('en-NG'), inZone({ day: 'numeric', month: 'short', year: 'numeric' }));
 }
 
 export function AgreementsView({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => void }) {

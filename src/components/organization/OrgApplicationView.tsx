@@ -1,4 +1,4 @@
-import { dateLocale } from '../../i18n';
+import { dateLocale, inZone } from '../../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INSTITUTION_CATEGORIES, REGISTRATION_SCHEMES, ACCOUNT_TYPES } from '../../shared/onboarding';
 import {
@@ -16,7 +16,7 @@ const EMPTY: ApplicationForm = {
   fullName: '', phone: '', jobTitle: '', category: '', institutionCategory: '', legalName: '', country: 'NG', region: '', city: '', website: '', email: '',
   registrationScheme: '', registrationNumber: '', description: '', reason: '', authorityEvidence: '', additionalInfo: '',
 };
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(dateLocale(), inZone({ dateStyle: 'medium', timeStyle: 'short' })) : '—');
 const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
 
@@ -135,7 +135,7 @@ function StatusCard({ app, canApplyAgain, nextAllowedAtIso, onAgain, onChanged }
         <div><dt className="text-ink-muted">Last updated</dt><dd className="text-ink">{when(app.updatedAtIso)}</dd></div>
         <div className="sm:col-span-2">
           <dt className="text-ink-muted">Next step</dt>
-          <dd className="text-ink">{nextAllowedAtIso ? `Read the reason. You can send a new application after ${new Date(nextAllowedAtIso).toLocaleDateString(dateLocale(), { dateStyle: 'long' })}.` : st.next}</dd>
+          <dd className="text-ink">{nextAllowedAtIso ? `Read the reason. You can send a new application after ${new Date(nextAllowedAtIso).toLocaleDateString(dateLocale(), inZone({ dateStyle: 'long' }))}.` : st.next}</dd>
         </div>
       </dl>
       {app.history.length > 0 && (

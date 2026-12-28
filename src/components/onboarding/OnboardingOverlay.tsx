@@ -21,6 +21,7 @@ import { saveLanguage, submitOnboarding, type UserProfileDoc } from '../../lib/s
 import { AlertCircle, ArrowLeft, ArrowRight, Building2, CheckCircle2, Diploma, Terminal, UserCheck, type IconComponent } from '../ui/icons';
 import { Button, cx, Field, Input, Notice, Select } from '../ui/primitives';
 import { LogoMark } from '../shell/Shell';
+import { deviceZone, suggestCountry } from '../../shared/regions';
 import { Chips, Choice, Grid, Region, Section, Text, useCountries, type Errors } from './fields';
 
 /**
@@ -102,7 +103,7 @@ export function OnboardingOverlay({
     firstName: pre?.firstName ?? '',
     lastName: pre?.lastName ?? '',
     displayName: profile.displayName ?? '',
-    country: pre?.country ?? 'NG',
+    country: pre?.country ?? suggestCountry(deviceZone()),
     region: pre?.region ?? '',
     phone: pre?.phone ?? '',
   });
@@ -121,7 +122,7 @@ export function OnboardingOverlay({
     displayName: '',
     legalForm: '',
     institutionCategory: '',
-    country: pre?.country ?? 'NG',
+    country: pre?.country ?? suggestCountry(deviceZone()),
     region: '',
     address: '',
     sector: '',
@@ -218,6 +219,7 @@ export function OnboardingOverlay({
 
   const payload = (): OnboardingSubmission => ({
     accountType: needsApproval ? 'personal' : accountType!,
+    timezone: deviceZone(),
     person: { ...person, region: person.region || undefined, phone: person.phone || undefined },
     developer: accountType === 'developer' ? developer : undefined,
     organization: isOrg
@@ -401,7 +403,7 @@ export function OnboardingOverlay({
                   label="Phone number"
                   type="tel"
                   optional={!phoneRequired}
-                  hint="Saved with your Google account. Outside Nigeria, start with your country code, e.g. +44."
+                  hint="Use the local format for your country, or start with the country code, e.g. +44."
                   value={person.phone}
                   onChange={(v) => setPerson({ ...person, phone: v })}
                   errors={errors}
