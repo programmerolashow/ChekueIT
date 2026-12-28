@@ -5,6 +5,7 @@
 import { DEFAULT_LANGUAGE, isLanguage, languageOf } from '../shared/languages';
 import { activeTranslator, setActiveTranslator } from './active';
 import { createTranslator, type Catalogue, type Translator } from './core';
+import { rightToLeft } from './direction';
 
 const KEY = 'chekueit_language_v1';
 // One small file per language, downloaded only when chosen.
@@ -47,7 +48,8 @@ async function load(next: string): Promise<Translator | null> {
   if (ready) return ready;
   const file = files[`./locales/${next}.json`];
   if (!file) throw new Error(`No translation file for ${next}`);
-  const made = createTranslator((await file()).default);
+  const plain = createTranslator((await file()).default);
+  const made = languageOf(next).dir === 'rtl' ? rightToLeft(plain) : plain;
   loaded.set(next, made);
   return made;
 }
@@ -60,7 +62,8 @@ export async function showLanguage(next: string): Promise<void> {
   code = next;
   const l = languageOf(next);
   document.documentElement.lang = l.code;
-  document.documentElement.dir = l.dir;
+  // Never `dir`: that would mirror the whole layout. index.css turns only the text.
+  document.documentElement.dataset.textDir = l.dir;
   try {
     localStorage.setItem(KEY, next);
   } catch {

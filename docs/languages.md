@@ -22,7 +22,10 @@ Yorùbá, Hausa, Igbo, French, Arabic, Swahili, isiZulu, isiXhosa, Afrikaans, Tw
   members of one organisation can read the same record in different languages.
 - **Left alone:** what people typed, web addresses, codes, reference numbers, amounts, monospace text, and anything
   marked `translate="no"`.
-- **Right-to-left:** use logical classes (`ms-`, `pe-`, `start-`, `text-start`). Direction arrows mirror themselves.
+- **Right-to-left (Arabic) never changes the layout.** The page stays left-to-right, so the sidebar is on the left, Sentry
+  on the right, and icons and buttons keep their places, on phones too. Only text turns: `src/i18n/direction.ts` marks each
+  translated sentence and the `data-text-dir="rtl"` rules in `src/index.css` line it up on the right of its own box. Never
+  set `dir="rtl"` on the page or on anything that holds more than text.
 - **The API** keeps its English messages and error codes.
 
 ## Adding or changing text
@@ -44,7 +47,8 @@ A new language needs one row in `src/shared/languages.ts` and an import.
 ## Coverage (27 Dec 2026)
 
 All 13 translated languages cover the whole signed-in app, check results, Sentry, emails, server messages, and the
-landing and pricing pages. See "Not translated" for what stays in English.
+landing and pricing pages. Arabic also covers the Developers dashboard and the names in the activity list; the other 12
+languages show those in English for now. See "Not translated" for what stays in English.
 
 ## For native speakers to check first
 
@@ -68,7 +72,7 @@ landing and pricing pages. See "Not translated" for what stays in English.
 
 ## Not translated
 
-- Administration pages, API reference and developer pages, legal pages.
+- Administration pages, API reference, code samples and legal pages. The Developers dashboard, except in Arabic.
 - Text written by AI into a saved report (summary of a document or an agreement). It stays in the language it was made in.
 - PDF downloads.
 

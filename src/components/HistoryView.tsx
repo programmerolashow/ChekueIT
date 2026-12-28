@@ -433,7 +433,7 @@ export function HistoryView({
                         onClick={() => onSelectReport(rec)}
                         className="w-full text-start"
                       >
-                        <span dir="auto" className="block text-sm font-medium text-ink truncate rtl:text-right">{rec.subjectTitle}</span>
+                        <span dir="auto" className="block text-sm font-medium text-ink truncate">{rec.subjectTitle}</span>
                         <span className="block mt-0.5 font-mono text-[11.5px] text-ink-faint truncate">
                           {rec.referenceId} · {rec.type.toUpperCase()}
                         </span>
@@ -501,7 +501,7 @@ export function HistoryView({
                           />
                         </td>
                         <td className="py-3 px-3 max-w-[18rem]">
-                          <span dir="auto" className="block font-medium text-ink truncate rtl:text-right">{rec.subjectTitle}</span>
+                          <span dir="auto" className="block font-medium text-ink truncate">{rec.subjectTitle}</span>
                           <span className="block text-xs text-ink-faint uppercase">{rec.type}</span>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
