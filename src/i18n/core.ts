@@ -64,13 +64,21 @@ export function createTranslator(catalogue: Catalogue) {
       p.slots.forEach((slot, i) => {
         const raw = m[i + 1];
         const inner = clean(raw);
-        const known = inner && !PLAIN_VALUE.test(inner) ? find(inner, depth + 1) : null;
+        const known = inner && !PLAIN_VALUE.test(inner) ? (find(inner, depth + 1) ?? midSentence(inner, depth + 1)) : null;
         if (p.short && known === null && !PLAIN_VALUE.test(raw)) ok = false;
         values.set(slot, known === null ? raw : raw.replace(raw.trim(), () => known));
       });
       if (ok) return p.to.replace(SLOT, (_, n) => values.get(Number(n)) ?? '');
     }
     return null;
+  }
+
+  /** A known phrase placed inside a sentence with a small first letter: "The most important: open network." */
+  function midSentence(text: string, depth: number): string | null {
+    if (!/^\p{Ll}\S* /u.test(text)) return null;
+    const found = find(text[0].toUpperCase() + text.slice(1), depth);
+    // Abbreviations such as WPA2 keep their capitals.
+    return found && (/^\p{Lu}[\p{Lu}\d]/u.test(found) ? found : found[0].toLowerCase() + found.slice(1));
   }
 
   /** The translation, or null when this text is not interface text. */

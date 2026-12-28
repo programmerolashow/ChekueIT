@@ -195,7 +195,7 @@ export function assessWifi(input: WifiInput, measured: MeasuredConnection = {}):
   const summary = inconclusive
     ? 'There is not enough information to rate this network. Fill in what is missing below and check again.'
     : warnings.length
-      ? `${warnings.length === 1 ? 'One warning sign' : `${warnings.length} warning signs`} found. The most important: ${warnings[0].title.charAt(0).toLowerCase()}${warnings[0].title.slice(1)}.`
+      ? `${warnings.length === 1 ? 'One warning sign' : `${warnings.length} warning signs`} found. The most important: ${midSentence(warnings[0].title)}.`
       : 'No warning signs in what was checked. That is not proof that the network is safe.';
 
   return {
@@ -207,6 +207,9 @@ export function assessWifi(input: WifiInput, measured: MeasuredConnection = {}):
     ],
   };
 }
+
+/** "Open network" becomes "open network", but "WEP security" stays as it is. */
+const midSentence = (title: string) => (/^[A-Z][A-Z\d]/.test(title) ? title : title.charAt(0).toLowerCase() + title.slice(1));
 
 const warned = (r: Pick<AssessmentResult, 'findings'>) => r.findings.filter((f) => f.severity === 'warning' || f.severity === 'danger').map((f) => f.title);
 

@@ -17,6 +17,9 @@ export const INTEL_MODEL = 'gemini-4-hydrogen';
 /** Tried in order when the primary model fails (overload, timeout). Must exist on API v1. */
 const FALLBACK_MODELS = ['gemini-helium', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'];
 
+/** The same models, quickest first, for chat: someone is watching the screen. */
+export const QUICK_MODELS = [...FALLBACK_MODELS].reverse().concat(INTEL_MODEL);
+
 export type InlinePart = { inlineData: { mimeType: string; data: string } };
 
 export interface GenerateJsonOptions {
@@ -30,6 +33,8 @@ export interface GenerateJsonOptions {
    * this long; the first good answer wins. For checks someone is waiting on.
    */
   hedgeMs?: number;
+  /** Ask the quickest model first instead of the strongest. */
+  quick?: boolean;
   /** Media parts sent before the text prompt. */
   parts?: InlinePart[];
   /** Tag for logs, e.g. "agreements". */
@@ -42,8 +47,8 @@ export class AiUnavailableError extends Error {}
 
 export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): Promise<T> {
   if (!geminiKeys().length) getGeminiClients(INTEL_MODEL); // throws the "not available" message
-  // One attempt per model: the primary first, then each fallback in turn.
-  const models = [INTEL_MODEL, ...FALLBACK_MODELS];
+  // One attempt per model, in order.
+  const models = o.quick ? QUICK_MODELS : [INTEL_MODEL, ...FALLBACK_MODELS];
 
   const attempt = async (model: string, controller: AbortController): Promise<T> => {
     const timer = setTimeout(() => controller.abort(), o.timeoutMs ?? 90_000);

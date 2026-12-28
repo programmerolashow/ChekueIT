@@ -31,7 +31,7 @@ globalThis.fetch = (async (i: RequestInfo | URL, o?: RequestInit) => {
   return Response.json({ candidates: [{ content: { role: 'model', parts: [{ text: act === 'junk' ? '{oops' : JSON.stringify({ model }) }] } }] });
 }) as typeof fetch;
 const warn = console.warn, error = console.error;
-const run = async (p: Act[], o: { hedgeMs?: number; timeoutMs?: number }) => {
+const run = async (p: Act[], o: { hedgeMs?: number; timeoutMs?: number; quick?: boolean }) => {
   plan = p; asked = []; stopped = 0;
   console.warn = console.error = () => undefined;
   const t = Date.now();
@@ -61,6 +61,11 @@ r = await run(['hang', 'hang', 'hang', 'hang'], { hedgeMs: 50, timeoutMs: 400 })
 assert.ok(r.failed instanceof AiUnavailableError && r.ms < 2500, `took ${r.ms}`);
 r = await run(['hang', 5], { timeoutMs: 200 });
 assert.equal(r.value, asked[1], 'without hedging the time limit moves on');
+r = await run([5], { quick: true });
+assert.deepEqual(asked, ['gemini-3.1-flash-lite'], 'chat asks the quickest model first');
+r = await run(['busy', 'busy', 'busy', 5], { quick: true });
+assert.equal(new Set(asked).size, 4, 'and still has every other model as a backup');
+assert.equal(r.value, INTEL_MODEL);
 r = await run(['quota', 'quota', 'quota', 'quota'], {});
 assert.match(r.failed!.message, /at capacity/);
 
