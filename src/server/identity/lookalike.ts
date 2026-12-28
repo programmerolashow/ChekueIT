@@ -16,6 +16,10 @@ export interface KnownBrand {
   /** Official registrable domains. Subdomains of these are the brand's own. */
   domains: string[];
   category: 'bank' | 'fintech' | 'government' | 'education' | 'telecom' | 'global';
+  /** The name is an ordinary word or shared by unrelated organisations, so the name alone is not evidence. */
+  generic?: boolean;
+  /** Owns its name under many country endings (airtel.in, airtel.co.ke). */
+  manyCountries?: boolean;
   /** Set for organisations a ChekueIT administrator verified. */
   verified?: boolean;
   verifiedAt?: string | null;
@@ -27,19 +31,19 @@ export interface KnownBrand {
  */
 export const KNOWN_BRANDS: KnownBrand[] = [
   { name: 'GTBank', tokens: ['gtbank', 'gtco'], domains: ['gtbank.com', 'gtcoplc.com'], category: 'bank' },
-  { name: 'Access Bank', tokens: ['accessbank'], domains: ['accessbankplc.com'], category: 'bank' },
+  { name: 'Access Bank', tokens: ['accessbank'], domains: ['accessbankplc.com'], category: 'bank', generic: true },
   { name: 'Zenith Bank', tokens: ['zenithbank'], domains: ['zenithbank.com'], category: 'bank' },
-  { name: 'First Bank', tokens: ['firstbank', 'firstbanknigeria'], domains: ['firstbanknigeria.com'], category: 'bank' },
+  { name: 'First Bank', tokens: ['firstbank', 'firstbanknigeria'], domains: ['firstbanknigeria.com'], category: 'bank', generic: true },
   { name: 'UBA', tokens: ['ubagroup'], domains: ['ubagroup.com'], category: 'bank' },
-  { name: 'Fidelity Bank', tokens: ['fidelitybank'], domains: ['fidelitybank.ng'], category: 'bank' },
+  { name: 'Fidelity Bank', tokens: ['fidelitybank'], domains: ['fidelitybank.ng'], category: 'bank', generic: true },
   { name: 'Stanbic IBTC', tokens: ['stanbicibtc', 'stanbic'], domains: ['stanbicibtc.com'], category: 'bank' },
-  { name: 'Sterling Bank', tokens: ['sterlingbank'], domains: ['sterling.ng'], category: 'bank' },
-  { name: 'Union Bank', tokens: ['unionbank', 'unionbankng'], domains: ['unionbankng.com'], category: 'bank' },
+  { name: 'Sterling Bank', tokens: ['sterlingbank'], domains: ['sterling.ng'], category: 'bank', generic: true },
+  { name: 'Union Bank', tokens: ['unionbank', 'unionbankng'], domains: ['unionbankng.com'], category: 'bank', generic: true },
   { name: 'Wema Bank', tokens: ['wemabank', 'alat'], domains: ['wemabank.com', 'alat.ng'], category: 'bank' },
   { name: 'FCMB', tokens: ['fcmb'], domains: ['fcmb.com'], category: 'bank' },
-  { name: 'Ecobank', tokens: ['ecobank'], domains: ['ecobank.com'], category: 'bank' },
+  { name: 'Ecobank', tokens: ['ecobank'], domains: ['ecobank.com'], category: 'bank', manyCountries: true },
   { name: 'Polaris Bank', tokens: ['polarisbank'], domains: ['polarisbanklimited.com'], category: 'bank' },
-  { name: 'Keystone Bank', tokens: ['keystonebank'], domains: ['keystonebankng.com'], category: 'bank' },
+  { name: 'Keystone Bank', tokens: ['keystonebank'], domains: ['keystonebankng.com'], category: 'bank', generic: true },
   { name: 'Kuda', tokens: ['kudabank', 'kuda'], domains: ['kuda.com', 'kudabank.com'], category: 'fintech' },
   { name: 'OPay', tokens: ['opay', 'opayweb'], domains: ['opayweb.com'], category: 'fintech' },
   { name: 'PalmPay', tokens: ['palmpay'], domains: ['palmpay.com'], category: 'fintech' },
@@ -53,14 +57,14 @@ export const KNOWN_BRANDS: KnownBrand[] = [
   { name: 'FIRS', tokens: ['firs'], domains: ['firs.gov.ng'], category: 'government' },
   { name: 'EFCC', tokens: ['efcc'], domains: ['efcc.gov.ng'], category: 'government' },
   { name: 'FRSC', tokens: ['frsc'], domains: ['frsc.gov.ng'], category: 'government' },
-  { name: 'Nigeria Immigration Service', tokens: ['immigration'], domains: ['immigration.gov.ng'], category: 'government' },
+  { name: 'Nigeria Immigration Service', tokens: ['immigration'], domains: ['immigration.gov.ng'], category: 'government', generic: true },
   { name: 'NECO', tokens: ['neco'], domains: ['neco.gov.ng'], category: 'education' },
   { name: 'WAEC Nigeria', tokens: ['waec', 'waecnigeria'], domains: ['waecnigeria.org'], category: 'education' },
   { name: 'University of Ilorin', tokens: ['unilorin'], domains: ['unilorin.edu.ng'], category: 'education' },
   { name: 'Kwara State University', tokens: ['kwasu'], domains: ['kwasu.edu.ng'], category: 'education' },
   { name: 'University of Lagos', tokens: ['unilag'], domains: ['unilag.edu.ng'], category: 'education' },
-  { name: 'MTN', tokens: ['mtn', 'mtnonline'], domains: ['mtn.ng', 'mtnonline.com', 'mtn.com'], category: 'telecom' },
-  { name: 'Airtel', tokens: ['airtel'], domains: ['airtel.com.ng', 'airtel.com'], category: 'telecom' },
+  { name: 'MTN', tokens: ['mtn', 'mtnonline'], domains: ['mtn.ng', 'mtnonline.com', 'mtn.com'], category: 'telecom', manyCountries: true },
+  { name: 'Airtel', tokens: ['airtel'], domains: ['airtel.com.ng', 'airtel.com', 'airtel.in', 'airtel.africa'], category: 'telecom', manyCountries: true },
   { name: 'PayPal', tokens: ['paypal'], domains: ['paypal.com', 'paypal.me'], category: 'global' },
   { name: 'Google', tokens: ['google', 'gmail'], domains: ['google.com', 'google.com.ng', 'gmail.com', 'youtube.com'], category: 'global' },
   { name: 'Apple', tokens: ['apple', 'icloud'], domains: ['apple.com', 'icloud.com'], category: 'global' },
@@ -72,6 +76,65 @@ export const KNOWN_BRANDS: KnownBrand[] = [
   { name: 'Netflix', tokens: ['netflix'], domains: ['netflix.com'], category: 'global' },
   { name: 'LinkedIn', tokens: ['linkedin'], domains: ['linkedin.com', 'lnkd.in'], category: 'global' },
   { name: 'Binance', tokens: ['binance'], domains: ['binance.com'], category: 'global' },
+  // Other countries. Each address answered on 28 December 2026, or is the organisation's published one.
+  { name: 'HSBC', tokens: ['hsbc'], domains: ['hsbc.com', 'hsbc.co.uk'], category: 'global' },
+  { name: 'Barclays', tokens: ['barclays'], domains: ['barclays.com', 'barclays.co.uk', 'home.barclays'], category: 'global' },
+  { name: 'Lloyds Bank', tokens: ['lloydsbank'], domains: ['lloydsbank.com'], category: 'global' },
+  { name: 'NatWest', tokens: ['natwest'], domains: ['natwest.com'], category: 'global' },
+  { name: 'Santander', tokens: ['santander'], domains: ['santander.com', 'santander.co.uk'], category: 'global' },
+  { name: 'Monzo', tokens: ['monzo'], domains: ['monzo.com'], category: 'global' },
+  { name: 'Revolut', tokens: ['revolut'], domains: ['revolut.com'], category: 'global' },
+  { name: 'Wise', tokens: ['wise', 'transferwise'], domains: ['wise.com'], category: 'global', generic: true },
+  { name: 'Chase', tokens: ['chase', 'chasebank'], domains: ['chase.com'], category: 'global', generic: true },
+  { name: 'Bank of America', tokens: ['bankofamerica'], domains: ['bankofamerica.com'], category: 'global' },
+  { name: 'Wells Fargo', tokens: ['wellsfargo'], domains: ['wellsfargo.com'], category: 'global' },
+  { name: 'Citi', tokens: ['citibank'], domains: ['citi.com', 'citibank.com'], category: 'global' },
+  { name: 'Capital One', tokens: ['capitalone'], domains: ['capitalone.com'], category: 'global' },
+  { name: 'Cash App', tokens: ['cashapp'], domains: ['cash.app'], category: 'global' },
+  { name: 'Venmo', tokens: ['venmo'], domains: ['venmo.com'], category: 'global' },
+  { name: 'Zelle', tokens: ['zelle', 'zellepay'], domains: ['zellepay.com'], category: 'global' },
+  { name: 'Royal Mail', tokens: ['royalmail'], domains: ['royalmail.com'], category: 'global' },
+  { name: 'USPS', tokens: ['usps'], domains: ['usps.com'], category: 'global' },
+  { name: 'UPS', tokens: ['ups'], domains: ['ups.com'], category: 'global', generic: true },
+  { name: 'FedEx', tokens: ['fedex'], domains: ['fedex.com'], category: 'global' },
+  { name: 'DHL', tokens: ['dhl'], domains: ['dhl.com', 'dhl.de'], category: 'global' },
+  { name: 'DPD', tokens: ['dpd'], domains: ['dpd.com', 'dpd.co.uk'], category: 'global' },
+  { name: 'Evri', tokens: ['evri'], domains: ['evri.com'], category: 'global' },
+  { name: 'IRS', tokens: ['irs'], domains: ['irs.gov'], category: 'global', generic: true },
+  { name: 'HM Revenue & Customs', tokens: ['hmrc'], domains: ['tax.service.gov.uk', 'hmrc.gov.uk'], category: 'global' },
+  { name: 'Social Security Administration', tokens: ['ssa'], domains: ['ssa.gov'], category: 'global', generic: true },
+  { name: 'Royal Bank of Canada', tokens: ['rbcroyalbank'], domains: ['rbcroyalbank.com'], category: 'global' },
+  { name: 'Interac', tokens: ['interac'], domains: ['interac.ca'], category: 'global' },
+  { name: 'Canada Post', tokens: ['canadapost'], domains: ['canadapost-postescanada.ca', 'canadapost.ca'], category: 'global' },
+  { name: 'CommBank', tokens: ['commbank'], domains: ['commbank.com.au'], category: 'global' },
+  { name: 'Australia Post', tokens: ['auspost'], domains: ['auspost.com.au'], category: 'global' },
+  { name: 'Australian Taxation Office', tokens: ['ato'], domains: ['ato.gov.au'], category: 'global', generic: true },
+  { name: 'myGov Australia', tokens: ['mygov'], domains: ['my.gov.au'], category: 'global', generic: true },
+  { name: 'State Bank of India', tokens: ['sbi', 'onlinesbi'], domains: ['sbi.co.in', 'onlinesbi.sbi', 'sbi.bank.in'], category: 'global' },
+  { name: 'HDFC Bank', tokens: ['hdfcbank', 'hdfc'], domains: ['hdfcbank.com', 'hdfc.bank.in'], category: 'global' },
+  { name: 'ICICI Bank', tokens: ['icicibank', 'icici'], domains: ['icicibank.com', 'icici.bank.in'], category: 'global' },
+  { name: 'Paytm', tokens: ['paytm'], domains: ['paytm.com'], category: 'global' },
+  { name: 'PhonePe', tokens: ['phonepe'], domains: ['phonepe.com'], category: 'global' },
+  { name: 'Safaricom', tokens: ['safaricom', 'mpesa'], domains: ['safaricom.co.ke'], category: 'global' },
+  { name: 'KCB', tokens: ['kcbgroup'], domains: ['kcbgroup.com'], category: 'global' },
+  { name: 'GCB Bank', tokens: ['gcbbank'], domains: ['gcbbank.com.gh'], category: 'global' },
+  { name: 'Standard Bank', tokens: ['standardbank'], domains: ['standardbank.co.za', 'standardbank.com'], category: 'global', generic: true },
+  { name: 'FNB South Africa', tokens: ['fnb'], domains: ['fnb.co.za'], category: 'global', generic: true },
+  { name: 'Capitec', tokens: ['capitec', 'capitecbank'], domains: ['capitecbank.co.za'], category: 'global' },
+  { name: 'SARS', tokens: ['sars'], domains: ['sars.gov.za'], category: 'global', generic: true },
+  { name: 'Absa', tokens: ['absa'], domains: ['absa.africa', 'absa.co.za'], category: 'global' },
+  { name: 'Emirates NBD', tokens: ['emiratesnbd'], domains: ['emiratesnbd.com'], category: 'global' },
+  { name: 'Emirates Post', tokens: ['emiratespost'], domains: ['emiratespost.ae'], category: 'global' },
+  { name: 'Al Rajhi Bank', tokens: ['alrajhibank', 'alrajhi'], domains: ['alrajhibank.com.sa'], category: 'global' },
+  { name: 'Sparkasse', tokens: ['sparkasse'], domains: ['sparkasse.de'], category: 'global', generic: true },
+  { name: 'Deutsche Bank', tokens: ['deutschebank'], domains: ['deutsche-bank.de', 'db.com'], category: 'global' },
+  { name: 'BNP Paribas', tokens: ['bnpparibas'], domains: ['bnpparibas.com'], category: 'global' },
+  { name: 'La Poste', tokens: ['laposte'], domains: ['laposte.fr', 'laposte.net'], category: 'global' },
+  { name: 'French tax office', tokens: ['impots'], domains: ['impots.gouv.fr'], category: 'global' },
+  { name: 'Coinbase', tokens: ['coinbase'], domains: ['coinbase.com'], category: 'global' },
+  { name: 'eBay', tokens: ['ebay'], domains: ['ebay.com', 'ebay.co.uk'], category: 'global' },
+  { name: 'Telegram', tokens: ['telegram'], domains: ['telegram.org', 't.me'], category: 'global' },
+  { name: 'TikTok', tokens: ['tiktok'], domains: ['tiktok.com'], category: 'global' },
 ];
 
 /** Words scammers bolt onto a brand name ("gtbank-verify", "opay-bonus"). */
@@ -81,6 +144,15 @@ const LURE_WORDS = [
   'wallet', 'pay', 'payment', 'auth', 'unlock', 'recovery', 'service', 'services', 'care', 'customer', 'ng', 'nigeria',
   'official', 'app', 'web', 'mobile', 'alert', 'win', 'free', 'loan', 'cash', 'transfer', 'confirm', 'validate', 'center',
 ];
+
+/** Extra words that almost only appear next to a brand on impostor sites. Enough for generic and three-letter names. */
+const STRONG_LURES = [
+  'login', 'signin', 'verify', 'verification', 'secure', 'kyc', 'refund', 'refunds', 'rebate', 'unlock', 'claim', 'bonus', 'reward', 'rewards', 'giveaway', 'suspended',
+  'delivery', 'redelivery', 'fee', 'fees', 'customs', 'parcel', 'tracking', 'otp', 'confirm', 'validate', 'recovery', 'win', 'airdrop', 'promo',
+];
+
+/** Real organisations whose names are one letter away from a listed one. */
+const REAL_NAMES = new Set(['revolt', 'citybank', 'netwest', 'coinbases', 'monza']);
 
 const GOV_EDU_SUFFIX = /^(?:(?:gov|govt|go|gob|gouv|gub|edu|ac|mil|sch)\.|(?:gov|edu|mil)$)/;
 
@@ -188,7 +260,9 @@ export function findLookalike(hostname: string, extraBrands: KnownBrand[] = []):
 
   const asciiLabel = label.normalize('NFKC');
   const labelSkel = skeleton(asciiLabel);
+  if (REAL_NAMES.has(asciiLabel)) return null;
   const parts = asciiLabel.split('-').filter(Boolean);
+  const local = /\.ng$|^ng$/.test(splitHost(host).suffix) || /nigeria|(^|-)ng(-|$)/.test(asciiLabel);
   const officialLabels = (b: KnownBrand) => b.domains.map((d) => splitHost(d).label);
   let best: LookalikeMatch | null = null;
   const consider = (m: LookalikeMatch) => {
@@ -204,6 +278,9 @@ export function findLookalike(hostname: string, extraBrands: KnownBrand[] = []):
   });
 
   for (const b of brands) {
+    // "unionbank.com" is a real bank in another country: a shared name counts only inside Nigeria.
+    const nameAlone = !b.generic || (b.category !== 'global' && local);
+    const lures = b.generic && !nameAlone ? STRONG_LURES : [...LURE_WORDS, ...STRONG_LURES];
     const candidates = Array.from(new Set([...b.tokens, ...officialLabels(b)]));
     for (const token of candidates) {
       const tokSkel = skeleton(token);
@@ -211,7 +288,7 @@ export function findLookalike(hostname: string, extraBrands: KnownBrand[] = []):
       // Not for global brands (they own many country endings), short tokens, or
       // other countries' government/education suffixes (immigration.gov.uk).
       if (asciiLabel === token && officialLabels(b).includes(token)) {
-        if (b.category !== 'global' && token.length >= 4 && !GOV_EDU_SUFFIX.test(splitHost(host).suffix)) {
+        if (b.category !== 'global' && nameAlone && !b.manyCountries && token.length >= 4 && !GOV_EDU_SUFFIX.test(splitHost(host).suffix)) {
           consider(make(b, 'wrong_suffix', 'medium'));
         }
         continue;
@@ -219,11 +296,12 @@ export function findLookalike(hostname: string, extraBrands: KnownBrand[] = []):
       if (asciiLabel === token) continue; // a bare common token on another domain (e.g. "apple.ng") is handled above only for official labels
       // 2. Homoglyph: different characters, same visual skeleton.
       if (tokSkel.length >= 4 && labelSkel === tokSkel) {
-        consider(make(b, 'homoglyph', 'high'));
+        // Only a hyphen apart ("first-bank") is the same shared name, not a disguise.
+        if (nameAlone || asciiLabel.replace(/-/g, '') !== token) consider(make(b, 'homoglyph', 'high'));
         continue;
       }
       // 3. Typosquat: one or two edits away (longer names only, to avoid noise).
-      if (token.length >= 6) {
+      if (token.length >= 6 && nameAlone) {
         const dist = editDistance(labelSkel, tokSkel, 2);
         if (dist === 1 || (dist === 2 && token.length >= 9)) {
           consider(make(b, 'typosquat', 'high'));
@@ -231,19 +309,21 @@ export function findLookalike(hostname: string, extraBrands: KnownBrand[] = []):
         }
       }
       // 4. Combosquat: brand plus lure words ("gtbank-verify", "opaybonus").
-      if (token.length >= 4) {
-        const hyphenHit = parts.length > 1 && parts.some((p) => skeleton(p) === tokSkel) && parts.some((p) => LURE_WORDS.includes(p));
+      if (token.length >= 3) {
+        const words = token.length === 3 ? STRONG_LURES : lures;
+        const hyphenHit = parts.length > 1 && parts.some((p) => (token.length === 3 ? p === token : skeleton(p) === tokSkel)) && parts.some((p) => words.includes(p));
         const joinedHit =
+          token.length >= 4 &&
           labelSkel !== tokSkel &&
           labelSkel.includes(tokSkel) &&
-          LURE_WORDS.some((w) => labelSkel === skeleton(token + w) || labelSkel === skeleton(w + token));
+          lures.some((w) => labelSkel === skeleton(token + w) || labelSkel === skeleton(w + token));
         if (hyphenHit || joinedHit) {
           consider(make(b, 'combosquat', 'medium'));
           continue;
         }
       }
       // 5. Brand in a subdomain of an unrelated domain ("gtbank.com.secure-check.xyz", "paypal.evil.top").
-      if (token.length >= 4 && sub.some((s) => s.split('-').some((p) => skeleton(p) === tokSkel))) {
+      if (token.length >= 4 && (!b.generic || sub.join('.').includes(b.domains[0])) && sub.some((s) => s.split('-').some((p) => skeleton(p) === tokSkel))) {
         consider(make(b, 'brand_in_subdomain', 'high'));
       }
     }

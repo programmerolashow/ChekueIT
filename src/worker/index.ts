@@ -37,6 +37,7 @@ import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
 import { billing, billingWebhooks } from './billingRoutes.ts';
 import { veryfiWebhooks } from './veryfiRoutes.ts';
+import { hideSecrets } from '../server/qrPayload.ts';
 import { accountContext } from '../server/language.ts';
 import { planLimits, planRow } from '../server/billing/service.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
@@ -384,7 +385,7 @@ app.post('/analyze/identity', analysisLimit, bodyLimit, optionalAuth, maintenanc
 app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
   const body = await readJson<{ message?: unknown; qrPayload?: unknown; conversationId?: unknown; history?: unknown }>(c);
   const message = typeof body?.message === 'string' ? body.message.trim() : '';
-  const qrPayload = typeof body?.qrPayload === 'string' && body.qrPayload.trim() ? body.qrPayload.trim().slice(0, 4096) : undefined;
+  const qrPayload = typeof body?.qrPayload === 'string' && body.qrPayload.trim() ? hideSecrets(body.qrPayload.trim().slice(0, 4096)) : undefined;
   if (!message && !qrPayload) return c.json({ error: 'Type a message, or attach a QR code image.' }, 400);
   if (message.length > 4000) return c.json({ error: 'That message is too long. Keep it under 4,000 characters.' }, 400);
 

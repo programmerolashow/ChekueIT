@@ -20,7 +20,8 @@ import { generateJson, ThinkingLevel } from './intel/ai.ts';
 import { validateUrlForSsrf } from './ssrf.ts';
 import { extractRegistrableDomain, lookupRdapDomainAge, runThreatIntelligence, type RdapInfo } from './threatIntel.ts';
 import { findLookalike } from './identity/lookalike.ts';
-import { parseQrPayload, qrVerdict } from './qrPayload.ts';
+import { hideSecrets, parseQrPayload, PAYMENT_URI, qrVerdict } from './qrPayload.ts';
+import { findAddresses } from './intel/webAddress.ts';
 import { communityIntel } from './community/intel.ts';
 import { guessKind } from './community/indicators.ts';
 import { loadVerifiedBrands } from './identity/verifiedBrands.ts';
@@ -84,13 +85,16 @@ function detectPayloadType(raw: string): UrlAnalysisReport['payloadType'] {
   const trimmed = raw.trim();
   const lower = trimmed.toLowerCase();
   if (lower.startsWith('http://') || lower.startsWith('https://')) return 'url';
-  if (/^(upi:\/\/|payto:|bitcoin:|ethereum:|litecoin:|lightning:|usdt:|tron:)/.test(lower) || trimmed.startsWith('000201')) {
+  if (PAYMENT_URI.test(lower) || trimmed.startsWith('000201') || /^(BCD|SPC)\r?\n/.test(trimmed)) {
     return 'payment_uri';
   }
   if (/^(tel:|sms:|smsto:|mailto:|matmsg:)/.test(lower)) return 'other';
   if (lower.startsWith('wifi:')) return 'wifi';
-  if (lower.startsWith('begin:vcard')) return 'vcard';
+  if (lower.startsWith('begin:vcard') || lower.startsWith('mecard:')) return 'vcard';
+  if (parseQrPayload(trimmed).kind !== 'text') return 'other';
   if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(trimmed)) return 'url';
+  // Addresses in other scripts, such as bücher.de.
+  if (!/\s/.test(trimmed) && findAddresses(trimmed)[0]?.text === trimmed) return 'url';
   return 'text';
 }
 
@@ -577,7 +581,7 @@ export async function analyzeUrl(params: {
     const details = parseQrPayload(trimmed);
     // Recipients moderators have confirmed as scams, whatever the code claims.
     const recipients = details.fields
-      .filter((f) => ['Recipient', 'Merchant ID', 'Number', 'Phone', 'Email', 'Website'].includes(f.label))
+      .filter((f) => ['Recipient', 'Account', 'Merchant ID', 'Number', 'Phone', 'Email', 'Website'].includes(f.label))
       .flatMap((f) => f.value.split(' / '))
       .map((value) => ({ kind: guessKind(value), value }))
       .filter((x) => x.kind !== 'message')
@@ -591,6 +595,26 @@ export async function analyzeUrl(params: {
         impact: 45,
         severity: 'high',
         evidence: 'The NQR/EMV checksum does not match the code’s content, so it was edited or damaged after it was generated.',
+      });
+    }
+    if (details.fields.some((f) => f.label === 'Account check' && f.value !== 'Valid')) {
+      riskScore += 45;
+      scoreFactors.push({
+        factor: 'Bank account number is not valid',
+        category: 'Payment Security',
+        impact: 45,
+        severity: 'high',
+        evidence: 'The account number in this code fails its own check digits, so it was mistyped, damaged or changed.',
+      });
+    }
+    if (details.kind === 'authentication') {
+      riskScore += 25;
+      scoreFactors.push({
+        factor: 'Sign-in code',
+        category: 'Account Security',
+        impact: 25,
+        severity: 'medium',
+        evidence: 'This code signs in or adds a login. Scanning one that someone sent you can give them your account.',
       });
     }
     if (details.kind === 'wifi' && details.notes.some((n) => n.startsWith('This is an open network') || n.startsWith('WEP'))) {
@@ -632,15 +656,15 @@ export async function analyzeUrl(params: {
     const report: UrlAnalysisReport = {
       referenceId,
       timestamp,
-      inputUrl: trimmed,
-      finalUrl: trimmed,
+      inputUrl: hideSecrets(trimmed),
+      finalUrl: hideSecrets(trimmed),
       destinationDomain: payloadType,
       payloadType,
       riskScore,
       riskClassification: classifyRiskScore(riskScore),
       verificationStatus: riskScore >= 60 ? 'HIGH RISK' : payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED',
       payloadDetails: details,
-      qrVerdict: qrVerdict({ payloadType, verificationStatus: riskScore >= 60 ? 'HIGH RISK' : payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED', threatIntel, redirectChain: [], ssrfBlocked: false }),
+      qrVerdict: qrVerdict({ payloadType, verificationStatus: riskScore >= 60 ? 'HIGH RISK' : payloadType === 'payment_uri' ? 'SUSPICIOUS' : 'UNVERIFIED', threatIntel, redirectChain: [], ssrfBlocked: false }, details.kind),
       summary:
         community?.status === 'malicious'
           ? 'This code points to a recipient that ChekueIT moderators confirmed as a scam. Do not pay or make contact.'

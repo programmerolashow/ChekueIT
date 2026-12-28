@@ -18,7 +18,26 @@ const LABEL: Record<ProviderField['key'], string> = {
   sender: 'Sender', recipient: 'Recipient', account: 'Account number', description: 'Description',
 };
 
-const amounts = (s: string) => [...s.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => Number(m[0].replace(/,/g, ''))).filter((n) => Number.isFinite(n));
+/**
+ * Every value the numbers in a text can stand for. Countries write them differently
+ * (1,234.56 · 1.234,56 · 1 234,56 · 1'234.50 · 1,23,456.00), so "1.234" gives both readings.
+ */
+export function amounts(s: string): number[] {
+  const out = new Set<number>();
+  for (const [m] of s.matchAll(/\d+(?:[.,'’]\d+|[ \u00a0\u202f]\d{3}(?!\d))*/g)) {
+    const t = m.replace(/[ \u00a0\u202f'’]/g, '');
+    const at = Math.max(t.lastIndexOf('.'), t.lastIndexOf(','));
+    const whole = Number(t.replace(/[.,]/g, ''));
+    if (at < 0) { out.add(whole); continue; }
+    const tail = t.length - at - 1;
+    const same = t.split(t[at]).length - 1;
+    const other = t.includes(t[at] === '.' ? ',' : '.');
+    // The last mark is a decimal mark unless it repeats or is followed by exactly three digits.
+    if (same === 1) out.add(Number(`${t.slice(0, at).replace(/[.,]/g, '')}.${t.slice(at + 1)}`));
+    if (same > 1 || (tail === 3 && !other)) out.add(whole);
+  }
+  return [...out].filter((n) => Number.isFinite(n));
+}
 const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 /** Does the text ChekueIT read itself contain the provider's value? A difference is a reading problem, not fraud. */
@@ -28,7 +47,10 @@ function compare(fields: ProviderField[], ocrText: string, own: ExtractedDocumen
   const out: DocumentIntelligenceReport['comparison'] = [];
   for (const f of fields) {
     let agrees: boolean;
-    if (f.key === 'amount') agrees = amounts(text).includes(amounts(f.value)[0]);
+    if (f.key === 'amount') {
+      const seen = new Set(amounts(text));
+      agrees = amounts(f.value).some((n) => seen.has(n));
+    }
     else if (f.key === 'reference' || f.key === 'account') agrees = compact(text).includes(compact(f.value));
     else continue;
     out.push({ label: LABEL[f.key], value: f.value, agrees });

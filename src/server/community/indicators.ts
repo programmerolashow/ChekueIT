@@ -70,11 +70,15 @@ function normaliseUrl(v: string): { kind: 'url' | 'domain'; value: string } | nu
   }
 }
 
+/** International bank account number, with or without spaces. */
+const IBAN = /^[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}$/i;
+
 /** Guesses the indicator kind for a value when the reporter did not say. */
 export function guessKind(value: string, country?: string | null): IndicatorKind {
   const t = value.trim();
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return 'email';
   if (/^@[A-Za-z0-9_.]{2,40}$/.test(t)) return 'handle';
+  if (IBAN.test(t)) return 'payment_account';
   if (/^\+?[\d\s()-]{7,20}$/.test(t)) {
     if (country && country !== 'NG' && isValidPhone(t, country)) return 'phone';
     const d = t.replace(/\D/g, '');
@@ -111,6 +115,10 @@ export function normaliseIndicator(kind: IndicatorKind, value: string, country?:
       if (!/^[a-z0-9_.]{2,60}$/.test(normalized)) throw new IndicatorError('Enter the account name, like @example_handle.');
       break;
     case 'payment_account': {
+      if (IBAN.test(raw)) {
+        normalized = raw.replace(/\s/g, '').toUpperCase();
+        break;
+      }
       const d = raw.replace(/\D/g, '');
       if (d.length < 6 || d.length > 20) throw new IndicatorError('Enter the account number (digits only).');
       normalized = d;

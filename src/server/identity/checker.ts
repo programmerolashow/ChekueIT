@@ -94,13 +94,17 @@ export function parseEmail(input: string): { address: string; domain: string; di
 /** Finds the brand a free-text name refers to ("GTBank", "Guaranty Trust", "Kobokash Demo Fintech"). */
 export function matchBrandByName(text: string, brands: KnownBrand[]): KnownBrand | null {
   const sk = skeleton(text);
+  const words = text.split(/[^\p{L}\p{N}]+/u).map(skeleton);
   if (sk.length < 3) return null;
   let best: { b: KnownBrand; len: number } | null = null;
   for (const b of brands) {
     for (const cand of [b.name, ...b.tokens]) {
       const c = skeleton(cand);
       if (c.length < 3) continue;
-      const hit = sk === c || (c.length >= 4 && sk.includes(c)) || (sk.length >= 5 && c.includes(sk));
+      // Short names must stand alone ("Absa", not "Kabsa Grill"); ordinary words must be the whole
+      // claim ("Chase", not the person "Chase Miller").
+      const inside = b.generic ? c.length >= 9 && sk.includes(c) : c.length >= 6 ? sk.includes(c) : words.includes(c);
+      const hit = sk === c || inside || (!b.generic && sk.length >= 5 && c.includes(sk));
       if (hit && (!best || c.length > best.len)) best = { b, len: c.length };
     }
   }
@@ -183,6 +187,10 @@ export async function checkIdentity(input: IdentityInput): Promise<IdentityRepor
 
   if (input.website && !websiteDomain) findings.push({ source: 'claim', severity: 'info', title: 'Website not understood', detail: 'The website could not be read as a domain name, so it was not checked.' });
   if (input.email && !email) findings.push({ source: 'email', severity: 'info', title: 'Email address not understood', detail: 'The email address could not be parsed, so it was not checked.' });
+
+  if (claimText && !claimed && (input.claimedOrganization ?? '').trim()) {
+    findings.push({ source: 'claim', severity: 'info', title: 'Organisation not on ChekueIT’s list', detail: 'ChekueIT does not know this organisation’s official website, so it cannot confirm or rule it out. That is not a warning sign by itself.' });
+  }
 
   // ── Website ───────────────────────────────────────────────────────────
   if (websiteDomain) {
@@ -356,7 +364,7 @@ export async function checkIdentity(input: IdentityInput): Promise<IdentityRepor
   const official = claimed ?? (lookalike ? brands.find((b) => b.name === lookalike!.brand) ?? null : null);
   const nextSteps: string[] = [];
   if (classification === 'impersonating' || classification === 'suspicious') {
-    nextSteps.push('Do not send money, codes, PINs, BVN/NIN or documents.');
+    nextSteps.push('Do not send money, codes, PINs, identity numbers or documents.');
     if (official) nextSteps.push(`Contact ${official.name} directly through ${official.domains[0]} or the number printed on your card or official documents.`);
     nextSteps.push('Report it in ChekueIT Community reports so others can be warned once a moderator confirms it.');
   } else if (classification === 'unverified') {
