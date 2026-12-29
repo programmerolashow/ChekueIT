@@ -14,7 +14,9 @@ assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]),
 assert.ok(robots.includes(`Sitemap: ${SITE_URL}/sitemap.xml`), 'robots.txt names the sitemap');
 assert.ok(/Disallow: \/api\//.test(robots) && robots.includes('Allow: /api/public-plans'), 'the API is not crawled, except the prices');
 
-for (const [, url] of html.matchAll(/"(https:\/\/[^"]*workers\.dev[^"]*)"/g)) assert.ok(url!.startsWith(SITE_URL), `index.html uses the site address: ${url}`);
+assert.ok(!/workers\.dev/.test(html + sitemap + robots), 'no page names the old workers.dev address');
+assert.ok(html.includes(`property="og:image" content="${SITE_URL}/`), 'the share image uses the site address');
+for (const [, url] of html.matchAll(/"(https:\/\/[^"]*chekueit[^"]*)"/g)) assert.ok(url!.startsWith(`${SITE_URL}/`), `index.html uses the site address: ${url}`);
 const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]+?)<\/script>/.exec(html)![1]!);
 assert.equal(ld['@graph'].length, 3);
 assert.ok(!/aggregateRating|review/i.test(JSON.stringify(ld)), 'no invented ratings');

@@ -2,7 +2,7 @@
 
 ChekueIT is a digital-safety and verification platform for people and organisations in any country. It started in Nigeria, which is still its home market. It helps people and organisations check links, QR codes, documents, receipts, senders and agreements **before** they trust them, and it explains every result in plain language.
 
-- **Live app:** https://chekueit.olanrewajuillias.workers.dev
+- **Live app:** https://chekueit.digital
 - **Developer portal and API reference:** served by the same app (Developers → API portal)
 - **Built by:** Illias Olanrewaju (Founder and Chief Technology Officer)
 

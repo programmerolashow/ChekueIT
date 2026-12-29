@@ -10,7 +10,7 @@ export type { KnownBrand, LookalikeMatch };
 export { NO_OFFICIAL_TEXT, safeHref };
 
 export const SERVERS = {
-  production: 'https://chekueit.olanrewajuillias.workers.dev',
+  production: 'https://chekueit.digital',
   local: 'http://localhost:3000',
 } as const;
 export type ServerId = keyof typeof SERVERS;

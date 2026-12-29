@@ -1,9 +1,9 @@
 /**
- * The public address of ChekueIT. When the site moves to its own domain, change
+ * The public address of ChekueIT. If the site moves again, change
  * it here, then in index.html, public/robots.txt and public/sitemap.xml
  * (npm run test:seo fails until all four agree).
  */
-export const SITE_URL = 'https://chekueit.olanrewajuillias.workers.dev';
+export const SITE_URL = 'https://chekueit.digital';
 
 /** Public pages that search engines should list. public/sitemap.xml holds the same ones. */
 export const PUBLIC_PATHS = [

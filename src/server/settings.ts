@@ -100,7 +100,7 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
   support_email: { label: 'Support email', description: 'Contact address shown to users.', sensitive: false },
   email_from: {
     label: 'Email sender',
-    description: 'From address for account emails, e.g. ChekueIT <hello@chekueit.com>. Its domain must be verified in Resend. Empty turns emails off.',
+    description: 'From address for account emails, e.g. ChekueIT <hello@chekueit.digital>. Its domain must be verified in Resend. Empty turns emails off.',
     sensitive: true,
   },
   guest_daily_checks: {

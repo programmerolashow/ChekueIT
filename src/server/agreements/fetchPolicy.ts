@@ -52,7 +52,7 @@ export async function fetchAgreementUrl(rawUrl: string, fetchImpl: typeof fetch 
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          'User-Agent': 'ChekueIT-AgreementReader/1.0 (+https://chekueit.com)',
+          'User-Agent': 'ChekueIT-AgreementReader/1.0 (+https://chekueit.digital)',
           Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1',
           'Accept-Language': 'en',
         },
