@@ -32,6 +32,10 @@ const SECTIONS: Array<[string, string]> = [
   ['result_feedback', own('result_feedback', 'user_id')],
   ['product_feedback', own('experience_feedback', 'user_id')],
   ['support_requests', own('feedback', 'submitter_id')],
+  // Named columns only: staff notes, assignments and escalations are not the person's data to download.
+  ['complaints', 'SELECT id, reference, category, feature, subject, description, device, priority, status, created_at, resolved_at, closed_at FROM complaints WHERE user_id = $1 ORDER BY created_at'],
+  ['complaint_messages', 'SELECT c.reference, m.from_staff, m.body, m.created_at FROM complaint_messages m JOIN complaints c ON c.id = m.complaint_id WHERE c.user_id = $1 ORDER BY m.id'],
+  ['complaint_files', 'SELECT c.reference, a.name, a.mime, a.size, a.from_staff, a.created_at FROM complaint_attachments a JOIN complaints c ON c.id = a.complaint_id WHERE c.user_id = $1 AND a.customer_can_see ORDER BY a.created_at'],
   ['notifications', own('notifications', 'user_id')],
   ['subscription', own('subscriptions', 'user_id')],
   ['payments', own('payments', 'user_id')],
@@ -88,12 +92,14 @@ export async function deletionBlocker(uid: string): Promise<{ code: string; mess
   return null;
 }
 
-/** Private files to remove: report screenshots and application documents. */
+/** Private files to remove: report screenshots, application documents and complaint files. */
 export async function accountFiles(uid: string): Promise<string[]> {
   const rows = await db()`
     SELECT f->>'key' AS key FROM community_reports, jsonb_array_elements(evidence_files) f WHERE reporter_id = ${uid}
     UNION ALL
-    SELECT d.storage_key FROM organization_application_documents d JOIN organization_applications a ON a.id = d.application_id WHERE a.user_id = ${uid}`;
+    SELECT d.storage_key FROM organization_application_documents d JOIN organization_applications a ON a.id = d.application_id WHERE a.user_id = ${uid}
+    UNION ALL
+    SELECT f.storage_key FROM complaint_attachments f JOIN complaints c ON c.id = f.complaint_id WHERE c.user_id = ${uid}`;
   return rows.map((r) => String(r.key)).filter((k) => k && k !== 'null');
 }
 
@@ -111,6 +117,8 @@ export async function deleteAccount(uid: string, email: string): Promise<void> {
     sql`DELETE FROM assistant_conversations WHERE user_id = ${uid}`,
     sql`UPDATE community_reports SET evidence_text = NULL, evidence_files = '[]'::jsonb, updated_at = now(),
           description = 'The person who sent this report deleted their account.' WHERE reporter_id = ${uid}`,
+    // With their messages, files, staff notes and history.
+    sql`DELETE FROM complaints WHERE user_id = ${uid}`,
     sql`DELETE FROM notifications WHERE user_id = ${uid}`,
     sql`DELETE FROM feedback WHERE submitter_id = ${uid}`,
     sql`DELETE FROM experience_feedback WHERE user_id = ${uid}`,

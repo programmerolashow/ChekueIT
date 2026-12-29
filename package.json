@@ -38,6 +38,7 @@
     "test:agreements": "tsx scripts/agreements-test.mts",
     "test:issuer": "tsx scripts/issuer-test.mts",
     "test:org": "tsx scripts/org-test.mts",
+    "test:complaints": "tsx scripts/complaints-test.mts",
     "test:org-requests": "tsx scripts/org-requests-test.mts",
     "test:experience": "tsx scripts/experience-test.mts",
     "test:retention": "tsx scripts/retention-test.mts",

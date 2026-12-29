@@ -8,6 +8,7 @@ import {
   FileText,
   Globe,
   LayoutDashboard,
+  MessageSquarePlus,
   Plug,
   QrCode,
   ScrollText,
@@ -51,6 +52,7 @@ export const NAV: Record<NavPage, NavItem> = {
   audit: { id: 'audit', label: 'Audit log', short: 'Audit', description: 'Platform-wide security events', Icon: ScrollText, requires: 'admin' },
   admin: { id: 'admin', label: 'Administration', short: 'Admin', description: 'Users, organisations, settings and roles', Icon: Shield, requires: 'admin' },
   billing: { id: 'billing', label: 'Subscription & billing', short: 'Billing', description: 'Your plan, usage, payments and invoices', Icon: Wallet, requires: 'verify' },
+  support: { id: 'support', label: 'Support', short: 'Support', description: 'Send a complaint and talk to our support team', Icon: MessageSquarePlus },
   settings: { id: 'settings', label: 'Settings', short: 'Settings', description: 'Profile, theme and retention', Icon: Settings },
 };
 
@@ -63,7 +65,7 @@ export const NAV_GROUPS: Array<{ label: string | null; items: NavPage[] }> = [
   { label: 'Records', items: ['history', 'reports'] },
   { label: 'Workspace', items: ['organization', 'integrations', 'audit'] },
   { label: 'Platform', items: ['admin'] },
-  { label: 'Account', items: ['billing'] },
+  { label: 'Account', items: ['billing', 'support'] },
 ];
 
 /** The mobile "Verify" sheet. */
@@ -75,7 +77,7 @@ export const MORE_GROUPS: Array<{ label: string; items: NavPage[] }> = [
   { label: 'Community and protection', items: ['community', 'extension'] },
   { label: 'Records', items: ['reports'] },
   { label: 'Workspace', items: ['organization', 'integrations', 'audit'] },
-  { label: 'Account', items: ['billing', 'settings'] },
+  { label: 'Account', items: ['billing', 'support', 'settings'] },
 ];
 
 /** Navigation visibility only; the Worker enforces the same features on every route. */

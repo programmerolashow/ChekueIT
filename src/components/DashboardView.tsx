@@ -42,6 +42,7 @@ export type NavPage =
   | 'audit'
   | 'admin'
   | 'billing'
+  | 'support'
   | 'settings';
 
 const TYPE_META: Record<UnifiedVerificationRecord['type'], { label: string; Icon: IconComponent }> = {

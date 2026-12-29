@@ -6,10 +6,12 @@
  * - prunes expired idempotency keys and old health rows;
  * - hourly, deletes reports past their owner's retention period, after a week's notice;
  * - hourly, reminds people who asked to repeat their security checks;
+ * - hourly, closes complaints resolved long enough ago and reminds support of ones left waiting;
  * - every 5 minutes, runs the billing cycle (renewals, cancellations, expiries);
  * - every 5 minutes, checks whether exchange rates or regional prices are due (once a day).
  */
 import { db, isDbConfigured } from '../server/db.ts';
+import { runComplaintTimers } from '../server/complaints.ts';
 import { recordServiceHealth } from '../server/serviceHealth.ts';
 import { runOpsAlerts } from '../server/opsAlerts.ts';
 import { deleteExpiredReports, warnBeforeDeletion } from '../server/retention.ts';
@@ -49,6 +51,11 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
     tasks.push(sql`DELETE FROM service_checks WHERE checked_at < now() - interval '90 days'`);
     tasks.push(warnBeforeDeletion());
     tasks.push(remindSecurityChecks());
+    tasks.push(
+      runComplaintTimers().then((n) => {
+        if (n.closed) console.log('[cron] complaints:', JSON.stringify(n));
+      })
+    );
     tasks.push(
       deleteExpiredReports().then((n) => {
         if (n.reports || n.agreements || n.security) console.log('[cron] retention:', JSON.stringify(n));

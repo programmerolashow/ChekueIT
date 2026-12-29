@@ -27,7 +27,7 @@ import { db } from '../server/db.ts';
 import { DELETED_LIKE } from '../server/accountData.ts';
 import { languageOf } from '../shared/languages.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
-import { ADMIN_ROLES, hasPermission, isAdminRole, permissionsFor, type Permission } from '../server/rbac.ts';
+import { ADMIN_ROLES, hasPermission, complaintScope, isAdminRole, permissionsFor, type Permission } from '../server/rbac.ts';
 import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, validateSetting } from '../server/settings.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
 import { platformProviderStatus, probePlatformProviders } from './platformProviders.ts';
@@ -36,6 +36,7 @@ import { appUsageFor } from '../server/usage.ts';
 import { allProviders, billingProvider } from '../server/billing/providers.ts';
 import { paymentOut, settleByReference } from '../server/billing/service.ts';
 import { invoiceOut } from './billingRoutes.ts';
+import { complaintAdminRoutes, developerQueueRoutes } from './adminComplaintRoutes.ts';
 import { regionalPricingRoutes } from './regionalPricingRoutes.ts';
 import { ORG_TYPES, optionalAuth, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
 import {
@@ -1453,6 +1454,8 @@ const PAY_STATUSES = ['pending', 'success', 'failed', 'abandoned', 'refunded', '
 const SUB_ID = /^sub_[a-f0-9]{24}$/;
 const PAY_ID = /^pay_[a-f0-9]{24}$/;
 
+admin.route('/complaints', complaintAdminRoutes({ can, readBody, requireReason, adminAudit }));
+admin.route('/developer-queue', developerQueueRoutes({ can, readBody, requireReason, adminAudit }));
 admin.route('/billing/regional', regionalPricingRoutes({ can, readBody, requireReason, adminAudit }));
 
 admin.get('/billing/overview', can('billing.read'), async (c) => {
@@ -1976,6 +1979,15 @@ admin.get('/notifications', async (c) => {
   if (hasPermission(me.adminRole, 'support.read')) {
     const [r] = await sql`SELECT count(*)::int AS n FROM feedback WHERE status = 'new' AND created_at > ${seen('feedback_new')}::timestamptz`;
     if (r.n) items.push({ id: 'feedback_new', tone: 'info', title: `${r.n} new support item${r.n === 1 ? '' : 's'}`, detail: 'Bug reports and feature requests from users.', tab: 'support' });
+  }
+  if (hasPermission(me.adminRole, 'complaints.read')) {
+    const scope = complaintScope(me.adminRole);
+    const [r] = await sql`SELECT count(*)::int AS n FROM complaints WHERE status NOT IN ('resolved', 'closed') AND last_user_at > COALESCE(last_staff_at, '-infinity') AND (${scope}::text[] IS NULL OR category = ANY(${scope}::text[]))`;
+    if (r.n) items.push({ id: 'complaints_waiting', tone: 'warning', title: `${r.n} complaint${r.n === 1 ? '' : 's'} waiting for support`, detail: 'New complaints and customer replies nobody has answered.', tab: 'complaints' });
+  }
+  if (hasPermission(me.adminRole, 'complaints.develop')) {
+    const [r] = await sql`SELECT count(*)::int AS n FROM complaint_escalations WHERE status <> 'returned'`;
+    if (r.n) items.push({ id: 'complaints_escalated', tone: 'warning', title: `${r.n} complaint${r.n === 1 ? '' : 's'} escalated to you`, detail: 'Support needs a technical investigation.', tab: 'developer' });
   }
   if (hasPermission(me.adminRole, 'audit_logs.read')) {
     const [r] = await sql`SELECT count(*)::int AS n FROM admin_audit_logs WHERE result = 'denied' AND created_at > GREATEST(now() - interval '24 hours', ${seen('denied_24h')}::timestamptz)`;

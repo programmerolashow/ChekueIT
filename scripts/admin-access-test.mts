@@ -99,7 +99,7 @@ try {
   await t('each role opens what its job needs, and reading never allows deciding', async () => {
     await Promise.all([makeAdmin(manager, 'ADMIN'), makeAdmin(support, 'SUPPORT_ADMIN'), makeAdmin(security, 'SECURITY_ADMIN'), makeAdmin(billing, 'BILLING_ADMIN')]);
     const none = 'x'.repeat(4);
-    const ids = { app: `oap_${'0'.repeat(20)}`, crp: `crp_${'0'.repeat(20)}`, ntf: `ntf_${'0'.repeat(20)}`, xfb: `xfb_${'0'.repeat(20)}` };
+    const ids = { app: `oap_${'0'.repeat(20)}`, crp: `crp_${'0'.repeat(20)}`, ntf: `ntf_${'0'.repeat(20)}`, xfb: `xfb_${'0'.repeat(20)}`, cmp: `cmp_${'0'.repeat(20)}`, esc: `esc_${'0'.repeat(20)}` };
     // Who may use each endpoint. The super admin always may.
     const rules: Array<[string, string, User[]]> = [
       ['GET', '/overview', [manager, support, security, billing]],
@@ -119,6 +119,21 @@ try {
       ['GET', `/community/reports/${ids.crp}/evidence/0`, [security]],
       ['PUT', '/settings/upload_max_mb', []],
       ['GET', '/admins', []],
+      ['GET', '/complaints', [manager, support, security, billing]],
+      ['GET', `/complaints/${ids.cmp}`, [manager, support, security, billing]],
+      ['POST', `/complaints/${ids.cmp}/notes`, [manager, support, security, billing]],
+      ['GET', '/complaints/people', [manager, support]],
+      ['POST', `/complaints/${ids.cmp}/messages`, [manager, support]],
+      ['POST', `/complaints/${ids.cmp}/action`, [manager, support]],
+      ['POST', `/complaints/${ids.cmp}/assign`, [manager, support]],
+      ['POST', `/complaints/${ids.cmp}/escalate`, [manager, support]],
+      ['POST', `/complaints/${ids.cmp}/files`, [manager, support]],
+      ['PATCH', `/complaints/${ids.cmp}`, [manager, support]],
+      // The Super admin is the developer.
+      ['GET', '/developer-queue', []],
+      ['GET', `/developer-queue/${ids.esc}`, []],
+      ['POST', `/developer-queue/${ids.esc}/progress`, []],
+      ['POST', `/developer-queue/${ids.esc}/return`, []],
     ];
     // Allowed calls carry an empty body or an unknown id, so nothing is changed.
     const wrong: string[] = [];

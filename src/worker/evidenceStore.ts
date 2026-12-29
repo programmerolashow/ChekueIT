@@ -20,10 +20,10 @@ export function sniffImage(bytes: Uint8Array): (typeof EVIDENCE_MIME)[number] | 
   return null;
 }
 
-/** A file attached to an organisation application. PDFs download instead of opening in the page. */
+/** A file attached to an organisation application or a complaint. Files download instead of opening in the page. */
 export async function readPrivateFile(key: string, name: string): Promise<Response | null> {
   const bucket = evidenceBucket();
-  if (!bucket || !/^applications\/oap_[a-f0-9]{20}\/oad_[a-f0-9]{20}\.(pdf|png|jpg|webp)$/.test(key)) return null;
+  if (!bucket || !/^(applications\/oap_[a-f0-9]{20}\/oad|complaints\/cmp_[a-f0-9]{20}\/cma)_[a-f0-9]{20}\.(pdf|png|jpg|webp|mp4|mov|webm)$/.test(key)) return null;
   const obj = await bucket.get(key);
   if (!obj) return null;
   return new Response(obj.body, {

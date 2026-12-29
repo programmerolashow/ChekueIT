@@ -3,8 +3,8 @@
  *
  * To everyone: scam alerts, sent only when a moderator confirms a scam (approving
  * a report alerts nobody), and announcements written by an administrator. To one
- * account: report outcomes, organisation reviews, billing and plan changes, and
- * check limits.
+ * account: report outcomes, organisation reviews, billing and plan changes,
+ * check limits and complaints.
  *
  * A scam alert names the confirmed link, number or account, with the moderator's
  * redacted summary only for reports the reporter made public. The reporter is
@@ -38,13 +38,13 @@ export function announceConfirmedScam(indicatorId: string) {
     RETURNING id`;
 }
 
-export type PersonalKind = 'report_update' | 'organization' | 'billing' | 'usage';
+export type PersonalKind = 'report_update' | 'organization' | 'billing' | 'usage' | 'support';
 
 export interface PersonalNotification {
   kind: PersonalKind;
   title: string;
   body: string;
-  /** App page a tap opens. */
+  /** App page a tap opens, with an optional section: 'support/cmp_…'. */
   page: string;
   /** For events that can run twice: the same key notifies once. */
   dedupeKey?: string;

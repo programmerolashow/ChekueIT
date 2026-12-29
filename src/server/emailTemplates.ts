@@ -173,6 +173,34 @@ export function organizationApplicationEmail(i: { event: ApplicationEmailEvent; 
   return render(t.subject, `Hi ${i.name.trim() || 'there'},`, t.blocks, `Application reference: ${i.reference}. We never ask for your password by email.`);
 }
 
+export type ComplaintEmailEvent = 'received' | 'under_review' | 'message' | 'needs_reply' | 'resolved' | 'closed';
+
+/** To the person who complained. Never carries the message itself: complaints can be private, and email is not. */
+export function complaintEmail(i: { event: ComplaintEmailEvent; name: string; reference: string; subject: string; complaintId: string; appUrl: string }): RenderedEmail {
+  const text: Record<ComplaintEmailEvent, { subject: string; body: string }> = {
+    received: { subject: 'We received your complaint', body: 'Our support team will read it and reply in ChekueIT.' },
+    under_review: { subject: 'We are looking into your complaint', body: 'Our support team has started reviewing it.' },
+    message: { subject: 'Support replied to your complaint', body: 'You have a new message from ChekueIT support.' },
+    needs_reply: { subject: 'Support needs more information from you', body: 'We asked you something and need your reply to continue.' },
+    resolved: { subject: 'Your complaint was marked as resolved', body: 'Please check that everything works. If the problem is still there, you can reopen the complaint.' },
+    closed: { subject: 'Your complaint was closed', body: 'You can still read the whole conversation in ChekueIT.' },
+  };
+  const t = text[i.event];
+  return render(t.subject, `Hi ${i.name.trim() || 'there'},`, [
+    { kind: 'p', text: t.body },
+    { kind: 'p', text: `Your complaint: ${i.subject}` },
+    { kind: 'button', label: 'Open your complaint', href: `${i.appUrl.replace(/\/+$/, '')}/#/support/${i.complaintId}` },
+  ], `Complaint reference: ${i.reference}. We never ask for your password, PIN or OTP.`);
+}
+
+/** To support staff and developers. Names the ticket, never the customer. */
+export function complaintStaffEmail(i: { title: string; body: string; page: string; appUrl: string }): RenderedEmail {
+  return render(i.title, 'Hello,', [
+    { kind: 'p', text: i.body },
+    { kind: 'button', label: 'Open Administration', href: `${i.appUrl.replace(/\/+$/, '')}/#/${i.page}` },
+  ], 'You get this because you handle complaints for ChekueIT.');
+}
+
 export function developerAlertEmail(input: { title: string; body: string; appUrl: string }): RenderedEmail {
   return render(input.title, 'Hello,', [
     { kind: 'p', text: input.body },

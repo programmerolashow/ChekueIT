@@ -28,6 +28,7 @@ import { extensionAuth, extensionData, extensionPublic } from './extensionRoutes
 import { orgData } from './orgRoutes.ts';
 import { recordFeature } from '../server/feedbackEngagement.ts';
 import { experienceData } from './experienceRoutes.ts';
+import { complaintData } from './complaintRoutes.ts';
 import { orgApplicationData } from './orgApplicationRoutes.ts';
 import { developerData } from './developerRoutes.ts';
 import { issuersPublic } from './issuerPublicRoutes.ts';
@@ -252,6 +253,7 @@ app.use('/issuers/:id/check', analysisLimit);
 app.route('/issuers', issuersPublic);
 app.route('/data/experience', experienceData);
 app.route('/data/organization-application', orgApplicationData);
+app.route('/data/complaints', complaintData);
 app.route('/data/org', orgData);
 app.route('/data/developer', developerData);
 app.route('/data/community', communityData);
