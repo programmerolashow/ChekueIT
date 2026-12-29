@@ -38,6 +38,7 @@ import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
 import { billing, billingWebhooks } from './billingRoutes.ts';
 import { veryfiWebhooks } from './veryfiRoutes.ts';
+import { resendWebhooks } from './resendRoutes.ts';
 import { hideSecrets } from '../server/qrPayload.ts';
 import { accountContext } from '../server/language.ts';
 import { planLimits, planRow } from '../server/billing/service.ts';
@@ -277,6 +278,9 @@ app.route('/webhooks', billingWebhooks);
 // Veryfi webhook: authenticated by its own HMAC signature.
 app.use('/webhooks/veryfi', apiLimit);
 app.route('/webhooks', veryfiWebhooks);
+// Resend webhook: authenticated by its Svix signature.
+app.use('/webhooks/resend', apiLimit);
+app.route('/webhooks', resendWebhooks);
 
 app.get('/providers', apiLimit, optionalAuth, async (c) => {
   if (c.req.query('probe') !== '1') return c.json({ providers: getProviderHealthStatus() });
