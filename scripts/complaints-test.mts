@@ -24,7 +24,7 @@ const bell = async (u: User, id: string) => (await sql`SELECT title, page FROM n
 const state = async (id: string) => (await sql`SELECT * FROM complaints WHERE id = ${id}`)[0]!;
 const statuses = async (u: User, list: Array<[string, string, unknown?]>) => Promise.all(list.map(async ([m, p, b]) => (await call(u, m, p, b)).status));
 
-let id = '', pay = '', priv = '', esc = '', annFile = '', secretFile = '';
+let id = '', pay = '', priv = '', esc = '', annFile = '', secretFile = '', adminEsc = '';
 try {
   await t('a complaint needs a signed-in person and complete answers', async () => {
     assert.equal((await call(null, 'POST', MINE, form)).status, 401);
@@ -40,7 +40,7 @@ try {
     assert.deepEqual([c.status, c.canReply, c.history.map((h: { status: string }) => h.status)], ['submitted', true, ['submitted']]);
     assert.equal((await state(id)).user_id, ann.id);
     assert.deepEqual(await bell(ann, id), ['We received your complaint']);
-    assert.deepEqual([await bell(sam, id), await bell(sue, id), await bell(boss, id), await bell(bill, id)], [['New complaint'], ['New complaint'], [], []]);
+    assert.deepEqual([await bell(sam, id), await bell(sue, id), await bell(viewer, id), await bell(boss, id), await bell(bill, id)], [['New complaint'], ['New complaint'], ['New complaint'], [], []]);
     [pay, priv] = await Promise.all([send(ann, { category: 'payment', feature: 'billing' }), send(bea, { category: 'security_privacy', feature: 'sign_in' })]);
     assert.deepEqual([await bell(bill, pay), await bell(sec, pay), await bell(sec, priv), await bell(bill, priv)], [['New complaint'], [], ['New complaint'], []]);
   });
@@ -182,6 +182,21 @@ try {
     for (const type of ['escalated', 'dev_accepted', 'dev_status', 'dev_question', 'dev_returned', 'dev_recalled', 'support_message', 'customer_reply', 'support_note', 'developer_note']) assert.ok(c.events.some((e: { type: string; actor: string; role: string; atIso: string }) => e.type === type && e.actor && e.role && e.atIso), type);
     assert.ok((await sql`SELECT 1 FROM admin_audit_logs WHERE target_id = ${id} AND action = 'COMPLAINT_ESCALATE'`).length === 2);
   });
+  await t('an admin can do it all when no support admin is around', async () => {
+    const mine = await send(bea, { subject: `Admin handles ${run}` });
+    assert.deepEqual(await bell(viewer, mine), ['New complaint']);
+    let c = (await ok(viewer, 'POST', `${STAFF}/${mine}/messages`, { message: 'Which file was it?', ask: true }, 201)).complaint;
+    assert.deepEqual([c.status, c.assigneeId], ['awaiting_user', viewer.id]);
+    await ok(bea, 'POST', `${MINE}/${mine}/messages`, { message: 'My certificate.' }, 201);
+    assert.ok((await bell(viewer, mine)).includes('New reply to a complaint'));
+    c = (await ok(viewer, 'POST', `${STAFF}/${mine}/escalate`, { summary: 'Certificate check fails', description: 'The check stops for certificates.', feature: 'document_check', severity: 'medium' }, 201)).complaint;
+    assert.deepEqual([c.status, await bell(boss, c.escalations[0].id)], ['escalated', ['A complaint was escalated to you']]);
+    adminEsc = c.escalations[0].id;
+    await ok(viewer, 'POST', `${STAFF}/${mine}/messages`, { message: 'Our technical team is on it.' }, 201);
+    await ok(boss, 'POST', `${DEV}/${adminEsc}/return`, { note: 'It was a damaged file.' });
+    assert.ok((await bell(viewer, mine)).includes('A developer returned a complaint'));
+    await ok(viewer, 'POST', `${STAFF}/${mine}/action`, { action: 'resolve', message: 'The file was damaged.' });
+  });
   await Promise.all([
   t('the closing policy: resolved ones close by themselves, and old ones cannot be reopened', async () => {
     await ok(sam, 'POST', `${STAFF}/${priv}/action`, { action: 'resolve', message: 'Your account is safe.' });
@@ -203,6 +218,7 @@ try {
     await runComplaintTimers([waiting]);
     await runComplaintTimers([waiting]);
     assert.equal((await bell(sam, waiting)).filter((x) => x === 'A complaint has waited more than a day').length, 1);
+    assert.ok((await bell(viewer, waiting)).includes('A complaint has waited more than a day'));
   }),
   t('the same problem from other people is pointed out, and nobody is told twice', async () => {
     await send(bea, { subject: `Same ${run}` });
@@ -226,7 +242,7 @@ try {
   // Also what real administrators of this database were told about these test complaints.
   const ids = [ann, bea].map((u) => u.id);
   const mine = await sql`SELECT id FROM complaints WHERE user_id = ANY(${ids}::text[])`;
-  const keys = [id, pay, priv, esc, ...mine.map((m) => String(m.id))].filter(Boolean).map((x) => `complaint:${x}%`);
+  const keys = [id, pay, priv, esc, adminEsc, ...mine.map((m) => String(m.id))].filter(Boolean).map((x) => `complaint:${x}%`);
   await sql`DELETE FROM notifications WHERE dedupe_key LIKE ANY(${keys}::text[])`;
   await sql`DELETE FROM complaints WHERE user_id = ANY(${ids}::text[])`;
 }

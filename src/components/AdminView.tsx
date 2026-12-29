@@ -136,7 +136,7 @@ const ROLE_LABEL: Record<AdminRole, string> = {
   BILLING_ADMIN: 'Billing admin',
 };
 const ROLE_SUMMARY: Record<Exclude<AdminRole, 'SUPER_ADMIN'>, string> = {
-  ADMIN: 'Runs accounts and organisations: reviews upgrade requests, suspends users and handles complaints.',
+  ADMIN: 'Runs accounts and organisations: reviews upgrade requests, suspends users, answers complaints and escalates them to the Super admin.',
   SECURITY_ADMIN: 'Handles threats: decides community reports, opens report contents and manages threat providers. Sees security and privacy complaints.',
   SUPPORT_ADMIN: 'Helps users: answers complaints, escalates technical ones to the Super admin and looks up what is needed.',
   BILLING_ADMIN: 'Handles plans, subscriptions, payments and refunds. Sees payment complaints.',

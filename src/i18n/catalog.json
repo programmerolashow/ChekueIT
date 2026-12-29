@@ -6060,7 +6060,7 @@
   "Rules",
   "Run integration checks",
   "Run live check",
-  "Runs accounts and organisations: reviews upgrade requests, suspends users and handles complaints.",
+  "Runs accounts and organisations: reviews upgrade requests, suspends users, answers complaints and escalates them to the Super admin.",
   "Same problem from others",
   "Sandbox API requests per month",
   "Satisfied (4–5 stars)",

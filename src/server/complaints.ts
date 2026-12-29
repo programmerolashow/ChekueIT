@@ -170,11 +170,14 @@ async function tell(people: Row[], n: StaffNews, later: Later): Promise<void> {
 
 const categoryLabel = (v: unknown) => COMPLAINT_CATEGORIES.find((c) => c.value === v)?.label ?? String(v);
 
-/** Names the ticket and its category, never the customer or their words. */
-async function tellSupport(id: string, title: string, key: string, later: Later, o: { email?: boolean; not?: string | null; specialists?: boolean } = {}): Promise<void> {
+/**
+ * Support admins and admins, or only the person it is assigned to unless `everyone`.
+ * Names the ticket and its category, never the customer or their words.
+ */
+async function tellSupport(id: string, title: string, key: string, later: Later, o: { email?: boolean; not?: string | null; specialists?: boolean; everyone?: boolean } = {}): Promise<void> {
   const c = await head(id);
   const specialist: AdminRole[] = !o.specialists ? [] : c.category === 'payment' ? ['BILLING_ADMIN'] : c.category === 'security_privacy' ? ['SECURITY_ADMIN'] : [];
-  const support = await recipients(['SUPPORT_ADMIN'], c.assigned_to, 'complaints.manage');
+  const support = await recipients(['SUPPORT_ADMIN', 'ADMIN'], o.everyone ? null : c.assigned_to, 'complaints.manage');
   const extra = specialist.length ? (await recipients(specialist, null, 'complaints.read')).filter((p) => specialist.includes(p.role as AdminRole)) : [];
   await tell([...support, ...extra], { title, body: `${c.reference}: ${categoryLabel(c.category)}`, page: `admin/complaints/${id}`, key: `${id}:${key}`, ...o }, later);
 }
@@ -695,7 +698,7 @@ export async function runComplaintTimers(only: string[] | null = null): Promise<
   const waiting = await sql`SELECT id, extract(epoch FROM last_user_at)::bigint AS since FROM complaints
     WHERE status NOT IN ('resolved', 'closed') AND last_user_at > COALESCE(last_staff_at, '-infinity') AND last_user_at < now() - make_interval(hours => ${ATTENTION_HOURS}::int)
       AND (${only}::text[] IS NULL OR id = ANY(${only}::text[])) ORDER BY last_user_at LIMIT 100`;
-  for (const c of waiting) await tellSupport(String(c.id), 'A complaint has waited more than a day', `waiting:${c.since}`, later);
+  for (const c of waiting) await tellSupport(String(c.id), 'A complaint has waited more than a day', `waiting:${c.since}`, later, { everyone: true }); // the assigned person may be away
   await Promise.all(work);
   return { closed, reminded: waiting.length };
 }
