@@ -24,7 +24,7 @@ import { validateOnboarding } from '../server/onboarding.ts';
 import { sendEmail } from '../server/email.ts';
 import { redactForSharing, redactText } from '../shared/destination.ts';
 import { welcomeEmail } from '../server/emailTemplates.ts';
-import { publicOrigin } from '../server/config.ts';
+import { linkOrigin } from '../shared/site.ts';
 import { isCountry, isCurrency, isTimeZone } from '../shared/regions.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { listNotifications, markSeen } from '../server/notifications.ts';
@@ -517,7 +517,7 @@ data.post('/me/onboarding', requireUser, async (c) => {
   const mail = welcomeEmail({
     accountType: v.accountType,
     firstName: v.person.firstName,
-    appUrl: publicOrigin(c.req.url),
+    appUrl: linkOrigin(c.req.url),
     organizationName: v.organization?.displayName ?? null,
     supportEmail: settings.support_email || null,
   });

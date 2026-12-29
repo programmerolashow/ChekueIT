@@ -5,6 +5,7 @@ import { certificateLink, loadSigner, type Signer } from '../../lib/issuerCodes'
 import { issuerApi } from '../../lib/issuerApi';
 import { downloadBlob, orgApi, orgError, type Org } from '../../lib/orgApi';
 import { parseCsv, toCsv } from '../../shared/csv';
+import { linkOrigin } from '../../shared/site';
 import { AlertCircle, ArrowLeft, CheckCircle2, Download } from '../ui/icons';
 import { Button, Card, CardHeader, Field, Input, Notice, SegmentedControl, Select } from '../ui/primitives';
 import { LoadGate, useLoad } from './shared';
@@ -39,7 +40,7 @@ export function QrPage({ org, onBack, onChanged }: { org: Org; onBack: () => voi
   const ready = verified && (kind === 'link' ? publicCheck : signer !== null);
 
   const make = async (values: Record<string, string>): Promise<string> => {
-    if (kind === 'link') return certificateLink(window.location.origin, org.id, values.ref);
+    if (kind === 'link') return certificateLink(linkOrigin(window.location.origin), org.id, values.ref);
     return signer!.sign({ ...(profile ? { typ: profile.documentCategory, prf: profile.id } : {}), ...values });
   };
 

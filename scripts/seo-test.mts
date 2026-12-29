@@ -1,7 +1,7 @@
 /** Search metadata: one site address everywhere, and a sitemap that lists real pages. Run: npm run test:seo */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { PUBLIC_PATHS, SITE_URL } from '../src/shared/site.ts';
+import { linkOrigin, PUBLIC_PATHS, SITE_URL } from '../src/shared/site.ts';
 
 const read = (f: string) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const html = read('index.html');
@@ -23,6 +23,14 @@ assert.ok(!/aggregateRating|review/i.test(JSON.stringify(ld)), 'no invented rati
 assert.ok(fs.existsSync(new URL('../public/icons/icon-512.png', import.meta.url)));
 const description = /name="description"\s+content="([^"]+)"/.exec(html)![1]!;
 assert.ok(description.length > 60 && description.length < 200 && !/nigeria/i.test(description), 'the description fits a search result and names no single country');
+
+// Links that leave the app always use the official address, wherever they were made.
+assert.equal(linkOrigin('https://chekueit.olanrewajuillias.workers.dev/api/x?y=1'), SITE_URL);
+assert.equal(linkOrigin(SITE_URL), SITE_URL);
+assert.equal(linkOrigin('http://localhost:3000/a'), 'http://localhost:3000');
+assert.equal(linkOrigin('https://localhost.example.com'), SITE_URL);
+for (const f of ['components/organization/QrPage.tsx', 'components/ReportDetailView.tsx', 'components/IntegrationsView.tsx', 'landing/Landing.tsx', 'portal/ApiReference.tsx', 'portal/docs.tsx'])
+  assert.ok(!/(?<!linkOrigin\()window\.location\.origin/.test(read(`src/${f}`)), `${f} makes links with linkOrigin()`);
 
 // Every public address is a page the app really has.
 for (const p of PUBLIC_PATHS.slice(1)) {

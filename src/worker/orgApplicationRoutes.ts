@@ -18,7 +18,7 @@ import { db } from '../server/db.ts';
 import {
   addDocument, ApplicationError, DOCUMENT_ID, editableApplication, isDocumentKind, myApplications, saveDraft, submitApplication, tellApplicant, withdrawApplication,
 } from '../server/orgApplications.ts';
-import { publicOrigin } from '../server/config.ts';
+import { linkOrigin } from '../shared/site.ts';
 import { audit, optionalAuth, requireUser, type DataEnv } from './dataRoutes.ts';
 import { evidenceBucket, readPrivateFile, sniffImage } from './evidenceStore.ts';
 
@@ -44,7 +44,7 @@ orgApplicationData.post('/submit', async (c) => {
   await audit(me, 'ORG_APPLICATION_SUBMITTED', 'organizationApplication', app.id, `Applied for an organisation account (${app.reference}).`);
   const mine = await myApplications(me.uid);
   const version = mine.applications.find((a) => a.id === app.id)?.version ?? 0;
-  const tell = tellApplicant({ uid: me.uid, to: me.email, name: mine.prefill.fullName, event: 'received', reference: app.reference, legalName: app.legalName, message: null, version, appUrl: publicOrigin(c.req.url) });
+  const tell = tellApplicant({ uid: me.uid, to: me.email, name: mine.prefill.fullName, event: 'received', reference: app.reference, legalName: app.legalName, message: null, version, appUrl: linkOrigin(c.req.url) });
   try {
     c.executionCtx.waitUntil(tell);
   } catch {

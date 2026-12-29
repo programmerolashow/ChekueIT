@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { db } from '../server/db.ts';
-import { publicOrigin } from '../server/config.ts';
+import { linkOrigin } from '../shared/site.ts';
 import { sendEmail } from '../server/email.ts';
 import { organizationInviteEmail } from '../server/emailTemplates.ts';
 import { notifyUser } from '../server/notifications.ts';
@@ -219,7 +219,7 @@ orgData.post('/:orgId/invites', async (c) => {
   await orgAudit(a.me, a.orgId, 'ORG_MEMBER_INVITED', 'organization', a.orgId, `Invited ${email} as ${role}.`);
   const mail = await sendEmail({
     dedupeKey: `org_invite:${id}`, kind: 'org_invite', userId: null, to: email,
-    ...organizationInviteEmail({ organizationName: a.name, inviterName: a.me.name, role, appUrl: publicOrigin(c.req.url) }),
+    ...organizationInviteEmail({ organizationName: a.name, inviterName: a.me.name, role, appUrl: linkOrigin(c.req.url) }),
   }).catch(() => ({ status: 'failed' as const }));
   const [existing] = await sql`SELECT id FROM app_users WHERE lower(email) = ${email} LIMIT 1`;
   if (existing) {

@@ -14,7 +14,7 @@ import { promptStats } from '../server/feedbackEngagement.ts';
 import { FEEDBACK_ID, feedbackOut, listFeedback, resultFeedback, type FeedbackFilter } from '../server/experienceFeedback.ts';
 import { APPLICATION_CATEGORIES, isInstitutionCategory } from '../shared/orgApplication.ts';
 import { APPLICATION_ID, applicationOut, decide, DECISIONS as REQUEST_DECISIONS, DOCUMENT_ID, isDecision, tellApplicant } from '../server/orgApplications.ts';
-import { publicOrigin } from '../server/config.ts';
+import { linkOrigin } from '../shared/site.ts';
 import crypto from 'node:crypto';
 import { profileOut } from './issuerRoutes.ts';
 import { readEvidence, readPrivateFile } from './evidenceStore.ts';
@@ -860,7 +860,7 @@ admin.post('/organization-requests/:id/decision', can('organisations.review'), a
   });
   const tell = tellApplicant({
     uid: String(a.user_id), to: String(a.applicant_email), name: String(a.full_name), event: decision.to, reference: String(a.reference),
-    legalName: String(a.legal_name), message: message || null, version: Number(a.version) + 1, appUrl: publicOrigin(c.req.url),
+    legalName: String(a.legal_name), message: message || null, version: Number(a.version) + 1, appUrl: linkOrigin(c.req.url),
   });
   try {
     c.executionCtx.waitUntil(tell);

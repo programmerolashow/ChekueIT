@@ -18,6 +18,7 @@ import { currentLanguage, subscribeLanguage } from '../i18n';
 import { setPageMeta } from '../lib/pageMeta';
 import { signInWithGoogle } from '../lib/auth';
 import { exampleMeta, exampleUrlVerification } from '../shared/openapi';
+import { linkOrigin } from '../shared/site';
 import { LanguageMenu } from '../components/settings/LanguagePicker';
 import { LogoMark } from '../components/shell/Shell';
 import { SentryMark } from '../components/sentry/SentryMark';
@@ -1460,7 +1461,7 @@ function CopyButton({ text }: { text: string }) {
 }
 
 function Developers() {
-  const base = `${window.location.origin}/api/v1`;
+  const base = `${linkOrigin(window.location.origin)}/api/v1`;
   const [tab, setTab] = useState<'request' | 'response'>('request');
   const code = useMemo(
     () => ({

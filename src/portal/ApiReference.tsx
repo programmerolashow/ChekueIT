@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import { Badge, cx } from '../components/ui/primitives';
 import { openApiSpec, specOperations } from '../shared/openapi';
+import { linkOrigin } from '../shared/site';
 import { C, CodeTabs, H1, P } from './docs';
 
 type S = Record<string, any>;
@@ -87,7 +88,7 @@ const anchor = (method: string, path: string) => `${method}-${path}`.toLowerCase
 function Operation({ method, path, op }: { method: string; path: string; op: S }) {
   const params: S[] = (op.parameters ?? []).map(resolve);
   const body = op.requestBody?.content as Record<string, S> | undefined;
-  const base = `${window.location.origin}/api/v1`;
+  const base = `${linkOrigin(window.location.origin)}/api/v1`;
   const jsonExample = body?.['application/json']?.example;
   const okResponse = Object.entries((op.responses ?? {}) as Record<string, S>).find(([c]) => c.startsWith('2'));
   const okExample = okResponse?.[1]?.content?.['application/json']?.example;
@@ -157,7 +158,7 @@ export function ApiReference() {
       <H1
         lead={
           <>
-            Base URL <C>{`${window.location.origin}/api/v1`}</C>. Generated from the{' '}
+            Base URL <C>{`${linkOrigin(window.location.origin)}/api/v1`}</C>. Generated from the{' '}
             <a className="text-brand underline" href="/api/v1/openapi.json">
               OpenAPI 3.1 spec
             </a>
