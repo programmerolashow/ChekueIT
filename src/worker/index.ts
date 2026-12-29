@@ -752,6 +752,9 @@ app.route('/v1', v1);
 
 app.notFound((c) => c.json({ error: 'Not found' }, 404));
 
+/** Proves to Google Search Console that this site is ours. Keep it: removing it ends the access. Also in wrangler.jsonc. */
+const GOOGLE_FILE = '/google615ea8b499d49892.html';
+
 /** Runs the API and counts server errors, so administrators hear when they rise (503 means switched off or busy, on purpose). */
 async function answer(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const res = await app.fetch(request, env, ctx);
@@ -766,6 +769,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
+    if (pathname === GOOGLE_FILE) return new Response(`google-site-verification: ${GOOGLE_FILE.slice(1)}`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
     // /api/v1/ and /api/v1 are the same API index.
     if (pathname === '/api/v1/') {
       url.pathname = '/api/v1';

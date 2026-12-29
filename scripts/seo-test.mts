@@ -17,6 +17,7 @@ assert.ok(/^Disallow: \/api\/$/m.test(robots), 'the API is not crawled');
 const allowed = [...robots.matchAll(/^Allow: (\S+)$/gm)].map((m) => m[1]!);
 for (const f of ['src/lib/auth.ts', 'src/lib/publicPlans.tsx', 'src/portal/IssuerPages.tsx', 'src/portal/StatusPage.tsx', 'src/portal/SupportPage.tsx'])
   for (const [, api] of read(f).matchAll(/fetch\(\s*['"`](\/api\/[\w-]+)(?!\/feedback|[\w/-]*feedback)/g)) assert.ok(allowed.includes(api!), `robots.txt lets search engines load ${api} (${f})`);
+assert.ok(read('wrangler.jsonc').includes('"/google615ea8b499d49892.html"') && read('src/worker/index.ts').includes("'/google615ea8b499d49892.html'"), 'Search Console file stays in place');
 assert.ok(html.includes('name="google-site-verification"'), 'Search Console verification stays in place');
 
 assert.ok(!/workers\.dev/.test(html + sitemap + robots), 'no page names the old workers.dev address');
