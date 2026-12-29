@@ -20,6 +20,7 @@
     "test:contract": "tsx scripts/contract-test.mts",
     "test:entitlements": "tsx scripts/entitlements-test.mts",
     "test:onboarding": "tsx scripts/onboarding-test.mts",
+    "test:resend-webhook": "tsx scripts/resend-webhook-test.mts",
     "test:email": "tsx scripts/email-test.mts",
     "test:billing": "tsx scripts/billing-test.mts",
     "test:pricing": "tsx scripts/pricing-test.mts",

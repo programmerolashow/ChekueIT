@@ -15,7 +15,7 @@ Browser ──▶ Neon Auth (sign-in only; sends its JWT to /api/data/*)
 
 Current URLs:
 
-- Production: https://chekueit.olanrewajuillias.workers.dev
+- Production: https://chekueit.digital
 - Local: http://localhost:3000
 
 ## Layout
@@ -66,7 +66,7 @@ Every release:
 npm run deploy     # vite build && wrangler deploy
 ```
 
-Check: `curl https://chekueit.olanrewajuillias.workers.dev/api/health` returns
+Check: `curl https://chekueit.digital/api/health` returns
 JSON with `"runtime":"cloudflare-workers"`.
 
 ## Neon setup
@@ -74,7 +74,7 @@ JSON with `"runtime":"cloudflare-workers"`.
 1. **Schema:** `npm run db:migrate` (reads `DATABASE_URL` from `.env`). Add a
    new numbered file in `migrations/` for every change; never edit an applied one.
 2. **Auth trusted domains** (Neon console → Auth → Configuration): localhost is
-   allowed; `https://chekueit.olanrewajuillias.workers.dev` is added. Add any
+   allowed; `https://chekueit.digital` is added. Add any
    custom domain before pointing users at it.
 3. **Google sign-in** uses Neon's shared Google credentials, which are for
    development. For production, create a Google OAuth client and set it under

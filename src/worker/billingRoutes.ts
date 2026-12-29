@@ -4,7 +4,7 @@
  *   /api/billing/*            signed-in users: plans, quote, checkout, cancel, history
  *   /api/billing/{provider}/callback   where Paystack or Flutterwave sends people after paying (verified server-side)
  *   /api/webhooks/paystack    signed Paystack events (charge.success, refunds)
- *   /api/webhooks/flutterwave Flutterwave events (charge.completed), proven by the secret hash
+ *   /api/webhooks/flutterwave Flutterwave events (charge.completed), signed with the secret hash
  *
  * The browser sends only a plan id and an interval. Prices, VAT, credit and
  * access are decided here and in server/billing/service.ts.
@@ -12,6 +12,7 @@
 import { Hono } from 'hono';
 import { db } from '../server/db.ts';
 import { publicOrigin } from '../server/config.ts';
+import { fromFlutterwaveRef } from '../server/billing/flutterwave.ts';
 import { getSettings } from '../server/settings.ts';
 import type { Audience } from '../server/plans.ts';
 import { appUsageFor, sentryUsageFor, teamUsageFor } from '../server/usage.ts';
@@ -55,7 +56,7 @@ billing.use('*', optionalAuth);
 
 /* ───────────────────── Return from paying (no session needed) ─────────────── */
 
-// Paystack adds ?reference=, Flutterwave ?tx_ref=, transaction_id and status.
+// Paystack adds ?reference=. For Flutterwave we put ?tx_ref= in the address ourselves.
 // None of it is proof: we ask the provider before anything changes, then
 // return the person to the Billing page.
 const CALLBACK = /\/(paystack|flutterwave)\/callback$/;
@@ -373,22 +374,21 @@ billingWebhooks.post('/paystack', async (c) => {
 });
 
 billingWebhooks.post('/flutterwave', async (c) => {
-  // The header proves the sender but not the body, so check it before reading.
-  if (!billingProvider('flutterwave').verifyWebhook('', c.req.header('verif-hash'))) {
-    return c.json({ error: 'Invalid signature.' }, 401);
-  }
   const raw = await c.req.text();
   if (raw.length > 200_000) return c.json({ error: 'Too large.' }, 413);
-  let evt: { event?: string; data?: Record<string, unknown> | null };
+  if (!billingProvider('flutterwave').verifyWebhook(raw, c.req.header('flutterwave-signature'))) {
+    return c.json({ error: 'Invalid signature.' }, 401);
+  }
+  let evt: { type?: string; data?: Record<string, unknown> | null };
   try {
     evt = JSON.parse(raw);
   } catch {
     return c.json({ error: 'Invalid JSON.' }, 400);
   }
-  const type = String(evt?.event ?? 'unknown').slice(0, 60);
+  const type = String(evt?.type ?? 'unknown').slice(0, 60);
   const d = evt?.data ?? {};
-  const reference = typeof d.tx_ref === 'string' ? d.tx_ref.slice(0, 100) : null;
-  const id = String(d.id ?? '').slice(0, 20);
+  const reference = typeof d.reference === 'string' ? fromFlutterwaveRef(d.reference.slice(0, 100)) : null;
+  const id = String(d.id ?? '').slice(0, 64);
   const key = `${type}:${id || reference || ''}:${String(d.status ?? '').slice(0, 40)}`;
   const sql = db();
   const claimed = await sql`

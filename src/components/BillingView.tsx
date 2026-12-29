@@ -271,7 +271,7 @@ function QuoteSheet({
             {testMode && (
               <Notice tone="neutral" icon={AlertTriangle}>
                 {payWith === 'flutterwave'
-                  ? "Test mode: no real money moves. Use Flutterwave's test card 5531 8866 5214 2950, expiry 09/32, CVV 564, PIN 3310, code 12345."
+                  ? 'Payments are in test mode. No real money is charged.'
                   : "Test mode: no real money moves. Use Paystack's test card 4084 0840 8408 4081, any future expiry date, CVV 408."}
               </Notice>
             )}

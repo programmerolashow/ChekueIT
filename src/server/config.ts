@@ -15,7 +15,7 @@ function optional(name: string): string | undefined {
 
 export const config = {
   env: process.env.NODE_ENV === 'production' ? 'production' : 'development',
-  /** Public origin users reach (e.g. https://app.chekueit.com). */
+  /** Public origin users reach (e.g. https://chekueit.digital). */
   appUrl: optional('APP_URL'),
   /** Neon Postgres connection string (server only). */
   databaseUrl: optional('DATABASE_URL'),

@@ -49,11 +49,11 @@ t('user input is escaped in HTML', () => {
   assert.match(m.html, /A&amp;B &quot;Co&quot;/);
 });
 t('email_from setting validation', () => {
-  assert.equal(validateSetting('email_from', 'ChekueIT <hello@chekueit.com>').ok, true);
-  assert.equal(validateSetting('email_from', 'hello@chekueit.com').ok, true);
+  assert.equal(validateSetting('email_from', 'ChekueIT <hello@chekueit.digital>').ok, true);
+  assert.equal(validateSetting('email_from', 'hello@chekueit.digital').ok, true);
   assert.equal(validateSetting('email_from', '').ok, true);
   assert.equal(validateSetting('email_from', 'not an email').ok, false);
-  assert.equal(validateSetting('email_from', 'X\r\nBcc: a@b.com <hello@chekueit.com>').ok, false);
+  assert.equal(validateSetting('email_from', 'X\r\nBcc: a@b.com <hello@chekueit.digital>').ok, false);
 });
 
 if (failed) process.exit(1);

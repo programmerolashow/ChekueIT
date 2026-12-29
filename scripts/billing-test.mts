@@ -15,6 +15,7 @@
  * Run: npm run test:billing
  */
 import 'dotenv/config';
+import './lib/no-live-payments.mts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { db } from '../src/server/db.ts';

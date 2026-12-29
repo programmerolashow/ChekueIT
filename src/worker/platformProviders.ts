@@ -4,7 +4,7 @@
  * database, files, domain lookups. For Administration → Integrations only.
  * Every probe is one free, read-only request that returns no customer data.
  */
-import { flutterwave } from '../server/billing/flutterwave.ts';
+import { flutterwave, flutterwaveStatus } from '../server/billing/flutterwave.ts';
 import { paystack } from '../server/billing/paystack.ts';
 import type { BillingProvider } from '../server/billing/types.ts';
 import { config } from '../server/config.ts';
@@ -29,25 +29,28 @@ interface Service {
   probe: () => Promise<ProbeOutcome>;
 }
 
-const payment = (p: BillingProvider, id: string, key: string, url: string, description: string, enabled: () => Promise<boolean>): Service => ({
+const payment = (p: BillingProvider, id: string, status: () => Promise<number>, description: string, enabled: () => Promise<boolean>): Service => ({
   id,
   name: p.name,
   category: 'payments',
   description,
   configured: () => p.configured(),
   probe: async () => {
-    const [res, on] = await Promise.all([get(url, { authorization: `Bearer ${process.env[key]?.trim()}` }), enabled()]);
-    const out = fromStatus(res.status, OK, `${p.name} did not accept our access credentials.`);
+    const [code, on] = await Promise.all([status(), enabled()]);
+    const out = fromStatus(code, OK, `${p.name} did not accept our access credentials.`);
     const mode = p.mode() === 'live' ? 'Live payments.' : 'Test mode: no real money moves.';
     return { ...out, detail: [out.detail, mode, on ? '' : 'Switched off in Settings.'].filter(Boolean).join(' ') };
   },
 });
 
-const paystackKey = () => (process.env.PAYSTACK_SECRET_KEY?.trim() ? 'PAYSTACK_SECRET_KEY' : 'PAYSTACK_TEST_SECRET_KEY');
+const paystackStatus = async () => {
+  const key = process.env.PAYSTACK_SECRET_KEY?.trim() || process.env.PAYSTACK_TEST_SECRET_KEY?.trim();
+  return (await get('https://api.paystack.co/integration/payment_session_timeout', { authorization: `Bearer ${key}` })).status;
+};
 
 const services = (): Service[] => [
-  payment(paystack, 'paystack', paystackKey(), 'https://api.paystack.co/integration/payment_session_timeout', 'Card and bank payments for plans, and renewals.', async () => true),
-  payment(flutterwave, 'flutterwave', 'FLUTTERWAVE_SECRET_KEY', 'https://api.flutterwave.com/v3/banks/NG', 'Second way to pay for plans, and renewals.', async () => (await getSettings()).flutterwave_enabled),
+  payment(paystack, 'paystack', paystackStatus, 'Card and bank payments for plans, and renewals.', async () => true),
+  payment(flutterwave, 'flutterwave', flutterwaveStatus, 'Second way to pay for plans, and renewals.', async () => (await getSettings()).flutterwave_enabled),
   {
     id: 'resend',
     name: 'Resend (email)',
