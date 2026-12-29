@@ -180,6 +180,14 @@ export function developerAlertEmail(input: { title: string; body: string; appUrl
   ], 'You get this because email alerts are on. Change this under Developers, Alerts.');
 }
 
+/** For administrators, about ChekueIT itself. */
+export function opsAlertEmail(input: { title: string; body: string; appUrl: string }): RenderedEmail {
+  return render(input.title, 'Hello,', [
+    { kind: 'p', text: input.body },
+    { kind: 'button', label: 'Open Administration', href: `${input.appUrl.replace(/\/+$/, '')}/#/admin` },
+  ], 'You get this because you are a ChekueIT administrator.');
+}
+
 /* ───────────────────────────── Billing emails ───────────────────────────── */
 
 function day(iso: string): string {

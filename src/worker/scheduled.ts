@@ -2,7 +2,7 @@
  * Cron trigger (every minute, see wrangler.jsonc):
  * - delivers due webhook retries;
  * - runs queued async document jobs and fails jobs stuck past their timeout;
- * - every 15 minutes, records service health for /status;
+ * - every 15 minutes, records service health for /status and tells administrators about problems;
  * - prunes expired idempotency keys and old health rows;
  * - hourly, deletes reports past their owner's retention period, after a week's notice;
  * - hourly, reminds people who asked to repeat their security checks;
@@ -11,6 +11,7 @@
  */
 import { db, isDbConfigured } from '../server/db.ts';
 import { recordServiceHealth } from '../server/serviceHealth.ts';
+import { runOpsAlerts } from '../server/opsAlerts.ts';
 import { deleteExpiredReports, warnBeforeDeletion } from '../server/retention.ts';
 import { remindSecurityChecks } from '../server/security/store.ts';
 import { processDueDeliveries } from '../server/webhooks.ts';
@@ -30,7 +31,7 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
           AND created_at < now() - (CASE WHEN type = 'document' THEN interval '15 minutes' ELSE interval '5 minutes' END)`,
   ];
   // Every 15 min: probes count against provider free tiers (VirusTotal: 500/day).
-  if (now.getUTCMinutes() % 15 === 0) tasks.push(recordServiceHealth());
+  if (now.getUTCMinutes() % 15 === 0) tasks.push(recordServiceHealth().then(runOpsAlerts));
   if (now.getUTCMinutes() % 5 === 0) {
     tasks.push(
       runBillingCycle().then((counts) => {
