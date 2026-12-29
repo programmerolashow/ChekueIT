@@ -156,6 +156,7 @@ class Page {
     for (const mode of ['light', 'dark']) {
       await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] }, this.s);
       await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }, this.s).catch(() => undefined); // real popups and side panels keep their size
+      await this.ev(`document.getElementById('still') ?? document.head.append(Object.assign(document.createElement('style'), { id: 'still', textContent: '*{transition:none!important}' }))`).catch(() => undefined);
       await sleep(600);
       const wide = await this.ev('document.documentElement.scrollWidth - innerWidth');
       if (wide > 0) console.log(`     ${name} is ${wide}px too wide`);
