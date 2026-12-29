@@ -121,12 +121,12 @@ export async function syncUserProfile(_user: AppUser): Promise<UserProfileDoc> {
 /** One entry in the bell (src/server/notifications.ts). */
 export interface AppNotification {
   id: string;
-  kind: 'scam_report' | 'announcement' | 'report_update' | 'organization' | 'billing' | 'usage';
+  kind: 'scam_report' | 'announcement' | 'report_update' | 'organization' | 'billing' | 'usage' | 'support';
   title: string;
   body: string | null;
   /** Scam alerts: the confirmed link, number or account. */
   subject: { label: string; value: string } | null;
-  /** App page to open, or null. */
+  /** App page to open, with an optional section ('support/cmp_…'), or null. */
   page: string | null;
   unread: boolean;
   createdAtIso: string;

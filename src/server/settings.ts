@@ -50,6 +50,10 @@ export interface PlatformSettings {
   feedback_reminder_hours: string;
   /** Send receipts, invoices and bills to the document intelligence provider (Veryfi) for a second reading. */
   document_intelligence_enabled: boolean;
+  /** Days after "resolved" before a complaint closes by itself. 0 = never. */
+  complaint_auto_close_days: number;
+  /** Days after closing during which the person can reopen their complaint. */
+  complaint_reopen_days: number;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -73,6 +77,8 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   feedback_prompt_features: 3,
   feedback_reminder_hours: '6, 24, 48',
   document_intelligence_enabled: false,
+  complaint_auto_close_days: 7,
+  complaint_reopen_days: 30,
 };
 
 export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
@@ -117,6 +123,16 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
     label: 'Grace period after a failed renewal (days)',
     description: 'How long a subscription keeps its plan while a renewal payment is retried (0–14). After that it drops to the free plan.',
     sensitive: true,
+  },
+  complaint_auto_close_days: {
+    label: 'Close resolved complaints after (days)',
+    description: 'A resolved complaint closes by itself when the person does not answer in this time (0–90). 0 means it stays open until someone closes it.',
+    sensitive: false,
+  },
+  complaint_reopen_days: {
+    label: 'Complaints can be reopened for (days)',
+    description: 'How long after closing the person can say the problem is still there (0–90). After that they send a new complaint.',
+    sensitive: false,
   },
   billing_checkout_open: {
     label: 'Accept new subscriptions',
@@ -234,6 +250,11 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
       return Number.isInteger(n) && n >= 0 && n <= 14 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 14.' };
     }
     case 'org_application_wait_days': {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 0 && n <= 90 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 90.' };
+    }
+    case 'complaint_auto_close_days':
+    case 'complaint_reopen_days': {
       const n = Number(value);
       return Number.isInteger(n) && n >= 0 && n <= 90 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 90.' };
     }

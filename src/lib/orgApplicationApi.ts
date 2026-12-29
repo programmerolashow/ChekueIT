@@ -5,7 +5,7 @@ import { api } from './storageService';
 
 const BASE = '/organization-application';
 
-async function toBase64(file: File): Promise<string> {
+export async function toBase64(file: File): Promise<string> {
   const url = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result));
@@ -16,7 +16,7 @@ async function toBase64(file: File): Promise<string> {
 }
 
 /** Files need the sign-in token, so they are fetched and saved from memory. */
-async function download(path: string, name: string, headers: Record<string, string> = {}): Promise<void> {
+export async function download(path: string, name: string, headers: Record<string, string> = {}): Promise<void> {
   const token = await getAuthToken();
   const res = await fetch(path, { headers: { ...headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
   if (!res.ok) throw new Error('The file could not be opened.');

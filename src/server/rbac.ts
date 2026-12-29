@@ -36,6 +36,12 @@ export const PERMISSIONS = [
   'announcements.read',
   'announcements.manage',
   'settings.read',
+  // Complaints: read and note within complaintScope, manage = talk to the customer and decide,
+  // develop = the technical work on escalated ones, which only the Super admin does.
+  'complaints.read',
+  'complaints.note',
+  'complaints.manage',
+  'complaints.develop',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -61,6 +67,9 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'user_feedback.read',
     'announcements.read',
     'settings.read',
+    'complaints.read',
+    'complaints.note',
+    'complaints.manage',
   ],
   SECURITY_ADMIN: [
     'analytics.read',
@@ -76,6 +85,8 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'community.read',
     'announcements.read',
     'settings.read',
+    'complaints.read',
+    'complaints.note',
   ],
   SUPPORT_ADMIN: [
     'analytics.read',
@@ -88,9 +99,19 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'community.read',
     'user_feedback.read',
     'announcements.read',
+    'complaints.read',
+    'complaints.note',
+    'complaints.manage',
   ],
-  BILLING_ADMIN: ['analytics.read', 'users.read', 'organisations.read', 'billing.read', 'billing.manage', 'announcements.read', 'settings.read'],
+  BILLING_ADMIN: ['analytics.read', 'users.read', 'organisations.read', 'billing.read', 'billing.manage', 'announcements.read', 'settings.read', 'complaints.read', 'complaints.note'],
 };
+
+/** Complaint categories a role may open; null = all of them. */
+export function complaintScope(role: AdminRole | null | undefined): readonly string[] | null {
+  if (role === 'BILLING_ADMIN') return ['payment'];
+  if (role === 'SECURITY_ADMIN') return ['security_privacy'];
+  return role === 'SUPER_ADMIN' || role === 'ADMIN' || role === 'SUPPORT_ADMIN' ? null : [];
+}
 
 export function isAdminRole(v: unknown): v is AdminRole {
   return typeof v === 'string' && (ADMIN_ROLES as readonly string[]).includes(v);

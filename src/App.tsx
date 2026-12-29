@@ -3,6 +3,7 @@ import { AuditLogsView } from './components/AuditLogsView';
 import { AdminView } from './components/AdminView';
 import { AgreementsView } from './components/agreements/AgreementsView';
 import { BillingView } from './components/BillingView';
+import { SupportView } from './components/SupportView';
 import { FeedbackDialog } from './components/feedback/FeedbackDialog';
 import { FeedbackPrompt } from './components/feedback/FeedbackPrompt';
 import { DashboardView, type NavPage } from './components/DashboardView';
@@ -678,6 +679,8 @@ export default function App() {
             )}
 
             {activePage === 'billing' && <BillingView uid={authUser?.uid ?? null} />}
+
+            {activePage === 'support' && profile && <SupportView />}
 
             {activePage === 'settings' && profile && (
               <SettingsView

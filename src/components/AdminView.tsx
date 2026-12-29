@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { humanizeCode } from '../lib/labels';
+import { useSection } from '../lib/router';
 import { adminIssuerApi, type AdminIssuerProfile } from '../lib/issuerApi';
 import { adminCommunityApi, communityApi } from '../lib/communityApi';
 import { INDICATOR_STATUS_LABEL, KIND_LABEL, REPORT_CATEGORY_LABEL, REPORT_STATUS_LABEL, type AdminCommunityReport } from '../types/community';
@@ -67,10 +68,13 @@ import {
   Star,
   FileText,
   Globe,
+  Terminal,
   type IconComponent,
 } from './ui/icons';
 import { RegionsTab } from './admin/RegionsTab';
 import { ExperienceTab } from './admin/ExperienceTab';
+import { ComplaintsTab } from './admin/ComplaintsTab';
+import { DeveloperTab } from './admin/DeveloperTab';
 import { OrgRequestsTab } from './admin/OrgRequestsTab';
 import { RegionalPricesPanel } from './admin/RegionalPricesPanel';
 import { money } from '../shared/currencies';
@@ -98,10 +102,12 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'regions' | 'users' | 'organisations' | 'requests' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'experience' | 'announcements';
+type TabId = 'overview' | 'complaints' | 'developer' | 'regions' | 'users' | 'organisations' | 'requests' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'experience' | 'announcements';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string | null }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
+  { id: 'complaints', label: 'Complaints', Icon: MessageSquarePlus, permission: 'complaints.read' },
+  { id: 'developer', label: 'Developer queue', Icon: Terminal, permission: 'complaints.develop' },
   { id: 'regions', label: 'Countries', Icon: Globe, permission: 'analytics.read' },
   { id: 'users', label: 'Users', Icon: UserCheck, permission: 'users.read' },
   { id: 'organisations', label: 'Organisations', Icon: Building2, permission: 'organisations.read' },
@@ -118,7 +124,7 @@ const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: s
   // Every admin manages their own sign-in here.
   { id: 'security', label: 'Security', Icon: Lock, permission: null },
   { id: 'admins', label: 'Admins & roles', Icon: KeyRound, permission: 'admins.manage' },
-  { id: 'support', label: 'Support', Icon: MessageSquarePlus, permission: 'support.read' },
+  { id: 'support', label: 'Site feedback', Icon: MessageSquarePlus, permission: 'support.read' },
   { id: 'experience', label: 'User feedback', Icon: Star, permission: 'user_feedback.read' },
 ];
 
@@ -130,10 +136,10 @@ const ROLE_LABEL: Record<AdminRole, string> = {
   BILLING_ADMIN: 'Billing admin',
 };
 const ROLE_SUMMARY: Record<Exclude<AdminRole, 'SUPER_ADMIN'>, string> = {
-  ADMIN: 'Runs accounts and organisations: reviews upgrade requests, suspends users and handles support.',
-  SECURITY_ADMIN: 'Handles threats: decides community reports, opens report contents and manages threat providers.',
-  SUPPORT_ADMIN: 'Helps users: handles support and can look up what they need, without deciding anything else.',
-  BILLING_ADMIN: 'Handles plans, subscriptions, payments and refunds.',
+  ADMIN: 'Runs accounts and organisations: reviews upgrade requests, suspends users, answers complaints and escalates them to the Super admin.',
+  SECURITY_ADMIN: 'Handles threats: decides community reports, opens report contents and manages threat providers. Sees security and privacy complaints.',
+  SUPPORT_ADMIN: 'Helps users: answers complaints, escalates technical ones to the Super admin and looks up what is needed.',
+  BILLING_ADMIN: 'Handles plans, subscriptions, payments and refunds. Sees payment complaints.',
 };
 /** What each permission lets someone do. `act` = can change something. */
 const PERMISSION_INFO: Record<string, { label: string; act?: boolean }> = {
@@ -156,8 +162,12 @@ const PERMISSION_INFO: Record<string, { label: string; act?: boolean }> = {
   'settings.manage': { label: 'Change settings', act: true },
   'admins.manage': { label: 'Manage admins and roles', act: true },
   'audit_logs.read': { label: 'Audit trail' },
-  'support.read': { label: 'Support' },
-  'support.update': { label: 'Update support items', act: true },
+  'support.read': { label: 'Site feedback' },
+  'support.update': { label: 'Update site feedback', act: true },
+  'complaints.read': { label: 'Complaints' },
+  'complaints.note': { label: 'Write internal notes on complaints', act: true },
+  'complaints.manage': { label: 'Answer, escalate and resolve complaints', act: true },
+  'complaints.develop': { label: 'Work on escalated complaints as the developer', act: true },
   'org_requests.read': { label: 'Organization Upgrade Requests' },
   'community.read': { label: 'Community reports' },
   'user_feedback.read': { label: 'User feedback' },
@@ -2978,11 +2988,11 @@ function AdminPanel({
 }) {
   const can = useCallback((p: string) => permissions.includes(p), [permissions]);
   const tabs = useMemo(() => TABS.filter((t) => t.permission === null || can(t.permission)), [can]);
-  const [tab, setTab] = useState<TabId>(() => tabs[0]?.id ?? 'overview');
+  // The section is in the address, so notifications can open one complaint.
+  const [[section, item], open] = useSection('admin');
+  const tab: TabId = tabs.find((t) => t.id === section)?.id ?? tabs[0]?.id ?? 'overview';
+  const setTab = (id: TabId) => open(id);
   const [request, setRequest] = useState<ReasonRequest | null>(null);
-  useEffect(() => {
-    if (tabs.length && !tabs.some((t) => t.id === tab)) setTab(tabs[0].id);
-  }, [tabs, tab]);
   // Opening one of these sections clears its "Needs attention" item until something newer arrives.
   useEffect(() => {
     if (tab === 'support' || tab === 'audit' || tab === 'verifications') {
@@ -3009,6 +3019,8 @@ function AdminPanel({
       </div>
       <section aria-label={active?.label}>
         {tab === 'overview' && <OverviewTab can={can} onOpen={setTab} />}
+        {tab === 'complaints' && <ComplaintsTab can={can} currentUid={currentUid} selected={item ?? null} onSelect={(id) => (id ? open('complaints', id) : open('complaints'))} />}
+        {tab === 'developer' && <DeveloperTab selected={item ?? null} onSelect={(id) => (id ? open('developer', id) : open('developer'))} onOpenComplaint={(id) => open('complaints', id)} />}
         {tab === 'regions' && <RegionsTab />}
         {tab === 'users' && <UsersTab can={can} currentUid={currentUid} ask={setRequest} />}
         {tab === 'organisations' && <OrganisationsTab can={can} ask={setRequest} />}

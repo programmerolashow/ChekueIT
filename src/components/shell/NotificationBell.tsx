@@ -6,7 +6,7 @@ import type { AppNotification } from '../../lib/storageService';
 import { NAV_PAGES } from '../../lib/router';
 import { useNotifications } from '../../lib/useNotifications';
 import type { NavPage } from '../DashboardView';
-import { Bell, Building2, Chart, ShieldAlert, Users, Wallet, X, type IconComponent } from '../ui/icons';
+import { Bell, Building2, Chart, MessageSquarePlus, ShieldAlert, Users, Wallet, X, type IconComponent } from '../ui/icons';
 import { Button, cx, IconButton } from '../ui/primitives';
 
 const ICON: Record<AppNotification['kind'], IconComponent> = {
@@ -16,6 +16,7 @@ const ICON: Record<AppNotification['kind'], IconComponent> = {
   organization: Building2,
   billing: Wallet,
   usage: Chart,
+  support: MessageSquarePlus,
 };
 
 function KindIcon({ n, className }: { n: AppNotification; className: string }) {
@@ -23,7 +24,7 @@ function KindIcon({ n, className }: { n: AppNotification; className: string }) {
   return <Icon weight="bold" className={cx('shrink-0', n.kind === 'scam_report' ? 'text-risk-critical-ink' : 'text-brand', className)} />;
 }
 
-const pageOf = (n: AppNotification): NavPage | null => ((NAV_PAGES as string[]).includes(n.page ?? '') ? (n.page as NavPage) : null);
+const pageOf = (n: AppNotification): NavPage | null => ((NAV_PAGES as string[]).includes((n.page ?? '').split('/')[0]) ? ((n.page ?? '').split('/')[0] as NavPage) : null);
 
 function Details({ n, clamp }: { n: AppNotification; clamp?: boolean }) {
   return (
@@ -84,9 +85,10 @@ export function NotificationBell({ uid, holdPopup, onOpenPage }: { uid: string; 
     setFresh(new Set());
     setOpen(true);
   };
-  const openPage = (page: NavPage) => {
+  const openPage = (n: AppNotification, page: NavPage) => {
     setOpen(false);
-    onOpenPage(page);
+    if (n.page?.includes('/')) window.location.hash = `#/${n.page}`; // one complaint, not just its page
+    else onOpenPage(page);
   };
 
   return (
@@ -137,7 +139,7 @@ export function NotificationBell({ uid, holdPopup, onOpenPage }: { uid: string; 
                 return (
                 <li key={n.id}>
                   <Row
-                    {...(page ? { type: 'button' as const, onClick: () => openPage(page) } : {})}
+                    {...(page ? { type: 'button' as const, onClick: () => openPage(n, page) } : {})}
                     className={cx('w-full text-start px-4 py-3 flex gap-3', page && 'hover:bg-sunken transition-colors', fresh.has(n.id) && 'bg-brand-soft/50')}
                   >
                     <KindIcon n={n} className="size-5 mt-0.5" />
