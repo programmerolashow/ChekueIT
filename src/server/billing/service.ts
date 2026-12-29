@@ -100,6 +100,7 @@ export interface PlanRow {
   maxMembers: number | null;
   activityDays: number | null;
   sortOrder: number;
+  browserGuard: boolean;
 }
 
 export function planRow(r: Record<string, unknown>): PlanRow {
@@ -125,6 +126,7 @@ export function planRow(r: Record<string, unknown>): PlanRow {
     maxMembers: r.max_members == null ? null : Number(r.max_members),
     activityDays: r.activity_days == null ? null : Number(r.activity_days),
     sortOrder: Number(r.sort_order),
+    browserGuard: r.browser_guard === true,
   };
 }
 
@@ -136,6 +138,7 @@ export function planLimits(p: PlanRow) {
     checksPerHour: p.checksPerHour,
     sentryMonthlyMessages: p.sentryMonthlyMessages,
     historyDays: p.historyDays,
+    browserGuard: p.browserGuard,
     ...(p.audience === 'organization' ? { maxMembers: p.maxMembers, activityDays: p.activityDays } : {}),
     // Personal plans have no API access.
     ...(p.audience !== 'personal'

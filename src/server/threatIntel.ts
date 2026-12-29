@@ -446,10 +446,12 @@ const PROVIDER_LABELS: Record<string, string> = {
 export async function runThreatIntelligence(
   targetUrl: string,
   hostname: string,
-  disabled: readonly string[] = []
+  disabled: readonly string[] = [],
+  /** Sources not asked at all this time, to save their daily allowance. Reported as not set up. */
+  skip: ReadonlyArray<'virustotal'> = []
 ): Promise<ThreatProviderResult[]> {
-  const off = new Set(disabled);
-  const cacheKey = `${targetUrl}::${hostname}`;
+  const off = new Set([...disabled, ...skip]);
+  const cacheKey = `${targetUrl}::${hostname}${skip.length ? '::quick' : ''}`;
   const now = Date.now();
   const cached = urlIntelCache.get(cacheKey);
   let results: ThreatProviderResult[];
@@ -460,7 +462,9 @@ export async function runThreatIntelligence(
       checkUrlhaus(targetUrl, hostname),
       checkOpenPhish(targetUrl, hostname),
       checkGoogleSafeBrowsing(targetUrl),
-      checkVirusTotal(targetUrl),
+      skip.includes('virustotal')
+        ? { provider: PROVIDER_LABELS.virustotal, configured: false, status: 'unconfigured' as const, details: 'Not asked for this quick check.', checkedAt: new Date().toISOString() }
+        : checkVirusTotal(targetUrl),
     ]);
     // Never replay a transient failure for the whole TTL: only cache complete answers.
     if (!results.some((r) => r.status === 'unavailable')) {

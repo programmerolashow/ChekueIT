@@ -81,6 +81,14 @@ export function PrivacyPage() {
         <li><strong>Usage and security records:</strong> API requests, IP addresses, sign-ins and changes made to accounts.</li>
         <li><strong>Billing records:</strong> plans, payments and invoices. Card details go to Paystack or Flutterwave, whichever you pay with; we do not receive the full card number.</li>
       </UL>
+      <H2>Browser Guard, our Chrome extension</H2>
+      <UL>
+        <li><strong>On your device:</strong> it compares the address of each page you open with a list of confirmed scams and with well-known names. Nothing is sent for this.</li>
+        <li><strong>Only if you turn on automatic checks:</strong> it sends us the name of each website you visit, such as example.com, but not the full address, the page or what you type. We compare the name with threat lists, including those of the providers below. We keep the result for the website and a daily count for your account, not a list of the websites you visited. It never does this in incognito windows.</li>
+        <li><strong>Only when you ask:</strong> it sends the link, text, file or QR code you choose to check. If you share a page with Sentry, it sends the page’s title and its address without the part after the question mark.</li>
+        <li><strong>Never:</strong> it does not read your passwords, card details or messages, and we do not sell this information or use it for advertising.</li>
+        <li><strong>Kept in your browser:</strong> your settings, recent warnings and a key that connects the browser to your account. Disconnecting removes the key and ends its access.</li>
+      </UL>
       <H2>Why we use it</H2>
       <P>To run the checks you ask for, protect the service and its users, provide support, take payment, and meet legal duties. We do not sell personal data.</P>
       <H2>Who processes it for us</H2>

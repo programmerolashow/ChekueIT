@@ -42,6 +42,8 @@ export interface PlanInput {
   maxKeys: number;
   maxWebhooks: number;
   active: boolean;
+  /** Includes ChekueIT Browser Guard. Paid plans only. */
+  browserGuard: boolean;
   /** Prices in kobo, VAT-exclusive. 0 and 0 = free plan. */
   priceMonthlyKobo: number;
   priceYearlyKobo: number;
@@ -124,6 +126,9 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
   if (priceMonthlyKobo > 0 && priceMonthlyKobo < 10_000) {
     return { ok: false, field: 'priceMonthly', error: 'Paid plans must cost at least ₦100 a month (the lowest amount we can charge).' };
   }
+  // Older callers do not send it; the route then keeps what the plan has.
+  const browserGuard = b.browserGuard === true;
+  if (browserGuard && priceMonthlyKobo === 0) return { ok: false, field: 'browserGuard', error: 'Browser Guard is for paid plans only.' };
   const sortOrder = b.sortOrder === undefined || b.sortOrder === '' ? 0 : Number(b.sortOrder);
   if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 100) return { ok: false, field: 'sortOrder', error: 'Order must be a whole number from 0 to 100.' };
 
@@ -142,6 +147,7 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
       maxKeys: ints.maxKeys!,
       maxWebhooks: ints.maxWebhooks!,
       active: b.active,
+      browserGuard,
       priceMonthlyKobo,
       priceYearlyKobo,
       sortOrder,
@@ -168,6 +174,7 @@ export function adminPlanOut(r: Record<string, unknown>) {
     maxKeys: Number(r.max_keys),
     maxWebhooks: Number(r.max_webhooks),
     active: r.active !== false,
+    browserGuard: r.browser_guard === true,
     isDefault: r.is_default === true,
     audience: String(r.audience ?? 'personal') as Audience,
     priceMonthlyKobo: Number(r.price_monthly_kobo ?? 0),

@@ -215,6 +215,7 @@ export interface AdminPlan {
   maxWebhooks: number;
   sentryMonthlyMessages: number | null;
   historyDays: number | null;
+  browserGuard: boolean;
   maxMembers: number | null;
   activityDays: number | null;
   active: boolean;

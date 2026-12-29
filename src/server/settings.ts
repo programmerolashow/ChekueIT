@@ -54,6 +54,8 @@ export interface PlatformSettings {
   complaint_auto_close_days: number;
   /** Days after closing during which the person can reopen their complaint. */
   complaint_reopen_days: number;
+  /** Automatic website checks one Browser Guard account may use a day. 0 = off. */
+  guard_daily_site_checks: number;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -79,6 +81,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   document_intelligence_enabled: false,
   complaint_auto_close_days: 7,
   complaint_reopen_days: 30,
+  guard_daily_site_checks: 300,
 };
 
 export const SETTING_META: Record<keyof PlatformSettings, { label: string; description: string; sensitive: boolean }> = {
@@ -132,6 +135,11 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
   complaint_reopen_days: {
     label: 'Complaints can be reopened for (days)',
     description: 'How long after closing the person can say the problem is still there (0–90). After that they send a new complaint.',
+    sensitive: false,
+  },
+  guard_daily_site_checks: {
+    label: 'Browser Guard: automatic website checks a day',
+    description: 'How many different websites one account can have checked automatically each day (0–5000). They do not use up monthly checks. 0 leaves only the on-device protection.',
     sensitive: false,
   },
   billing_checkout_open: {
@@ -257,6 +265,10 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
     case 'complaint_reopen_days': {
       const n = Number(value);
       return Number.isInteger(n) && n >= 0 && n <= 90 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 90.' };
+    }
+    case 'guard_daily_site_checks': {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 0 && n <= 5000 ? { ok: true, value: n } : { ok: false, error: 'Must be a whole number from 0 to 5000.' };
     }
     case 'feedback_prompt_features': {
       const n = Number(value);

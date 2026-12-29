@@ -147,12 +147,14 @@ Explains terms of service, privacy policies and contracts in plain English. Ever
 
 Source in `extensions/browser-guard/`; linking page at `#/extension`.
 
-- **Private, on-device protection:** the extension downloads hashes of moderator-confirmed scam links and domains and checks every page locally. Pages you visit are never sent to ChekueIT. A confirmed scam is stopped before it loads, with a warning page; a look-alike of a known brand gets a `?` badge and an explanation.
-- **Full checks on request:** "Check this page" in the popup, or right-click → "Check this link with ChekueIT". The result shows where the link leads, redirect warnings, the verified official website, and a link to report it.
+- **Paid plans only.** The server looks up the plan (`api_plans.browser_guard`) on every request, so an ended or lowered plan stops working at once. Every administrator role has access without a plan. Nothing the browser says about its plan is used, and development builds follow the same rule.
+- **On the device:** the extension downloads hashes of moderator-confirmed scams and compares every page locally. A confirmed scam is stopped with a warning page; a look-alike of a known brand gets a badge and an explanation.
+- **Automatic website checks (off until the person chooses):** only the website's name is sent, never in incognito. No AI is used, results are shared and cached (`site_scans`), and a daily limit applies (`guard_daily_site_checks`). No answer is shown as "Could not tell", never as safe.
+- **Side panel:** website, link, QR code and document checks, Sentry with its history, activity, settings and account. Right-click works on links, selected text, pictures and pages. Checks and Sentry messages use the same allowance and history as the website.
 - **Same logic as the server:** normalisation and look-alike detection are bundled from ChekueIT's own server modules, and `npm run test:extension` proves they match exactly.
-- **Linking by device code:** the popup shows a code like `ABCD-EFGH`, the signed-in user approves it at `#/extension`, and the extension receives a scoped token (stored only as a hash, usable only on `/api/extension/*`, revocable at any time). The extension never sees a password.
-- **Permissions:** `storage`, `contextMenus`, `webNavigation`, `alarms`, `activeTab`, and host access to ChekueIT only. No content scripts; it never reads page content.
-- **Install** (not yet in the Chrome Web Store): `npm run build:extension`, open `chrome://extensions`, turn on Developer mode, then Load unpacked → `extensions/browser-guard/dist`.
+- **Linking by device code:** the extension shows a code like `ABCD-EFGH`, the signed-in user approves it at `#/extension`, and the browser that approved it hands back a one-time secret, so a code approved elsewhere connects nothing. The extension receives a scoped token (stored only as a hash, usable only on `/api/extension/*`, revocable at any time; five browsers at most, 90 unused days end it). The extension never sees a password.
+- **Permissions:** `storage`, `contextMenus`, `webNavigation`, `alarms`, `activeTab`, `sidePanel`, optional `notifications`, and host access to ChekueIT only. No content scripts. Reasons: [docs/browser-guard-store.md](docs/browser-guard-store.md).
+- **Install** (not yet in the Chrome Web Store): `npm run build:extension`, open `chrome://extensions`, turn on Developer mode, then Load unpacked → `extensions/browser-guard/dist`. For a local server: `npm run build:extension -- --dev` → `dist-dev`.
 
 ### Installable app (PWA) and share target
 
@@ -230,7 +232,7 @@ These rules hold across every check:
 - **Similarity is not proof.** Look-alikes and pattern matches are worded as evidence of imitation, never as fraud.
 - **Unknown is inconclusive.** A document from an issuer ChekueIT does not know is inconclusive, never fake.
 - **Say what was not checked.** Every result lists its limitations.
-- **Privacy by design.** Browser Guard checks pages on the device; community data is stripped of personal details; evidence files are private.
+- **Privacy by design.** Browser Guard checks pages on the device, and sends website names only if you turn that on; community data is stripped of personal details; evidence files are private.
 
 ---
 
@@ -386,6 +388,8 @@ npm run test:security-api    # Wi-Fi and device checks, end to end (uses the dat
 npm run test:community       # community reporting and indicators
 npm run test:sentry          # Sentry routing and safety
 npm run test:extension       # Browser Guard parity with the server
+npm run test:guard           # Browser Guard access, connecting and website checks (uses the database in .env)
+npm run test:extension-chrome # Browser Guard in a real Chrome (run npm run build first)
 npm run test:agreements      # Agreement Intelligence
 npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating

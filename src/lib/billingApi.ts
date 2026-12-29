@@ -28,6 +28,7 @@ export interface BillingPlan {
   sentryMonthlyMessages: number | null;
   /** Days of saved reports shown; null = all. */
   historyDays: number | null;
+  browserGuard: boolean;
   maxMembers?: number | null;
   activityDays?: number | null;
   liveMonthlyQuota?: number;

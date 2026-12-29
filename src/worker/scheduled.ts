@@ -3,7 +3,7 @@
  * - delivers due webhook retries;
  * - runs queued async document jobs and fails jobs stuck past their timeout;
  * - every 15 minutes, records service health for /status and tells administrators about problems;
- * - prunes expired idempotency keys and old health rows;
+ * - prunes expired idempotency keys, old health rows and remembered website checks;
  * - hourly, deletes reports past their owner's retention period, after a week's notice;
  * - hourly, reminds people who asked to repeat their security checks;
  * - hourly, closes complaints resolved long enough ago and reminds support of ones left waiting;
@@ -49,6 +49,7 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
   if (now.getUTCMinutes() === 0) {
     tasks.push(sql`DELETE FROM api_idempotency WHERE created_at < now() - interval '24 hours'`);
     tasks.push(sql`DELETE FROM service_checks WHERE checked_at < now() - interval '90 days'`);
+    tasks.push(sql`DELETE FROM site_scans WHERE expires_at < now()`);
     tasks.push(warnBeforeDeletion());
     tasks.push(remindSecurityChecks());
     tasks.push(

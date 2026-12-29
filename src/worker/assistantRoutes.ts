@@ -18,7 +18,8 @@ const ID_RE = /^cnv_[a-f0-9]{20}$/;
 const hex = (n: number) => crypto.randomBytes(n).toString('hex');
 
 export const assistantData = new Hono<DataEnv>();
-assistantData.use('*', optionalAuth, requireUser);
+// Not '*': Browser Guard mounts this next to its own message route, which signs in differently.
+assistantData.use('/conversations/*', optionalAuth, requireUser);
 
 assistantData.get('/conversations', async (c) => {
   const me = c.get('caller')!;

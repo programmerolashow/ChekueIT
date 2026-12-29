@@ -1,45 +1,108 @@
 /**
- * Builds ChekueIT Browser Guard into extensions/browser-guard/dist (load it
- * unpacked from chrome://extensions). Bundles the extension with ChekueIT's own
- * normalisation and look-alike modules; node:url / node:crypto are shimmed.
+ * Builds ChekueIT Browser Guard.
+ *   npm run build:extension           dist/      for chekueit.digital, plus the zip for the Chrome Web Store
+ *   npm run build:extension -- --dev  dist-dev/  for a ChekueIT running on localhost:3000 (never publish this one)
  *
- *   npm run build:extension
+ * The address is fixed at build time. Both builds obey the same rule: the server
+ * decides on every request whether the account's plan includes Browser Guard.
  */
-import { build } from 'esbuild';
-import { cpSync, mkdirSync, rmSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
+import { zipSync } from 'fflate';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../extensions/browser-guard');
-const dist = path.join(root, 'dist');
-rmSync(dist, { recursive: true, force: true });
-mkdirSync(path.join(dist, 'icons'), { recursive: true });
+const dev = process.argv.includes('--dev');
+/** Development only: another port on this computer. */
+const port = Number(process.argv.find((a) => a.startsWith('--port='))?.slice(7) ?? 3000);
+const server = dev ? `http://localhost:${port}` : 'https://chekueit.digital';
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.join(repo, 'extensions/browser-guard');
+const dist = path.join(root, !dev ? 'dist' : port === 3000 ? 'dist-dev' : 'dist-test');
 
-await build({
-  entryPoints: ['background', 'popup', 'guard'].map((n) => path.join(root, 'src', `${n}.ts`)),
-  outdir: dist,
-  bundle: true,
-  format: 'esm',
-  target: 'chrome116',
-  minify: false,
-  sourcemap: false,
-  legalComments: 'none',
-  alias: {
-    'node:url': path.join(root, 'src/shims/node-url.ts'),
-    'node:crypto': path.join(root, 'src/shims/node-crypto.ts'),
+const shared = {
+  root,
+  configFile: false,
+  envDir: false,
+  base: './',
+  publicDir: false,
+  logLevel: 'warn',
+  define: { __SERVER__: JSON.stringify(server) },
+  resolve: {
+    alias: {
+      '@': repo,
+      'node:url': path.join(root, 'src/shims/node-url.ts'),
+      'node:crypto': path.join(root, 'src/shims/node-crypto.ts'),
+    },
   },
-  logLevel: 'warning',
+};
+/** The extension is in English for now, so the website's translation files stay out of it. */
+const englishOnly = {
+  name: 'english-only',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!id.replace(/\\/g, '/').endsWith('/src/i18n/index.ts')) return null;
+    const out = code.replace(/import\.meta\.glob<[\s\S]*?>\('\.\/locales\/\*\.json'\)/, '{} as Record<string, () => Promise<{ default: Catalogue }>>');
+    if (out === code) throw new Error('src/i18n/index.ts changed: the language files would end up in the extension.');
+    return out;
+  },
+};
+
+/** icons.tsx looks icons up by name, which would pack all of Solar. Import just the named ones. */
+const usedIcons = {
+  name: 'used-icons',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!id.replace(/\\/g, '/').endsWith('/src/components/ui/icons.tsx')) return null;
+    const names = [...new Set([...code.matchAll(/= icon\('(\w+)'/g)].map((m) => m[1]))];
+    const out = code
+      .replace("import * as Bold from '@solar-icons/react/bold';", `import { ${names.map((n) => `${n} as B${n}`).join(', ')} } from '@solar-icons/react/bold';`)
+      .replace("import * as Outline from '@solar-icons/react/outline';", `import { ${names.map((n) => `${n} as O${n}`).join(', ')} } from '@solar-icons/react/outline';`)
+      .replace(/function icon\([^)]*\): IconComponent \{\s*const OutlineIcon = [^\n]+\n\s*const BoldIcon = [^\n]+\n/, 'function icon(OutlineIcon: SolarComponent, BoldIcon: SolarComponent, displayName: string): IconComponent {\n')
+      .replace(/= icon\('(\w+)', ('\w+')\)/g, '= /*#__PURE__*/ icon(O$1 as unknown as SolarComponent, B$1 as unknown as SolarComponent, $2)');
+    if (/\b(Bold|Outline)\[/.test(out) || out.includes('import * as Bold')) throw new Error('src/components/ui/icons.tsx changed: every Solar icon would end up in the extension.');
+    return out;
+  },
+};
+
+// The pages, then the service worker as one file.
+await build({
+  ...shared,
+  plugins: [englishOnly, usedIcons, react({ jsxImportSource: '@/src/i18n' }), tailwindcss()],
+  build: {
+    outDir: dist, emptyOutDir: true, target: 'chrome116', modulePreload: { polyfill: false }, chunkSizeWarningLimit: 2000,
+    rolldownOptions: { input: Object.fromEntries(['popup', 'panel', 'guard'].map((n) => [n, path.join(root, `${n}.html`)])) },
+  },
+});
+await build({
+  ...shared,
+  build: { outDir: dist, emptyOutDir: false, target: 'chrome116', lib: { entry: path.join(root, 'src/background.ts'), formats: ['es'], fileName: () => 'background.js' } },
 });
 
-cpSync(path.join(root, 'static'), dist, { recursive: true });
+const manifest = JSON.parse(readFileSync(path.join(root, 'static/manifest.json'), 'utf8').replaceAll('__SERVER__', server));
+if (dev) {
+  manifest.name += ' (development)';
+  delete manifest.homepage_url;
+}
+writeFileSync(path.join(dist, 'manifest.json'), JSON.stringify(manifest, null, 2));
 const icons = path.join(root, 'icons');
 if (!existsSync(path.join(icons, 'icon-128.png'))) {
-  // Render the Sentry shield to PNG once (committed afterwards).
   const sharp = (await import('sharp')).default;
   mkdirSync(icons, { recursive: true });
-  for (const size of [16, 32, 48, 128]) {
-    await sharp(path.join(root, 'icon.svg'), { density: 384 }).resize(size, size).png().toFile(path.join(icons, `icon-${size}.png`));
-  }
+  for (const size of [16, 32, 48, 128]) await sharp(path.join(root, 'icon.svg'), { density: 384 }).resize(size, size).png().toFile(path.join(icons, `icon-${size}.png`));
 }
 cpSync(icons, path.join(dist, 'icons'), { recursive: true });
-console.log(`Built ChekueIT Browser Guard → ${dist}`);
+
+const files = readdirSync(dist, { recursive: true }).map(String).filter((f) => statSync(path.join(dist, f)).isFile());
+if (!dev) {
+  // What is about to be uploaded must not know any other server.
+  for (const f of files.filter((n) => /\.(js|html|json)$/.test(n))) {
+    if (readFileSync(path.join(dist, f), 'utf8').includes('http://localhost:')) throw new Error(`${f} mentions a development server.`);
+  }
+  const zip = path.join(root, `chekueit-browser-guard-${manifest.version}.zip`);
+  writeFileSync(zip, zipSync(Object.fromEntries(files.map((f) => [f.replace(/\\/g, '/'), new Uint8Array(readFileSync(path.join(dist, f)))])), { level: 9 }));
+  console.log(`For the store: ${zip} (${Math.round(statSync(zip).size / 1024)} KB)`);
+}
+console.log(`Built ${manifest.name} ${manifest.version} for ${server}: ${dist}`);

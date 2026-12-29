@@ -625,7 +625,7 @@ export default function App() {
             {activePage === 'identity' && <IdentityCheckerView />}
 
             {activePage === 'community' && <CommunityView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
-            {activePage === 'extension' && <ExtensionView signedIn={Boolean(authUser)} onSignIn={handleSignIn} />}
+            {activePage === 'extension' && <ExtensionView signedIn={Boolean(authUser)} onSignIn={handleSignIn} onPlans={() => setActivePage('billing')} />}
 
             {activePage === 'security' && <SecurityView onNavigate={setActivePage} />}
 

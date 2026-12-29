@@ -16,6 +16,10 @@ Nothing is sold as unlimited. The largest plan is called Scale.
 
 No API keys, webhooks or team.
 
+**Browser Guard** (the Chrome extension) is part of every paid plan and of no free plan (`api_plans.browser_guard`, migration
+`0042`). Every administrator role has it without a plan. Checks and Sentry messages in the extension use the same allowance as
+the website. Its automatic website checks have their own daily limit (`guard_daily_site_checks`, 300).
+
 ## Organisation (business and institution)
 
 | | Free | Plus | Pro | Scale |

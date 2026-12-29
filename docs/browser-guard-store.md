@@ -1,0 +1,106 @@
+# Browser Guard: building, loading and the Chrome Web Store
+
+Browser Guard has not been submitted to or approved by the Chrome Web Store. This page holds everything needed to submit it.
+
+## Build and load it
+
+```bash
+npm run build:extension                        # extensions/browser-guard/dist and chekueit-browser-guard-<version>.zip
+npm run build:extension -- --dev               # extensions/browser-guard/dist-dev, for a server on localhost:3000
+```
+
+1. Open `chrome://extensions` and turn on Developer mode.
+2. Choose Load unpacked and select `extensions/browser-guard/dist`.
+3. Pin ChekueIT to the toolbar, click it, then Connect ChekueIT Account.
+
+The account needs a paid plan or an administrator role. The development build follows the same rule: there is no way around it in the extension or the server. To test, give a test account a plan in Administration on the development database.
+
+The server needs migration `0042_browser_guard_premium.sql` before this version is deployed.
+
+## Tests
+
+```bash
+npm run test:guard                             # who has access, connecting, website checks (development database)
+npm run build && npm run test:extension-chrome # the extension in a real Chrome (development database)
+npm run test:extension && npm run lint:extension
+```
+
+## New version
+
+1. Raise `version` in `extensions/browser-guard/static/manifest.json`. The store refuses a version it already has.
+2. Run the tests above, then `npm run build:extension`. The build refuses to package development addresses.
+3. Upload the new zip.
+
+## Submit it
+
+1. Open the Chrome Web Store developer dashboard. A new developer account pays a one-time registration fee and verifies an email address.
+2. Choose New item and upload `extensions/browser-guard/chekueit-browser-guard-<version>.zip`.
+3. Fill in the listing, privacy and test instructions below.
+4. Deploy the website first, so the privacy policy and the connect page describe this version.
+5. Submit for review. Turn off automatic publishing if you want to choose the day.
+6. After approval, change "not in the Chrome Web Store yet" on the Browser Guard page and "Coming later" on the landing page.
+
+## Listing
+
+**Name:** ChekueIT Browser Guard
+
+**Summary:** the `description` in the manifest.
+
+**Category:** Privacy & Security. **Language:** English.
+
+**Description:**
+
+> Browser Guard brings ChekueIT to Chrome. It warns you about scam websites and helps you check something before you trust it.
+>
+> A paid ChekueIT plan is needed. Without one, Browser Guard cannot be connected or used.
+>
+> • Stops websites that ChekueIT moderators confirmed as scams
+> • Warns you about names that imitate well-known brands, and about links that send you somewhere unexpected
+> • Checks the website you are on, a link, a QR code, a receipt or a document
+> • Puts Sentry, ChekueIT's assistant, beside the page
+> • Right-click a link to verify it, or selected text to ask Sentry
+>
+> You choose what is sent. Automatic website checks are off until you turn them on. They send only the website's name, never the page or what you type, and never in incognito windows.
+>
+> A warning is evidence, not proof. No warning does not mean that a website is safe.
+
+**Images:** `extensions/browser-guard/store/`: five screenshots (1280 × 800) and the small promotional tile (440 × 280). The store icon is `dist/icons/icon-128.png`.
+
+**Website:** https://chekueit.digital/ · **Privacy policy:** https://chekueit.digital/privacy
+
+## Privacy tab
+
+**Single purpose:** Helps people recognise scam websites, links, QR codes and documents by checking them with their ChekueIT account.
+
+| Permission | Reason to give |
+| --- | --- |
+| `storage` | Keeps the connection to the person's account, their settings, recent warnings and the list of confirmed scams. |
+| `webNavigation` | Reads the address a tab is opening, including redirects, to compare it with the list of confirmed scams on the device and show a warning. |
+| `contextMenus` | Adds "Verify with ChekueIT" and "Analyse with ChekueIT Sentry" to the right-click menu. |
+| `alarms` | Refreshes the list of confirmed scams and the plan status regularly. |
+| `activeTab` | After the person clicks the extension, reads the address of that tab and, when they choose Scan QR codes, takes a picture of the visible part to read QR codes on the device. |
+| `sidePanel` | Shows results and Sentry beside the page. |
+| `notifications` (optional) | Asked for only when the person turns on notifications about websites with warning signs. |
+| `https://chekueit.digital/*` | The only server the extension talks to. |
+
+**Remote code:** No. All code is in the package.
+
+**Data use, to tick:**
+
+- Personally identifiable information: the account's name and email address are shown in the extension.
+- Authentication information: a key that connects this browser to the account. Never a password.
+- Web history: website names, only when automatic checks are on.
+- Website content: links, selected text, pictures and files the person chooses to check.
+
+A document the person chooses may contain other kinds of data, such as the financial details on a receipt. Read the dashboard's definitions and tick those kinds as well where they apply.
+
+The three statements (no selling, no unrelated use, no use for credit decisions) are true for this version. Certify them yourself.
+
+## Test instructions for the reviewer
+
+The reviewer needs an account with a paid plan. Create one for the review, give it a plan in Administration, and enter its sign-in only in the dashboard's test instructions, never in this repository. Then write:
+
+> 1. Click the ChekueIT icon and choose Connect ChekueIT Account.
+> 2. Sign in with the account below and choose Connect this browser.
+> 3. Choose Turn on automatic website checks, open any website and click the icon again to see the result.
+> 4. Choose Verify This Website, or right-click a link and choose Verify with ChekueIT.

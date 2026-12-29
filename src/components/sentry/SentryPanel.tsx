@@ -7,15 +7,15 @@ import { dateLocale, inZone, numberLocale, abroad } from '../../i18n';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { extractQrFromImageFile } from '../../lib/clientMedia';
 import { draftFromSentry } from '../../lib/reportDraft';
-import { NO_OFFICIAL_TEXT, safeHref } from '../../shared/destination';
 import { tLong } from '../../i18n';
 import { SentryApiError, sentryApi, type SentryUsage } from '../../lib/sentryApi';
 import type { NavPage } from '../DashboardView';
-import type { SentryConversationSummary, SentryMessage, SentryToolResult } from '../../types/assistant';
+import type { SentryConversationSummary, SentryMessage } from '../../types/assistant';
 import { ReportPrompt } from '../community/ReportPrompt';
-import { Badge, cx, IconButton, type Tone } from '../ui/primitives';
-import { ArrowRight, ArrowUp, History, Image, Plus, Trash2, X } from '../ui/icons';
+import { Badge, cx, IconButton } from '../ui/primitives';
+import { ArrowUp, History, Image, Plus, Trash2, X } from '../ui/icons';
 import { SentryMark } from './SentryMark';
+import { SentryResultCard } from './SentryResultCard';
 
 const STARTERS = [
   'Is this link safe? https://gtbank-verify.com/login',
@@ -28,22 +28,6 @@ const STARTERS_ABROAD = [
   'I got a message saying my parcel is held and I must pay a small fee.',
   STARTERS[2],
 ];
-
-const TOOL_LABEL: Record<SentryToolResult['tool'], string> = {
-  check_link: 'Link check',
-  check_identity: 'Identity check',
-  check_message: 'Message check',
-  my_security: 'Your saved checks',
-};
-
-const PAGE_LABEL: Record<NonNullable<SentryToolResult['page']>, string> = {
-  url: 'Check a link',
-  identity: 'Check an identity',
-  qr: 'Scan a QR code',
-  documents: 'Check a document',
-  community: 'Community reports',
-  security: 'Security centre',
-};
 
 type Msg = SentryMessage & { pending?: boolean; aiOff?: boolean };
 
@@ -336,7 +320,9 @@ export function SentryPanel({
                   ) : (
                     <>
                       {m.toolResults.map((r, j) => (
-                        <ResultCard key={j} r={r} said={messages[i - 1]?.role === 'user' ? messages[i - 1].content : ''} onOpen={(p) => onNavigate(p as NavPage)} />
+                        <SentryResultCard key={j} r={r} onOpen={(p) => onNavigate(p as NavPage)}>
+                          {r.ok && <ReportPrompt draft={draftFromSentry(r, messages[i - 1]?.role === 'user' ? messages[i - 1].content : '')} onStart={() => onNavigate('community')} />}
+                        </SentryResultCard>
                       ))}
                       <div className="text-sm text-ink whitespace-pre-wrap wrap-break-word leading-relaxed" dir="auto">{tLong(m.content)}</div>
                       {m.aiOff && (
@@ -428,70 +414,5 @@ export function SentryPanel({
         </form>
       )}
     </aside>
-  );
-}
-
-/** "Title: detail", translated part by part and then kept short. */
-function findingText(finding: string, max = 200): string {
-  const at = finding.indexOf(': ');
-  const text = at > 0 ? `${tLong(finding.slice(0, at))}: ${tLong(finding.slice(at + 2))}` : tLong(finding);
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
-}
-
-function ResultCard({ r, said, onOpen }: { r: SentryToolResult; said: string; onOpen: (p: string) => void }) {
-  if (!r.ok) {
-    return (
-      <div className="rounded-2xl border border-line px-3.5 py-3 text-sm">
-        <div className="text-xs text-ink-muted">{TOOL_LABEL[r.tool]} · not completed</div>
-        <div className="mt-1 text-ink">{r.error}</div>
-      </div>
-    );
-  }
-  const tone: Tone = r.tone ?? 'neutral';
-  return (
-    <div className="rounded-2xl border border-line overflow-hidden">
-      <div className="px-3.5 py-3 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-ink-muted">{TOOL_LABEL[r.tool]}</span>
-          {typeof r.score === 'number' && <span className="text-xs text-ink-muted tabular-nums">Risk {r.score}/100</span>}
-        </div>
-        <div className="text-xs font-mono text-ink-muted break-all">{r.input}</div>
-        <Badge tone={tone} className="whitespace-normal h-auto py-1">
-          {r.verdict}
-        </Badge>
-        {r.leadsTo && (
-          <p className="text-xs text-ink wrap-anywhere">
-            <span className="text-ink-muted">{r.input && /^https?:|\./i.test(r.input) ? 'Leads to' : 'Contains'}: </span>
-            {r.leadsTo}
-          </p>
-        )}
-        {r.official && safeHref(r.official.page?.url ?? r.official.url) && (
-          <div className="rounded-xl bg-risk-low-soft text-risk-low-ink px-3 py-2.5 text-xs space-y-1">
-            <p className="font-semibold">Find the legitimate website</p>
-            <a href={safeHref(r.official.page?.url ?? r.official.url)!} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 break-all">
-              {r.official.organisation} {r.official.page?.label ?? 'official website'}: {r.official.page?.url ?? r.official.url}
-            </a>
-            {r.official.note && <p>{r.official.note}</p>}
-          </div>
-        )}
-        {r.noOfficialFound && <p className="text-xs text-ink-muted">{NO_OFFICIAL_TEXT}</p>}
-        {r.findings && r.findings.length > 0 && (
-          <ul className="space-y-1 text-xs text-ink-muted list-disc ps-4">
-            {r.findings.slice(0, 3).map((f, i) => (
-              <li key={i}>{findingText(f)}</li>
-            ))}
-          </ul>
-        )}
-        <ReportPrompt draft={draftFromSentry(r, said)} onStart={() => onOpen('community')} />
-      </div>
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-sunken text-[11px] text-ink-faint">
-        <span className="truncate">{r.referenceId ? `Ref ${r.referenceId}` : 'ChekueIT check'}</span>
-        {r.page && (
-          <button type="button" onClick={() => onOpen(r.page!)} className="inline-flex items-center gap-1 text-brand-soft-ink font-medium shrink-0">
-            {PAGE_LABEL[r.page]} <ArrowRight className="size-3.5" />
-          </button>
-        )}
-      </div>
-    </div>
   );
 }
