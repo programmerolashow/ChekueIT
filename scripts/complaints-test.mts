@@ -25,6 +25,7 @@ const state = async (id: string) => (await sql`SELECT * FROM complaints WHERE id
 const statuses = async (u: User, list: Array<[string, string, unknown?]>) => Promise.all(list.map(async ([m, p, b]) => (await call(u, m, p, b)).status));
 
 let id = '', pay = '', priv = '', esc = '', annFile = '', secretFile = '', adminEsc = '';
+const tickets: string[] = [];
 try {
   await t('a complaint needs a signed-in person and complete answers', async () => {
     assert.equal((await call(null, 'POST', MINE, form)).status, 401);
@@ -154,6 +155,7 @@ try {
     assert.ok((await bell(sue, id)).includes('Complaint reopened'));
     await ok(sue, 'POST', `${STAFF}/${id}/escalate`, { summary: 'Still stops', description: 'The same problem is back.', feature: 'document_check', severity: 'high' }, 201);
     const c = (await ok(sue, 'POST', `${STAFF}/${id}/recall`, { note: 'It was the network after all.' })).complaint;
+    tickets.push(...c.escalations.map((e: { id: string }) => e.id));
     assert.deepEqual([c.status, c.escalations.length], ['under_review', 2]);
     await ok(sue, 'POST', `${STAFF}/${id}/action`, { action: 'resolve', message: 'Your network was blocking it.', tested: true });
     const both = await Promise.all([call(ann, 'POST', `${MINE}/${id}/confirm`), call(ann, 'POST', `${MINE}/${id}/confirm`)]);
@@ -242,7 +244,7 @@ try {
   // Also what real administrators of this database were told about these test complaints.
   const ids = [ann, bea].map((u) => u.id);
   const mine = await sql`SELECT id FROM complaints WHERE user_id = ANY(${ids}::text[])`;
-  const keys = [id, pay, priv, esc, adminEsc, ...mine.map((m) => String(m.id))].filter(Boolean).map((x) => `complaint:${x}%`);
+  const keys = [id, pay, priv, esc, adminEsc, ...tickets, ...mine.map((m) => String(m.id))].filter(Boolean).map((x) => `complaint:${x}%`);
   await sql`DELETE FROM notifications WHERE dedupe_key LIKE ANY(${keys}::text[])`;
   await sql`DELETE FROM complaints WHERE user_id = ANY(${ids}::text[])`;
 }
