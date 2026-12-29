@@ -324,11 +324,13 @@ Secrets are environment variables (`.env` locally, `wrangler secret put` in prod
 | `GEMINI_API_KEY` | yes in production | Document forensics, explanations and Sentry |
 | `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3` | optional | Backup keys, used in order when a key runs out of quota. Each needs its own Google project |
 | `RESEND_API_KEY` | optional | Account emails; without it emails are logged as skipped |
+| `RESEND_WEBHOOK_SECRET` | with Resend webhooks | Signing secret of the webhook in Resend. Webhook address: `/api/webhooks/resend`. Marks bounced and blocked emails as failed |
 | `URLHAUS_AUTH_KEY` | optional | URLhaus lookups (free key from abuse.ch) |
 | `GOOGLE_SAFE_BROWSING_API_KEY` | optional | Google Safe Browsing adapter |
 | `VIRUSTOTAL_API_KEY` | optional | VirusTotal adapter |
 | `PAYSTACK_SECRET_KEY` / `PAYSTACK_TEST_SECRET_KEY` | for billing | Paystack checkout and signed webhooks |
-| `FLUTTERWAVE_SECRET_KEY` | for billing | Flutterwave (v3) checkout, card renewals and refunds. Test keys are ignored once Paystack has a live key |
+| `FLUTTERWAVE_PUBLIC_KEY` / `FLUTTERWAVE_SECRET_KEY` | for billing | Flutterwave v4 client ID and client secret. People pay from their bank account (naira); these plans are renewed by hand |
+| `FLUTTERWAVE_ENVIRONMENT` | optional | `sandbox` for Flutterwave test keys. Anything else means live |
 | `FLUTTERWAVE_SECRET_HASH` | with Flutterwave | The secret hash set in Flutterwave's dashboard under Webhooks. Webhook address: `/api/webhooks/flutterwave`. Without it webhooks are refused and payments are confirmed on return or by the scheduled check |
 
 ---

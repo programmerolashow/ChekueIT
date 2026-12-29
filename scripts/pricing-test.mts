@@ -248,9 +248,9 @@ try {
     const a = asked.get(r.reference)!;
     assert.equal(a.currency, 'JPY');
     assert.ok(a.amountKobo > 1_000 && a.amountKobo < 10_000, String(a.amountKobo));
-    const tx = { id: 1, tx_ref: 'chk_x', status: 'successful', amount: 2470, charged_amount: 2470, currency: 'JPY' };
+    const tx = { id: 'chg_1', reference: 'chk-x', status: 'succeeded', amount: 2470, currency: 'JPY' };
     assert.equal(flutterwaveTx(tx).amountKobo, 2470);
-    assert.equal(flutterwaveTx({ ...tx, amount: 1.49, charged_amount: 1.49, currency: 'USD' }).amountKobo, 149);
+    assert.equal(flutterwaveTx({ ...tx, amount: 1.49, currency: 'USD' }).amountKobo, 149);
   });
   await t('revenue is never added up across currencies', async () => {
     const r = (await call(boss, 'GET', '/api/admin/billing/overview')).json.revenue;

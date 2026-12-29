@@ -4,6 +4,7 @@
  * server on localhost, so no real account is used. Call finish() at the end.
  */
 import 'dotenv/config';
+import './no-live-payments.mts';
 import crypto from 'node:crypto';
 import { createServer } from 'node:http';
 import { registerHooks } from 'node:module';
