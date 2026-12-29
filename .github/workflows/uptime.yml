@@ -1,0 +1,21 @@
+# Watches the live site from outside, because a site that is down cannot report
+# itself. A failed run makes GitHub email the person who last changed this file's
+# schedule (GitHub, Settings, Notifications, Actions). Runs only from main.
+name: Is ChekueIT up?
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Home page, API and database
+        run: |
+          get() { curl -fsS --max-time 20 --retry 3 --retry-delay 20 --retry-all-errors "$1"; }
+          get https://chekueit.digital/ | grep -q '<div id="root"'
+          get https://chekueit.digital/api/health | jq -e '.status == "ok" and .configured and .database.configured'
+          # Read from the database; also fails when the every-15-minutes checks have stopped.
+          get https://chekueit.digital/api/status | jq -e '.overall != "major_outage" and .overall != "unknown"'

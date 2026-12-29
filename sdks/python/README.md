@@ -12,7 +12,7 @@ Node 18+, Deno, Bun, Cloudflare Workers.
 ```ts
 import { ChekueIT, constructWebhookEvent } from './sdks/js/src/index.ts';
 
-const chk = new ChekueIT({ apiKey: process.env.CHEKUEIT_API_KEY!, baseUrl: 'https://<your-host>/api/v1' });
+const chk = new ChekueIT({ apiKey: process.env.CHEKUEIT_API_KEY!, baseUrl: 'https://chekueit.digital/api/v1' });
 
 const v = await chk.verifyUrl('https://example.com', { intendedPurpose: 'Bank login' });
 console.log(v.result?.verdict, v.result?.limitations);
@@ -34,7 +34,7 @@ Python 3.9+, standard library only.
 ```python
 from chekueit import ChekueIT, construct_webhook_event
 
-chk = ChekueIT(api_key=os.environ["CHEKUEIT_API_KEY"], base_url="https://<your-host>/api/v1")
+chk = ChekueIT(api_key=os.environ["CHEKUEIT_API_KEY"], base_url="https://chekueit.digital/api/v1")
 v = chk.verify_url("https://example.com", intended_purpose="Bank login")
 print(v["result"]["verdict"], v["result"]["limitations"])
 

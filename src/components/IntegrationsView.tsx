@@ -18,6 +18,7 @@ import { RequestsTab } from './developer/RequestsTab';
 import { VerificationsTab } from './developer/VerificationsTab';
 import { WebhookPage } from './developer/WebhookPage';
 import type { UserRole } from '../types/security';
+import { linkOrigin } from '../shared/site';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -1182,7 +1183,7 @@ function PlaygroundTab({ apiKey, onKeyChange }: { apiKey: string; onKeyChange: (
   const [error, setError] = useState<string | null>(null);
   const [lang, setLang] = useState<'curl' | 'node' | 'python'>('curl');
 
-  const base = `${window.location.origin}/api/v1`;
+  const base = `${linkOrigin(window.location.origin)}/api/v1`;
   const keyProblem = !apiKey
     ? null
     : /^chk_live_/.test(apiKey)
@@ -1235,7 +1236,7 @@ function PlaygroundTab({ apiKey, onKeyChange }: { apiKey: string; onKeyChange: (
         }
       }
       const started = performance.now();
-      const res = await fetch(`${base}${path}`, { method: ep.method, headers, body: reqBody });
+      const res = await fetch(`/api/v1${path}`, { method: ep.method, headers, body: reqBody });
       const text = await res.text();
       let pretty = text;
       try {

@@ -8,6 +8,7 @@ import { copyText } from '../lib/clipboard';
 import { Badge, cx } from '../components/ui/primitives';
 import { Check, Copy } from '../components/ui/icons';
 import { API_VERSION_DATE, ERROR_CODES, EVENTS, SCOPES } from '../shared/openapi';
+import { linkOrigin } from '../shared/site';
 import { Link } from './Link';
 
 /* --------------------------------------------------------------- Blocks */
@@ -125,7 +126,7 @@ export function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   );
 }
 
-const BASE = `${typeof window !== 'undefined' ? window.location.origin : ''}/api/v1`;
+const BASE = `${typeof window !== 'undefined' ? linkOrigin(window.location.origin) : ''}/api/v1`;
 
 /* ---------------------------------------------------------------- Home */
 

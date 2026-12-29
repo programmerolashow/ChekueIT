@@ -24,6 +24,7 @@
 import crypto from 'node:crypto';
 import { db } from '../db.ts';
 import { publicOrigin } from '../config.ts';
+import { linkOrigin } from '../../shared/site.ts';
 import { getSettings } from '../settings.ts';
 import { sendEmail } from '../email.ts';
 import { notifyUser } from '../notifications.ts';
@@ -587,7 +588,7 @@ export async function settleByReference(reference: string, known?: ProviderTrans
     if (plan) {
       const r = receiptEmail({
         name: account.name,
-        appUrl: origin ?? publicOrigin(),
+        appUrl: linkOrigin(origin ?? publicOrigin()),
         invoiceNumber: String(check.number ?? ''),
         planLabel: planLabel(plan, interval),
         currency: String(pay.currency),

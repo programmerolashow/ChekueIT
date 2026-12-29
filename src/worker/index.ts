@@ -36,6 +36,7 @@ import { savedSecurityFor } from '../server/security/store.ts';
 import { statusApp } from './statusRoutes.ts';
 import { v1 } from './publicApi.ts';
 import { runScheduledMaintenance } from './scheduled.ts';
+import { recordAppError } from '../server/opsAlerts.ts';
 import { billing, billingWebhooks } from './billingRoutes.ts';
 import { veryfiWebhooks } from './veryfiRoutes.ts';
 import { resendWebhooks } from './resendRoutes.ts';
@@ -750,19 +751,26 @@ app.route('/v1', v1);
 
 app.notFound((c) => c.json({ error: 'Not found' }, 404));
 
+/** Runs the API and counts server errors, so administrators hear when they rise (503 means switched off or busy, on purpose). */
+async function answer(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const res = await app.fetch(request, env, ctx);
+  if (res.status >= 500 && res.status !== 503) ctx.waitUntil(recordAppError());
+  return res;
+}
+
 export default {
   scheduled(_controller, _env, ctx) {
     ctx.waitUntil(runScheduledMaintenance());
   },
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
     // /api/v1/ and /api/v1 are the same API index.
     if (pathname === '/api/v1/') {
       url.pathname = '/api/v1';
-      return app.fetch(new Request(url, request), env, ctx);
+      return answer(new Request(url, request), env, ctx);
     }
-    if (pathname === '/api' || pathname.startsWith('/api/')) return app.fetch(request, env, ctx);
+    if (pathname === '/api' || pathname.startsWith('/api/')) return answer(request, env, ctx);
     // Anything else that reaches the Worker falls back to static assets / SPA index.
     return env.ASSETS.fetch(request);
   },

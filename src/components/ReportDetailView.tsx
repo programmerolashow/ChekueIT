@@ -25,6 +25,7 @@ import type {
   UnifiedVerificationRecord,
   UrlAnalysisReport,
 } from '../types/security';
+import { linkOrigin } from '../shared/site';
 import { ReportPrompt } from './community/ReportPrompt';
 import { DestinationPanel, destinationOf, LegitimateWebsite } from './destination/DestinationPanel';
 import { RiskScorePill, VerificationStatusBadge } from './StatusBadge';
@@ -111,7 +112,7 @@ export function ReportDetailView({
     setShareError(null);
     try {
       const shareId = await publishSharedReport(record, authToken);
-      const url = `${window.location.origin}/?share=${encodeURIComponent(shareId)}`;
+      const url = `${linkOrigin(window.location.origin)}/?share=${encodeURIComponent(shareId)}`;
       setShareUrl(url);
 
       let copied = false;
