@@ -1,5 +1,10 @@
+# Public pages load these to show their content, so search engines must be able to read them.
+# This file is not protection: private data needs a sign-in, checked by the server.
 User-agent: *
+Allow: /api/public-config
 Allow: /api/public-plans
+Allow: /api/issuers
+Allow: /api/status
 Disallow: /api/
 
 Sitemap: https://chekueit.digital/sitemap.xml

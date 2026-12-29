@@ -40,5 +40,5 @@ export function setPageMeta(page: { title: string; description?: string; path: s
   meta('name', 'robots', page.index === false ? 'noindex' : 'index, follow');
 }
 
-/** For shared reports: they can hold personal details, so search engines must not list them. */
+/** For the signed-in app, shared reports and pages that do not exist: search engines must not list them. */
 export const hideFromSearch = () => meta('name', 'robots', 'noindex, nofollow');
