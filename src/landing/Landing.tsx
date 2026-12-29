@@ -234,11 +234,13 @@ function Header({ signIn }: { signIn: SignIn }) {
     if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
     const onResize = () => window.innerWidth >= 1024 && setMenuOpen(false);
-    document.body.style.overflow = 'hidden';
+    // Lock <html>, not <body>: <html> has `overflow-x: clip`, so hiding overflow on
+    // <body> makes it a scroll box and the sticky header (and this menu) leaves the screen.
+    document.documentElement.style.overflow = 'hidden';
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
     return () => {
-      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onResize);
     };
@@ -315,7 +317,7 @@ function Header({ signIn }: { signIn: SignIn }) {
       {menuOpen && (
         <div
           id="landing-menu"
-          className="lg:hidden border-t border-line bg-canvas h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] sm:h-[calc(100dvh-4rem-env(safe-area-inset-top))] overflow-y-auto overscroll-contain"
+          className="lg:hidden absolute inset-x-0 top-full border-t border-line bg-canvas h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] sm:h-[calc(100dvh-4rem-env(safe-area-inset-top))] overflow-y-auto overscroll-contain"
         >
           <nav className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-col" aria-label="Menu">
             {NAV.map((n) =>
