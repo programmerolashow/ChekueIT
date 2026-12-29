@@ -56,7 +56,8 @@
     "test:sentry": "tsx scripts/sentry-test.mts",
     "build:extension": "node scripts/build-extension.mjs",
     "lint:extension": "tsc -p extensions/browser-guard/tsconfig.json",
-    "test:extension": "tsx scripts/extension-test.mts"
+    "test:extension": "tsx scripts/extension-test.mts",
+    "test:guard": "tsx scripts/guard-api-test.mts"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",

@@ -1898,6 +1898,7 @@ type PlanDraft = {
   maxMembers: string;
   activityDays: string;
   active: boolean;
+  browserGuard: boolean;
   audience: AdminPlan['audience'];
   priceMonthly: string;
   priceYearly: string;
@@ -1926,6 +1927,7 @@ const NEW_PLAN: PlanDraft = {
   maxMembers: '',
   activityDays: '',
   active: true,
+  browserGuard: true,
 };
 
 function draftOf(p: AdminPlan): PlanDraft {
@@ -1947,6 +1949,7 @@ function draftOf(p: AdminPlan): PlanDraft {
     maxMembers: p.maxMembers === null ? '' : String(p.maxMembers),
     activityDays: p.activityDays === null ? '' : String(p.activityDays),
     active: p.active,
+    browserGuard: p.browserGuard,
     audience: p.audience,
     priceMonthly: p.priceMonthlyKobo ? String(p.priceMonthlyKobo / 100) : '0',
     priceYearly: p.priceYearlyKobo ? String(p.priceYearlyKobo / 100) : '0',
@@ -1997,6 +2000,7 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
     maxMembers: d.maxMembers.trim() === '' ? null : Number(d.maxMembers),
     activityDays: d.activityDays.trim() === '' ? null : Number(d.activityDays),
     active: d.active,
+    browserGuard: d.browserGuard,
     audience: d.audience,
     priceMonthly: d.priceMonthly.trim() === '' ? 0 : Number(d.priceMonthly),
     priceYearly: d.priceYearly.trim() === '' ? 0 : Number(d.priceYearly),
@@ -2083,7 +2087,10 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
           ))}
         </div>
         {!(plan !== 'new' && plan.isDefault) && (
-          <Toggle checked={d.active} onChange={(v) => set('active', v)} label="Available (switched-off plans can't be given to new accounts)" />
+          <>
+            <Toggle checked={d.browserGuard} onChange={(v) => set('browserGuard', v)} label="Includes Browser Guard (the Chrome extension)" />
+            <Toggle checked={d.active} onChange={(v) => set('active', v)} label="Available (switched-off plans can't be given to new accounts)" />
+          </>
         )}
         <div className="flex justify-end gap-2 pt-2">
           <Button onClick={onClose}>Cancel</Button>
@@ -2121,6 +2128,7 @@ function PlanRow({ p, canEdit, onEdit }: { p: AdminPlan; canEdit: boolean; onEdi
           <div>App checks/hour: <span className="text-ink">{n(p.checksPerHour)}</span></div>
           <div>Sentry messages/month: <span className="text-ink">{n(p.sentryMonthlyMessages)}</span></div>
           <div>History shown (days): <span className="text-ink">{p.historyDays ?? 'All'}</span></div>
+          <div>Browser Guard: <span className="text-ink">{p.browserGuard ? 'Included' : 'No'}</span></div>
           {p.audience === 'organization' && (
             <>
               <div>Team members: <span className="text-ink">{p.maxMembers ?? 50}</span></div>

@@ -4,7 +4,7 @@
  * rules firestore.rules used to enforce. The browser never talks to Postgres.
  */
 import crypto from 'node:crypto';
-import { Hono, type MiddlewareHandler } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
 import { verifyNeonAuthToken, type AuthUser } from '../server/neonAuth.ts';
 import { verifyReportSignature } from '../server/reportIntegrity.ts';
@@ -149,7 +149,7 @@ export async function audit(caller: Caller, action: string, targetType: string, 
 /** Sets authUser when a valid Neon Auth bearer token is present (guests allowed). */
 export const optionalAuth: MiddlewareHandler<DataEnv> = async (c, next) => {
   const h = c.req.header('authorization');
-  if (h?.startsWith('Bearer ') && !h.startsWith('Bearer chk_')) {
+  if (h?.startsWith('Bearer ') && !/^Bearer chkx?_/.test(h)) {
     const token = h.slice(7).trim();
     if (token) {
       try {
@@ -694,7 +694,7 @@ export function verificationOut(r: Record<string, unknown>) {
   };
 }
 
-data.get('/verifications', requireUser, async (c) => {
+export const listVerifications = async (c: Context<DataEnv>) => {
   const me = c.get('caller')!;
   // Always the caller's own checks. Admins see other users' activity only in
   // the Administration panel (/api/admin/verifications), never in their own History.
@@ -709,9 +709,11 @@ data.get('/verifications', requireUser, async (c) => {
       OR verification_status IN ('SUSPICIOUS', 'HIGH RISK') OR risk_score >= 60 OR risk_classification IN ('High Risk', 'Critical Risk'))
     ORDER BY created_at DESC LIMIT 400`;
   return c.json({ verifications: rows.map(verificationOut) });
-});
+};
+data.get('/verifications', requireUser, listVerifications);
 
-data.post('/verifications', requireUser, async (c) => {
+/** Saves a server-signed report to the caller's history. Also used by Browser Guard. */
+export const saveVerification = async (c: Context<DataEnv>) => {
   const me = c.get('caller')!;
   const b = (await c.req.json().catch(() => ({}))) as {
     type?: string;
@@ -758,7 +760,8 @@ data.post('/verifications', requireUser, async (c) => {
       `[${r.riskClassification}] ${referenceId} (${riskScore}/100) flagged on ${type} scan: ${subjectTitle.slice(0, 120)}`);
   }
   return c.json({ verification: verificationOut(row) });
-});
+};
+data.post('/verifications', requireUser, saveVerification);
 
 data.delete('/verifications/:id', requireUser, async (c) => {
   const me = c.get('caller')!;

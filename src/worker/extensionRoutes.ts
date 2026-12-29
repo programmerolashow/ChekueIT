@@ -3,23 +3,35 @@
  *
  * Device-code linking (the extension never sees a password):
  *   POST /api/extension/link/start      extension asks for a code          → { userCode, pollSecret, verifyUrl }
- *   POST /api/data/extension/link/approve  signed-in user enters the code on ChekueIT
- *   POST /api/extension/link/poll       extension collects its token once  → { status, token? }
+ *   POST /api/data/extension/link/approve  signed-in subscriber approves the code on ChekueIT → { confirm }
+ *   POST /api/extension/link/poll       extension collects its token once, with that confirm secret
+ * The confirm secret reaches the extension through the address of the approving tab, so only
+ * the browser where the person approved can collect the token.
  *
- * Extension token (chkx_…): authorises verification calls under /api/extension only.
- *   GET  /api/extension/me              who the token belongs to
- *   POST /api/extension/check           full link check (index.ts; metered like the check page)
- *   GET  /api/extension/blocklist       hashes of moderator-confirmed scam links/domains plus brand list,
- *                                       so protection runs locally without sending browsing history
+ * Extension token (chkx_…): works under /api/extension only. Everything except /me and /session
+ * also needs a plan that includes Browser Guard, looked up on every request (requireGuard).
+ *   GET    /api/extension/me              account, plan access and what is left this month
+ *   DELETE /api/extension/session         disconnects this browser
+ *   GET    /api/extension/blocklist       hashes of moderator-confirmed scams plus the brand list
+ *   POST   /api/extension/scan            automatic check of one website name (no AI, not metered, daily cap)
+ *   GET    /api/extension/history         the account's latest checks
+ *   POST   /api/extension/history         saves a server-signed report, as the website does
+ *   *      /api/extension/sentry/conversations[/:id]
+ *   POST   /api/extension/check, /document, /issuer-code, /sentry/message   the website's own handlers (index.ts)
  *
- * Linked browsers: GET/DELETE /api/data/extension/devices[/:id]
+ * Website side: GET /api/data/extension/access, GET/DELETE /api/data/extension/devices[/:id]
  */
 import crypto from 'node:crypto';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
 import { KNOWN_BRANDS } from '../server/identity/lookalike.ts';
+import { historyDaysFor } from '../server/usage.ts';
 import { loadVerifiedBrands } from '../server/identity/verifiedBrands.ts';
-import { optionalAuth, requireUser, type DataEnv } from './dataRoutes.ts';
+import { guardAccess, guardUsage, scanSite, takeSiteCheck } from '../server/browserGuard.ts';
+import { getSettings } from '../server/settings.ts';
+import { IDLE_DAYS, MAX_BROWSERS, publicHost, type GuardAccess, type GuardAccount } from '../shared/browserGuard.ts';
+import { assistantData } from './assistantRoutes.ts';
+import { isAdminUser, optionalAuth, requireUser, saveVerification, type DataEnv } from './dataRoutes.ts';
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const hex = (n: number) => crypto.randomBytes(n).toString('hex');
@@ -48,26 +60,45 @@ export type ExtensionEnv = DataEnv & { Variables: DataEnv['Variables'] & { extDe
 
 /**
  * Resolves a chkx_ token to its user and sets authUser, so metering and quota
- * behave exactly as for that user on the website. Without a token: guest.
- * An invalid or revoked token is an error, so the extension can tell the user to link again.
+ * behave exactly as for that user on the website. No token, or one that is
+ * unknown, disconnected or long unused, is refused.
  */
 export const extensionAuth: MiddlewareHandler<ExtensionEnv> = async (c, next) => {
   const h = c.req.header('authorization');
-  if (h?.startsWith('Bearer chkx_')) {
-    const token = h.slice(7).trim();
-    if (!/^chkx_[a-f0-9]{64}$/.test(token)) return c.json({ error: 'This browser is no longer linked. Link it again from the extension.', code: 'extension_unlinked' }, 401);
+  const token = h?.startsWith('Bearer ') ? h.slice(7).trim() : '';
+  const unlinked = () => c.json({ error: 'This browser is not connected to ChekueIT. Connect it from the extension.', code: 'extension_unlinked' }, 401);
+  if (!/^chkx_[a-f0-9]{64}$/.test(token)) return unlinked();
+  {
     const sql = db();
     const [d] = await sql`
       SELECT d.id, d.user_id, u.email, u.display_name, u.status
       FROM extension_devices d JOIN app_users u ON u.id = d.user_id
-      WHERE d.token_hash = ${sha256(token)} AND d.revoked_at IS NULL`;
-    if (!d) return c.json({ error: 'This browser is no longer linked. Link it again from the extension.', code: 'extension_unlinked' }, 401);
+      WHERE d.token_hash = ${sha256(token)} AND d.revoked_at IS NULL
+        AND COALESCE(d.last_used_at, d.created_at) > now() - make_interval(days => ${IDLE_DAYS}::int)`;
+    if (!d) return unlinked();
     if (d.status !== 'active') return c.json({ error: 'This ChekueIT account is not active.', code: 'account_suspended' }, 403);
     c.set('authUser', { uid: String(d.user_id), email: String(d.email), name: String(d.display_name), emailVerified: true });
     c.set('extDevice', { id: String(d.id), userId: String(d.user_id) });
     // Best effort; at most once a minute per device.
     sql`UPDATE extension_devices SET last_used_at = now() WHERE id = ${d.id} AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`.catch(() => {});
   }
+  await next();
+};
+
+const REFUSED: Record<GuardAccess['reason'], string> = {
+  active: '',
+  no_subscription: 'Browser Guard is part of ChekueIT paid plans.',
+  plan_not_included: 'Your current plan does not include Browser Guard.',
+  expired: 'Your subscription has ended, so Browser Guard is paused.',
+  payment_failed: 'Your last payment did not go through, so Browser Guard is paused.',
+  suspended: 'Your subscription is suspended, so Browser Guard is paused.',
+};
+export const refusal = (access: GuardAccess) => ({ error: REFUSED[access.reason], code: 'subscription_required', access });
+
+/** After extensionAuth: the account must have Browser Guard in its plan now. The request itself is never believed. */
+export const requireGuard: MiddlewareHandler<ExtensionEnv> = async (c, next) => {
+  const access = await guardAccess(c.get('authUser')!.uid);
+  if (!access.allowed) return c.json(refusal(access), 403);
   await next();
 };
 
@@ -94,15 +125,20 @@ extensionPublic.post('/link/start', async (c) => {
 });
 
 extensionPublic.post('/link/poll', async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as { pollSecret?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { pollSecret?: unknown; confirm?: unknown };
   const secret = typeof body.pollSecret === 'string' ? body.pollSecret : '';
+  const confirm = typeof body.confirm === 'string' && /^[a-f0-9]{64}$/.test(body.confirm) ? body.confirm : null;
   if (!/^[a-f0-9]{64}$/.test(secret)) return c.json({ error: 'Invalid request.' }, 400);
   const sql = db();
-  const [row] = await sql`SELECT id, user_id, device_name, approved_at, claimed_at, expires_at < now() AS expired
+  const [row] = await sql`SELECT id, user_id, device_name, approved_at, claimed_at, confirm_hash, expires_at < now() AS expired
                           FROM extension_link_codes WHERE poll_secret_hash = ${sha256(secret)}`;
   if (!row) return c.json({ status: 'expired' });
-  if (row.claimed_at) return c.json({ status: 'expired' });
-  if (!row.approved_at) return c.json({ status: row.expired ? 'expired' : 'pending' });
+  if (row.claimed_at || row.expired) return c.json({ status: 'expired' });
+  if (!row.approved_at) return c.json({ status: 'pending' });
+  // Approved, but this browser has not shown it is the one where that happened.
+  if (!confirm || sha256(confirm) !== row.confirm_hash) return c.json({ status: 'pending' });
+  const access = await guardAccess(String(row.user_id));
+  if (!access.allowed) return c.json(refusal(access), 403);
   // Claim exactly once (concurrent polls cannot both get a token).
   const claimed = await sql`UPDATE extension_link_codes SET claimed_at = now() WHERE id = ${row.id} AND claimed_at IS NULL RETURNING id`;
   if (!claimed.length) return c.json({ status: 'expired' });
@@ -113,15 +149,61 @@ extensionPublic.post('/link/poll', async (c) => {
   return c.json({ status: 'approved', token, account: { email: u?.email ?? null, name: u?.display_name ?? null }, deviceId });
 });
 
-extensionPublic.get('/me', extensionAuth, (c) => {
-  const u = c.get('authUser');
-  const d = c.get('extDevice');
-  if (!u || !d) return c.json({ linked: false });
-  return c.json({ linked: true, account: { email: u.email, name: u.name }, deviceId: d.id });
+extensionPublic.get('/me', extensionAuth, async (c) => {
+  const u = c.get('authUser')!;
+  const access = await guardAccess(u.uid);
+  const usage = access.allowed ? await guardUsage(u.uid, await isAdminUser(u.uid)) : null;
+  return c.json({ account: { email: u.email, name: u.name ?? u.email }, deviceId: c.get('extDevice')!.id, access, usage } satisfies GuardAccount);
 });
 
+extensionPublic.delete('/session', extensionAuth, async (c) => {
+  const d = c.get('extDevice')!;
+  const u = c.get('authUser')!;
+  const sql = db();
+  await sql`UPDATE extension_devices SET revoked_at = now() WHERE id = ${d.id} AND revoked_at IS NULL`;
+  await sql`INSERT INTO audit_logs (id, actor_id, actor_email, action, target_type, target_id, details)
+            VALUES (${`log_${hex(8)}`}, ${u.uid}, ${u.email.slice(0, 254)}, 'EXTENSION_UNLINK', 'extension', ${d.id}, 'Disconnected from the extension')`.catch(() => {});
+  return c.json({ ok: true });
+});
+
+extensionPublic.post('/scan', extensionAuth, requireGuard, async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { host?: unknown };
+  // A site name only: a full address could hold private details.
+  const raw = typeof body.host === 'string' ? body.host.trim() : '';
+  const host = raw && !/[/?#@\s]/.test(raw) ? publicHost(raw) : null;
+  if (!host) return c.json({ error: 'A public website name is required.' }, 400);
+  if ((await getSettings()).maintenance_mode.enabled) return c.json({ error: 'ChekueIT is under maintenance.', code: 'maintenance' }, 503);
+  if (!(await takeSiteCheck(c.get('authUser')!.uid))) return c.json({ error: "Today's automatic website checks are used up. Protection from confirmed scams keeps working.", code: 'site_checks_used' }, 429);
+  try {
+    return c.json({ scan: await scanSite(host) });
+  } catch (err) {
+    console.error('[guard] site check failed:', err);
+    return c.json({ error: 'This website could not be checked just now.' }, 500);
+  }
+});
+
+extensionPublic.get('/history', extensionAuth, requireGuard, async (c) => {
+  const uid = c.get('authUser')!.uid;
+  const days = await historyDaysFor(uid);
+  const rows = await db()`
+    SELECT id, reference_id, type, subject_title, risk_score, risk_classification, verification_status, created_at FROM verifications
+    WHERE owner_id = ${uid} AND (${days}::int IS NULL OR created_at > now() - make_interval(days => ${days}::int))
+    ORDER BY created_at DESC LIMIT 40`;
+  return c.json({
+    history: rows.map((r) => ({
+      id: r.id, referenceId: r.reference_id, type: r.type, title: r.subject_title, score: Number(r.risk_score),
+      classification: r.risk_classification, status: r.verification_status, atIso: new Date(r.created_at as string).toISOString(),
+    })),
+  });
+});
+extensionPublic.post('/history', extensionAuth, requireGuard, requireUser, saveVerification);
+
+extensionPublic.use('/sentry/conversations', extensionAuth, requireGuard);
+extensionPublic.use('/sentry/conversations/*', extensionAuth, requireGuard);
+extensionPublic.route('/sentry', assistantData);
+
 let blocklistCache: { at: number; body: unknown } | null = null;
-extensionPublic.get('/blocklist', async (c) => {
+extensionPublic.get('/blocklist', extensionAuth, requireGuard, async (c) => {
   if (!blocklistCache || Date.now() - blocklistCache.at > 5 * 60_000) {
     const rows = await db()`
       SELECT kind, value_hash FROM community_indicators
@@ -138,7 +220,6 @@ extensionPublic.get('/blocklist', async (c) => {
       },
     };
   }
-  c.header('Cache-Control', 'public, max-age=300');
   return c.json(blocklistCache.body);
 });
 
@@ -146,26 +227,35 @@ extensionPublic.get('/blocklist', async (c) => {
 export const extensionData = new Hono<DataEnv>();
 extensionData.use('*', optionalAuth, requireUser);
 
+extensionData.get('/access', async (c) => c.json({ access: await guardAccess(c.get('caller')!.uid) }));
+
 extensionData.post('/link/approve', async (c) => {
   const me = c.get('caller')!;
   const body = (await c.req.json().catch(() => ({}))) as { userCode?: unknown };
   const code = typeof body.userCode === 'string' ? canonicalUserCode(body.userCode) : null;
   if (!code) return c.json({ error: 'Enter the 8-character code shown in the extension.' }, 400);
+  const access = await guardAccess(me.uid);
+  if (!access.allowed) return c.json(refusal(access), 403);
   const sql = db();
+  const [{ n }] = await sql`SELECT count(*)::int AS n FROM extension_devices WHERE user_id = ${me.uid} AND revoked_at IS NULL
+    AND COALESCE(last_used_at, created_at) > now() - make_interval(days => ${IDLE_DAYS}::int)`;
+  if (Number(n) >= MAX_BROWSERS) return c.json({ error: `You can connect up to ${MAX_BROWSERS} browsers. Disconnect one below first.` }, 409);
+  const confirm = hex(32);
   const rows = await sql`
-    UPDATE extension_link_codes SET user_id = ${me.uid}, approved_at = now()
+    UPDATE extension_link_codes SET user_id = ${me.uid}, approved_at = now(), confirm_hash = ${sha256(confirm)}
     WHERE user_code_hash = ${sha256(code)} AND approved_at IS NULL AND expires_at > now()
     RETURNING device_name`;
   if (!rows.length) return c.json({ error: 'That code is wrong or has expired. Start again from the extension.' }, 404);
   await sql`INSERT INTO audit_logs (id, actor_id, actor_email, action, target_type, target_id, details)
             VALUES (${`log_${hex(8)}`}, ${me.uid}, ${me.email.slice(0, 254)}, 'EXTENSION_LINK', 'extension', ${code.slice(0, 4)}, ${`Linked ChekueIT Browser Guard on "${rows[0].device_name}"`})`.catch(() => {});
-  return c.json({ ok: true, deviceName: rows[0].device_name });
+  return c.json({ ok: true, deviceName: rows[0].device_name, confirm });
 });
 
 extensionData.get('/devices', async (c) => {
   const me = c.get('caller')!;
   const rows = await db()`SELECT id, device_name, created_at, last_used_at FROM extension_devices
-                          WHERE user_id = ${me.uid} AND revoked_at IS NULL ORDER BY created_at DESC`;
+                          WHERE user_id = ${me.uid} AND revoked_at IS NULL
+                            AND COALESCE(last_used_at, created_at) > now() - make_interval(days => ${IDLE_DAYS}::int) ORDER BY created_at DESC`;
   return c.json({
     devices: rows.map((r) => ({
       id: r.id,

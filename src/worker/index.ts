@@ -24,7 +24,7 @@ import { checkIdentity } from '../server/identity/checker.ts';
 import { communityData, communityPublic } from './communityRoutes.ts';
 import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
 import { sentryTurn } from '../server/assistant/sentry.ts';
-import { extensionAuth, extensionData, extensionPublic } from './extensionRoutes.ts';
+import { extensionAuth, extensionData, extensionPublic, requireGuard } from './extensionRoutes.ts';
 import { orgData } from './orgRoutes.ts';
 import { recordFeature } from '../server/feedbackEngagement.ts';
 import { experienceData } from './experienceRoutes.ts';
@@ -46,6 +46,7 @@ import { accountContext } from '../server/language.ts';
 import { planLimits, planRow } from '../server/billing/service.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
 import { signReport, verifyReportSignature } from '../server/reportIntegrity.ts';
+import { bareUrl } from '../shared/browserGuard.ts';
 import { redactForSharing, redactText } from '../shared/destination.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
 import { marketFor } from '../server/billing/pricing.ts';
@@ -266,9 +267,7 @@ app.route('/data', account);
 app.route('/data', data);
 app.use('/community/*', apiLimit);
 app.route('/community', communityPublic);
-app.use('/extension/link/*', apiLimit);
-app.use('/extension/me', apiLimit);
-app.use('/extension/blocklist', apiLimit);
+for (const p of ['link/*', 'me', 'session', 'blocklist', 'scan', 'history', 'sentry/conversations', 'sentry/conversations/*']) app.use(`/extension/${p}`, apiLimit, bodyLimit);
 app.route('/extension', extensionPublic);
 app.use('/status', apiLimit);
 app.route('/status', statusApp);
@@ -328,7 +327,7 @@ async function meter(c: Context<AppEnv>, kind: CheckKind): Promise<{ blocked: Re
   }
 }
 
-app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
+const analyzeUrlRoute = async (c: Context<AppEnv>) => {
   let reservation: Reservation | null = null;
   try {
     const body = await readJson<{ url?: string; intendedPurpose?: string; expectedDomain?: string; source?: string }>(c);
@@ -359,7 +358,8 @@ app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate
     console.error('URL analysis failed:', err);
     return c.json({ error: 'Failed to analyze URL destination. Please try again.' }, 500);
   }
-});
+};
+app.post('/analyze/url', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, analyzeUrlRoute);
 
 // Digital identity & impersonation check. Metered as a link check: it runs the
 // same threat feeds and registry lookups. Deterministic evidence only; no AI.
@@ -398,12 +398,16 @@ app.post('/analyze/identity', analysisLimit, bodyLimit, optionalAuth, maintenanc
 // check to run (link/QR, identity, message), runs it through the same services
 // and quota as the check pages (each check is metered), and explains the result.
 // Signed-in users' conversations are stored; guests send their recent history.
-app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
-  const body = await readJson<{ message?: unknown; qrPayload?: unknown; conversationId?: unknown; history?: unknown }>(c);
+const sentryRoute = async (c: Context<AppEnv>) => {
+  const body = await readJson<{ message?: unknown; qrPayload?: unknown; conversationId?: unknown; history?: unknown; page?: { url?: unknown; title?: unknown } }>(c);
   const message = typeof body?.message === 'string' ? body.message.trim() : '';
   const qrPayload = typeof body?.qrPayload === 'string' && body.qrPayload.trim() ? hideSecrets(body.qrPayload.trim().slice(0, 4096)) : undefined;
   if (!message && !qrPayload) return c.json({ error: 'Type a message, or attach a QR code image.' }, 400);
   if (message.length > 4000) return c.json({ error: 'That message is too long. Keep it under 4,000 characters.' }, 400);
+
+  // Browser Guard: the open page, only when the person chose to share it. Query values never get this far.
+  const pageUrl = typeof body?.page?.url === 'string' ? bareUrl(body.page.url) : null;
+  const page = pageUrl ? { url: pageUrl, title: typeof body?.page?.title === 'string' ? body.page.title.replace(/\s+/g, ' ').trim().slice(0, 200) : '' } : undefined;
 
   const u = c.get('authUser');
   // Each message uses AI, so it needs an account to count against.
@@ -456,6 +460,7 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
       country,
       message: message || 'Check this QR code.',
       qrPayload,
+      page,
       history,
       tools: {
         checkLink: (target) =>
@@ -475,7 +480,7 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
       conversationId = await saveExchange({
         userId: u!.uid,
         conversationId,
-        userText: message || `QR code: ${qrPayload!.slice(0, 200)}`,
+        userText: `${message || `QR code: ${qrPayload!.slice(0, 200)}`}${page ? `\n\n(About the open page: ${page.url})` : ''}`,
         reply: turn.reply,
         toolResults: turn.toolResults,
       }).catch((e) => {
@@ -492,39 +497,13 @@ app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenan
     console.error('[sentry] turn failed:', err);
     return c.json({ error: 'Sentry could not answer just now. Please try again.' }, 500);
   }
-});
-
-// ChekueIT Browser Guard: a full link check requested from the extension
-// (popup or context menu). Never called automatically on navigation: automatic
-// protection runs inside the extension against /api/extension/blocklist.
-// A linked browser is metered as its account; otherwise the guest quota applies.
-app.post('/extension/check', analysisLimit, bodyLimit, extensionAuth as unknown as MiddlewareHandler<AppEnv>, maintenanceGate, async (c) => {
-  let reservation: Reservation | null = null;
-  try {
-    const body = await readJson<{ url?: unknown }>(c);
-    const url = typeof body?.url === 'string' ? body.url.trim() : '';
-    if (!url || url.length > 4096) return c.json({ error: 'A link to check is required.' }, 400);
-    if (!/^https?:\/\//i.test(url)) return c.json({ error: 'Only web pages (http or https) can be checked.' }, 400);
-    const metered = await meter(c, 'url');
-    if (metered.blocked) return metered.blocked;
-    reservation = metered.reservation;
-    const settings = await getSettings();
-    const report = signReport(
-      await analyzeUrl({ rawInput: url, minProvidersForSafe: settings.intel_min_providers_for_safe, disabledProviders: settings.providers_disabled })
-    );
-    await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
-    return c.json({ report });
-  } catch (err) {
-    await refundCheck(reservation).catch((e) => console.error('[usage] refund failed:', e));
-    console.error('Extension check failed:', err);
-    return c.json({ error: 'The check failed. Please try again.' }, 500);
-  }
-});
+};
+app.post('/assistant/message', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, sentryRoute);
 
 // Issuer-signed QR codes (CHKV1:<JWS>). Pure signature check against keys of
 // ChekueIT-verified issuers: no AI, no network fetch, so it answers instantly
 // and is not metered. The QR panel uses it before any URL analysis.
-app.post('/analyze/issuer-code', analysisLimit, optionalAuth, maintenanceGate, async (c) => {
+const issuerCodeRoute = async (c: Context<AppEnv>) => {
   const body = await readJson<{ payload?: string }>(c);
   const payload = typeof body?.payload === 'string' ? body.payload.trim().slice(0, 4096) : '';
   if (!isSignedQrPayload(payload)) return c.json({ error: 'This is not a ChekueIT issuer verification code.' }, 400);
@@ -546,9 +525,10 @@ app.post('/analyze/issuer-code', analysisLimit, optionalAuth, maintenanceGate, a
       checkedMs: Date.now() - t0,
     },
   });
-});
+};
+app.post('/analyze/issuer-code', analysisLimit, optionalAuth, maintenanceGate, issuerCodeRoute);
 
-app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, async (c) => {
+const analyzeDocumentRoute = async (c: Context<AppEnv>) => {
   let reservation: Reservation | null = null;
   try {
     const body = await readJson<{
@@ -650,7 +630,16 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
     console.error('Document analysis failed:', err);
     return c.json({ error: 'Failed to analyze uploaded document. Please try again.' }, 500);
   }
-});
+};
+app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanceGate, analyzeDocumentRoute);
+
+// ChekueIT Browser Guard: the same checks, metered as the connected account. The plan is
+// looked up on every request. Automatic website checks are POST /api/extension/scan.
+const guard = [extensionAuth, requireGuard] as unknown as [MiddlewareHandler<AppEnv>, MiddlewareHandler<AppEnv>];
+app.post('/extension/check', analysisLimit, bodyLimit, ...guard, maintenanceGate, analyzeUrlRoute);
+app.post('/extension/document', analysisLimit, bodyLimit, ...guard, maintenanceGate, analyzeDocumentRoute);
+app.post('/extension/issuer-code', analysisLimit, bodyLimit, ...guard, maintenanceGate, issuerCodeRoute);
+app.post('/extension/sentry/message', analysisLimit, bodyLimit, ...guard, maintenanceGate, sentryRoute);
 
 // Agreement Intelligence: signed-in accounts only (reports are saved to the
 // owner's history). Validation runs before metering; a failed fetch or

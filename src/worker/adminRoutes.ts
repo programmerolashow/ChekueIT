@@ -1382,8 +1382,8 @@ admin.post('/plans', can('billing.manage'), async (c) => {
   if (p.priceMonthlyKobo === 0) return c.json({ error: 'Each audience already has its free plan. New plans need a price.', field: 'priceMonthly' }, 400);
   const sql = db();
   const rows = await sql`
-    INSERT INTO api_plans (id, audience, name, description, app_monthly_checks, checks_per_minute, checks_per_hour, live_monthly_quota, test_monthly_quota, rate_per_minute, max_upload_mb, max_keys, max_webhooks, sentry_monthly_messages, history_days, max_members, activity_days, active, price_monthly_kobo, price_yearly_kobo, sort_order)
-    VALUES (${id}, ${audience}, ${p.name}, ${p.description}, ${p.appMonthlyChecks}, ${p.checksPerMinute}, ${p.checksPerHour}, ${p.liveMonthlyQuota}, ${p.testMonthlyQuota}, ${p.ratePerMinute}, ${p.maxUploadMb}, ${p.maxKeys}, ${p.maxWebhooks}, ${p.sentryMonthlyMessages}, ${p.historyDays}, ${p.maxMembers}, ${p.activityDays}, ${p.active}, ${p.priceMonthlyKobo}, ${p.priceYearlyKobo}, ${p.sortOrder})
+    INSERT INTO api_plans (id, audience, name, description, app_monthly_checks, checks_per_minute, checks_per_hour, live_monthly_quota, test_monthly_quota, rate_per_minute, max_upload_mb, max_keys, max_webhooks, sentry_monthly_messages, history_days, max_members, activity_days, active, browser_guard, price_monthly_kobo, price_yearly_kobo, sort_order)
+    VALUES (${id}, ${audience}, ${p.name}, ${p.description}, ${p.appMonthlyChecks}, ${p.checksPerMinute}, ${p.checksPerHour}, ${p.liveMonthlyQuota}, ${p.testMonthlyQuota}, ${p.ratePerMinute}, ${p.maxUploadMb}, ${p.maxKeys}, ${p.maxWebhooks}, ${p.sentryMonthlyMessages}, ${p.historyDays}, ${p.maxMembers}, ${p.activityDays}, ${p.active}, ${p.browserGuard}, ${p.priceMonthlyKobo}, ${p.priceYearlyKobo}, ${p.sortOrder})
     ON CONFLICT (id) DO NOTHING RETURNING *`;
   if (!rows.length) return c.json({ error: 'A plan with this id already exists.', field: 'id' }, 409);
   await adminAudit(c, 'PLAN_CREATE', 'plan', id, { reason, metadata: { after: p } });
@@ -1410,6 +1410,7 @@ admin.put('/plans/:id', can('billing.manage'), async (c) => {
       checks_per_minute = ${p.checksPerMinute}, checks_per_hour = ${p.checksPerHour},
       live_monthly_quota = ${p.liveMonthlyQuota}, test_monthly_quota = ${p.testMonthlyQuota}, rate_per_minute = ${p.ratePerMinute},
       max_upload_mb = ${p.maxUploadMb}, max_keys = ${p.maxKeys}, max_webhooks = ${p.maxWebhooks}, active = ${p.active},
+      browser_guard = ${body.browserGuard === undefined ? before.browser_guard === true : p.browserGuard},
       sentry_monthly_messages = ${p.sentryMonthlyMessages}, history_days = ${p.historyDays}, max_members = ${p.maxMembers}, activity_days = ${p.activityDays},
       price_monthly_kobo = ${p.priceMonthlyKobo}, price_yearly_kobo = ${p.priceYearlyKobo}, sort_order = ${p.sortOrder}, updated_at = now()
     WHERE id = ${id} RETURNING *`;

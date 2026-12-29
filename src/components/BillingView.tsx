@@ -126,8 +126,9 @@ function PlanCard({
   const sentry = count(plan.sentryMonthlyMessages, plan.audience === 'organization' ? 'Sentry messages a month, shared' : 'Sentry messages a month');
   const team = plan.audience === 'organization' ? [plan.maxMembers ? `Up to ${plan.maxMembers} people in the team` : 'Any team size', plan.activityDays ? `Activity log for ${span(plan.activityDays)}` : 'Full activity log'] : [];
   const history = plan.audience === 'organization' ? [] : [plan.historyDays ? `Check history for ${span(plan.historyDays)}` : 'Full check history'];
+  const guard = plan.browserGuard ? ['Browser Guard for Chrome'] : [];
   // Developers buy API capacity first; everyone else buys checks first.
-  const features = plan.audience === 'developer' ? [...api, checks, ...pace, sentry, ...history] : [checks, ...pace, sentry, ...team, ...history, ...api];
+  const features = plan.audience === 'developer' ? [...api, checks, ...pace, sentry, ...guard, ...history] : [checks, ...pace, sentry, ...guard, ...team, ...history, ...api];
   return (
     <div className={cx('flex flex-col rounded-2xl border p-4 sm:p-5', current ? 'border-brand bg-brand-soft/40' : 'border-line bg-surface')}>
       <div className="flex items-center justify-between gap-2">

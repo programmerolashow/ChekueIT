@@ -143,7 +143,7 @@ export async function deleteAccount(uid: string, email: string): Promise<void> {
     // The saved card goes with the subscription, so nothing can be charged again. Payments and invoices stay.
     sql`DELETE FROM subscriptions WHERE user_id = ${uid}`,
     sql`DELETE FROM usage_events WHERE user_id = ${uid}`,
-    sql`DELETE FROM usage_counters WHERE subject = ${`user:${uid}`}`,
+    sql`DELETE FROM usage_counters WHERE subject = ANY(${['user', 'sentry', 'guard'].map((k) => `${k}:${uid}`)}::text[])`,
     sql`DELETE FROM email_log WHERE user_id = ${uid}`,
     sql`DELETE FROM audit_logs WHERE actor_id = ${uid} AND org_id IS NULL`,
     sql`UPDATE audit_logs SET actor_email = ${shell} WHERE actor_id = ${uid}`,
