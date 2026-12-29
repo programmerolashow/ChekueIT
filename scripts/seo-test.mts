@@ -12,7 +12,12 @@ const docs = read('src/portal/docs.tsx');
 
 assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]), PUBLIC_PATHS.map((p) => SITE_URL + p), 'sitemap.xml lists PUBLIC_PATHS');
 assert.ok(robots.includes(`Sitemap: ${SITE_URL}/sitemap.xml`), 'robots.txt names the sitemap');
-assert.ok(/Disallow: \/api\//.test(robots) && robots.includes('Allow: /api/public-plans'), 'the API is not crawled, except the prices');
+assert.ok(/^Disallow: \/api\/$/m.test(robots), 'the API is not crawled');
+// ...except what public pages need: without it Google sees an error instead of the page.
+const allowed = [...robots.matchAll(/^Allow: (\S+)$/gm)].map((m) => m[1]!);
+for (const f of ['src/lib/auth.ts', 'src/lib/publicPlans.tsx', 'src/portal/IssuerPages.tsx', 'src/portal/StatusPage.tsx', 'src/portal/SupportPage.tsx'])
+  for (const [, api] of read(f).matchAll(/fetch\(\s*['"`](\/api\/[\w-]+)(?!\/feedback|[\w/-]*feedback)/g)) assert.ok(allowed.includes(api!), `robots.txt lets search engines load ${api} (${f})`);
+assert.ok(html.includes('name="google-site-verification"'), 'Search Console verification stays in place');
 
 assert.ok(!/workers\.dev/.test(html + sitemap + robots), 'no page names the old workers.dev address');
 assert.ok(html.includes(`property="og:image" content="${SITE_URL}/`), 'the share image uses the site address');
@@ -38,5 +43,6 @@ for (const p of PUBLIC_PATHS.slice(1)) {
   if (slug) assert.ok(new RegExp(`^  '?${slug}'?: \\{`, 'm').test(docs), `docs page ${slug}`);
   else assert.ok(p === '/developers' || portal.includes(`'${p}': {`), `portal page ${p}`);
 }
-assert.ok(read('src/main.tsx').includes('if (isShareLink) hideFromSearch();'), 'shared reports stay out of search engines');
+assert.match(read('src/main.tsx'), /hideFromSearch\(\);\s+root\.render\(<LanguageRoot page=\{\(\) => <Suspense fallback=\{null\}><App /, 'the signed-in app and shared reports stay out of search engines');
+assert.match(read('src/worker/index.ts'), /'X-Robots-Tag', 'noindex'/, 'API replies are not search results');
 console.log('seo: all passed');

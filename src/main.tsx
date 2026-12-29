@@ -59,8 +59,7 @@ if (isPortalPath(window.location.pathname)) {
     // is a shared report link (?share=), which the app shows without an account.
     // Signed-in users get the app exactly as before.
     const isShareLink = new URLSearchParams(window.location.search).has('share');
-    if (isShareLink) hideFromSearch();
-    else {
+    if (!isShareLink) {
       const session = await getCurrentSession().catch(() => null);
       if (!session) {
         if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -68,6 +67,8 @@ if (isPortalPath(window.location.pathname)) {
         return;
       }
     }
+    // Accounts and shared reports hold personal details.
+    hideFromSearch();
     root.render(<LanguageRoot page={() => <Suspense fallback={null}><App /></Suspense>} />);
   })
   .catch((err: unknown) => {

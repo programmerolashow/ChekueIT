@@ -98,6 +98,7 @@ app.use(
 app.use('*', async (c, next) => {
   await next();
   c.header('Cache-Control', 'no-store');
+  c.header('X-Robots-Tag', 'noindex'); // data for pages, never a search result itself
 });
 app.use('*', async (c, next) => {
   if (configError && c.req.path !== '/api/health') {
