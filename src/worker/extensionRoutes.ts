@@ -9,7 +9,8 @@
  * the browser where the person approved can collect the token.
  *
  * Extension token (chkx_…): works under /api/extension only. Everything except /me and /session
- * also needs a plan that includes Browser Guard, looked up on every request (requireGuard).
+ * also needs a plan that includes Browser Guard, or any administrator role, looked up on
+ * every request (requireGuard).
  *   GET    /api/extension/me              account, plan access and what is left this month
  *   DELETE /api/extension/session         disconnects this browser
  *   GET    /api/extension/blocklist       hashes of moderator-confirmed scams plus the brand list

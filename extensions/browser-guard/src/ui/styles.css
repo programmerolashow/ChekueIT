@@ -1,0 +1,6 @@
+@import "../../../../src/index.css";
+@source "../../../../src/components";
+@source "../";
+
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); }

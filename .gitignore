@@ -12,3 +12,7 @@ coverage/
 
 # Local planning notes, never pushed
 /NEXT_UP.md
+
+# Built extension packages
+extensions/browser-guard/dist-*/
+extensions/browser-guard/*.zip

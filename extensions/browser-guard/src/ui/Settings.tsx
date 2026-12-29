@@ -1,0 +1,57 @@
+import { useState } from 'react';
+import { publicHost } from '../../../../src/shared/browserGuard.ts';
+import { Button, Card, cx, Notice } from '../../../../src/components/ui/primitives';
+import { SERVER } from '../config.ts';
+import { patchSettings, type Settings as S } from '../state.ts';
+import { ask, type GuardState } from './common.tsx';
+import { useCurrentTab } from './site.tsx';
+
+function Switch({ on, label, text, onChange }: { on: boolean; label: string; text: string; onChange: (v: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)} className="flex w-full items-start justify-between gap-4 py-3 text-start">
+      <span className="min-w-0"><span className="block text-sm font-medium text-ink">{label}</span><span className="block text-[13px] leading-5 text-ink-muted">{text}</span></span>
+      <span className={cx('mt-0.5 flex h-6 w-10 shrink-0 items-center rounded-full p-0.5 transition-colors', on ? 'bg-brand' : 'bg-line-strong')} aria-hidden="true"><span className={cx('size-5 rounded-full bg-surface transition-transform', on && 'translate-x-4')} /></span>
+    </button>
+  );
+}
+
+export function SettingsTab({ guard }: { guard: GuardState }) {
+  const s = guard.settings;
+  const { tab, state } = useCurrentTab();
+  const [note, setNote] = useState<string | null>(null);
+  const set = (patch: Partial<S>) => void patchSettings(patch);
+  const host = state ? publicHost(state.url) : null;
+  const paused = !!host && s.pausedSites.includes(host);
+  const notify = async (on: boolean) => {
+    setNote(null);
+    if (on && !(await chrome.permissions.request({ permissions: ['notifications'] }))) return setNote('Chrome needs your permission to show notifications.');
+    if (!on) await chrome.permissions.remove({ permissions: ['notifications'] }).catch(() => false);
+    set({ notifications: on });
+  };
+  const pause = async (site: string, on: boolean) => {
+    await patchSettings({ pausedSites: on ? [...new Set([...s.pausedSites, site])] : s.pausedSites.filter((x) => x !== site) });
+    if (tab && state && site === host) await ask({ type: 'look', tabId: tab.id, url: state.url });
+  };
+  return (
+    <div className="space-y-4">
+      <Card padded={false} className="px-4 py-1">
+        <div className="divide-y divide-line">
+          <Switch on={s.siteChecks} label="Automatic website checks" text="Sends the name of each website you visit, such as example.com, to ChekueIT for a quick check. Never in incognito windows." onChange={(v) => set({ siteChecks: v })} />
+          <Switch on={s.phishingWarnings} label="Phishing warnings" text="Shows a full-page warning before confirmed scams and dangerous websites." onChange={(v) => set({ phishingWarnings: v })} />
+          <Switch on={s.redirectWarnings} label="Redirect warnings" text="Tells you when a link sends you to a different website that has warning signs." onChange={(v) => set({ redirectWarnings: v })} />
+          <Switch on={s.notifications} label="Notifications" text="A Chrome notification when a website has warning signs." onChange={(v) => void notify(v)} />
+          <Switch on={s.contextMenu} label="Right-click menu" text="Adds ChekueIT to the menu for links, selected text, pictures and pages." onChange={(v) => set({ contextMenu: v })} />
+        </div>
+        {note && <Notice tone="elevated" className="mb-3">{note}</Notice>}
+      </Card>
+      <Card padded={false} className="space-y-3 p-4">
+        <h2 className="text-[15px] font-semibold text-ink">Websites</h2>
+        {host && <Switch on={!paused} label={`Protect me on ${host}`} text="Turn this off if you trust the website and Browser Guard gets in the way." onChange={(v) => void pause(host, !v)} />}
+        {s.pausedSites.length > 0 ? (
+          <ul className="divide-y divide-line">{s.pausedSites.map((p) => <li key={p} className="flex items-center justify-between gap-2 py-2 text-sm text-ink"><span className="min-w-0 break-all">{p}</span><Button size="sm" onClick={() => void pause(p, false)}>Protect again</Button></li>)}</ul>
+        ) : <p className="text-[13px] text-ink-muted">Browser Guard is on for every website.</p>}
+      </Card>
+      <p className="px-1 text-xs leading-5 text-ink-faint">Browser Guard does not read pages, passwords, card details or messages. <a className="underline underline-offset-2" href={`${SERVER}/privacy`} target="_blank" rel="noreferrer">Privacy policy</a></p>
+    </div>
+  );
+}

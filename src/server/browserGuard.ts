@@ -4,8 +4,9 @@
  * Access follows the plan in force (effective_plan_id: paid, past due inside
  * the grace period, or given by an administrator), or the paid plan of the
  * organisation the person works in. api_plans.browser_guard says which plans
- * include it; the database refuses it on a free plan. Administrators get no
- * exception: without such a plan they are refused like everyone else.
+ * include it; the database refuses it on a free plan. Every administrator has it
+ * too, whatever their role or plan (owner's decision, 2026-12-29). The role is
+ * read from admin_roles each time, so it ends when the role does.
  */
 import crypto from 'node:crypto';
 import { parse } from 'tldts';
@@ -23,11 +24,12 @@ const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 
 export async function guardAccess(uid: string): Promise<GuardAccess> {
   const sql = db();
-  const [[own], team, [sub]] = await Promise.all([
+  const [[own], team, [sub], [admin]] = await Promise.all([
     sql`SELECT name, browser_guard, is_default FROM api_plans WHERE id = effective_plan_id(${uid})`,
     teamPlanFor(uid),
     sql`SELECT s.status, s.current_period_end, s.cancel_at_period_end, p.name, p.id = effective_plan_id(${uid}) AS in_force
         FROM subscriptions s JOIN api_plans p ON p.id = s.plan_id WHERE s.user_id = ${uid}`,
+    sql`SELECT 1 FROM admin_roles WHERE user_id = ${uid}`,
   ]);
   const planName = String(own?.name ?? 'Free');
   if (own?.browser_guard === true) {
@@ -38,6 +40,7 @@ export async function guardAccess(uid: string): Promise<GuardAccess> {
     const [p] = await sql`SELECT browser_guard FROM api_plans WHERE id = ${team.planId}`;
     if (p?.browser_guard === true) return { allowed: true, reason: 'active', planName: team.planName, teamName: team.orgName, periodEndIso: null, endsThen: false };
   }
+  if (admin) return { allowed: true, reason: 'active', planName: 'Administrator access', teamName: null, periodEndIso: null, endsThen: false };
   let reason: GuardReason = 'no_subscription';
   if (own && own.is_default !== true) reason = 'plan_not_included';
   else if (sub?.status === 'suspended') reason = 'suspended';
@@ -110,7 +113,10 @@ export function judgeSite(e: SiteEvidence): Omit<SiteScan, 'checkedAtIso'> {
   const hintCounts = hints.length > 0 && (e.hosted === true || (age !== null && age < SETTLED_DAYS));
 
   if (e.confirmed) reasons.push('ChekueIT moderators confirmed this website as a scam.');
-  for (const r of listed) reasons.push(`${r.provider}: ${r.details}`);
+  for (const r of listed) {
+    const about = /SOCIAL_ENGINEERING/.test(r.details) ? ' for phishing or deception' : /MALWARE/.test(r.details) ? ' for harmful software' : /UNWANTED/.test(r.details) ? ' for unwanted software' : '';
+    reasons.push(`${r.provider} lists this website as dangerous${about}.`);
+  }
   if (lookalike) reasons.push(lookalike.evidence);
   if (hintCounts || (lookalike && hints.length)) for (const r of hints) reasons.push(`${r.provider}: ${r.details}`);
   if (young) reasons.push(`This web address was registered ${age} day${age === 1 ? '' : 's'} ago. Many new sites are honest, but scam sites are usually new.`);

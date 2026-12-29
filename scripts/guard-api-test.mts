@@ -6,28 +6,10 @@
  *   npm run test:guard -- access       only one half: access | checks (they can run side by side)
  */
 import assert from 'node:assert/strict';
+import { asked, feeds } from './lib/guard-feeds.mts';
 import { call, fetchRaw, finish, run, sql, t as test, user, type User } from './lib/worker-harness.mts';
 
-// Outside services: fixed answers, chosen by website name.
-const real = globalThis.fetch;
-const asked: string[] = [];
-let feedsDown = false;
-globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const url = String(input instanceof Request ? input.url : input);
-  const host = new URL(url).hostname;
-  if (host === '127.0.0.1' || host.endsWith('.neon.tech')) return real(input, init);
-  asked.push(host);
-  const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
-  if (feedsDown) return json({}, 503);
-  const body = String(init?.body ?? '');
-  if (host === 'urlhaus-api.abuse.ch') return json({ query_status: 'no_results' });
-  if (host === 'openphish.com') return new Response('https://listed-elsewhere.example.com/x\n');
-  if (host === 'safebrowsing.googleapis.com') return json(body.includes(`evil-${run}`) ? { matches: [{ threatType: 'SOCIAL_ENGINEERING' }] } : {});
-  if (host === 'www.virustotal.com') return json({}, 404);
-  if (host === 'rdap.org') return json({ events: [{ eventAction: 'registration', eventDate: new Date(Date.now() - (url.includes('young') ? 5 : 3000) * 864e5).toISOString() }] });
-  return json({}, 503); // the AI included: Sentry then gives its standard answer
-}) as typeof fetch;
-
+const { ADMIN_ROLES } = await import('../src/server/rbac.ts');
 const { judgeSite, scanSite } = await import('../src/server/browserGuard.ts');
 const { publicHost, bareUrl } = await import('../src/shared/browserGuard.ts');
 
@@ -140,9 +122,20 @@ await t('8. nothing the browser says about its plan is believed', async () => {
   const check = await call({ id: other.id, token: ext.token.slice(0, -1) + (ext.token.endsWith('0') ? '1' : '0') }, 'POST', `${X}/check`, { url: 'https://example.com', access: { allowed: true } });
   assert.equal(check.status, 401);
 });
-await t('administrators get no exception', async () => {
+await t('every administrator role has it without a plan, until the role ends', async () => {
+  assert.equal((await approve(admin, (await start()).userCode)).status, 403, 'not an administrator yet');
   await sql`INSERT INTO admin_roles (user_id, role) VALUES (${admin.id}, 'SUPER_ADMIN')`;
-  assert.equal((await approve(admin, (await start()).userCode)).status, 403);
+  const b = await connect(admin);
+  for (const role of ADMIN_ROLES) {
+    await sql`UPDATE admin_roles SET role = ${role} WHERE user_id = ${admin.id}`;
+    const me = (await call(b, 'GET', `${X}/me`)).json;
+    assert.deepEqual([me.access.allowed, me.access.planName, me.usage.checks.limit, me.usage.sentry.limit], [true, 'Administrator access', null, null], role);
+    const codes = await statuses(b);
+    assert.ok(codes.every((s) => s !== 401 && s !== 403), `${role}: ${codes}`);
+  }
+  assert.equal((await fetchRaw(b, 'GET', '/api/admin/overview')).status, 401, 'the extension key opens no administration');
+  await sql`DELETE FROM admin_roles WHERE user_id = ${admin.id}`;
+  assert.deepEqual(await statuses(b), all(403));
 });
 await t("a team member uses the organisation's plan, and loses it with the organisation", async () => {
   const org = `org_guard${run}`;
@@ -188,9 +181,9 @@ await t('VirusTotal is asked only about odd sites, and a repeated site asks nobo
   assert.ok(asked.includes('www.virustotal.com') || !process.env.VIRUSTOTAL_API_KEY);
 });
 await t('15. when the sources do not answer, the site is "unknown", never clean', async () => {
-  feedsDown = true;
+  feeds.down = true;
   const s = await scan(`silent-${run}.com`);
-  feedsDown = false;
+  feeds.down = false;
   assert.deepEqual([s.level, s.score], ['unknown', null]);
 });
 await t('a scan takes a site name only, and private names are refused', async () => {
