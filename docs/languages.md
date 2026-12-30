@@ -72,7 +72,7 @@ languages show those in English for now. See "Not translated" for what stays in 
 
 ## Not translated
 
-- Administration pages, API reference, code samples and legal pages. The Developers dashboard, except in Arabic.
+- Administration pages, API reference, code samples, the terms and the privacy policy. The refund policy is translated. The Developers dashboard, except in Arabic.
 - Text written by AI into a saved report (summary of a document or an agreement). It stays in the language it was made in.
 - PDF downloads.
 
