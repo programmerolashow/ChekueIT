@@ -1,10 +1,10 @@
 /**
- * Terms of service, refund policy and privacy policy. DRAFTS: they describe what the product
- * does today and must be reviewed by a lawyer (including against the Nigeria
- * Data Protection Act 2023) before the draft notice is removed.
+ * Terms of service, refund policy and privacy policy. They describe what the product
+ * does today. The owner removed the draft notice on 2026-12-30; a lawyer has still
+ * to review them (including against the Nigeria Data Protection Act 2023).
  */
 import type { ReactNode } from 'react';
-import { C, Callout, H1, H2, P, UL } from './docs';
+import { C, H1, H2, P, UL } from './docs';
 import { Link } from './Link';
 
 const UPDATED = '30 December 2026';
@@ -13,7 +13,7 @@ function Legal({ title, lead, children }: { title: string; lead: string; childre
   return (
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
       <H1 lead={lead}>{title}</H1>
-      <Callout tone="warn">Draft, last updated {UPDATED}. This text is awaiting legal review and may change.</Callout>
+      <p className="text-[13px] text-ink-muted">Last updated {UPDATED}</p>
       {children}
       <H2>Contact</H2>
       <P>

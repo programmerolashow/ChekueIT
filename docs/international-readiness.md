@@ -99,7 +99,7 @@ Paystack's developer pages could not be read.
 
 ## Privacy
 
-Not legal advice. The terms and privacy pages are still marked as drafts awaiting a lawyer.
+Not legal advice. The terms, refund and privacy pages still need a lawyer's review.
 
 | Topic | Today | Gap |
 |---|---|---|
