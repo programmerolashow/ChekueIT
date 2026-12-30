@@ -56,7 +56,7 @@ export function TermsPage() {
       </P>
       <H2>Plans and payment</H2>
       <UL>
-        <li>Prices are set in Nigerian naira and shown in your currency where we can. The checkout page shows the currency and the full amount you pay, VAT included, before you pay. A plan keeps the currency and price it was bought at when it renews, unless we tell you beforehand. Payments are handled by Paystack or Flutterwave, whichever you choose. Outside Nigeria a payment may be handled by Paddle, which then sells you the plan on our behalf, adds the sales tax of your country before you pay, and sends you the tax invoice.</li>
+        <li>Prices are set in Nigerian naira and shown in your currency where we can. The checkout page shows the currency and the full amount you pay, VAT included, before you pay. A plan keeps the currency and price it was bought at when it renews, unless we tell you beforehand. Payments are handled by Paystack, Flutterwave or Paddle, whichever you choose. If you choose Paddle, it sells you the plan on our behalf, adds the sales tax of your country before you pay, and sends you the tax invoice.</li>
         <li>Paid plans renew until you cancel. After you cancel, you keep the plan until the end of the period you paid for.</li>
         <li>Our <Link href="/refund-policy" className="text-brand underline">refund policy</Link> says when you can get your money back.</li>
         <li>If a renewal payment fails, the account moves to the free plan after a short grace period. Your data is not deleted because of this.</li>
@@ -72,39 +72,63 @@ export function TermsPage() {
 export function RefundPage() {
   return (
     <Legal title="Refund policy" lead="When you can get your money back for a ChekueIT plan, and how to ask.">
-      <H2>Your first payment</H2>
-      <P>
-        If a paid plan is not right for you, ask within 14 days of your first payment and we will refund it in full. You do not have to give a reason. This applies
-        once per account, to monthly and yearly plans.
-      </P>
-      <H2>Renewals</H2>
-      <P>
-        Renewal payments are not refunded, including when you have not used the plan. To avoid the next payment, cancel before the renewal date. You keep the plan
-        until the end of the period you paid for.
-      </P>
-      <H2>When we always put it right</H2>
+      <H2>Cancelling your subscription</H2>
       <UL>
-        <li>You were charged twice for the same period.</li>
-        <li>You were charged the wrong amount, or after your plan had ended. We refund what you should not have paid.</li>
-        <li>The law where you live gives you a refund. Nothing on this page limits those rights.</li>
+        <li>You can cancel at any time: sign in, open Subscription & billing and choose “Cancel plan”. There is no cancellation fee.</li>
+        <li>You keep your plan until the end of the period you paid for. Then your account moves to the free plan and you are not charged again.</li>
+        <li>Until that date you can change your mind and choose “Keep my plan”.</li>
+        <li>Cancelling stops future payments. It does not refund a payment you already made: for that, see below and send us a request.</li>
+        <li>If you plan to delete your account, ask for the refund first. Deleting an account ends its plan without a refund.</li>
       </UL>
-      <H2>How to ask</H2>
+      <H2>When you can get a refund</H2>
+      <UL>
+        <li><strong>First payment:</strong> if a paid plan is not right for you, ask within 14 days of your first payment and we will refund it in full. You do not have to give a reason. This applies once per account, to monthly and yearly plans.</li>
+        <li><strong>Renewals:</strong> renewal payments are not refunded, including when you have not used the plan. To avoid the next payment, cancel before the renewal date.</li>
+        <li><strong>Our mistakes and payment problems:</strong> the 14 days and the rule about renewals do not apply to the cases below. We put those right whenever they happened.</li>
+        <li><strong>Your legal rights:</strong> if the law where you live gives you a refund, you get it. Nothing on this page limits those rights.</li>
+      </UL>
+      <H2>Duplicate payments</H2>
+      <P>If you were charged more than once for the same plan and period, we refund every extra payment in full. Your plan carries on.</P>
+      <H2>Charged, but the payment failed</H2>
       <P>
-        Send us a message with the <Link href="/developers/support" className="text-brand underline">support form</Link>. Give the email address of your account, the date
-        of the payment and its reference, if you have it. Never send your card number or password.
+        Sometimes a bank takes the money although the payment shows as failed, or the plan does not start. Your bank often returns this money by itself. If your plan has
+        not started after 24 hours and the money has not come back, contact us. We check the payment with the company that handled it. If it received the money, you choose: we start your
+        plan or refund you in full. If it never received the money, only your bank can return it, and we give you the payment details to show them.
       </P>
-      <P>If you plan to delete your account, ask for the refund first. Deleting an account ends its plan without a refund.</P>
+      <H2>Incorrect billing</H2>
+      <P>
+        If you were charged the wrong amount, for the wrong plan, or after your plan had ended, we refund what you should not have paid. If the whole payment was a mistake,
+        we refund all of it.
+      </P>
+      <H2>Service interruptions</H2>
+      <UL>
+        <li>If a fault on our side stops you from using the paid features of your plan for more than 24 hours in a row, you can ask for a refund for the days you lost. It is worked out from the price of your plan.</li>
+        <li>If we cannot restore those features within 7 days, you can end your plan and get back the unused part of the period you paid for.</li>
+        <li>Ask within 30 days of the interruption. This does not cover maintenance we announced in advance, or problems with your own device, internet connection or bank.</li>
+      </UL>
+      <H2>How long a refund takes</H2>
+      <UL>
+        <li><strong>Our answer:</strong> we reply within 3 working days. If we need more details from you, we ask for them then.</li>
+        <li><strong>Sending the refund:</strong> once we approve it, we send it to the payment company within 5 working days.</li>
+        <li><strong>Reaching you:</strong> the money goes back the way you paid, where possible. Banks and card companies usually need up to 10 more working days to show it.</li>
+        <li><strong>Your plan:</strong> when we refund the whole payment for your current period, the paid plan ends and your account moves to the free plan. Your data is not deleted because of this.</li>
+      </UL>
       <H2>If you paid through Paddle</H2>
       <P>
-        Some payments from outside Nigeria are taken by Paddle, which is then the seller. Your receipt shows if this is the case. You can ask us, or ask Paddle at{' '}
+        When you choose Paddle at checkout, Paddle is the seller. Your receipt shows if this is the case. You can ask us, or ask Paddle at{' '}
         <a href="https://paddle.net" className="text-brand underline">paddle.net</a>. When this policy gives you a refund, we ask Paddle to make it. Paddle reviews each
-        request and decides under its own <a href="https://www.paddle.com/legal/refund-policy" className="text-brand underline">refund policy</a>.
+        request and decides under its own <a href="https://www.paddle.com/legal/refund-policy" className="text-brand underline">refund policy</a>, so it can take longer.
       </P>
-      <H2>After a refund</H2>
+      <H2>How to contact support</H2>
+      <P>
+        Send us a message with the <Link href="/developers/support" className="text-brand underline">support form</Link>. You do not need to sign in. Please include:
+      </P>
       <UL>
-        <li>The money goes back the way you paid, where possible. Your bank or card company may take several days to show it.</li>
-        <li>When we refund the payment for your current period, the paid plan ends and your account moves to the free plan. Your data is not deleted because of this.</li>
+        <li>the email address of your account;</li>
+        <li>the date and amount of the payment, and its reference if you have it;</li>
+        <li>what happened, and whether you want a refund or your plan started.</li>
       </UL>
+      <P>Never send your card number, PIN or password. We do not need them for a refund.</P>
     </Legal>
   );
 }
