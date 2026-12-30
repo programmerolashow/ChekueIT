@@ -1720,6 +1720,7 @@ function Footer() {
         ['System status', '/status'],
         ['Support', '/developers/support'],
         ['Terms', '/terms'],
+        ['Refunds', '/refund-policy'],
         ['Privacy', '/privacy'],
       ],
     },

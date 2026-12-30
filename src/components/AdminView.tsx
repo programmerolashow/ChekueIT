@@ -1682,7 +1682,7 @@ function SettingEditor({ s, canEdit, ask, onSaved }: { s: AdminSetting; canEdit:
       </div>
     );
   } else if (typeof s.default === 'boolean') {
-    control = <Toggle checked={Boolean(value)} disabled={!canEdit} onChange={setValue} label={s.key === 'google_phone_enabled' || s.key === 'document_intelligence_enabled' || s.key === 'flutterwave_enabled' ? (value ? 'On' : 'Off') : value ? 'Open' : 'Closed'} />;
+    control = <Toggle checked={Boolean(value)} disabled={!canEdit} onChange={setValue} label={s.key === 'google_phone_enabled' || s.key === 'document_intelligence_enabled' || s.key === 'flutterwave_enabled' || s.key === 'paddle_enabled' ? (value ? 'On' : 'Off') : value ? 'Open' : 'Closed'} />;
   } else if (typeof s.default === 'number') {
     control = (
       <Input type="number" className="w-28" value={String(value)} disabled={!canEdit} onChange={(e) => setValue(Number(e.target.value))} aria-label={s.label} />
@@ -2464,7 +2464,7 @@ function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: Rea
       ),
     [status, query, offset]
   );
-  const providerName = (p: BillingPayment) => (p.provider === 'flutterwave' ? 'Flutterwave' : 'Paystack');
+  const providerName = (p: BillingPayment) => ({ paystack: 'Paystack', flutterwave: 'Flutterwave', paddle: 'Paddle' })[p.provider];
   const refund = (p: BillingPayment, endSubscription: boolean) =>
     ask({
       title: `Refund ${money(p.totalKobo, p.currency)} to ${p.email}?`,

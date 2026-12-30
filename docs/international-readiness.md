@@ -92,6 +92,8 @@ so totals must be split by currency in the same release.
    currencies confirmed), with **Polar** second (Nigerian payout confirmed).
 3. Flutterwave was added on 28 December 2026 as a second way to pay in naira, by the owner's decision. It does not settle foreign tax: that stays with us.
 
+4. Paddle was built on 30 December 2026 for currencies other than naira ([paddle.md](paddle.md)). It waits for its keys and a sandbox run.
+
 Still to confirm in writing: Paddle's payout to Nigeria, and whether Paystack can charge a saved card in dollars for renewals.
 Paystack's developer pages could not be read.
 

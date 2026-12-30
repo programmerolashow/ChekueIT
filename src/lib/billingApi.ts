@@ -1,7 +1,7 @@
 /**
  * Subscription & Billing client. The browser sends a plan id and an interval;
  * prices, VAT, credit and access are decided by the Worker. Payment happens on
- * Paystack's or Flutterwave's page; we never see card details.
+ * Paystack's, Flutterwave's or Paddle's page; we never see card details.
  */
 import { dateLocale } from '../i18n';
 import { money } from '../shared/currencies';
@@ -46,6 +46,8 @@ export interface BillingSubscription {
   /** What was agreed when it was bought. */
   currency: string;
   priceMinor: number | null;
+  /** Renewals are charged before tax, by a company that adds it. */
+  plusTax: boolean;
   status: 'active' | 'past_due' | 'cancelled' | 'expired' | 'suspended';
   inForce: boolean;
   currentPeriodStartIso: string;
@@ -60,10 +62,12 @@ export interface BillingSubscription {
   endedAtIso: string | null;
 }
 
-export type PayProviderId = 'paystack' | 'flutterwave';
+export type PayProviderId = 'paystack' | 'flutterwave' | 'paddle';
 export interface PayProvider {
   id: PayProviderId;
   name: string;
+  /** It works out the buyer's tax itself, at checkout. */
+  addsTax: boolean;
 }
 
 export interface BillingOverview {
@@ -144,6 +148,8 @@ export interface Invoice {
   reference: string;
   /** Name of the company that took the payment. */
   provider: string;
+  /** That company was the seller: the tax and the tax invoice are its own. */
+  soldByProvider: boolean;
   channel: string | null;
   periodStartIso: string | null;
   periodEndIso: string | null;
@@ -215,11 +221,11 @@ table{width:100%;border-collapse:collapse;margin-top:24px}td,th{padding:10px 0;b
 <div style="text-align:right"><div class="muted">Issued</div>${esc(longDate(i.issuedAtIso))}<div class="muted" style="margin-top:6px">Paid</div>${esc(longDate(i.paidAtIso))}${i.channel ? ` by ${esc(i.channel)}` : ''}</div></div>
 <table><thead><tr><th>Description</th><th class="r">Amount</th></tr></thead><tbody>${rows}
 <tr><td class="r">Subtotal</td><td class="r">${amount(i.subtotalKobo)}</td></tr>
-<tr><td class="r">VAT (${i.vatRate}%)</td><td class="r">${amount(i.vatKobo)}</td></tr>
+<tr><td class="r">${i.soldByProvider ? 'Tax' : `VAT (${i.vatRate}%)`}</td><td class="r">${amount(i.vatKobo)}</td></tr>
 <tr class="tot"><td class="r">Total paid (${esc(i.currency)})</td><td class="r">${amount(i.totalKobo)}</td></tr>
 ${i.refundedKobo > 0 ? `<tr><td class="r">Refunded</td><td class="r">-${amount(i.refundedKobo)}</td></tr>` : ''}
 </tbody></table>
-<p class="muted" style="margin-top:24px">Payment reference: ${esc(i.reference)}. This payment was processed by ${esc(i.provider)}.</p>
+<p class="muted" style="margin-top:24px">Payment reference: ${esc(i.reference)}. ${i.soldByProvider ? `${esc(i.provider)} sold this plan for us. It collected the tax and emailed you the tax invoice.` : `This payment was processed by ${esc(i.provider)}.`}</p>
 <button onclick="window.print()" style="margin-top:16px;padding:10px 20px;border-radius:999px;border:0;background:#0b5d47;color:#fff;font-weight:bold;cursor:pointer">Print or save as PDF</button>
 </body></html>`;
   const w = window.open('', '_blank');

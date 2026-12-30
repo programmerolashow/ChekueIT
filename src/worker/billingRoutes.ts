@@ -2,9 +2,11 @@
  * Subscription & Billing routes.
  *
  *   /api/billing/*            signed-in users: plans, quote, checkout, cancel, history
- *   /api/billing/{provider}/callback   where Paystack or Flutterwave sends people after paying (verified server-side)
+ *   /api/billing/{provider}/callback   where people arrive after paying (verified server-side)
+ *   /api/billing/paddle/pay   the page that opens Paddle's checkout
  *   /api/webhooks/paystack    signed Paystack events (charge.success, refunds)
  *   /api/webhooks/flutterwave Flutterwave events (charge.completed), signed with the secret hash
+ *   /api/webhooks/paddle      Paddle events (payments, renewals, cancellations, refunds), signed
  *
  * The browser sends only a plan id and an interval. Prices, VAT, credit and
  * access are decided here and in server/billing/service.ts.
@@ -13,12 +15,14 @@ import { Hono } from 'hono';
 import { db } from '../server/db.ts';
 import { publicOrigin } from '../server/config.ts';
 import { fromFlutterwaveRef } from '../server/billing/flutterwave.ts';
+import { paddleClient } from '../server/billing/paddle.ts';
+import { paddlePayPage } from './paddlePayPage.ts';
 import { getSettings } from '../server/settings.ts';
 import type { Audience } from '../server/plans.ts';
 import { appUsageFor, sentryUsageFor, teamUsageFor } from '../server/usage.ts';
 import { usedThisPeriod } from '../server/apiPlatform.ts';
 import { hasGlobalDataAccess } from '../server/rbac.ts';
-import { marketFor, providersFor } from '../server/billing/pricing.ts';
+import { marketFor, providersFor, tellAdmins } from '../server/billing/pricing.ts';
 import { billingProvider } from '../server/billing/providers.ts';
 import {
   BillingError,
@@ -31,10 +35,13 @@ import {
   planLimits,
   planRow,
   quote,
+  recordRenewal,
   resume,
   settleByReference,
   startCheckout,
   subscriptionOut,
+  syncProviderSubscription,
+  syncRefunds,
   undoScheduledChange,
   withVat,
   type Interval,
@@ -59,7 +66,38 @@ billing.use('*', optionalAuth);
 // Paystack adds ?reference=. For Flutterwave we put ?tx_ref= in the address ourselves.
 // None of it is proof: we ask the provider before anything changes, then
 // return the person to the Billing page.
-const CALLBACK = /\/(paystack|flutterwave)\/callback$/;
+const CALLBACK = /\/(paystack|flutterwave|paddle)\/callback$|\/paddle\/pay$/;
+const PADDLE_TXN = /^txn_[a-z0-9]{10,40}$/;
+
+// Our own link and Paddle's emails (its "default payment link") both open this.
+billing.get('/paddle/pay', (c) => {
+  const origin = publicOrigin(c.req.url);
+  const txn = c.req.query('_ptxn') ?? '';
+  const client = paddleClient();
+  if (!client || !PADDLE_TXN.test(txn)) return c.redirect(`${origin}/#/billing?payment=unknown`, 302);
+  return c.html(paddlePayPage({ ...client, txn, successUrl: `${origin}/api/billing/paddle/callback?txn=${txn}`, backUrl: `${origin}/#/billing` }));
+});
+
+billing.get('/paddle/callback', async (c) => {
+  const origin = publicOrigin(c.req.url);
+  const txn = c.req.query('txn') ?? '';
+  const [p] = PADDLE_TXN.test(txn) ? await db()`SELECT reference FROM payments WHERE provider = 'paddle' AND provider_ref = ${txn}` : [];
+  if (!p) return c.redirect(`${origin}/#/billing?payment=unknown`, 302);
+  let outcome = 'pending';
+  // Paddle finishes a payment a few seconds after the person is sent back.
+  for (let i = 0; i < 4 && outcome === 'pending'; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1_500));
+    try {
+      outcome = await settleByReference(String(p.reference), undefined, origin);
+    } catch (err) {
+      console.error('[billing] paddle callback failed:', err);
+      break;
+    }
+  }
+  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'failed' || outcome === 'mismatch' ? 'failed' : 'pending';
+  return c.redirect(`${origin}/#/billing?payment=${result}`, 302);
+});
+
 billing.get('/:provider{paystack|flutterwave}/callback', async (c) => {
   const origin = publicOrigin(c.req.url);
   const reference = c.req.query('reference') || c.req.query('trxref') || c.req.query('tx_ref') || '';
@@ -148,7 +186,7 @@ billing.get('/overview', async (c) => {
     })),
     subscription: current,
     /** The next renewal, VAT included. */
-    nextPayment: current?.inForce && current.nextPriceMinor ? { currency: current.currency, totalKobo: withVat(current.nextPriceMinor, settings.vat_percent) } : null,
+    nextPayment: current?.inForce && current.nextPriceMinor ? { currency: current.currency, totalKobo: current.plusTax ? current.nextPriceMinor : withVat(current.nextPriceMinor, settings.vat_percent) } : null,
     usage: {
       checksUsed: usage.used,
       checksLimit: me.adminRole ? null : usage.limit,
@@ -167,7 +205,7 @@ billing.get('/overview', async (c) => {
     paymentsReady: offered.length > 0,
     testMode: offered.some((p) => p.mode() === 'test'),
     /** Ways to pay, the default first. */
-    providers: offered.map((p) => ({ id: p.id, name: p.name })),
+    providers: offered.map((p) => ({ id: p.id, name: p.name, addsTax: Boolean(p.recurring) })),
   });
 });
 
@@ -312,6 +350,8 @@ export function invoiceOut(i: Record<string, unknown>) {
     paymentStatus: String(i.payment_status ?? 'success'),
     reference: String(i.reference ?? ''),
     provider: billingProvider(i.provider).name,
+    /** The company was the seller, so the tax and the tax invoice are its own. */
+    soldByProvider: Boolean(billingProvider(i.provider).recurring),
     channel: (i.channel as string | null) ?? null,
     periodStartIso: iso(i.period_start),
     periodEndIso: iso(i.period_end),
@@ -404,6 +444,57 @@ billingWebhooks.post('/flutterwave', async (c) => {
     // Let Flutterwave retry: forget the claim so the retry is processed.
     await sql`DELETE FROM billing_events WHERE provider = 'flutterwave' AND event_key = ${key}`.catch(() => {});
     console.error('[billing] flutterwave webhook failed:', err);
+    return c.json({ error: 'Processing failed.' }, 500);
+  }
+});
+
+billingWebhooks.post('/paddle', async (c) => {
+  const raw = await c.req.text();
+  if (raw.length > 500_000) return c.json({ error: 'Too large.' }, 413);
+  if (!billingProvider('paddle').verifyWebhook(raw, c.req.header('paddle-signature'))) {
+    return c.json({ error: 'Invalid signature.' }, 401);
+  }
+  let evt: { event_id?: string; event_type?: string; data?: Record<string, unknown> | null };
+  try {
+    evt = JSON.parse(raw);
+  } catch {
+    return c.json({ error: 'Invalid JSON.' }, 400);
+  }
+  const type = String(evt?.event_type ?? 'unknown').slice(0, 60);
+  const d = evt?.data ?? {};
+  const id = String(d.id ?? '').slice(0, 64);
+  const key = String(evt?.event_id ?? `${type}:${id}`).slice(0, 200);
+  const sql = db();
+  const claimed = await sql`
+    INSERT INTO billing_events (provider, event_key, event_type, reference) VALUES ('paddle', ${key}, ${type}, ${id})
+    ON CONFLICT DO NOTHING RETURNING 1`;
+  if (!claimed.length) return c.json({ ok: true, duplicate: true });
+  try {
+    // An event only says where to look: every figure and state is read from Paddle's API.
+    let outcome = 'ignored';
+    if (type === 'transaction.completed' && PADDLE_TXN.test(id)) {
+      if (d.origin === 'subscription_recurring') {
+        const tx = await billingProvider('paddle').verify(id);
+        if (tx) outcome = await recordRenewal(tx);
+      } else {
+        const [p] = await sql`SELECT reference FROM payments WHERE provider = 'paddle' AND provider_ref = ${id}`;
+        if (p) outcome = await settleByReference(String(p.reference), undefined, publicOrigin(c.req.url));
+      }
+    } else if (/^subscription\.(updated|canceled|past_due|paused|resumed)$/.test(type) && id) {
+      outcome = await syncProviderSubscription(id, 'paddle');
+    } else if ((type === 'adjustment.created' || type === 'adjustment.updated') && PADDLE_TXN.test(String(d.transaction_id))) {
+      const txn = String(d.transaction_id);
+      outcome = await syncRefunds(txn, 'paddle');
+      if (outcome !== 'refund_unmatched' && (d.action === 'chargeback' || d.action === 'chargeback_warning')) {
+        await tellAdmins(`chargeback:${id}`, 'A customer disputed a payment', `The bank opened a dispute about ${txn}. Paddle handles it. See the payment in the Paddle dashboard.`);
+      }
+    }
+    await sql`UPDATE billing_events SET outcome = ${outcome} WHERE provider = 'paddle' AND event_key = ${key}`;
+    return c.json({ ok: true });
+  } catch (err) {
+    // Let Paddle retry: forget the claim so the retry is processed.
+    await sql`DELETE FROM billing_events WHERE provider = 'paddle' AND event_key = ${key}`.catch(() => {});
+    console.error('[billing] paddle webhook failed:', err);
     return c.json({ error: 'Processing failed.' }, 500);
   }
 });

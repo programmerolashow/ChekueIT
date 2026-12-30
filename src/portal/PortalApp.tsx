@@ -15,7 +15,7 @@ import { DOC_PAGES, DocPage, DevelopersHome } from './docs';
 import { IssuerPage, IssuerSearchPage } from './IssuerPages';
 import { Link } from './Link';
 import { usePathname } from './router';
-import { PrivacyPage, TermsPage } from './LegalPages';
+import { PrivacyPage, RefundPage, TermsPage } from './LegalPages';
 import { PricingPage } from './PricingPage';
 import { StatusPage } from './StatusPage';
 import { SupportPage } from './SupportPage';
@@ -27,6 +27,7 @@ const PAGES: Record<string, { title: string; description: string; render: () => 
   '/developers/support': { title: 'Support', description: 'Get help with ChekueIT, its API or your account.', render: () => <SupportPage /> },
   '/issuers': { title: 'Check a certificate', description: 'Check whether a certificate, receipt or letter was really issued by an organisation verified on ChekueIT.', render: () => <IssuerSearchPage /> },
   '/terms': { title: 'Terms of service', description: 'The rules for using ChekueIT, its website, browser extension and API.', render: () => <TermsPage /> },
+  '/refund-policy': { title: 'Refund policy', description: 'When you can get your money back for a ChekueIT plan, and how to ask.', render: () => <RefundPage /> },
   '/privacy': { title: 'Privacy policy', description: 'What ChekueIT collects, why, who it is shared with and the choices you have.', render: () => <PrivacyPage /> },
 };
 
@@ -135,6 +136,7 @@ function Footer() {
         <Link href="/status" className="hover:text-ink">Status</Link>
         <Link href="/developers/docs/changelog" className="hover:text-ink">Changelog</Link>
         <Link href="/terms" className="hover:text-ink">Terms</Link>
+        <Link href="/refund-policy" className="hover:text-ink">Refunds</Link>
         <Link href="/privacy" className="hover:text-ink">Privacy</Link>
         <Link href="/issuers" className="hover:text-ink">Check a certificate</Link>
         <a href="/" className="hover:text-ink">Verify something</a>

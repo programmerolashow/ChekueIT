@@ -211,6 +211,8 @@ function QuoteSheet({
   error: string | null;
 }) {
   const paid = quote.kind === 'new' || quote.kind === 'upgrade' ? quote : null;
+  /** The company works out the tax once it knows the address, so there is no final total yet. */
+  const taxLater = providers.find((p) => p.id === payWith)?.addsTax ?? false;
   const amount = (minor: number) => money(minor, paid?.currency ?? 'NGN');
   const title =
     quote.kind === 'cancel'
@@ -232,7 +234,7 @@ function QuoteSheet({
             Not now
           </Button>
           <Button variant="primary" onClick={onConfirm} loading={busy} block className="sm:w-auto" icon={paid ? Lock : undefined}>
-            {paid ? `Pay ${amount(paid.totalKobo)}` : quote.kind === 'cancel' ? 'Cancel my plan' : 'Schedule the change'}
+            {paid ? (taxLater ? 'Continue to payment' : `Pay ${amount(paid.totalKobo)}`) : quote.kind === 'cancel' ? 'Cancel my plan' : 'Schedule the change'}
           </Button>
         </>
       }
@@ -253,12 +255,12 @@ function QuoteSheet({
                 </div>
               )}
               <div className="flex justify-between py-2">
-                <dt className="text-ink-muted">VAT ({paid.vatRate}%)</dt>
-                <dd className="tabular-nums">{amount(paid.vatKobo)}</dd>
+                <dt className="text-ink-muted">{taxLater ? 'Tax where you live' : <>VAT ({paid.vatRate}%)</>}</dt>
+                <dd className="tabular-nums">{taxLater ? 'Shown before you pay' : amount(paid.vatKobo)}</dd>
               </div>
               <div className="flex justify-between py-2 font-semibold">
-                <dt>Total today</dt>
-                <dd className="tabular-nums">{amount(paid.totalKobo)}</dd>
+                <dt>{taxLater ? 'Total before tax' : 'Total today'}</dt>
+                <dd className="tabular-nums">{amount(taxLater ? paid.subtotalKobo : paid.totalKobo)}</dd>
               </div>
             </dl>
             {paid.local && (
@@ -266,12 +268,21 @@ function QuoteSheet({
             )}
             <PayWith providers={providers} value={payWith} onChange={onPayWith} />
             <p className="text-[13px] text-ink-muted leading-5">
-              {paid.kind === 'upgrade' ? 'Your new plan starts as soon as the payment is confirmed. ' : 'Your plan starts as soon as the payment is confirmed. '}
-              If you pay by card, it renews automatically every {interval === 'yearly' ? 'year' : 'month'} at {amount(paid.renewalKobo)}, VAT included, until you cancel. {payWith === 'flutterwave' ? "You pay on Flutterwave's secure page." : "You pay on Paystack's secure page."}
+              {taxLater ? (
+                <>
+                  {paid.kind === 'upgrade' ? 'Your new plan starts as soon as the payment is confirmed. ' : 'Your plan starts as soon as the payment is confirmed. '}
+                  It renews automatically every {interval === 'yearly' ? 'year' : 'month'} at {amount(paid.priceKobo)} plus tax, until you cancel. Paddle sells the plan for us and sends you the tax invoice.
+                </>
+              ) : (
+                <>
+                  {paid.kind === 'upgrade' ? 'Your new plan starts as soon as the payment is confirmed. ' : 'Your plan starts as soon as the payment is confirmed. '}
+                  If you pay by card, it renews automatically every {interval === 'yearly' ? 'year' : 'month'} at {amount(paid.renewalKobo)}, VAT included, until you cancel. {payWith === 'flutterwave' ? "You pay on Flutterwave's secure page." : "You pay on Paystack's secure page."}
+                </>
+              )}
             </p>
             {testMode && (
               <Notice tone="neutral" icon={AlertTriangle}>
-                {payWith === 'flutterwave'
+                {payWith !== 'paystack'
                   ? 'Payments are in test mode. No real money is charged.'
                   : "Test mode: no real money moves. Use Paystack's test card 4084 0840 8408 4081, any future expiry date, CVV 408."}
               </Notice>
@@ -279,7 +290,11 @@ function QuoteSheet({
           </>
         ) : quote.kind === 'downgrade' ? (
           <p className="text-ink-muted leading-6">
-            You keep your current plan until {longDate(quote.effectiveIso)}. From then on you move to {plan?.name} ({interval}) at {money(quote.priceKobo, quote.currency)} + VAT. Nothing is charged today.
+            {taxLater ? (
+              <>You keep your current plan until {longDate(quote.effectiveIso)}. From then on you move to {plan?.name} ({interval}) at {money(quote.priceKobo, quote.currency)} + tax. Nothing is charged today.</>
+            ) : (
+              <>You keep your current plan until {longDate(quote.effectiveIso)}. From then on you move to {plan?.name} ({interval}) at {money(quote.priceKobo, quote.currency)} + VAT. Nothing is charged today.</>
+            )}
           </p>
         ) : quote.kind === 'cancel' ? (
           <p className="text-ink-muted leading-6">
@@ -485,7 +500,7 @@ export function BillingView({ uid }: { uid: string | null }) {
                 {active ? (
                   <div className="text-sm text-ink-muted mt-1 space-y-1">
                     <p>
-                      {money(active.priceMinor ?? 0, active.currency)} + VAT, billed {active.interval}.
+                      {active.plusTax ? <>{money(active.priceMinor ?? 0, active.currency)} + tax, billed {active.interval}.</> : <>{money(active.priceMinor ?? 0, active.currency)} + VAT, billed {active.interval}.</>}
                     </p>
                     {active.status === 'past_due' ? (
                       <p className="text-risk-elevated-ink">
@@ -496,8 +511,8 @@ export function BillingView({ uid }: { uid: string | null }) {
                     ) : (
                       <p>
                         {active.card ? 'Renews' : 'Due for renewal'} on {longDate(active.currentPeriodEndIso)}
-                        {active.card ? ` with ${active.card.brand ?? 'card'} •••• ${active.card.last4}` : '. You paid without a saved card, so we will email you to pay when it is due'}.
-                        {data.nextPayment && ` Next payment: ${money(data.nextPayment.totalKobo, data.nextPayment.currency)}, VAT included.`}
+                        {active.card ? (active.card.last4 ? ` with ${active.card.brand ?? 'card'} •••• ${active.card.last4}` : ` with ${active.card.brand ?? 'card'}`) : '. You paid without a saved card, so we will email you to pay when it is due'}.
+                        {data.nextPayment && (active.plusTax ? ` Next payment: ${money(data.nextPayment.totalKobo, data.nextPayment.currency)} plus tax.` : ` Next payment: ${money(data.nextPayment.totalKobo, data.nextPayment.currency)}, VAT included.`)}
                       </p>
                     )}
                     {active.pendingPlanName && (
@@ -646,8 +661,17 @@ export function BillingView({ uid }: { uid: string | null }) {
                           {p.purpose === 'upgrade' && <span className="text-xs text-ink-faint">Upgrade</span>}
                         </div>
                         <div className="text-xs text-ink-muted mt-0.5">
-                          {longDate(p.paidAtIso ?? p.createdAtIso)} · {money(p.totalKobo, p.currency)} incl. VAT
-                          {p.failureReason && p.status === 'failed' ? ` · ${p.failureReason}` : ''}
+                          {p.provider === 'paddle' ? (
+                            <>
+                              {longDate(p.paidAtIso ?? p.createdAtIso)} · {money(p.totalKobo, p.currency)} incl. tax
+                              {p.failureReason && p.status === 'failed' ? ` · ${p.failureReason}` : ''}
+                            </>
+                          ) : (
+                            <>
+                              {longDate(p.paidAtIso ?? p.createdAtIso)} · {money(p.totalKobo, p.currency)} incl. VAT
+                              {p.failureReason && p.status === 'failed' ? ` · ${p.failureReason}` : ''}
+                            </>
+                          )}
                         </div>
                       </div>
                       {p.invoiceId && (

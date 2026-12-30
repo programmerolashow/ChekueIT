@@ -1,5 +1,5 @@
 /**
- * Terms of service and privacy policy. DRAFTS: they describe what the product
+ * Terms of service, refund policy and privacy policy. DRAFTS: they describe what the product
  * does today and must be reviewed by a lawyer (including against the Nigeria
  * Data Protection Act 2023) before the draft notice is removed.
  */
@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { C, Callout, H1, H2, P, UL } from './docs';
 import { Link } from './Link';
 
-const UPDATED = '28 December 2026';
+const UPDATED = '30 December 2026';
 
 function Legal({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
   return (
@@ -56,14 +56,55 @@ export function TermsPage() {
       </P>
       <H2>Plans and payment</H2>
       <UL>
-        <li>Prices are set in Nigerian naira and shown in your currency where we can. The checkout page shows the currency and the full amount you pay, VAT included, before you pay. A plan keeps the currency and price it was bought at when it renews, unless we tell you beforehand. Payments are handled by Paystack or Flutterwave, whichever you choose.</li>
+        <li>Prices are set in Nigerian naira and shown in your currency where we can. The checkout page shows the currency and the full amount you pay, VAT included, before you pay. A plan keeps the currency and price it was bought at when it renews, unless we tell you beforehand. Payments are handled by Paystack or Flutterwave, whichever you choose. Outside Nigeria a payment may be handled by Paddle, which then sells you the plan on our behalf, adds the sales tax of your country before you pay, and sends you the tax invoice.</li>
         <li>Paid plans renew until you cancel. After you cancel, you keep the plan until the end of the period you paid for.</li>
+        <li>Our <Link href="/refund-policy" className="text-brand underline">refund policy</Link> says when you can get your money back.</li>
         <li>If a renewal payment fails, the account moves to the free plan after a short grace period. Your data is not deleted because of this.</li>
       </UL>
       <H2>Suspension and changes</H2>
       <P>
         We may suspend an account that breaks these terms or puts others at risk. We may change the service or these terms, and will update the date above when we do.
       </P>
+    </Legal>
+  );
+}
+
+export function RefundPage() {
+  return (
+    <Legal title="Refund policy" lead="When you can get your money back for a ChekueIT plan, and how to ask.">
+      <H2>Your first payment</H2>
+      <P>
+        If a paid plan is not right for you, ask within 14 days of your first payment and we will refund it in full. You do not have to give a reason. This applies
+        once per account, to monthly and yearly plans.
+      </P>
+      <H2>Renewals</H2>
+      <P>
+        Renewal payments are not refunded, including when you have not used the plan. To avoid the next payment, cancel before the renewal date. You keep the plan
+        until the end of the period you paid for.
+      </P>
+      <H2>When we always put it right</H2>
+      <UL>
+        <li>You were charged twice for the same period.</li>
+        <li>You were charged the wrong amount, or after your plan had ended. We refund what you should not have paid.</li>
+        <li>The law where you live gives you a refund. Nothing on this page limits those rights.</li>
+      </UL>
+      <H2>How to ask</H2>
+      <P>
+        Send us a message with the <Link href="/developers/support" className="text-brand underline">support form</Link>. Give the email address of your account, the date
+        of the payment and its reference, if you have it. Never send your card number or password.
+      </P>
+      <P>If you plan to delete your account, ask for the refund first. Deleting an account ends its plan without a refund.</P>
+      <H2>If you paid through Paddle</H2>
+      <P>
+        Some payments from outside Nigeria are taken by Paddle, which is then the seller. Your receipt shows if this is the case. You can ask us, or ask Paddle at{' '}
+        <a href="https://paddle.net" className="text-brand underline">paddle.net</a>. When this policy gives you a refund, we ask Paddle to make it. Paddle reviews each
+        request and decides under its own <a href="https://www.paddle.com/legal/refund-policy" className="text-brand underline">refund policy</a>.
+      </P>
+      <H2>After a refund</H2>
+      <UL>
+        <li>The money goes back the way you paid, where possible. Your bank or card company may take several days to show it.</li>
+        <li>When we refund the payment for your current period, the paid plan ends and your account moves to the free plan. Your data is not deleted because of this.</li>
+      </UL>
     </Legal>
   );
 }
@@ -79,7 +120,7 @@ export function PrivacyPage() {
         <li><strong>Document records:</strong> issuers register a reference number, recipient name, issue date, document type and file fingerprint. If an issuer allows public checks, anyone with a reference number can see its document type, issue date and whether it was revoked, and can ask if a name matches. We do not show the name.</li>
         <li><strong>Community reports:</strong> the details and screenshots you choose to submit.</li>
         <li><strong>Usage and security records:</strong> API requests, IP addresses, sign-ins and changes made to accounts.</li>
-        <li><strong>Billing records:</strong> plans, payments and invoices. Card details go to Paystack or Flutterwave, whichever you pay with; we do not receive the full card number.</li>
+        <li><strong>Billing records:</strong> plans, payments and invoices. Card details go to Paystack, Flutterwave or Paddle, whichever you pay with; we do not receive the full card number.</li>
       </UL>
       <H2>Browser Guard, our Chrome extension</H2>
       <UL>
@@ -98,7 +139,7 @@ export function PrivacyPage() {
         <li><strong>Google</strong> provides sign-in, AI analysis (files and text you submit for analysis are sent to its Gemini API, and so are the results of your security checks, without network names, when you ask Sentry about them) and Safe Browsing.</li>
         <li><strong>Veryfi</strong>, when we turn it on, reads the receipts, invoices and bills you submit for a second check. We ask it to delete its copy as soon as it has answered.</li>
         <li><strong>VirusTotal and URLhaus</strong> receive links so that they can be compared with known threats.</li>
-        <li><strong>Paystack</strong> and <strong>Flutterwave</strong> take payments, and <strong>Resend</strong> delivers email.</li>
+        <li><strong>Paystack</strong>, <strong>Flutterwave</strong> and <strong>Paddle</strong> take payments, and <strong>Resend</strong> delivers email.</li>
       </UL>
       <P>These providers may process data outside the country you live in, including in the European Union and the United States.</P>
       <H2>How long we keep it</H2>
