@@ -5,7 +5,8 @@ Paddle is the seller: it adds the sales tax of the buyer's country, pays it, and
 Paddle payment.
 
 **State on 30 December 2026:** the five checks at the end passed in Paddle's sandbox, with real test payments, a renewal and a refund.
-Still to see: Paddle's own webhook reaching the site. The automatic test (`npm run test:paddle`) uses a stand-in for Paddle.
+The live site has the sandbox keys, and Paddle's signed webhooks reach it. Customers do not see Paddle there until the live keys replace them:
+Paystack and Flutterwave take real money, and a test card must not buy a real plan. Paddle's USD is already on in the live database. The automatic test (`npm run test:paddle`) uses a stand-in for Paddle.
 
 ## Setting it up
 
