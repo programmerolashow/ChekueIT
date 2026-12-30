@@ -11,7 +11,8 @@ import { call, fetchRaw, finish, makeAdmin, run, sql, t, user, type User } from 
 const { paddle, paddleTx } = await import('../src/server/billing/paddle.ts');
 const { offeredProviders, setBillingProvidersForTests } = await import('../src/server/billing/providers.ts');
 const { loadSubscription, runBillingCycle } = await import('../src/server/billing/service.ts');
-const { forgetPrices } = await import('../src/server/billing/pricing.ts');
+const { COUNTRY_CODES } = await import('../src/shared/regions.ts');
+const { forgetPrices, marketFor, waysToPay } = await import('../src/server/billing/pricing.ts');
 
 const secret = `pdl_ntfset_${crypto.randomBytes(12).toString('hex')}`;
 const KEYS = { PADDLE_API_KEY: 'pdl_sdbx_apikey_test', PADDLE_CLIENT_TOKEN: 'test_token', PADDLE_WEBHOOK_SECRET: secret };
@@ -204,6 +205,18 @@ try {
     const p = await last(eze);
     assert.deepEqual([p.provider, p.currency, Number(p.total_kobo)], ['paddle', 'USD', dollars.priceKobo]);
     assert.equal((await call(eze, 'GET', '/api/billing/quote?planId=personal_plus&interval=monthly&provider=flutterwave')).status, 409);
+  });
+  await t('all three companies are offered to a new subscriber in every country', async () => {
+    const own = { ...paddle, recurring: undefined, mode: () => 'test' as const };
+    setBillingProvidersForTests({ paystack: { ...own, id: 'paystack', name: 'Paystack' }, flutterwave: { ...own, id: 'flutterwave', name: 'Flutterwave' } });
+    try {
+      const asked = [null, ...COUNTRY_CODES];
+      const missing = await Promise.all(asked.map(async (c) => [c, (await waysToPay(await marketFor(c))).map((w) => w.provider.id).sort().join()]));
+      assert.ok(asked.length > 190, String(asked.length));
+      assert.deepEqual(missing.filter(([, ids]) => ids !== 'flutterwave,paddle,paystack'), []);
+    } finally {
+      setBillingProvidersForTests({ paystack: { ...own, id: 'paystack', name: 'Paystack' } });
+    }
   });
   await t('coming back unpaid or with a made-up address gives nothing', async () => {
     assert.equal(await comeBack(txns.get(String((await last(ada)).provider_ref))!), 'pending');
