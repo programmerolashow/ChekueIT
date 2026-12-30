@@ -236,7 +236,8 @@ try {
     const q = await quote(personal, 'personal_unlimited', 'monthly');
     assert.equal(q.kind, 'upgrade');
     if (q.kind !== 'upgrade') return;
-    assert.ok(Math.abs(q.creditKobo - 100_000) < 200, `credit ≈ ₦1,000, got ${q.creditKobo}`);
+    // Counted in whole hours: up to 278 kobo more, late in the hour.
+    assert.ok(Math.abs(q.creditKobo - 100_000) < 300, `credit ≈ ₦1,000, got ${q.creditKobo}`);
     assert.equal(q.subtotalKobo, 500_000 - q.creditKobo);
     assert.equal(q.totalKobo, q.subtotalKobo + vatOf(q.subtotalKobo, 7.5));
     await startCheckout(personal, 'personal_unlimited', 'monthly', ORIGIN);

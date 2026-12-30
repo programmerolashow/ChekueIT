@@ -370,8 +370,24 @@ export function BillingView({ uid }: { uid: string | null }) {
     setActionError(null);
     setBusy(plan.id);
     try {
-      const quote = await billingApi.quote(plan.id, interval);
+      const quote = await billingApi.quote(plan.id, interval, payWith);
       setChoosing({ plan, quote });
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Could not prepare that change.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Another company may charge in another currency, so the price is asked again before it is shown. */
+  const payWithOther = async (id: PayProviderId) => {
+    if (!choosing?.plan || busy) return;
+    setActionError(null);
+    setBusy('confirm');
+    try {
+      const quote = await billingApi.quote(choosing.plan.id, interval, id);
+      setPicked(id);
+      setChoosing({ plan: choosing.plan, quote });
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Could not prepare that change.');
     } finally {
@@ -696,7 +712,7 @@ export function BillingView({ uid }: { uid: string | null }) {
           testMode={data.testMode}
           providers={providers}
           payWith={payWith}
-          onPayWith={setPicked}
+          onPayWith={(id) => void payWithOther(id)}
           busy={busy === 'confirm'}
           error={actionError}
           onClose={() => {

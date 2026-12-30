@@ -53,6 +53,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (kind === 'transactions' && method === 'POST') {
     const p = body.items[0].price;
     if (typeof p.unit_price.amount !== 'string' || p.unit_price.currency_code !== body.currency_code || p.tax_mode !== 'external') return no(400, 'bad_request');
+    // The real one refuses fields it does not know. The currency is the payment's.
+    if (Object.keys(body.discount ?? {}).some((k) => !['description', 'type', 'amount', 'recur', 'maximum_recurring_intervals', 'custom_data', 'restrict_to'].includes(k))) return no(400, 'bad_request');
     const x = { id: id('txn'), status: 'draft', origin: 'api', subscription_id: null, billing_period: null, payments: [], created_at: new Date().toISOString(), ...body, details: { totals: totals(Number(p.unit_price.amount), Number(body.discount?.amount ?? 0)) } };
     txns.set(x.id, x);
     return ok(x, 201);
@@ -129,12 +131,13 @@ const subscribe = async (u: User, planId?: string) => {
 const periodOver = (u: User) => sql`UPDATE subscriptions SET current_period_end = now() - interval '1 minute', renewal_attempt_at = NULL WHERE user_id = ${u.id}`;
 const aged = (...who: User[]) => sql`UPDATE paddle_subscriptions SET created_at = now() - interval '2 hours' WHERE user_id = ANY(${who.map((p) => p.id)})`;
 
-const people = await Promise.all(['ada', 'bola', 'chi', 'dayo'].map(user));
-const [ada, bola, chi, dayo] = people;
+const people = await Promise.all(['ada', 'bola', 'chi', 'dayo', 'eze'].map(user));
+const [ada, bola, chi, dayo, eze] = people;
 const admin = await user('boss');
 const [before] = await sql`SELECT enabled FROM provider_currencies WHERE provider = 'paddle' AND currency = 'USD'`;
 try {
   await sql`UPDATE app_users SET account_type = 'personal', country = 'US' WHERE id = ANY(${people.map((p) => p.id)})`;
+  await sql`UPDATE app_users SET country = 'NG' WHERE id = ${eze.id}`;
   await makeAdmin(admin, 'SUPER_ADMIN');
   setBillingProvidersForTests({ paystack: { ...paddle, id: 'paystack', name: 'Paystack', recurring: undefined, mode: () => 'test' } });
 
@@ -175,7 +178,7 @@ try {
 
   await t('checkout: price before tax in dollars, our reference, our own page', async () => {
     const o = (await call(ada, 'GET', '/api/billing/overview')).json;
-    assert.deepEqual([o.market.chargeCurrency, o.providers.map((p: Json) => [p.id, p.addsTax])], ['USD', [['paddle', true]]]);
+    assert.deepEqual([o.market.chargeCurrency, o.providers.map((p: Json) => [p.id, p.addsTax, p.currency])], ['USD', [['paddle', true, 'USD'], ['paystack', false, 'NGN']]]);
     const { r, x } = await buy(ada);
     const p = await last(ada);
     assert.equal(x.items[0].price.unit_price.amount, String(o.plans.find((q: Json) => q.id === 'personal_plus').pay.monthly));
@@ -187,6 +190,20 @@ try {
     assert.ok(!text.includes(KEYS.PADDLE_API_KEY) && !text.includes(secret));
     assert.equal(page.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
     assert.equal((await fetchRaw(null, 'GET', '/api/billing/paddle/pay?_ptxn=%3Cscript%3E')).status, 302);
+  });
+  await t('in Nigeria: naira by default, Paddle by choice in dollars; the total shown is the one charged', async () => {
+    const o = (await call(eze, 'GET', '/api/billing/overview')).json;
+    assert.deepEqual([o.market.payCurrency, o.providers.map((p: Json) => [p.id, p.currency])], ['NGN', [['paystack', 'NGN'], ['paddle', 'USD']]]);
+    const ask = async (provider: string) => (await call(eze, 'GET', `/api/billing/quote?planId=personal_plus&interval=monthly${provider}`)).json;
+    const [usual, naira, dollars] = [await ask(''), await ask('&provider=paystack'), await ask('&provider=paddle')];
+    assert.deepEqual([usual.currency, naira.currency, naira.local, dollars.currency, dollars.local.currency], ['NGN', 'NGN', null, 'USD', 'NGN']);
+    assert.ok(Math.abs(dollars.local.totalMinor - naira.priceKobo) <= 1, 'the naira guide leaves our VAT out: Paddle adds the tax');
+    const pick = (shown: Json) => call(eze, 'POST', '/api/billing/checkout', { planId: 'personal_plus', interval: 'monthly', provider: 'paddle', totalKobo: shown.totalKobo, currency: shown.currency });
+    assert.equal((await pick(naira)).json.code, 'price_changed', 'a naira total is never charged in dollars');
+    assert.equal((await pick(dollars)).json.action, 'redirect');
+    const p = await last(eze);
+    assert.deepEqual([p.provider, p.currency, Number(p.total_kobo)], ['paddle', 'USD', dollars.priceKobo]);
+    assert.equal((await call(eze, 'GET', '/api/billing/quote?planId=personal_plus&interval=monthly&provider=flutterwave')).status, 409);
   });
   await t('coming back unpaid or with a made-up address gives nothing', async () => {
     assert.equal(await comeBack(txns.get(String((await last(ada)).provider_ref))!), 'pending');
