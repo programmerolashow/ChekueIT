@@ -335,7 +335,7 @@ export async function marketFor(country: string | null | undefined): Promise<Mar
 
 /* ─────────────────────────────── Schedule ───────────────────────────────── */
 
-async function tellAdmins(key: string, title: string, body: string): Promise<void> {
+export async function tellAdmins(key: string, title: string, body: string): Promise<void> {
   const rows = await db()`SELECT user_id FROM admin_roles WHERE role IN ('SUPER_ADMIN', 'BILLING_ADMIN')`;
   for (const r of rows) await notifyUser(String(r.user_id), { kind: 'billing', title, body, page: 'admin', dedupeKey: `${key}:${r.user_id}` });
 }

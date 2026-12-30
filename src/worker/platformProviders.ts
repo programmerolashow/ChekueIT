@@ -5,6 +5,7 @@
  * Every probe is one free, read-only request that returns no customer data.
  */
 import { flutterwave, flutterwaveStatus } from '../server/billing/flutterwave.ts';
+import { paddle, paddleStatus } from '../server/billing/paddle.ts';
 import { paystack } from '../server/billing/paystack.ts';
 import type { BillingProvider } from '../server/billing/types.ts';
 import { config } from '../server/config.ts';
@@ -51,6 +52,7 @@ const paystackStatus = async () => {
 const services = (): Service[] => [
   payment(paystack, 'paystack', paystackStatus, 'Card and bank payments for plans, and renewals.', async () => true),
   payment(flutterwave, 'flutterwave', flutterwaveStatus, 'Second way to pay for plans, and renewals.', async () => (await getSettings()).flutterwave_enabled),
+  payment(paddle, 'paddle', paddleStatus, 'Payments and renewals for customers outside Nigeria, sales tax included.', async () => (await getSettings()).paddle_enabled),
   {
     id: 'resend',
     name: 'Resend (email)',

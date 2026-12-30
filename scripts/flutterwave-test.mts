@@ -109,7 +109,7 @@ try {
     Object.assign(process.env, { FLUTTERWAVE_PUBLIC_KEY: ID, FLUTTERWAVE_ENVIRONMENT: 'sandbox' });
   });
   await t('a company on test keys is not offered next to one with live keys', async () => {
-    const ids = (enabled = true) => offeredProviders({ flutterwave_enabled: enabled }).map((p) => p.id);
+    const ids = (enabled = true) => offeredProviders({ flutterwave_enabled: enabled, paddle_enabled: true }).map((p) => p.id);
     setBillingProvidersForTests({ paystack: fake('paystack', 'live'), flutterwave: fake('flutterwave', 'test') });
     assert.deepEqual(ids(), ['paystack']);
     setBillingProvidersForTests({ paystack: fake('paystack', 'live'), flutterwave: fake('flutterwave', 'live') });

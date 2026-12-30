@@ -235,6 +235,7 @@ export interface ReceiptInput {
   totalKobo: number;
   periodEndIso: string;
   renews: boolean;
+  taxName: 'VAT' | 'Tax';
 }
 
 export function receiptEmail(i: ReceiptInput): RenderedEmail {
@@ -243,7 +244,7 @@ export function receiptEmail(i: ReceiptInput): RenderedEmail {
     `Plan: ${i.planLabel}`,
     ...(i.creditKobo > 0 ? [`Credit for unused time: -${money(i.creditKobo, i.currency, true)}`] : []),
     `Subtotal: ${money(i.subtotalKobo, i.currency, true)}`,
-    `VAT (${i.vatRate}%): ${money(i.vatKobo, i.currency, true)}`,
+    i.taxName === 'Tax' ? `Tax: ${money(i.vatKobo, i.currency, true)}` : `VAT (${i.vatRate}%): ${money(i.vatKobo, i.currency, true)}`,
     `Total paid: ${money(i.totalKobo, i.currency, true)}`,
   ];
   return render(
@@ -264,7 +265,7 @@ export function receiptEmail(i: ReceiptInput): RenderedEmail {
   );
 }
 
-export function renewalDueEmail(i: { name: string; appUrl: string; planLabel: string; totalKobo: number; currency: string; dueIso: string; hasCard: boolean }): RenderedEmail {
+export function renewalDueEmail(i: { name: string; appUrl: string; planLabel: string; totalKobo: number; currency: string; dueIso: string; hasCard: boolean; plusTax: boolean }): RenderedEmail {
   const app = i.appUrl.replace(/\/+$/, '');
   return render(
     `Your ${i.planLabel} plan renews on ${day(i.dueIso)}`,
@@ -272,7 +273,9 @@ export function renewalDueEmail(i: { name: string; appUrl: string; planLabel: st
     [
       {
         kind: 'p',
-        text: i.hasCard
+        text: i.plusTax
+          ? `Your ${i.planLabel} plan renews on ${day(i.dueIso)}. Paddle will charge ${money(i.totalKobo, i.currency, true)}, plus any tax where you live, to your saved card.`
+          : i.hasCard
           ? `Your ${i.planLabel} plan renews on ${day(i.dueIso)}. We will charge ${money(i.totalKobo, i.currency, true)}, VAT included, to your saved card.`
           : `Your ${i.planLabel} plan is due on ${day(i.dueIso)}. The price is ${money(i.totalKobo, i.currency, true)}, VAT included. You have no saved card, so you will need to pay by hand.`,
       },

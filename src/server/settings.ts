@@ -34,6 +34,8 @@ export interface PlatformSettings {
   billing_checkout_open: boolean;
   /** Offer Flutterwave next to Paystack at checkout. Existing Flutterwave plans renew either way. */
   flutterwave_enabled: boolean;
+  /** Offer Paddle for the currencies switched on for it. Existing Paddle plans renew either way. */
+  paddle_enabled: boolean;
   /** Publish new regional prices by itself when rates or naira prices change. */
   regional_auto_publish: boolean;
   /** How far a rate must move from the published one before that happens, in percent. */
@@ -71,6 +73,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   billing_grace_days: 3,
   billing_checkout_open: true,
   flutterwave_enabled: true,
+  paddle_enabled: true,
   regional_auto_publish: true,
   regional_drift_percent: 5,
   phone_required_since: '',
@@ -150,6 +153,11 @@ export const SETTING_META: Record<keyof PlatformSettings, { label: string; descr
   flutterwave_enabled: {
     label: 'Offer Flutterwave at checkout',
     description: 'People can choose Paystack or Flutterwave when they pay. When off, only Paystack is offered; plans already paid with Flutterwave keep renewing.',
+    sensitive: true,
+  },
+  paddle_enabled: {
+    label: 'Offer Paddle at checkout',
+    description: 'People outside Nigeria can pay through Paddle in the currencies switched on under Billing, Regional prices. When off, nobody new can; plans already paid with Paddle keep renewing.',
     sensitive: true,
   },
   regional_auto_publish: {
@@ -291,6 +299,7 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
     case 'document_intelligence_enabled':
     case 'billing_checkout_open':
     case 'flutterwave_enabled':
+    case 'paddle_enabled':
     case 'regional_auto_publish':
       return typeof value === 'boolean' ? { ok: true, value } : { ok: false, error: 'Must be true or false.' };
     default:

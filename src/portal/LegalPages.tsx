@@ -56,7 +56,7 @@ export function TermsPage() {
       </P>
       <H2>Plans and payment</H2>
       <UL>
-        <li>Prices are set in Nigerian naira and shown in your currency where we can. The checkout page shows the currency and the full amount you pay, VAT included, before you pay. A plan keeps the currency and price it was bought at when it renews, unless we tell you beforehand. Payments are handled by Paystack or Flutterwave, whichever you choose.</li>
+        <li>Prices are set in Nigerian naira and shown in your currency where we can. The checkout page shows the currency and the full amount you pay, VAT included, before you pay. A plan keeps the currency and price it was bought at when it renews, unless we tell you beforehand. Payments are handled by Paystack or Flutterwave, whichever you choose. Outside Nigeria a payment may be handled by Paddle, which then sells you the plan on our behalf, adds the sales tax of your country before you pay, and sends you the tax invoice.</li>
         <li>Paid plans renew until you cancel. After you cancel, you keep the plan until the end of the period you paid for.</li>
         <li>If a renewal payment fails, the account moves to the free plan after a short grace period. Your data is not deleted because of this.</li>
       </UL>
@@ -79,7 +79,7 @@ export function PrivacyPage() {
         <li><strong>Document records:</strong> issuers register a reference number, recipient name, issue date, document type and file fingerprint. If an issuer allows public checks, anyone with a reference number can see its document type, issue date and whether it was revoked, and can ask if a name matches. We do not show the name.</li>
         <li><strong>Community reports:</strong> the details and screenshots you choose to submit.</li>
         <li><strong>Usage and security records:</strong> API requests, IP addresses, sign-ins and changes made to accounts.</li>
-        <li><strong>Billing records:</strong> plans, payments and invoices. Card details go to Paystack or Flutterwave, whichever you pay with; we do not receive the full card number.</li>
+        <li><strong>Billing records:</strong> plans, payments and invoices. Card details go to Paystack, Flutterwave or Paddle, whichever you pay with; we do not receive the full card number.</li>
       </UL>
       <H2>Browser Guard, our Chrome extension</H2>
       <UL>
@@ -98,7 +98,7 @@ export function PrivacyPage() {
         <li><strong>Google</strong> provides sign-in, AI analysis (files and text you submit for analysis are sent to its Gemini API, and so are the results of your security checks, without network names, when you ask Sentry about them) and Safe Browsing.</li>
         <li><strong>Veryfi</strong>, when we turn it on, reads the receipts, invoices and bills you submit for a second check. We ask it to delete its copy as soon as it has answered.</li>
         <li><strong>VirusTotal and URLhaus</strong> receive links so that they can be compared with known threats.</li>
-        <li><strong>Paystack</strong> and <strong>Flutterwave</strong> take payments, and <strong>Resend</strong> delivers email.</li>
+        <li><strong>Paystack</strong>, <strong>Flutterwave</strong> and <strong>Paddle</strong> take payments, and <strong>Resend</strong> delivers email.</li>
       </UL>
       <P>These providers may process data outside the country you live in, including in the European Union and the United States.</P>
       <H2>How long we keep it</H2>

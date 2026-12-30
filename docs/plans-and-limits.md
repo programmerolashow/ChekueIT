@@ -69,11 +69,11 @@ the website. Its automatic website checks have their own daily limit (`guard_dai
   or more (both are settings). A move of 25% or more waits for an administrator.
 - **Administration, Billing, Regional prices:** adjustment, lowest price, rounding, fixed price for a currency or one country, which
   currencies are shown, who can charge them. Needs `billing.manage` and a reason; everything is in the audit trail.
-- **Shown is not charged:** a currency is charged only when it is switched on for a payment company in `provider_currencies`. Only naira is on.
+- **Shown is not charged:** a currency is charged only when it is switched on for a payment company in `provider_currencies`. Only naira is on; Paddle can take 31 others ([paddle.md](paddle.md)).
   Everyone else sees their own currency as a guide, with the naira amount they will pay.
 - **Existing subscribers:** `subscriptions.currency` and `price_minor` are what was agreed. Renewals charge that, whatever happens to prices,
   rates or the person's country. To change currency, the plan has to end first.
 - **Amounts:** columns ending in `_kobo` hold the smallest unit of the row's currency. Currencies are never added together.
-- **VAT:** 7.5% is added for everyone, as before. Whether that is right outside Nigeria, and foreign sales tax, needs a tax adviser.
+- **VAT:** 7.5% is added to every Paystack and Flutterwave payment. Paddle adds the buyer's own sales tax instead. Whether that is right outside Nigeria, and foreign sales tax, needs a tax adviser.
 
 Tests: `npm run test:usage`, `npm run test:plans`, `npm run test:billing`, `npm run test:pricing`.

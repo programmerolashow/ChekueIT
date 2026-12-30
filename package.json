@@ -25,6 +25,7 @@
     "test:billing": "tsx scripts/billing-test.mts",
     "test:pricing": "tsx scripts/pricing-test.mts",
     "test:flutterwave": "tsx scripts/flutterwave-test.mts",
+    "test:paddle": "tsx scripts/paddle-test.mts",
     "test:usage": "tsx scripts/usage-test.mts",
     "test:account-data": "tsx scripts/account-data-test.mts",
     "test:ops": "tsx scripts/ops-alerts-test.mts",

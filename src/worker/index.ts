@@ -89,6 +89,12 @@ const MAX_JSON_BYTES = 20 * 1024 * 1024;
 
 const app = new Hono<AppEnv>().basePath('/api');
 
+// Paddle's checkout opens bank and PayPal windows and has to see which site it is on.
+app.use('/billing/paddle/pay', async (c, next) => {
+  await next();
+  c.header('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+});
 app.use(
   '*',
   secureHeaders({
@@ -275,7 +281,7 @@ app.use('/admin/*', apiLimit, bodyLimit);
 app.route('/admin', admin);
 app.use('/billing/*', apiLimit, bodyLimit);
 app.route('/billing', billing);
-// Paystack and Flutterwave webhooks: authenticated by signature or secret hash, not by session.
+// Payment webhooks: authenticated by signature or secret hash, not by session.
 app.use('/webhooks/flutterwave', apiLimit);
 app.route('/webhooks', billingWebhooks);
 // Veryfi webhook: authenticated by its own HMAC signature.

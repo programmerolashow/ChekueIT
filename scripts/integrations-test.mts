@@ -17,7 +17,7 @@ try {
     for (const p of list) process.stdout.write(`     ${p.id}: ${p.configured ? p.health : 'not set up'} ${p.latencyMs ?? '-'} ms · ${p.detail}\n`);
     assert.deepEqual(list.map((p) => p.id), [
       'gemini_forensics', 'urlhaus', 'openphish', 'rdap', 'safe_browsing', 'virustotal',
-      'paystack', 'flutterwave', 'resend', 'veryfi', 'neon_postgres', 'neon_auth', 'cloudflare_r2', 'cloudflare_dns', 'crt_sh',
+      'paystack', 'flutterwave', 'paddle', 'resend', 'veryfi', 'neon_postgres', 'neon_auth', 'cloudflare_r2', 'cloudflare_dns', 'crt_sh',
     ]);
     // Our own keys must be accepted. crt.sh and other free services may be busy, which is a true answer.
     for (const id of ['paystack', 'flutterwave', 'resend', 'veryfi', 'neon_postgres', 'neon_auth']) {

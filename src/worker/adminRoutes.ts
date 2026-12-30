@@ -1652,8 +1652,9 @@ admin.post('/billing/payments/:id/refund', can('billing.manage'), async (c) => {
   if (!p) return c.json({ error: 'Payment not found.' }, 404);
   if (p.status !== 'success') return c.json({ error: 'Only a successful payment that has not been refunded can be refunded.' }, 409);
   try {
-    const r = await billingProvider(p.provider).refund({ reference: String(p.reference) });
-    await sql`UPDATE payments SET refunded_kobo = total_kobo, status = 'refunded', updated_at = now() WHERE id = ${id} AND status = 'success'`;
+    const r = await billingProvider(p.provider).refund({ reference: String(p.reference), providerRef: p.provider_ref as string | null });
+    // Paddle reviews refunds first; its webhook records the refund once approved.
+    if (r.status !== 'pending_approval') await sql`UPDATE payments SET refunded_kobo = total_kobo, status = 'refunded', updated_at = now() WHERE id = ${id} AND status = 'success'`;
     let ended = false;
     if (body.endSubscription === true) {
       const rows = await sql`

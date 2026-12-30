@@ -191,7 +191,7 @@ A public page for every verified organisation. If the owner turns it on, anyone 
 
 ### Plans and billing (`#/billing`)
 
-Plans per account type in Naira (yearly billing 10% off, VAT added), Paystack or Flutterwave checkout, renewals and invoices. Checks, Sentry messages and API requests are metered on the server against the plan's limits. All numbers and rules: `docs/plans-and-limits.md`.
+Plans per account type in Naira (yearly billing 10% off, VAT added), Paystack or Flutterwave checkout, renewals and invoices. Customers abroad can pay through Paddle in the currencies switched on for it (`docs/paddle.md`). Checks, Sentry messages and API requests are metered on the server against the plan's limits. All numbers and rules: `docs/plans-and-limits.md`.
 
 ### Languages
 
@@ -262,7 +262,7 @@ Browser ──▶ Neon Auth (Better Auth, Google sign-in) ── JWT ──▶ /
 | Sign-in | Neon Auth (Managed Better Auth, Google) |
 | Files | Cloudflare R2, private bucket `chekueit-evidence` (`EVIDENCE_BUCKET`) |
 | AI | Google Gemini through a shared layer that reports quota errors as "AI unavailable" |
-| Payments | Paystack and Flutterwave |
+| Payments | Paystack, Flutterwave and Paddle |
 | Email | Resend |
 | Rate limiting | Cloudflare rate-limit bindings (`ANALYSIS_LIMITER`, `API_LIMITER`) |
 
@@ -334,6 +334,8 @@ Secrets are environment variables (`.env` locally, `wrangler secret put` in prod
 | `FLUTTERWAVE_PUBLIC_KEY` / `FLUTTERWAVE_SECRET_KEY` | for billing | Flutterwave v4 client ID and client secret. People pay from their bank account (naira); these plans are renewed by hand |
 | `FLUTTERWAVE_ENVIRONMENT` | optional | `sandbox` for Flutterwave test keys. Anything else means live |
 | `FLUTTERWAVE_SECRET_HASH` | with Flutterwave | The secret hash set in Flutterwave's dashboard under Webhooks. Webhook address: `/api/webhooks/flutterwave`. Without it webhooks are refused and payments are confirmed on return or by the scheduled check |
+| `PADDLE_API_KEY` / `PADDLE_CLIENT_TOKEN` | for payments abroad | Paddle API key and client-side token, both live or both sandbox. Setup: `docs/paddle.md` |
+| `PADDLE_WEBHOOK_SECRET` | with Paddle | Secret of the notification destination `/api/webhooks/paddle` |
 
 ---
 
@@ -401,6 +403,7 @@ npm run test:admin-access    # admin sign-in, end to end (uses the database in .
 npm run test:notifications   # the bell, end to end (uses the database in .env)
 npm run test:phone           # phone number at Google sign-in (uses the database in .env)
 npm run test:billing         # plans and billing
+npm run test:paddle          # Paddle payments, renewals and refunds (uses the database in .env)
 npm run test:org             # organisation workspace and certificate check (uses the database in .env)
 npm run test:developer       # developer dashboard details and alerts (uses the database in .env)
 npm run test:email           # email templates

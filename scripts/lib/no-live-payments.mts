@@ -7,6 +7,7 @@ import 'dotenv/config';
 
 delete process.env.PAYSTACK_SECRET_KEY;
 if (!process.env.PAYSTACK_TEST_SECRET_KEY?.startsWith('sk_test_')) delete process.env.PAYSTACK_TEST_SECRET_KEY;
+if (!process.env.PADDLE_API_KEY?.startsWith('pdl_sdbx_')) delete process.env.PADDLE_API_KEY;
 if (process.env.FLUTTERWAVE_ENVIRONMENT !== 'sandbox') {
   delete process.env.FLUTTERWAVE_PUBLIC_KEY;
   delete process.env.FLUTTERWAVE_SECRET_KEY;
