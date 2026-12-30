@@ -22,7 +22,7 @@ import type { Audience } from '../server/plans.ts';
 import { appUsageFor, sentryUsageFor, teamUsageFor } from '../server/usage.ts';
 import { usedThisPeriod } from '../server/apiPlatform.ts';
 import { hasGlobalDataAccess } from '../server/rbac.ts';
-import { marketFor, providersFor, tellAdmins } from '../server/billing/pricing.ts';
+import { marketFor, providersFor, tellAdmins, waysToPay } from '../server/billing/pricing.ts';
 import { billingProvider } from '../server/billing/providers.ts';
 import {
   BillingError,
@@ -163,7 +163,9 @@ billing.get('/overview', async (c) => {
   const market = await marketFor(u?.country as string | null);
   // A running subscription keeps its currency, even after a move to another country.
   const payCurrency = current?.inForce ? current.currency : market.chargeCurrency;
-  const offered = await providersFor(payCurrency, current?.inForce ? billingProvider(sub!.provider) : undefined);
+  const ways = current?.inForce
+    ? (await providersFor(payCurrency, billingProvider(sub!.provider))).map((provider) => ({ provider, currency: payCurrency }))
+    : await waysToPay(market);
   return c.json({
     audience,
     /** Prices are shown in `currency` and paid in `payCurrency`. */
@@ -202,10 +204,10 @@ billing.get('/overview', async (c) => {
     vatPercent: settings.vat_percent,
     graceDays: settings.billing_grace_days,
     checkoutOpen: settings.billing_checkout_open,
-    paymentsReady: offered.length > 0,
-    testMode: offered.some((p) => p.mode() === 'test'),
-    /** Ways to pay, the default first. */
-    providers: offered.map((p) => ({ id: p.id, name: p.name, addsTax: Boolean(p.recurring) })),
+    paymentsReady: ways.length > 0,
+    testMode: ways.some((w) => w.provider.mode() === 'test'),
+    /** Ways to pay, the default first, each with the currency it charges. */
+    providers: ways.map(({ provider: p, currency }) => ({ id: p.id, name: p.name, addsTax: Boolean(p.recurring), currency })),
   });
 });
 
@@ -225,7 +227,7 @@ billing.get('/quote', async (c) => {
   const me = c.get('caller')!;
   try {
     const { planId, interval } = readChoice(c.req.query('planId'), c.req.query('interval'));
-    const q = await quote(me.uid, planId, interval);
+    const q = await quote(me.uid, planId, interval, readProvider(c.req.query('provider')));
     if (q.kind === 'cancel') return c.json({ kind: q.kind, effectiveIso: q.effectiveIso });
     if (q.kind === 'downgrade') return c.json({ kind: q.kind, planId: q.plan.id, interval: q.interval, currency: q.currency, priceKobo: q.priceKobo, effectiveIso: q.effectiveIso });
     const { plan, ...money } = q;

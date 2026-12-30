@@ -168,7 +168,7 @@ export const paddle: BillingProvider = {
         collection_mode: 'automatic',
         ...(customer ? { customer_id: customer } : {}),
         // First payment only: renewals are at the full price.
-        ...(item.creditKobo > 0 ? { discount: { description: 'Credit for unused time', type: 'flat', amount: String(item.creditKobo), currency_code: input.currency, recur: false } } : {}),
+        ...(item.creditKobo > 0 ? { discount: { description: 'Credit for unused time', type: 'flat', amount: String(item.creditKobo), recur: false } } : {}),
         custom_data: { ...input.metadata, reference: input.reference },
       })
     );

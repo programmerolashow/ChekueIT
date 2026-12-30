@@ -35,7 +35,7 @@ import { receiptEmail, renewalDueEmail, renewalFailedEmail, subscriptionEndedEma
 import type { Audience } from '../plans.ts';
 import { decryptSecret, encryptSecret } from '../webhooks.ts';
 import { money } from '../../shared/currencies.ts';
-import { marketFor, providersFor, tellAdmins } from './pricing.ts';
+import { marketFor, providersFor, tellAdmins, waysToPay } from './pricing.ts';
 import { billingProvider } from './providers.ts';
 import { ProviderError, type BillingProviderId, type ProviderTransaction } from './types.ts';
 
@@ -296,8 +296,9 @@ export type Quote =
 /**
  * Works out what choosing (planId, interval) means for this account now.
  * Throws BillingError with a plain-language reason when it isn't allowed.
+ * A new subscription is priced in the currency the chosen company charges.
  */
-export async function quote(uid: string, planId: string, interval: Interval, now = startOfHour()): Promise<Quote> {
+export async function quote(uid: string, planId: string, interval: Interval, providerId?: string, now = startOfHour()): Promise<Quote> {
   if (!INTERVALS.includes(interval)) throw new BillingError('Choose monthly or yearly billing.');
   const [account, plan, sub, settings] = await Promise.all([loadAccount(uid), loadPlan(planId), loadSubscription(uid), getSettings()]);
   if (!plan) throw new BillingError('That plan does not exist.', 404);
@@ -325,7 +326,12 @@ export async function quote(uid: string, planId: string, interval: Interval, now
   if (priceFor(plan, interval) <= 0) throw new BillingError('That plan has no price for this billing period.', 409);
   const market = await marketFor(account.country);
   // A running subscription stays in the currency it was bought in, wherever the person lives now.
-  let currency = current ? current.currency : market.chargeCurrency;
+  const ways = current ? [] : await waysToPay(market);
+  const way = providerId ? ways.find((w) => w.provider.id === providerId) : ways[0];
+  if (!current && providerId && ways.length && !way) throw new BillingError('That way to pay is not available right now. Choose another one.', 409, 'provider_unavailable');
+  let currency = current ? current.currency : (way?.currency ?? market.chargeCurrency);
+  /** This company adds its own tax, so ours is not part of the guide price. */
+  const addsTax = Boolean((current ? billingProvider(current.provider) : way?.provider)?.recurring);
   let price = await priceIn(plan, interval, currency, account.country);
   if (price === null && !current) {
     currency = 'NGN';
@@ -341,7 +347,7 @@ export async function quote(uid: string, planId: string, interval: Interval, now
   if (!current) {
     if (!settings.billing_checkout_open) throw new BillingError('New subscriptions are paused right now. Please try again later.', 503, 'checkout_closed');
     const vat = vatOf(price, vatRate);
-    return { kind: 'new', plan, interval, currency, priceVersionId, priceKobo: price, creditKobo: 0, subtotalKobo: price, vatRate, vatKobo: vat, totalKobo: price + vat, local: local(price + vat) };
+    return { kind: 'new', plan, interval, currency, priceVersionId, priceKobo: price, creditKobo: 0, subtotalKobo: price, vatRate, vatKobo: vat, totalKobo: price + vat, local: local(addsTax ? price : price + vat) };
   }
 
   const curPlan = await loadPlan(current.planId);
@@ -368,7 +374,7 @@ export async function quote(uid: string, planId: string, interval: Interval, now
   credit = Math.min(credit, Math.max(price - least, 0));
   const subtotal = price - credit;
   const vat = vatOf(subtotal, vatRate);
-  return { kind: 'upgrade', plan, interval, currency, priceVersionId, priceKobo: price, creditKobo: credit, subtotalKobo: subtotal, vatRate, vatKobo: vat, totalKobo: subtotal + vat, local: local(subtotal + vat) };
+  return { kind: 'upgrade', plan, interval, currency, priceVersionId, priceKobo: price, creditKobo: credit, subtotalKobo: subtotal, vatRate, vatKobo: vat, totalKobo: subtotal + vat, local: local(addsTax ? subtotal : subtotal + vat) };
 }
 
 /* ─────────────────────────────── Checkout ───────────────────────────────── */
@@ -449,7 +455,7 @@ async function tellProvider(sub: SubRow | null, want: { planId?: string; priceMi
 }
 
 export async function startCheckout(uid: string, planId: string, interval: Interval, origin: string, providerId?: string, shown?: { totalKobo: number; currency: string }): Promise<CheckoutResult> {
-  const q = await quote(uid, planId, interval);
+  const q = await quote(uid, planId, interval, providerId);
   if (shown && (q.kind === 'new' || q.kind === 'upgrade') && (q.totalKobo !== shown.totalKobo || q.currency !== shown.currency)) {
     throw new BillingError('The price has just changed. Close this and choose the plan again to see the new total.', 409, 'price_changed');
   }

@@ -1,11 +1,11 @@
-# Paddle: payments from outside Nigeria
+# Paddle: payments in other currencies
 
-Paddle takes payments and renewals in 31 currencies. It cannot charge naira, so Paystack and Flutterwave stay as they are for Nigeria.
+Paddle takes payments and renewals in 31 currencies. It cannot charge naira, so Paystack and Flutterwave stay the usual way to pay in Nigeria.
 Paddle is the seller: it adds the sales tax of the buyer's country, pays it, and sends the tax invoice. We never add our 7.5% VAT to a
 Paddle payment.
 
-**State on 30 December 2026:** built and tested against a stand-in written from Paddle's documentation (`npm run test:paddle`).
-It has not yet run against Paddle itself: that needs the sandbox keys below.
+**State on 30 December 2026:** the five checks at the end passed in Paddle's sandbox, with real test payments, a renewal and a refund.
+Still to see: Paddle's own webhook reaching the site. The automatic test (`npm run test:paddle`) uses a stand-in for Paddle.
 
 ## Setting it up
 
@@ -22,8 +22,8 @@ Do this in the sandbox first (<https://sandbox-vendors.paddle.com>), then again 
    `transaction.completed`, `subscription.updated`, `subscription.canceled`, `subscription.past_due`, `subscription.paused`,
    `adjustment.created`, `adjustment.updated`. Put its secret in `PADDLE_WEBHOOK_SECRET`.
 6. **Database.** Run migration 0043 on the live database before deploying.
-7. **Currencies.** Administration, Billing, Regional prices: switch on Paddle for each currency. All are off at first. People in a country whose
-   currency is off keep paying in naira.
+7. **Currencies.** Administration, Billing, Regional prices: switch on Paddle for each currency. All are off at first. **Dollars (USD)
+   make Paddle a choice for everyone**, Nigeria included.
 
 Live keys are Worker secrets (`wrangler secret put PADDLE_API_KEY`, and so on). While another company has live keys, Paddle on sandbox
 keys is not offered to anyone, so test it where Paystack is on test keys too.
@@ -31,6 +31,9 @@ keys is not offered to anyone, so test it where Paystack is on test keys too.
 ## How it works
 
 - **Prices** come from our regional prices and are sent with each payment. Nothing is created in Paddle's catalogue.
+- **Choosing:** a new subscriber picks Paystack, Flutterwave or Paddle at checkout. Each charges the usual currency of the country if it can,
+  else the local one, naira or dollars. In Nigeria the first two charge naira and Paddle charges dollars. Changing the choice shows the new price
+  before anything is paid. A running plan stays with the currency it was bought in.
 - **Paying** happens on `/api/billing/paddle/pay`, which opens Paddle's checkout. We never see card details.
 - **Renewals** are charged by Paddle. The webhook records them; the billing job asks Paddle when a webhook is missing. We never charge them.
 - **Cancel, keep my plan, downgrade, undo** are sent to Paddle first. If Paddle cannot be reached, nothing changes here.
@@ -40,9 +43,9 @@ keys is not offered to anyone, so test it where Paystack is on test keys too.
 - **Suspended, expired, refunded or deleted accounts:** the billing job cancels the subscription at Paddle. If it cannot, administrators are told.
 - **Refunds** are reviewed by Paddle first. The payment shows as refunded once Paddle approves. Chargebacks are recorded, and administrators told.
 
-## To check in the sandbox before going live
+## Sandbox checks
 
-Paddle's documentation leaves these open, or only a real payment shows them:
+All passed on 30 December 2026. Repeat them after a change to the Paddle code:
 
 1. Pay with the test card 4242 4242 4242 4242: the plan starts, and the tax and total match Paddle's receipt.
 2. After a downgrade, the next renewal is charged on the same date at the new price. If a price ever differs, administrators get a notice.

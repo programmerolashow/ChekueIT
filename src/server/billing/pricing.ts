@@ -333,6 +333,22 @@ export async function marketFor(country: string | null | undefined): Promise<Mar
   return { country: home, currency, chargeCurrency, version: b.version, priceOf };
 }
 
+/**
+ * What a new subscription can be paid with, the default first. Each company
+ * comes with the currency it would charge: the usual one if it can, else the
+ * local one, naira or dollars. Paddle cannot take naira, so in Nigeria it charges dollars.
+ */
+export async function waysToPay(market: Market): Promise<Array<{ provider: BillingProvider; currency: string }>> {
+  const [b, settings] = await Promise.all([priceBook(), getSettings()]);
+  const priced = (c: string) => c === BASE_CURRENCY || [...b.prices.keys()].some((k) => k.split(':')[1] === c);
+  const ways = offeredProviders(settings).flatMap((provider) => {
+    const currency = [market.chargeCurrency, market.currency, BASE_CURRENCY, 'USD'].find((c) => b.chargeable.get(c)?.has(provider.id) && priced(c));
+    return currency ? [{ provider, currency }] : [];
+  });
+  const usual = (w: { currency: string }) => Number(w.currency === market.chargeCurrency);
+  return ways.sort((x, y) => usual(y) - usual(x));
+}
+
 /* ─────────────────────────────── Schedule ───────────────────────────────── */
 
 export async function tellAdmins(key: string, title: string, body: string): Promise<void> {

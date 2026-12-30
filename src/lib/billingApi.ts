@@ -68,6 +68,8 @@ export interface PayProvider {
   name: string;
   /** It works out the buyer's tax itself, at checkout. */
   addsTax: boolean;
+  /** What it charges in. Not always market.payCurrency: Paddle cannot take naira. */
+  currency: string;
 }
 
 export interface BillingOverview {
@@ -179,7 +181,7 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
 
 export const billingApi = {
   overview: () => call<BillingOverview>('/overview'),
-  quote: (planId: string, interval: Interval) => call<BillingQuote>(`/quote?planId=${encodeURIComponent(planId)}&interval=${interval}`),
+  quote: (planId: string, interval: Interval, provider: PayProviderId) => call<BillingQuote>(`/quote?planId=${encodeURIComponent(planId)}&interval=${interval}&provider=${provider}`),
   checkout: (planId: string, interval: Interval, provider: PayProviderId, shown: { totalKobo: number; currency: string } | null) =>
     call<CheckoutResult>('/checkout', { method: 'POST', body: { planId, interval, provider, ...(shown && { totalKobo: shown.totalKobo, currency: shown.currency }) } }),
   payOverdue: (provider?: PayProviderId) => call<CheckoutResult>('/pay-overdue', { method: 'POST', body: { provider } }),

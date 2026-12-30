@@ -192,7 +192,8 @@ try {
     assert.equal((await put('/provider-currencies', { provider: 'flutterwave', currency: 'KES', enabled: true, reason })).status, 200);
     await setCountry(ada.id, 'KE');
     const o = (await call(ada, 'GET', '/api/billing/overview')).json;
-    assert.deepEqual([o.market.payCurrency, o.providers.map((p: any) => p.id)], ['KES', ['flutterwave']], 'Paystack cannot charge it, so it is not offered');
+    assert.deepEqual([o.market.payCurrency, o.providers.map((p: any) => p.id)], ['KES', ['flutterwave', 'paystack']], 'Paystack cannot charge it, so it comes second and asks for naira');
+    assert.deepEqual(o.providers.map((p: any) => p.currency), ['KES', 'NGN']);
     const shown = o.plans.find((p: any) => p.id === 'personal_plus').local;
     assert.deepEqual(shown, plus(await live('KE')).local, 'the public page and the billing page agree');
     const [m, y] = [await quote(ada, 'personal_plus'), await quote(ada, 'personal_plus', 'yearly')];
