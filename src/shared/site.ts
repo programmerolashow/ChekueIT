@@ -26,5 +26,6 @@ export const PUBLIC_PATHS = [
   ...['quickstart', 'authentication', 'environments', 'api-reference', 'webhooks', 'async-and-idempotency', 'errors', 'rate-limits', 'security', 'sdks', 'guides', 'changelog'].map((s) => `/developers/docs/${s}`),
   '/status',
   '/terms',
+  '/refund-policy',
   '/privacy',
 ];
