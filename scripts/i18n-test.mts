@@ -93,6 +93,25 @@ await t('the page itself is never turned right-to-left: that would mirror the la
   assert.ok(!/documentElement\.dir\b/.test(fs.readFileSync('src/i18n/index.ts', 'utf8')));
   assert.ok(!/<html[^>]*dir=/.test(fs.readFileSync('index.html', 'utf8')));
 });
+await t('two values side by side: each gets its own part, in every language', async () => {
+  const key = 'Prices are in {0}{1}. Sandbox and live requests are counted separately, and both reset each month.';
+  const text = 'Prices are in Nigerian naira (NGN), plus 7.5% VAT at checkout. Sandbox and live requests are counted separately, and both reset each month.';
+  for (const l of LANGUAGES.filter((x) => x.code !== 'en')) {
+    const file = JSON.parse(fs.readFileSync(`src/i18n/locales/${l.code}.json`, 'utf8'));
+    const tr = createTranslator(file);
+    const out = tr.t(text);
+    assert.equal(tr.t(text.replace(', plus 7.5% VAT at checkout', '')), file[key].replace('{0}', 'Nigerian naira (NGN)').replace('{1}', ''));
+    const vat = file[', plus {0}% VAT at checkout'].replace('{0}', '7.5');
+    assert.ok(out.includes(vat), `${l.code}: ${out}`);
+    assert.ok(out.indexOf('NGN') < out.indexOf(vat) && file[key], `${l.code}: ${out}`);
+  }
+});
+
+await t('two values side by side: a number keeps its place after an empty first value', async () => {
+  const tr = createTranslator({ '{0}{1} characters of text read': '{0}We read {1} characters of text' });
+  assert.equal(tr.t('4,096 characters of text read'), 'We read 4,096 characters of text');
+});
+
 await t('a component that draws code keeps its text: a header name is not a word to translate', async () => {
   setActiveTranslator(createTranslator({ Deprecation: 'Obsolescence' }));
   const code = Object.assign(() => null, { showsCode: true });
