@@ -93,6 +93,14 @@ await t('the page itself is never turned right-to-left: that would mirror the la
   assert.ok(!/documentElement\.dir\b/.test(fs.readFileSync('src/i18n/index.ts', 'utf8')));
   assert.ok(!/<html[^>]*dir=/.test(fs.readFileSync('index.html', 'utf8')));
 });
+await t('a component that draws code keeps its text: a header name is not a word to translate', async () => {
+  setActiveTranslator(createTranslator({ Deprecation: 'Obsolescence' }));
+  const code = Object.assign(() => null, { showsCode: true });
+  assert.equal(translateProps(code, { children: 'Deprecation' }).children, 'Deprecation');
+  assert.equal(translateProps(() => null, { children: 'Deprecation' }).children, 'Obsolescence');
+  setActiveTranslator(null);
+});
+
 await t('Sentry instruction: every language, Pidgin is its own language, unknown codes fall back', async () => {
   for (const l of LANGUAGES) assert.ok(languageInstruction(l.code).includes(l.english));
   assert.match(languageInstruction('pcm'), /natural Nigerian Pidgin/);

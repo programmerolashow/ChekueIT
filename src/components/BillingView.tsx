@@ -526,7 +526,7 @@ export function BillingView({ uid }: { uid: string | null }) {
                       <p>Ends on {longDate(active.currentPeriodEndIso)}. You won't be charged again.</p>
                     ) : (
                       <p>
-                        {active.card ? 'Renews' : 'Due for renewal'} on {longDate(active.currentPeriodEndIso)}
+                        <span>{active.card ? `Renews on ${longDate(active.currentPeriodEndIso)}` : `Due for renewal on ${longDate(active.currentPeriodEndIso)}`}</span>
                         {active.card ? (active.card.last4 ? ` with ${active.card.brand ?? 'card'} •••• ${active.card.last4}` : ` with ${active.card.brand ?? 'card'}`) : '. You paid without a saved card, so we will email you to pay when it is due'}.
                         {data.nextPayment && (active.plusTax ? ` Next payment: ${money(data.nextPayment.totalKobo, data.nextPayment.currency)} plus tax.` : ` Next payment: ${money(data.nextPayment.totalKobo, data.nextPayment.currency)}, VAT included.`)}
                       </p>

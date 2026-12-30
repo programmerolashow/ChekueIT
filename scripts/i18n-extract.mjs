@@ -8,10 +8,11 @@ import { parseAst } from 'rolldown/parseAst';
 
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : /\.tsx?$/.test(e.name) ? [path.join(d, e.name).replaceAll('\\', '/')] : []));
 
-/** Staff pages, API reference and legal text stay in English for now; prompts are not shown to anyone. */
+/** Prompts are not shown to anyone. */
 const AREAS = [
   [/AdminView|components\/admin\/|adminApi|adminRoutes|server\/(settings|plans|admin)|AuditLogs/, 'admin'],
-  [/shared\/openapi|portal\/docs|LegalPages|publicApi|apiPlatform|components\/developer|IntegrationsView|developerA/, 'developer'],
+  [/LegalPages/, 'legal'],
+  [/shared\/openapi|portal\/docs|publicApi|apiPlatform|components\/developer|IntegrationsView|developerA/, 'developer'],
   [/landing\/|portal\//, 'site'],
   [/emailTemplates/, 'email'],
   // What almost everyone meets: the menu, sign-up, checks and their results, Sentry, history, plans, settings.
@@ -128,9 +129,13 @@ for (const file of walk('src').filter((f) => !SKIP.test(f))) {
         return visit(n.value, quiet || QUIET_PROPS.test(name));
       }
       case 'Property':
+        // The API reference shows the descriptions inside its schemas.
+        if (file.endsWith('shared/openapi.ts') && /^(description|summary)$/.test(nameOf(n.key))) return visit(n.value, false);
         if (n.computed) visit(n.key, quiet);
         return visit(n.value, quiet || (QUIET_PROPS.test(nameOf(n.key)) && !(/^(Object|Array)Expression$/.test(n.value?.type) && GROUP_PROPS.test(nameOf(n.key)))));
       case 'CallExpression': case 'NewExpression':
+        // str('What this field holds.'): the API reference shows the text.
+        if (file.endsWith('shared/openapi.ts')) for (const x of n.arguments) if (x.type === 'Literal' && typeof x.value === 'string') add(x.value);
         return visit(n.arguments, quiet || QUIET_CALLS.test(nameOf(n.callee))) ?? visit(n.callee, quiet);
       case 'BinaryExpression':
         if (n.operator === '+') {
@@ -163,10 +168,16 @@ for (const s of [
   'Organisation created', 'Organisation application submitted', 'Organisation application withdrawn', 'Issuer key registered', 'Issuer key revoked',
   'Issuer profile created', 'Issuer profile deleted', 'Issuer profile submitted', 'Issuer profile updated',
 ]) if (!found.has(s)) found.set(s, new Set(['core']));
+// Labels the search above takes for code.
+for (const [s, area] of [
+  ['Renewals:', 'legal'], ['Never:', 'legal'], ['required', 'developer'], ['Scope:', 'developer'], ['(required)', 'admin'], ['Keys:', 'admin'], ['Webhooks:', 'admin'],
+  ['Sandbox/month:', 'admin'], ['API/minute:', 'admin'], ['indicator', 'admin'], ['by', 'admin'], ['person', 'admin'], ['people', 'admin'], ['answer', 'admin'], ['answers', 'admin'], ['once', 'admin'], ['(internal)', 'admin'], ['live', 'developer'], ['Request', 'developer'], ['Example response', 'developer'], ['test', 'developer'], ['key', 'developer'], ['keys', 'developer'], ['(you)', 'app'], ['{0} / {1} events', 'app'], ['{0}/min per key', 'app'],
+  ['{0} set', 'core'], ['Sending...', 'core'], ['. Address checked', 'core'], ['of 0{0}', 'site'],
+]) if (!found.has(s)) found.set(s, new Set([area]));
 // Plan notes live in the database; these are the ones the migrations put there.
 const planSql = fs.readFileSync('migrations/0034_plan_structure.sql', 'utf8');
 for (const [, s] of planSql.matchAll(/'(For [a-z][^']*\.)'/g)) found.set(s, new Set(['core']));
-const ORDER = ['core', 'app', 'results', 'email', 'site', 'developer', 'admin'];
+const ORDER = ['core', 'app', 'results', 'email', 'site', 'legal', 'developer', 'admin'];
 const out = Object.fromEntries(ORDER.map((a) => [a, []]));
 for (const [s, areas] of [...found].sort(([a], [b]) => (a < b ? -1 : 1))) out[ORDER.find((a) => areas.has(a))].push(s);
 fs.writeFileSync('src/i18n/catalog.json', `${JSON.stringify(out, null, 1)}\n`);

@@ -4,6 +4,7 @@
  * to review them (including against the Nigeria Data Protection Act 2023).
  */
 import type { ReactNode } from 'react';
+import { currentLanguage } from '../i18n';
 import { C, H1, H2, P, UL } from './docs';
 import { Link } from './Link';
 
@@ -14,6 +15,7 @@ function Legal({ title, lead, children }: { title: string; lead: string; childre
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
       <H1 lead={lead}>{title}</H1>
       <p className="text-[13px] text-ink-muted">Last updated {UPDATED}</p>
+      {currentLanguage() !== 'en' && <P>This page is a translation. If it differs from the English version, the English version applies, unless the law where you live says otherwise.</P>}
       {children}
       <H2>Contact</H2>
       <P>

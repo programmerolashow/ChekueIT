@@ -34,6 +34,7 @@ export function P({ children }: { children: ReactNode }) {
 export function C({ children }: { children: ReactNode }) {
   return <code className="font-mono text-[12.5px] sm:text-[13px] bg-sunken text-ink px-1.5 py-0.5 rounded-md [overflow-wrap:anywhere] [box-decoration-break:clone]">{children}</code>;
 }
+C.showsCode = true; // header and code names are never translated (src/i18n/jsx.ts)
 export function Callout({ tone = 'neutral', children }: { tone?: 'neutral' | 'warn'; children: ReactNode }) {
   return (
     <div className={cx('my-5 px-4 py-3 rounded-2xl text-[14px] leading-6 max-w-3xl', tone === 'warn' ? 'bg-risk-elevated-soft text-risk-elevated-ink' : 'bg-sunken text-ink-muted')}>

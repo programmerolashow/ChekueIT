@@ -44,11 +44,11 @@ stays in English there was not found by `scripts/i18n-extract.mjs`.
 
 A new language needs one row in `src/shared/languages.ts` and an import.
 
-## Coverage (27 Dec 2026)
+## Coverage (30 Dec 2026)
 
-All 13 translated languages cover the whole signed-in app, check results, Sentry, emails, server messages, and the
-landing and pricing pages. Arabic also covers the Developers dashboard and the names in the activity list; the other 12
-languages show those in English for now. See "Not translated" for what stays in English.
+All 13 translated languages cover every page: the app, check results, Sentry, emails, server messages, landing and pricing,
+the Terms, Privacy and Refund pages, the developer docs and API reference, the Developers dashboard and Administration.
+Translated legal pages say that the English version applies if the two differ.
 
 ## For native speakers to check first
 
@@ -68,11 +68,13 @@ languages show those in English for now. See "Not translated" for what stays in 
 - **Twi:** dadwene levels, nkyekyɛmu (clause), nhwɛsoɔ (profile). **Ewe:** dzitsitsi levels, kpukpui (clause), nɔnɔme (profile, status and format). Least certain overall.
 - **Hausa:** "kowane" in the renewal sentence should be "kowace" before "shekara" (year).
 - **isiXhosa, Ewe:** the words for "steal" (ukuba, fia) can also be read as "if" and "shows".
+- **Terms, Privacy and Refund pages, all: first of everything.** They are promises to customers.
+- **All, added 30 Dec 2026:** grace period, quota and rate limit, API scope, rotate and revoke a key, escalate, indicator, super admin, exchange rate.
 - **Landing and pricing pages, all:** "degraded", "portal", "plans for", and the marketing lines.
 
 ## Not translated
 
-- Administration pages, API reference, code samples and legal pages. The Developers dashboard, except in Arabic.
+- Code samples, code names and the API's own messages in its responses.
 - Text written by AI into a saved report (summary of a document or an agreement). It stays in the language it was made in.
 - PDF downloads.
 
