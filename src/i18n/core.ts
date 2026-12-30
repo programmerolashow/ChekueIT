@@ -15,7 +15,7 @@ export const MARK_OPEN = '\uE000';
 export const MARK_CLOSE = '\uE001';
 const MARKS = /\uE000\d+\uE001/g;
 
-interface Pattern { re: RegExp; slots: number[]; probe: string; short: boolean; to: string }
+interface Pattern { re: RegExp; slots: number[]; /** Whether the next value follows directly, as in "{0}{1}". */ joined: boolean[]; probe: string; short: boolean; to: string }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -44,7 +44,7 @@ export function createTranslator(catalogue: Catalogue) {
       } else re += escapeRe(p).replace(/ /g, '\\s+');
     });
     const probe = parts.filter((_, i) => i % 2 === 0).sort((a, b) => b.length - a.length)[0];
-    patterns.push({ re: new RegExp(`${re}$`, 'u'), slots, probe: probe.trim(), short: staticLetters(from) <= SHORT, to });
+    patterns.push({ re: new RegExp(`${re}$`, 'u'), slots, joined: slots.map((_, i) => i + 1 < slots.length && parts[2 * i + 2] === ''), probe: probe.trim(), short: staticLetters(from) <= SHORT, to });
   }
   // The most specific sentence wins.
   patterns.sort((a, b) => b.probe.length - a.probe.length);
@@ -61,8 +61,24 @@ export function createTranslator(catalogue: Catalogue) {
       if (!m) continue;
       const values = new Map<number, string>();
       let ok = true;
+      const raws = p.slots.map((_, i) => m[i + 1]);
+      // Two values side by side, "Prices in {0}{1}.": the match gives everything to the second.
+      // Hand it to the first, up to where a known phrase begins: "Nigerian naira" + ", plus 7.5% VAT at checkout".
+      for (let i = 0; i + 1 < raws.length; i++) {
+        // A number stays where it is: the first value was an optional word before it.
+        if (raws[i] || !p.joined[i] || /^\s*\d/.test(raws[i + 1])) continue;
+        const both = raws[i + 1];
+        raws[i] = both;
+        raws[i + 1] = '';
+        for (let at = both.indexOf(', ', 1); at > 0; at = both.indexOf(', ', at + 1)) {
+          if (find(clean(both.slice(at)), depth + 1) === null) continue;
+          raws[i] = both.slice(0, at);
+          raws[i + 1] = both.slice(at);
+          break;
+        }
+      }
       p.slots.forEach((slot, i) => {
-        const raw = m[i + 1];
+        const raw = raws[i];
         const inner = clean(raw);
         const known = inner && !PLAIN_VALUE.test(inner) ? (find(inner, depth + 1) ?? midSentence(inner, depth + 1)) : null;
         if (p.short && known === null && !PLAIN_VALUE.test(raw)) ok = false;

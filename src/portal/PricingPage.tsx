@@ -114,10 +114,10 @@ export function PricingPage() {
             ))}
           </div>
           <div className="mt-6 hidden md:block border border-line rounded-2xl overflow-x-auto bg-surface">
-            <table className="w-full text-start text-[14px]">
+            <table className="w-full min-w-[820px] table-fixed text-start text-[14px]">
               <thead>
                 <tr className="border-b border-line align-bottom">
-                  <th scope="col" className="p-5 text-[13px] font-medium text-ink-muted">Plan</th>
+                  <th scope="col" className="w-[28%] p-5 text-[13px] font-medium text-ink-muted">Plan</th>
                   {plans.map((p) => (
                     <th scope="col" key={p.id} className="p-5">
                       <span className="block text-[15px] font-semibold text-ink">{p.name}</span>
