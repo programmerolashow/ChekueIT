@@ -18,6 +18,8 @@ const RAW = new Set(['code', 'pre', 'kbd', 'samp', 'style', 'script', 'svg', 'pa
 export function translateProps(type: unknown, props: Props): Props {
   const tr = activeTranslator();
   if (!tr || !props || (typeof type === 'string' && RAW.has(type)) || props.translate === 'no') return props;
+  // Our own component that draws code: its children must arrive unchanged.
+  if (typeof type === 'function' && (type as { showsCode?: boolean }).showsCode) return props;
   if (typeof props.className === 'string' && props.className.includes('font-mono')) return props;
   let next: Props | null = null;
   for (const k in props) {
