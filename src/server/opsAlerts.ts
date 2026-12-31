@@ -53,6 +53,20 @@ export async function currentAlerts(components: ReadonlyArray<{ id: string; name
   return alerts;
 }
 
+/** Money that waits for an answer: nothing is lost, but someone has to look. */
+export async function billingAlerts(): Promise<OpsAlert[]> {
+  const sql = db();
+  const day = new Date().toISOString().slice(0, 10);
+  const [[events], [renewals]] = await Promise.all([
+    sql`SELECT count(*)::int AS n FROM billing_events WHERE outcome IS NULL AND received_at BETWEEN now() - interval '7 days' AND now() - interval '30 minutes'`,
+    sql`SELECT count(*)::int AS n FROM payments WHERE status = 'pending' AND initiated_by = 'system' AND created_at BETWEEN now() - interval '7 days' AND now() - interval '2 hours'`,
+  ]);
+  const alerts: OpsAlert[] = [];
+  if (Number(events.n)) alerts.push({ key: `ops:billing_events:${day}`, title: 'Payment events were not finished', body: `${events.n} events from a payment company have no result yet. Compare the payments in Administration, Billing with the company's dashboard.` });
+  if (Number(renewals.n)) alerts.push({ key: `ops:renewals:${day}`, title: 'Renewals are waiting for an answer', body: `${renewals.n} automatic renewals have been pending for more than two hours. Check them in the payment company's dashboard before charging again.` });
+  return alerts;
+}
+
 /** In-app and email, to the administrators who look after the platform. */
 export async function tellAdministrators(a: OpsAlert, only?: string[]): Promise<number> {
   const admins = await db()`
@@ -69,5 +83,10 @@ export async function tellAdministrators(a: OpsAlert, only?: string[]): Promise<
 }
 
 export async function runOpsAlerts(): Promise<void> {
-  for (const a of await currentAlerts()) await tellAdministrators(a);
+  // Problems with payments must not hide problems with services, or the other way round.
+  const found = await Promise.allSettled([currentAlerts(), billingAlerts()]);
+  for (const r of found) {
+    if (r.status === 'rejected') console.error('[ops] could not look for problems:', r.reason);
+    else for (const a of r.value) await tellAdministrators(a);
+  }
 }

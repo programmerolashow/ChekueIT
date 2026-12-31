@@ -366,6 +366,31 @@ export function invoiceOut(i: Record<string, unknown>) {
 
 export const billingWebhooks = new Hono();
 
+/**
+ * One delivery of an event does the work. A claim without an outcome after two
+ * minutes was cut off, so the next delivery takes it over. Until then the
+ * company is asked to try again: answering "ok" would lose the payment.
+ */
+export async function claimEvent(provider: string, key: string, type: string, reference: string | null): Promise<'mine' | 'done' | 'busy'> {
+  const sql = db();
+  const mine = await sql`
+    INSERT INTO billing_events (provider, event_key, event_type, reference) VALUES (${provider}, ${key}, ${type}, ${reference})
+    ON CONFLICT (provider, event_key) DO UPDATE SET received_at = now()
+      WHERE billing_events.outcome IS NULL AND billing_events.received_at < now() - interval '2 minutes'
+    RETURNING 1`;
+  if (mine.length) return 'mine';
+  const [e] = await sql`SELECT outcome FROM billing_events WHERE provider = ${provider} AND event_key = ${key}`;
+  return e?.outcome ? 'done' : 'busy';
+}
+
+/** Things only a person can settle. Nothing about the payment or the plan is changed here. */
+async function tellAboutDispute(provider: string, key: string, reference: string | null, what: 'dispute' | 'refund_failed'): Promise<string> {
+  const ref = reference ?? 'unknown';
+  if (what === 'dispute') await tellAdmins(`chargeback:${provider}:${key}`, 'A customer disputed a payment', `${provider} reported a dispute about ${ref}. Answer it in the ${provider} dashboard before the deadline.`);
+  else await tellAdmins(`refund_failed:${provider}:${key}`, 'A refund did not reach the customer', `${provider} could not complete the refund for ${ref}. Check it in the ${provider} dashboard.`);
+  return what;
+}
+
 billingWebhooks.post('/paystack', async (c) => {
   const raw = await c.req.text();
   if (raw.length > 200_000) return c.json({ error: 'Too large.' }, 413);
@@ -383,10 +408,9 @@ billingWebhooks.post('/paystack', async (c) => {
   const reference = String(d.reference ?? d.transaction_reference ?? (d.transaction as Record<string, unknown> | undefined)?.reference ?? '').slice(0, 100) || null;
   const key = `${type}:${String(d.id ?? reference ?? '').slice(0, 120)}:${String(d.status ?? '')}`;
   const sql = db();
-  const claimed = await sql`
-    INSERT INTO billing_events (provider, event_key, event_type, reference) VALUES ('paystack', ${key}, ${type}, ${reference})
-    ON CONFLICT DO NOTHING RETURNING 1`;
-  if (!claimed.length) return c.json({ ok: true, duplicate: true });
+  const claim = await claimEvent('paystack', key, type, reference);
+  if (claim === 'done') return c.json({ ok: true, duplicate: true });
+  if (claim === 'busy') return c.json({ error: 'This event is being processed. Send it again later.' }, 503);
 
   try {
     let outcome = 'ignored';
@@ -402,7 +426,11 @@ billingWebhooks.post('/paystack', async (c) => {
           updated_at = now()
         WHERE reference = ${reference} AND status IN ('success', 'partially_refunded', 'refunded') RETURNING id`;
       outcome = rows.length ? 'refund_recorded' : 'refund_unmatched';
-    } else if (type === 'refund.failed' || type === 'refund.pending') {
+    } else if (type === 'charge.dispute.create') {
+      outcome = await tellAboutDispute('Paystack', key, reference, 'dispute');
+    } else if (type === 'refund.failed') {
+      outcome = await tellAboutDispute('Paystack', key, reference, 'refund_failed');
+    } else if (type === 'refund.pending') {
       outcome = type;
     }
     await sql`UPDATE billing_events SET outcome = ${outcome} WHERE provider = 'paystack' AND event_key = ${key}`;
@@ -433,13 +461,16 @@ billingWebhooks.post('/flutterwave', async (c) => {
   const id = String(d.id ?? '').slice(0, 64);
   const key = `${type}:${id || reference || ''}:${String(d.status ?? '').slice(0, 40)}`;
   const sql = db();
-  const claimed = await sql`
-    INSERT INTO billing_events (provider, event_key, event_type, reference) VALUES ('flutterwave', ${key}, ${type}, ${reference})
-    ON CONFLICT DO NOTHING RETURNING 1`;
-  if (!claimed.length) return c.json({ ok: true, duplicate: true });
+  const claim = await claimEvent('flutterwave', key, type, reference);
+  if (claim === 'done') return c.json({ ok: true, duplicate: true });
+  if (claim === 'busy') return c.json({ error: 'This event is being processed. Send it again later.' }, 503);
   try {
     // Only names a payment to look up: the amount and result come from Flutterwave's API.
-    const outcome = type === 'charge.completed' && reference ? await settleByReference(reference, undefined, publicOrigin(c.req.url), id) : 'ignored';
+    const outcome = type === 'charge.completed' && reference
+      ? await settleByReference(reference, undefined, publicOrigin(c.req.url), id)
+      : /dispute|chargeback/i.test(type)
+      ? await tellAboutDispute('Flutterwave', key, reference, 'dispute')
+      : 'ignored';
     await sql`UPDATE billing_events SET outcome = ${outcome} WHERE provider = 'flutterwave' AND event_key = ${key}`;
     return c.json({ ok: true });
   } catch (err) {
@@ -467,10 +498,9 @@ billingWebhooks.post('/paddle', async (c) => {
   const id = String(d.id ?? '').slice(0, 64);
   const key = String(evt?.event_id ?? `${type}:${id}`).slice(0, 200);
   const sql = db();
-  const claimed = await sql`
-    INSERT INTO billing_events (provider, event_key, event_type, reference) VALUES ('paddle', ${key}, ${type}, ${id})
-    ON CONFLICT DO NOTHING RETURNING 1`;
-  if (!claimed.length) return c.json({ ok: true, duplicate: true });
+  const claim = await claimEvent('paddle', key, type, id);
+  if (claim === 'done') return c.json({ ok: true, duplicate: true });
+  if (claim === 'busy') return c.json({ error: 'This event is being processed. Send it again later.' }, 503);
   try {
     // An event only says where to look: every figure and state is read from Paddle's API.
     let outcome = 'ignored';

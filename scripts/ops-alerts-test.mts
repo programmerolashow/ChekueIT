@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { finish, giveRole, run, sql, t, user } from './lib/worker-harness.mts';
 
-const { currentAlerts, ERROR_LIMIT, tellAdministrators } = await import('../src/server/opsAlerts.ts');
+const { billingAlerts, currentAlerts, ERROR_LIMIT, tellAdministrators } = await import('../src/server/opsAlerts.ts');
 const id = `test:${run}`;
 const errors = `test:errors:${run}`;
 const alerts = () => currentAlerts([{ id, name: 'Test service' }], errors);
@@ -55,7 +55,16 @@ try {
     const mail = await sql`SELECT status FROM email_log WHERE dedupe_key LIKE ${`ops:test:${run}:%`}`;
     assert.deepEqual(mail.map((r) => r.status), ['skipped', 'skipped']); // tests have no email key
   });
+  await t('a payment event without a result is an alert after 30 minutes, not before', async () => {
+    const waiting = async () => Number((await billingAlerts()).find((a) => /Payment events/.test(a.title))?.body.match(/^\d+/)?.[0] ?? 0);
+    const before = await waiting();
+    await sql`INSERT INTO billing_events (provider, event_key, event_type) VALUES ('paystack', ${`ops-test:${run}`}, 'charge.success')`;
+    assert.equal(await waiting(), before);
+    await sql`UPDATE billing_events SET received_at = now() - interval '40 minutes' WHERE event_key = ${`ops-test:${run}`}`;
+    assert.equal(await waiting(), before + 1);
+  });
 } finally {
+  await sql`DELETE FROM billing_events WHERE event_key = ${`ops-test:${run}`}`;
   await sql`DELETE FROM service_checks WHERE component IN (${id}, ${errors})`;
   await sql`DELETE FROM email_log WHERE dedupe_key LIKE ${`ops:test:${run}:%`}`;
   await finish();

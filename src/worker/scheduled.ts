@@ -13,7 +13,7 @@
 import { db, isDbConfigured } from '../server/db.ts';
 import { runComplaintTimers } from '../server/complaints.ts';
 import { recordServiceHealth } from '../server/serviceHealth.ts';
-import { runOpsAlerts } from '../server/opsAlerts.ts';
+import { recordAppError, runOpsAlerts } from '../server/opsAlerts.ts';
 import { deleteExpiredReports, warnBeforeDeletion } from '../server/retention.ts';
 import { remindSecurityChecks } from '../server/security/store.ts';
 import { processDueDeliveries } from '../server/webhooks.ts';
@@ -64,5 +64,9 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
     );
   }
   const results = await Promise.allSettled(tasks);
-  for (const r of results) if (r.status === 'rejected') console.error('[cron] task failed:', r.reason);
+  for (const r of results) {
+    if (r.status !== 'rejected') continue;
+    console.error('[cron] task failed:', r.reason);
+    await recordAppError(); // a job that fails every minute raises the alert about errors
+  }
 }

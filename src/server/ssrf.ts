@@ -99,7 +99,8 @@ export async function validateUrlForSsrf(rawUrl: string): Promise<SsrfValidation
     };
   }
 
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  // "localhost." with a final dot is still localhost.
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
   if (!host) {
     return { safe: false, resolvedIps: [], blockedReason: 'Missing destination hostname.' };
   }

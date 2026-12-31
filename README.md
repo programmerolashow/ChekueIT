@@ -386,6 +386,14 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 ```bash
 npm run lint                 # TypeScript checks for the app and the Worker
 npm run lint:extension       # TypeScript checks for Browser Guard
+npm test                     # every suite below except the real browsers, three at a time
+npm test -- offline          # only those that need no database or keys (GitHub runs these on every push)
+npm run test:verdicts        # what a verdict may claim: links, documents, PDF and shared reports
+npm run test:limits          # quotas and payment events under load (uses the database in .env)
+npm run test:access          # who may do what (uses the database in .env)
+npm run test:webhooks        # webhook delivery (uses the database in .env)
+npm run test:csp             # content security policy in a real Chrome (run npm run build first)
+npm run test:html            # reading hostile web pages
 npm run test:issuer          # Issuer Verification Network engine
 npm run test:qr              # QR payload parsing and verdicts
 npm run test:destination     # destinations, official websites, redirects, SSRF, sharing privacy

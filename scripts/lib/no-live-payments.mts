@@ -12,3 +12,16 @@ if (process.env.FLUTTERWAVE_ENVIRONMENT !== 'sandbox') {
   delete process.env.FLUTTERWAVE_PUBLIC_KEY;
   delete process.env.FLUTTERWAVE_SECRET_KEY;
 }
+
+// Billing tests run the real billing cycle over every subscription that is due,
+// so they must never see the live database.
+const LIVE_BRANCH = 'br-dry-rain-bhxylzud';
+if (process.env.DATABASE_URL) {
+  // The driver itself, not the app's modules: those must load after the test has set them up.
+  const { neon } = await import('@neondatabase/serverless');
+  const [r] = await neon(process.env.DATABASE_URL)`SELECT current_setting('neon.branch_id', true) AS branch`;
+  if (r?.branch === LIVE_BRANCH) {
+    console.error('DATABASE_URL points at the live database. Tests refuse to run on it.');
+    process.exit(1);
+  }
+}

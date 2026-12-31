@@ -1,0 +1,31 @@
+# Type checks, a build and every test that needs no database or keys. The
+# database suites run on a developer's machine: npm test -- database
+name: Tests
+on:
+  push:
+    branches: [hackathon]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ["npm run lint", "npm test -- offline", "npm run i18n:check && npm run build"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: ${{ matrix.run }}

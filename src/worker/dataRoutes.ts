@@ -1010,9 +1010,9 @@ data.get('/developer/overview', requireUser, requireFeature('developer'), async 
     sql`SELECT count(*)::int AS requests, count(*) FILTER (WHERE status_code < 400)::int AS succeeded,
                count(*) FILTER (WHERE status_code >= 400)::int AS failed, count(*) FILTER (WHERE billable)::int AS billable,
                COALESCE(round(avg(duration_ms)), 0)::int AS avg_ms
-        FROM api_requests WHERE owner_id = ${me.uid} AND environment = ${env} AND created_at >= ${start}`,
+        FROM api_requests WHERE owner_id = ${me.uid} AND environment = ${env} AND status_code <> 102 AND created_at >= ${start}`,
     sql`SELECT endpoint, count(*)::int AS requests, COALESCE(round(avg(duration_ms)), 0)::int AS avg_ms
-        FROM api_requests WHERE owner_id = ${me.uid} AND environment = ${env} AND created_at >= ${start}
+        FROM api_requests WHERE owner_id = ${me.uid} AND environment = ${env} AND status_code <> 102 AND created_at >= ${start}
         GROUP BY endpoint ORDER BY requests DESC LIMIT 12`,
     sql`SELECT COALESCE(error_code, 'HTTP_' || status_code) AS code, count(*)::int AS n
         FROM api_requests WHERE owner_id = ${me.uid} AND environment = ${env} AND status_code >= 400 AND created_at >= ${start}
@@ -1025,7 +1025,7 @@ data.get('/developer/overview', requireUser, requireFeature('developer'), async 
         FROM generate_series(date_trunc('day', now()) - interval '29 days', date_trunc('day', now()), interval '1 day') AS d ORDER BY d`,
     sql`SELECT r.id, r.method, r.endpoint, r.status_code, r.error_code, r.duration_ms, r.verification_id, r.created_at, k.key_prefix
         FROM api_requests r LEFT JOIN api_keys k ON k.id = r.key_id
-        WHERE r.owner_id = ${me.uid} AND r.environment = ${env} ORDER BY r.created_at DESC LIMIT 50`,
+        WHERE r.owner_id = ${me.uid} AND r.environment = ${env} AND r.status_code <> 102 ORDER BY r.created_at DESC LIMIT 50`,
     sql`SELECT count(*) FILTER (WHERE d.status = 'succeeded')::int AS succeeded, count(*) FILTER (WHERE d.status = 'failed')::int AS failed,
                count(*) FILTER (WHERE d.status = 'pending')::int AS pending
         FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id

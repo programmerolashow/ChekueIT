@@ -72,8 +72,19 @@ export function nextDayStart(now = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
 }
 
+/** One home or phone has a whole /64 of IPv6 addresses, so those count as one visitor. */
+function ipv6Network(ip: string): string {
+  const [head, tail] = ip.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  if (right.at(-1)?.includes('.')) return ip; // an IPv4 address written as IPv6
+  const all = ip.includes('::') ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+  return all.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':');
+}
+
 /** Keyed hash of the IP: the same address maps to the same subject, but the address can't be read back. */
-export function guestSubject(ip: string, secret: string): string {
+export function guestSubject(address: string, secret: string): string {
+  const ip = address.includes(':') ? ipv6Network(address) : address;
   return `guest:${crypto.createHmac('sha256', secret).update(`guest-ip:${ip}`).digest('hex').slice(0, 40)}`;
 }
 export function userSubject(uid: string): string {

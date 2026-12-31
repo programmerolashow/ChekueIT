@@ -13,16 +13,16 @@ import {
   API_SCOPES,
   ApiError,
   claimIdempotency,
+  claimQuota,
+  claimRate,
   newRequestId,
   newVerificationId,
   parseApiKey,
   planFor,
   releaseIdempotency,
-  requestsLastMinute,
   resolveApiKey,
   sha256Hex,
   storeIdempotency,
-  usedThisPeriod,
   type ApiEnvironment,
   type ApiErrorCode,
   type ApiScope,
@@ -106,6 +106,8 @@ function background(c: Context, p: Promise<unknown>) {
 
 /* ------------------------------------------------------ Request lifecycle */
 
+const endpointOf = (c: Context<V1Env>) => (c.req.routePath && c.req.routePath !== '/*' ? c.req.routePath : c.req.path).replace(/^\/api/, '').slice(0, 120);
+
 v1.use('*', async (c, next) => {
   c.set('requestId', newRequestId());
   c.set('startedAt', Date.now());
@@ -115,13 +117,15 @@ v1.use('*', async (c, next) => {
   const key = c.get('apiKey');
   // Requests without a resolvable key are not attributed to anyone.
   const sql = db();
-  const path = c.req.routePath && c.req.routePath !== '/*' ? c.req.routePath : c.req.path;
+  const path = endpointOf(c);
   background(
     c,
     sql`INSERT INTO api_requests (id, key_id, owner_id, org_id, environment, method, endpoint, status_code, error_code, duration_ms, billable, verification_id, ip)
         VALUES (${c.get('requestId')}, ${key?.id ?? null}, ${key?.ownerId ?? null}, ${key?.orgId ?? null}, ${key?.environment ?? null},
-                ${c.req.method}, ${path.replace(/^\/api/, '').slice(0, 120)}, ${c.res.status}, ${c.get('errorCode') ?? null},
-                ${Date.now() - c.get('startedAt')}, ${c.get('billable') === true && c.res.status < 300}, ${c.get('verificationId') ?? null}, ${clientIp(c)})`
+                ${c.req.method}, ${path}, ${c.res.status}, ${c.get('errorCode') ?? null},
+                ${Date.now() - c.get('startedAt')}, ${c.get('billable') === true && c.res.status < 300}, ${c.get('verificationId') ?? null}, ${clientIp(c)})
+        ON CONFLICT (id) DO UPDATE SET endpoint = EXCLUDED.endpoint, status_code = EXCLUDED.status_code, error_code = EXCLUDED.error_code,
+          duration_ms = EXCLUDED.duration_ms, billable = EXCLUDED.billable, verification_id = EXCLUDED.verification_id, ip = EXCLUDED.ip`
   );
   if (key) {
     background(c, sql`UPDATE api_keys SET usage_count = usage_count + 1, last_used_at = now() WHERE id = ${key.id}`);
@@ -158,6 +162,7 @@ v1.get('/openapi.json', (c) => {
 /* ------------------------------------------------------------------ Auth */
 
 const authenticate: MiddlewareHandler<V1Env> = async (c, next) => {
+  if (c.get('apiKey')) return next(); // some paths match two patterns: check and count once
   const authz = c.req.header('authorization') ?? '';
   const raw = authz.startsWith('Bearer ') ? authz.slice(7) : c.req.header('x-api-key');
   const secret = parseApiKey(raw);
@@ -180,12 +185,13 @@ const authenticate: MiddlewareHandler<V1Env> = async (c, next) => {
 
   // Per-key rate limit from the plan (counts every request in the last 60 s).
   const plan = await planFor(resolved.key.ownerId);
-  const recent = await requestsLastMinute(resolved.key.id);
+  const { id: keyId, ownerId, orgId, environment } = resolved.key;
+  const { allowed, before: recent } = await claimRate({ id: c.get('requestId'), keyId, ownerId, orgId, environment, method: c.req.method, endpoint: endpointOf(c) }, plan.ratePerMinute);
   const resetAt = Math.ceil(Date.now() / 1000) + 60;
   c.header('X-RateLimit-Limit', String(plan.ratePerMinute));
   c.header('X-RateLimit-Remaining', String(Math.max(0, plan.ratePerMinute - recent - 1)));
   c.header('X-RateLimit-Reset', String(resetAt));
-  if (recent >= plan.ratePerMinute) {
+  if (!allowed) {
     c.header('Retry-After', '60');
     throw new ApiError('RATE_LIMIT_EXCEEDED', `Rate limit of ${plan.ratePerMinute} requests per minute exceeded for this key.`, { limit: plan.ratePerMinute, reset: resetAt });
   }
@@ -208,10 +214,11 @@ const acceptVerification: MiddlewareHandler<V1Env> = async (c, next) => {
   const key = c.get('apiKey')!;
   const plan = await planFor(key.ownerId);
   const quota = key.environment === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota;
-  const [used, period] = await Promise.all([usedThisPeriod(key.ownerId, key.environment), usageWindow(key.ownerId)]);
+  const [claim, period] = await Promise.all([claimQuota(c.get('requestId'), key.ownerId, key.environment, quota), usageWindow(key.ownerId)]);
+  const used = claim.allowed ? claim.used - 1 : claim.used; // before this request
   c.header('X-Quota-Limit', String(quota));
   c.header('X-Quota-Remaining', String(Math.max(0, quota - used)));
-  if (used >= quota) {
+  if (!claim.allowed) {
     throw new ApiError('QUOTA_EXCEEDED', `Monthly ${key.environment} quota of ${quota} requests is used up. It resets on ${lagosDay(period.end)}.`, {
       quota,
       used,
@@ -782,10 +789,10 @@ v1.get('/usage', scope('usage:read'), async (c) => {
            count(*) FILTER (WHERE status_code >= 400)::int AS failed,
            count(*) FILTER (WHERE billable)::int AS billable,
            COALESCE(round(avg(duration_ms)), 0)::int AS avg_ms
-    FROM api_requests WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start}`;
+    FROM api_requests WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start} AND status_code <> 102`;
   const byEndpoint = await sql`
     SELECT endpoint, count(*)::int AS requests FROM api_requests
-    WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start}
+    WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start} AND status_code <> 102
     GROUP BY endpoint ORDER BY requests DESC LIMIT 20`;
   const quota = key.environment === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota;
   return ok(c, {

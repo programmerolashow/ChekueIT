@@ -154,11 +154,42 @@ export async function usedThisPeriod(ownerId: string, env: ApiEnvironment): Prom
   return Number(r.n);
 }
 
-/** Requests by this key in the trailing 60 s (all endpoints). */
-export async function requestsLastMinute(keyId: string): Promise<number> {
+/**
+ * Logs a request as soon as it arrives and counts it against the key's limit per
+ * minute. Counting and adding happen under one lock, so requests sent at the
+ * same moment cannot all slip under the limit.
+ */
+/* 102 means the request is still being answered. */
+export async function claimRate(
+  r: { id: string; keyId: string; ownerId: string; orgId: string | null; environment: ApiEnvironment; method: string; endpoint: string },
+  perMinute: number
+): Promise<{ allowed: boolean; before: number }> {
   const sql = db();
-  const [r] = await sql`SELECT count(*)::int AS n FROM api_requests WHERE key_id = ${keyId} AND created_at > now() - interval '60 seconds'`;
-  return Number(r.n);
+  const [, before, added] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`api-rate:${r.keyId}`}, 0))`,
+    sql`SELECT count(*)::int AS n FROM api_requests WHERE key_id = ${r.keyId} AND created_at > now() - interval '60 seconds'`,
+    sql`INSERT INTO api_requests (id, key_id, owner_id, org_id, environment, method, endpoint, status_code, duration_ms)
+        SELECT ${r.id}, ${r.keyId}, ${r.ownerId}, ${r.orgId}, ${r.environment}, ${r.method}, ${r.endpoint}, 102, 0
+        WHERE (SELECT count(*) FROM api_requests WHERE key_id = ${r.keyId} AND created_at > now() - interval '60 seconds') < ${perMinute}
+        RETURNING id`,
+  ]);
+  return { allowed: added.length > 0, before: Number(before[0].n) };
+}
+
+/** Takes one unit of the monthly quota before the work starts. The final log line gives it back if nothing was accepted. */
+export async function claimQuota(requestId: string, ownerId: string, env: ApiEnvironment, quota: number): Promise<{ allowed: boolean; used: number }> {
+  const sql = db();
+  const [, taken, used] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`api-quota:${ownerId}:${env}`}, 0))`,
+    sql`UPDATE api_requests SET billable = true
+        WHERE id = ${requestId} AND (
+          SELECT count(*) FROM api_requests
+          WHERE owner_id = ${ownerId} AND environment = ${env} AND billable AND created_at >= (SELECT starts_at FROM usage_window(${ownerId}))) < ${quota}
+        RETURNING id`,
+    sql`SELECT count(*)::int AS n FROM api_requests
+        WHERE owner_id = ${ownerId} AND environment = ${env} AND billable AND created_at >= (SELECT starts_at FROM usage_window(${ownerId}))`,
+  ]);
+  return { allowed: taken.length > 0, used: Number(used[0].n) };
 }
 
 /* --------------------------------------------------------------- Envelope */

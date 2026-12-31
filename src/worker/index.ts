@@ -340,6 +340,7 @@ async function meter(c: Context<AppEnv>, kind: CheckKind): Promise<{ blocked: Re
   } catch (err) {
     // Metering must not take analysis down with it: log and let the check run.
     console.error('[usage] metering failed, allowing check:', err);
+    void recordAppError(); // administrators hear about it when it keeps happening
     return { blocked: null, reservation: null };
   }
 }

@@ -574,6 +574,8 @@ export async function settleByReference(reference: string, known?: ProviderTrans
     await sql`
       UPDATE payments SET status = 'failed', failure_reason = ${`Amount mismatch: received ${tx.amountKobo} ${tx.currency}. Flagged for review.`}, updated_at = now()
       WHERE id = ${pay.id} AND status IN ('pending', 'abandoned', 'failed')`;
+    // Money arrived and nothing was given for it: someone has to look.
+    await tellAdmins(`payment_mismatch:${reference}`, 'A payment arrived with the wrong amount', `${reference}: we expected ${money(Number(pay.total_kobo), String(pay.currency), true)} and received ${money(tx.amountKobo, tx.currency, true)}. No plan was activated. Check it in the payment company's dashboard and refund it if needed.`);
     return 'mismatch';
   }
 

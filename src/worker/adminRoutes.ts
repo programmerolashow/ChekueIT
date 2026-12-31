@@ -516,6 +516,8 @@ async function revokeSessions(userId: string): Promise<number | null> {
   try {
     const sql = db();
     const rows = await sql`DELETE FROM neon_auth.session WHERE "userId"::text = ${userId} RETURNING 1`;
+    // Browser Guard keeps its own sign-in, so it has to be disconnected too.
+    await sql`UPDATE extension_devices SET revoked_at = now() WHERE user_id = ${userId} AND revoked_at IS NULL`;
     return rows.length;
   } catch (err) {
     console.error('[admin] session revoke failed:', err);
