@@ -1,14 +1,13 @@
 /** Organisation workspace rules: who may do what, and what a valid record looks like. */
 
-export type OrgRole = 'owner' | 'analyst' | 'viewer' | 'admin';
+export type OrgRole = 'owner' | 'analyst' | 'viewer';
 export type OrgAction = 'read' | 'register' | 'revoke' | 'manage_team' | 'edit_settings' | 'run_batches';
 
-/** Platform administrators read here; their decisions go through Administration. */
+/** Platform administrators have no role here: they work in Administration, behind its own sign-in. */
 const ALLOWED: Record<OrgRole, readonly OrgAction[]> = {
   owner: ['read', 'register', 'revoke', 'manage_team', 'edit_settings', 'run_batches'],
   analyst: ['read', 'register', 'run_batches'],
   viewer: ['read'],
-  admin: ['read'],
 };
 
 export function orgCan(role: OrgRole | null, action: OrgAction): boolean {
@@ -52,6 +51,8 @@ export function validateRecord(raw: unknown): { ok: true; value: RecordInput } |
 /** Once a review has started to rely on them, identity details change only through ChekueIT. */
 export const LOCKED_STATUSES = ['verified', 'suspended', 'revoked'];
 export const LOCKED_FIELDS = ['name', 'displayName', 'officialDomain', 'website', 'registrationNumber'] as const;
+/** Who may hold an API key that belongs to the organisation. */
+export const KEY_ROLES = ['owner', 'analyst'];
 /** States where the organisation can answer the reviewer and go back in the queue. */
 export const REPLY_STATUSES = ['info_requested', 'rejected'];
 

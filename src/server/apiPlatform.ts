@@ -5,6 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { db } from './db.ts';
+import { KEY_ROLES } from './org.ts';
 
 export type ApiEnvironment = 'test' | 'live';
 
@@ -70,6 +71,8 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
   const sql = db();
   const [r] = await sql`
     SELECT k.id, k.owner_id, k.org_id, k.environment, k.scopes, k.name, k.status, k.expires_at,
+           (k.org_id IS NULL OR EXISTS (SELECT 1 FROM organization_members m
+              WHERE m.org_id = k.org_id AND m.user_id = k.owner_id AND m.member_role = ANY(${KEY_ROLES}))) AS org_ok,
            u.status AS user_status, a.access AS api_access,
            (u.developer_enabled OR EXISTS (SELECT 1 FROM admin_roles ar WHERE ar.user_id = k.owner_id AND ar.role IN ('SUPER_ADMIN', 'ADMIN'))) AS developer_ok
     FROM api_keys k
@@ -77,7 +80,8 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
     LEFT JOIN api_accounts a ON a.user_id = k.owner_id
     WHERE k.key_hash = ${hashApiKey(secret)}`;
   if (!r) return { problem: 'INVALID_API_KEY' };
-  if (r.status !== 'active') return { problem: 'API_KEY_REVOKED' };
+  // Someone who left the organisation, or may now only view it, must not keep reading its checks.
+  if (r.status !== 'active' || r.org_ok !== true) return { problem: 'API_KEY_REVOKED' };
   if (r.expires_at && new Date(String(r.expires_at)) <= new Date()) return { problem: 'API_KEY_EXPIRED' };
   if (r.user_status === 'suspended') return { problem: 'ACCOUNT_SUSPENDED' };
   // Developer tools turned off (by the user or an admin): keys are kept but refused.

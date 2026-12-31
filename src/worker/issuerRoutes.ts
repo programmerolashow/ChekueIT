@@ -28,9 +28,9 @@ issuerData.use('*', optionalAuth, requireUser, requireFeature('organization'));
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 
-export type OrgRole = 'owner' | 'analyst' | 'viewer' | 'admin';
+export type OrgRole = 'owner' | 'analyst' | 'viewer';
 
-/** The caller's role in the organisation; platform admins read only. */
+/** The caller's role in the organisation. Platform admins have none unless they belong to it. */
 export async function orgRole(orgId: string, me: Caller): Promise<{ role: OrgRole | null; status: string | null; name: string | null }> {
   if (!ID.test(orgId)) return { role: null, status: null, name: null };
   const sql = db();
@@ -41,7 +41,7 @@ export async function orgRole(orgId: string, me: Caller): Promise<{ role: OrgRol
   const r = rows[0];
   if (!r) return { role: null, status: null, name: null };
   const role: OrgRole | null =
-    r.owner_id === me.uid ? 'owner' : r.member_role ? (r.member_role as OrgRole) : me.isAdmin ? 'admin' : null;
+    r.owner_id === me.uid ? 'owner' : ((r.member_role as OrgRole | null) ?? null);
   return { role, status: String(r.verification_status), name: String(r.name) };
 }
 

@@ -261,6 +261,8 @@ orgData.delete('/:orgId/members/:userId', async (c) => {
     WITH gone AS (
       DELETE FROM organization_members m USING organizations o
       WHERE m.org_id = ${a.orgId} AND m.user_id = ${userId} AND o.id = m.org_id AND o.owner_id <> m.user_id AND m.member_role <> 'owner' RETURNING m.email, m.user_id),
+    keys AS (UPDATE api_keys SET status = 'revoked', revoked_at = now()
+      WHERE org_id = ${a.orgId} AND owner_id IN (SELECT user_id FROM gone) AND status = 'active' RETURNING id),
     unlinked AS (UPDATE app_users SET org_id = NULL WHERE org_id = ${a.orgId} AND id IN (SELECT user_id FROM gone) RETURNING id)
     SELECT email FROM gone`;
   if (!r) return c.json({ error: 'The owner cannot leave or be removed.' }, 409);

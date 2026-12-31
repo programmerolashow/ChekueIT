@@ -291,7 +291,11 @@ export async function fetchAuditLogs(
 ): Promise<AuditLogDoc[]> {
   const q = new URLSearchParams();
   if (limitCount) q.set('limit', String(limitCount));
-  if (opts.platform) q.set('scope', 'platform');
+  if (opts.platform) {
+    // Everyone's events are only for an unlocked admin session.
+    const { adminApi } = await import('./adminApi');
+    return (await adminApi<{ logs: AuditLogDoc[] }>(`/activity?${q}`)).logs;
+  }
   const qs = q.toString();
   const { logs } = await api<{ logs: AuditLogDoc[] }>(`/audit-logs${qs ? `?${qs}` : ''}`);
   return logs;

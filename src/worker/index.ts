@@ -8,6 +8,7 @@
  */
 import crypto from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { bodyLimit as limitBody } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { assertRequiredConfig, config } from '../server/config.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
@@ -146,11 +147,11 @@ const analysisLimit = limit(
 );
 const apiLimit = limit('API_LIMITER');
 
-const bodyLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const len = Number(c.req.header('content-length') ?? 0);
-  if (len > MAX_JSON_BYTES) return c.json({ error: 'Request body too large (max 16 MB).' }, 413);
-  await next();
-};
+// Also counts bodies sent without a content-length.
+const bodyLimit: MiddlewareHandler<AppEnv> = limitBody({
+  maxSize: MAX_JSON_BYTES,
+  onError: (c) => c.json({ error: 'Request body too large (max 16 MB).' }, 413),
+});
 
 async function readJson<T>(c: Context<AppEnv>): Promise<T | null> {
   try {
@@ -193,6 +194,12 @@ async function checkDuplicateDocumentHash(
 
 /** Maintenance mode (DB setting): analysis is paused for everyone but admins. */
 const maintenanceGate: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const signedIn = c.get('authUser');
+  if (signedIn && isDbConfigured()) {
+    // A sign-in token outlives a suspension by up to 15 minutes, so the account is asked too.
+    const [account] = await db()`SELECT status FROM app_users WHERE id = ${signedIn.uid}`.catch(() => []);
+    if (account?.status === 'suspended') return c.json({ error: 'This account is suspended. Contact support if you believe this is a mistake.', code: 'account_suspended' }, 403);
+  }
   const settings = await getSettings();
   if (settings.maintenance_mode.enabled) {
     const u = c.get('authUser');
@@ -727,11 +734,9 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
     }
 
     const shareId = `shr_${crypto.randomBytes(16).toString('hex')}`;
-    const fallbackTitle = isDocument
-      ? (report as DocumentAnalysisReport).fileName
-      : (report as UrlAnalysisReport).destinationDomain || 'Verification Report';
+    // From the signed report, so nobody can put their own words on a ChekueIT page.
     const subjectTitle = redactText(
-      typeof body.subjectTitle === 'string' && body.subjectTitle.trim() ? body.subjectTitle.trim() : fallbackTitle
+      (isDocument ? (report as DocumentAnalysisReport).fileName : (report as UrlAnalysisReport).destinationDomain) || 'Verification Report'
     ).slice(0, 240);
 
     const sql = db();

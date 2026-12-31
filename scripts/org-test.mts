@@ -27,7 +27,7 @@ await t('rules: dates, records, roles, names', async () => {
   eq(validateRecord(rec(1, { issuedDate: '01/07/2026' })).ok, false);
   eq(orgCan('viewer', 'register'), false);
   eq(orgCan('analyst', 'revoke'), false);
-  eq(orgCan('admin', 'revoke'), false);
+  eq(orgCan(null, 'read'), false);
   eq(nameMatches('obi ada', 'Ada Ngozi Obi'), true);
   eq(nameMatches('Obi', 'Ada Ngozi Obi'), false);
   eq(nameMatches('Ada Bello', 'Ada Ngozi Obi'), false);

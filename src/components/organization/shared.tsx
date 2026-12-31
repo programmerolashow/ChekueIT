@@ -36,7 +36,7 @@ export function LoadGate({ error, onRetry, rows = 3 }: { error: string | null; o
 export const day = (isoDate: string) => new Date(isoDate).toLocaleDateString(dateLocale('en-NG'), inZone({ day: 'numeric', month: 'short', year: 'numeric' }));
 export const dayTime = (isoDate: string) => new Date(isoDate).toLocaleString(dateLocale('en-NG'), inZone({ day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
 
-export const ROLE_TEXT: Record<OrgRole, string> = { owner: 'Owner', analyst: 'Analyst', viewer: 'Viewer', admin: 'Platform admin' };
+export const ROLE_TEXT: Record<OrgRole, string> = { owner: 'Owner', analyst: 'Analyst', viewer: 'Viewer' };
 
 export const STATUS_TEXT: Record<OrgStatus, { label: string; text: string; tone: Tone }> = {
   pending: { label: 'Waiting for review', text: 'ChekueIT will review your organisation. You can prepare everything else in the meantime.', tone: 'moderate' },

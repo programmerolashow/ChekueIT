@@ -32,7 +32,7 @@ import { isLanguage, LANGUAGES, languageOf } from '../shared/languages.ts';
 import { appUsageFor, historyDaysFor, sentryUsageFor, teamUsageFor, usageWindow } from '../server/usage.ts';
 import { isDeletedEmail } from '../server/accountData.ts';
 import { reportsOlderThan } from '../server/retention.ts';
-import { LOCKED_STATUSES } from '../server/org.ts';
+import { KEY_ROLES, LOCKED_STATUSES } from '../server/org.ts';
 import { heldOrgTypes } from '../server/orgApplications.ts';
 
 type Role = 'user' | 'business' | 'admin';
@@ -129,13 +129,12 @@ export async function isAdminUser(uid: string): Promise<boolean> {
   return (await loadAccess(uid)).adminRole !== null;
 }
 
-/** Returns orgId when the caller may attach data to it (member or admin), else null. */
-async function permittedOrgId(caller: Caller, raw: unknown): Promise<string | null> {
+/** Returns orgId when the caller belongs to it in one of these roles, else null. Admins get no exception. */
+async function permittedOrgId(caller: Caller, raw: unknown, roles = ['owner', 'analyst', 'viewer']): Promise<string | null> {
   const orgId = str(raw, 128);
   if (!orgId || !ID.test(orgId)) return null;
-  if (caller.isAdmin) return orgId;
   const sql = db();
-  const rows = await sql`SELECT 1 FROM organization_members WHERE org_id = ${orgId} AND user_id = ${caller.uid}`;
+  const rows = await sql`SELECT 1 FROM organization_members WHERE org_id = ${orgId} AND user_id = ${caller.uid} AND member_role = ANY(${roles})`;
   return rows.length ? orgId : null;
 }
 
@@ -472,12 +471,18 @@ data.post('/me/onboarding', requireUser, async (c) => {
     }
     orgId = existing ? String(existing.id) : makeId('org');
     if (existing) {
+      // A reviewed organisation keeps its reviewed details, empty ones included:
+      // filling in a missing domain here would skip the review.
       queries.push(sql`
-        UPDATE organizations SET name = ${o.legalName}, display_name = ${o.displayName}, org_type = ${o.orgType},
+        UPDATE organizations SET
+          name = CASE WHEN verification_status = ANY(${LOCKED_STATUSES}) THEN name ELSE ${o.legalName} END,
+          display_name = CASE WHEN verification_status = ANY(${LOCKED_STATUSES}) THEN display_name ELSE ${o.displayName} END, org_type = ${o.orgType},
           legal_form = ${o.legalForm}, country = ${o.country}, region = ${o.region}, address = ${o.address},
-          sector = ${o.sector}, website = ${o.website}, official_domain = COALESCE(${o.officialDomain}, official_domain),
-          contact_email = ${rep.email}, registration_scheme = ${o.registrationScheme},
-          registration_number = ${o.registrationNumber}, tax_id = ${o.taxId}, intended_uses = ${o.intendedUses}, updated_at = now()
+          sector = ${o.sector}, contact_email = ${rep.email},
+          website = CASE WHEN verification_status = ANY(${LOCKED_STATUSES}) THEN website ELSE ${o.website} END,
+          official_domain = CASE WHEN verification_status = ANY(${LOCKED_STATUSES}) THEN official_domain ELSE COALESCE(${o.officialDomain}, official_domain) END,
+          registration_scheme = CASE WHEN verification_status = ANY(${LOCKED_STATUSES}) THEN registration_scheme ELSE ${o.registrationScheme} END,
+          registration_number = CASE WHEN verification_status = ANY(${LOCKED_STATUSES}) THEN registration_number ELSE ${o.registrationNumber} END, tax_id = ${o.taxId}, intended_uses = ${o.intendedUses}, updated_at = now()
         WHERE id = ${orgId}`);
     } else {
       queries.push(sql`
@@ -609,7 +614,7 @@ data.patch('/me', requireUser, async (c) => {
     orgId = str(body.orgId, 128);
     if (orgId) {
       const ok = await sql`SELECT 1 FROM organization_members WHERE org_id = ${orgId} AND user_id = ${me.uid}`;
-      if (!ok.length && !me.isAdmin) return c.json({ error: 'You are not a member of that organization.' }, 403);
+      if (!ok.length) return c.json({ error: 'You are not a member of that organization.' }, 403);
     }
     changed.push('orgId');
   }
@@ -653,14 +658,10 @@ data.post('/audit-logs', requireUser, async (c) => {
 data.get('/audit-logs', requireUser, async (c) => {
   const me = c.get('caller')!;
   const requested = Number(c.req.query('limit'));
-  // Personal by default, admins included. The platform-wide feed is opt-in
-  // (?scope=platform) and only for admins, from the workspace Audit log page.
-  const platform = me.isAdmin && c.req.query('scope') === 'platform';
-  const lim = Math.min(Number.isInteger(requested) && requested > 0 ? requested : platform ? 250 : 60, 500);
-  const sql = db();
-  const rows = platform
-    ? await sql`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ${lim}`
-    : await sql`SELECT * FROM audit_logs WHERE actor_id = ${me.uid} ORDER BY created_at DESC LIMIT ${lim}`;
+  // Personal only, admins included. Everyone's events are at /api/admin/activity,
+  // which needs an unlocked admin session.
+  const lim = Math.min(Number.isInteger(requested) && requested > 0 ? requested : 60, 500);
+  const rows = await db()`SELECT * FROM audit_logs WHERE actor_id = ${me.uid} ORDER BY created_at DESC LIMIT ${lim}`;
   return c.json({
     logs: rows.map((r) => ({
       id: r.id,
@@ -792,6 +793,7 @@ export function orgOut(r: Record<string, unknown>) {
     contactEmail: r.contact_email || undefined,
     reviewReason: r.review_reason || undefined,
     reviewedAtIso: r.reviewed_at ? iso(r.reviewed_at) : undefined,
+    updatedAtIso: r.updated_at ? iso(r.updated_at) : undefined,
     ownerUid: r.owner_id,
     createdAtIso: iso(r.created_at),
     accountCategory: (r.account_category as string) ?? 'business',
@@ -914,12 +916,15 @@ async function issueKey(
   const { secret, prefix, hash } = generateApiKey(opts.environment);
   const id = makeId('key');
   const sql = db();
+  // The old key ends in the same statement, so two rotations at once make one new key.
   const [row] = await sql`
+    WITH old AS (UPDATE api_keys SET status = 'revoked', revoked_at = now() WHERE id = ${opts.rotatedFrom}::text AND status = 'active' RETURNING id)
     INSERT INTO api_keys (id, owner_id, org_id, name, app_name, key_prefix, key_hash, environment, scopes, expires_at, rotated_from, created_by)
-    VALUES (${id}, ${me.uid}, ${opts.orgId}, ${opts.name}, ${opts.appName}, ${prefix}, ${hash}, ${opts.environment}, ${opts.scopes},
-            ${opts.expiresAt}, ${opts.rotatedFrom}, ${me.uid})
+    SELECT ${id}, ${me.uid}, ${opts.orgId}, ${opts.name}, ${opts.appName}, ${prefix}, ${hash}, ${opts.environment}, ${opts.scopes}::text[],
+           ${opts.expiresAt}::timestamptz, ${opts.rotatedFrom}, ${me.uid}
+    WHERE ${opts.rotatedFrom}::text IS NULL OR EXISTS (SELECT 1 FROM old)
     RETURNING *`;
-  return { row, secret };
+  return row ? { row, secret } : null;
 }
 
 // The raw secret is generated here and returned once; only its SHA-256 is stored.
@@ -938,8 +943,9 @@ data.post('/api-keys', requireUser, requireFeature('developer'), async (c) => {
     expiresAt = new Date(Date.now() + days * 86400_000).toISOString();
   }
   const appName = str(b.appName, 80) || null;
-  const orgId = await permittedOrgId(me, b.orgId);
-  if (b.orgId && !orgId) return c.json({ error: 'You are not a member of that organisation.' }, 403);
+  // An organisation key reads every API check of the organisation, so viewers cannot make one.
+  const orgId = await permittedOrgId(me, b.orgId, KEY_ROLES);
+  if (b.orgId && !orgId) return c.json({ error: 'Only the owner or an analyst of this organisation can do this.' }, 403);
   const sql = db();
   const plan = await planFor(me.uid);
   const [{ n }] = await sql`SELECT count(*)::int AS n FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active'`;
@@ -948,7 +954,7 @@ data.post('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   if (n >= plan.maxKeys) return c.json({ error: `Your plan allows ${plan.maxKeys} active key${plan.maxKeys === 1 ? '' : 's'}. Revoke one first, or upgrade.` }, 409);
   const access = await sql`SELECT access FROM api_accounts WHERE user_id = ${me.uid}`;
   if (access[0]?.access === 'suspended') return c.json({ error: 'API access is suspended for this account.' }, 403);
-  const { row, secret } = await issueKey(me, { name, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null });
+  const { row, secret } = (await issueKey(me, { name, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null }))!;
   await audit(me, 'API_KEY_CREATED', 'apiKey', String(row.id), `Issued ${environment} API key "${name}" (${row.key_prefix}...) with scopes ${scopes.join(', ')}.`);
   return c.json({ record: keyOut(row), rawSecret: secret });
 });
@@ -960,8 +966,7 @@ data.post('/api-keys/:id/rotate', requireUser, requireFeature('developer'), asyn
   if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
   const old = await manageableKey(me, id);
   if (!old || old.status !== 'active') return c.json({ error: 'Active key not found.' }, 404);
-  const sql = db();
-  const { row, secret } = await issueKey(me, {
+  const issued = await issueKey(me, {
     name: String(old.name),
     appName: (old.app_name as string | null) ?? null,
     environment: old.environment as ApiEnvironment,
@@ -970,7 +975,8 @@ data.post('/api-keys/:id/rotate', requireUser, requireFeature('developer'), asyn
     expiresAt: old.expires_at ? iso(old.expires_at) : null,
     rotatedFrom: id,
   });
-  await sql`UPDATE api_keys SET status = 'revoked', revoked_at = now() WHERE id = ${id}`;
+  if (!issued) return c.json({ error: 'Active key not found.' }, 404);
+  const { row, secret } = issued;
   await audit(me, 'API_KEY_ROTATED', 'apiKey', id, `Rotated API key "${old.name}" (${old.key_prefix}...) to ${row.key_prefix}....`);
   return c.json({ record: keyOut(row), rawSecret: secret });
 });

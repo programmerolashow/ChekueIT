@@ -898,7 +898,7 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
       confirmLabel: label,
       tone,
       run: async (reason) => {
-        await adminApi(`/organizations/${o.id}/review`, { method: 'POST', body: { decision, reason } });
+        await adminApi(`/organizations/${o.id}/review`, { method: 'POST', body: { decision, reason, updatedAtIso: o.updatedAtIso } });
         reload();
       },
     });
@@ -1026,7 +1026,7 @@ function IssuerProfilesTab({ can, ask }: { can: (p: string) => boolean; ask: (r:
       confirmLabel: label,
       tone,
       run: async (reason) => {
-        await adminIssuerApi.review(p.id, decision, reason);
+        await adminIssuerApi.review(p.id, decision, reason, p.updatedAtIso);
         reload();
       },
     });
