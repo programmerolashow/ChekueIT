@@ -133,7 +133,7 @@ const BASE = `${typeof window !== 'undefined' ? linkOrigin(window.location.origi
 
 const PRODUCTS: Array<{ name: string; endpoint: string | null; description: string }> = [
   { name: 'URL verification', endpoint: 'POST /v1/verify/url', description: 'Redirects, TLS, domain age, lexical signals and threat-intelligence providers, with context matching.' },
-  { name: 'QR verification', endpoint: 'POST /v1/verify/qr', description: 'Send the decoded text or the image; the destination is analysed like a URL.' },
+  { name: 'QR verification', endpoint: 'POST /v1/verify/qr', description: 'Send the decoded text or the image. A link is analysed like a URL; a signed ChekueIT code is checked against the issuer’s key.' },
   { name: 'Document verification', endpoint: 'POST /v1/verify/document', description: 'AI forensics of the exact PDF or image plus issuer-record matching.' },
   { name: 'Issuer record check', endpoint: 'POST /v1/issuers/verify-document', description: 'Exact match of a file or SHA-256 against records from verified organisations.' },
   { name: 'Email verification', endpoint: null, description: 'Sender, link and attachment analysis for suspicious emails.' },

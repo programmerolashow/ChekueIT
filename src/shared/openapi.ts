@@ -229,7 +229,8 @@ export const openApiSpec = {
         summary: 'Verify a QR code',
         description:
           'Send either the decoded `payload`, or the image (PNG/JPEG, up to 4 megapixels) as multipart field `file` or JSON field `image_base64`; the server decodes it. ' +
-          'The payload is then analysed like a URL. `details.qr_payload` and `details.decoded_from` describe the input.',
+          'The payload is then analysed like a URL. `details.qr_payload` and `details.decoded_from` describe the input. ' +
+          'A signed ChekueIT code (`CHKV1:…`) is checked against the issuer’s registered key instead: `details.issuer_code` holds the `status` (`valid`, `invalid`, `revoked_key`, `revoked_document`, `unknown_key` or `malformed`), the issuer and the signed `claims`. A genuine code answers `safe_indicators`, never `verified`, because it can be copied onto another document: compare the claims.',
         'x-required-scope': 'qr:verify',
         'x-billable': true,
         parameters: [idempotency],

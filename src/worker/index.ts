@@ -21,7 +21,7 @@ import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, ty
 import { admin } from './adminRoutes.ts';
 import { issuerData, orgRole } from './issuerRoutes.ts';
 import { ERROR_STATUS, newRequestId } from '../server/apiPlatform.ts';
-import { isSignedQrPayload, loadApprovedProfiles, loadProfileForTest, profileForToken, recordDocumentCheck, recordIssuerEvent, verifySignedToken, type ActiveProfile } from '../server/issuer/engine.ts';
+import { checkSignedCode, isSignedQrPayload, loadProfileForTest, recordDocumentCheck, type ActiveProfile } from '../server/issuer/engine.ts';
 import { checkIdentity } from '../server/identity/checker.ts';
 import { communityData, communityPublic } from './communityRoutes.ts';
 import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
@@ -541,20 +541,14 @@ const issuerCodeRoute = async (c: Context<AppEnv>) => {
   const payload = typeof body?.payload === 'string' ? body.payload.trim().slice(0, 4096) : '';
   if (!isSignedQrPayload(payload)) return c.json({ error: 'This is not a ChekueIT issuer verification code.' }, 400);
   const t0 = Date.now();
-  const token = await verifySignedToken(payload);
-  const profile = token.status === 'valid' && token.orgId ? profileForToken(await loadApprovedProfiles(token.orgId), token) : null;
-  await recordIssuerEvent({
-    orgId: token.orgId,
-    profileId: profile?.id,
-    result: token.status === 'valid' ? 'signature_valid' : token.status === 'invalid' ? 'tampering_detected' : 'issuer_verification_failed',
-  }, 'qr');
+  const { token, profileName } = await checkSignedCode(payload, 'qr');
   return c.json({
     result: {
       status: token.status,
       kid: token.kid ?? null,
       organizationName: ['valid', 'invalid', 'revoked_key', 'revoked_document'].includes(token.status) ? token.organizationName ?? null : null,
       claims: token.status === 'valid' || token.status === 'revoked_document' ? token.claims ?? {} : null,
-      profileName: profile?.name ?? null,
+      profileName,
       checkedMs: Date.now() - t0,
     },
   });

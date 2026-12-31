@@ -4,6 +4,8 @@
  * unconfigured providers are reported as such, never as clean.
  */
 import type { Destination } from '../shared/destination.ts';
+import type { SignedToken } from './issuer/engine.ts';
+import { classifyRiskScore } from './urlAnalyzer.ts';
 import type { DocumentAnalysisReport, RiskClassification, UrlAnalysisReport, VerificationStatus } from '../types/security.ts';
 
 export type PublicVerdict = 'verified' | 'safe_indicators' | 'suspicious' | 'high_risk' | 'inconclusive' | 'analysis_failed';
@@ -167,6 +169,59 @@ export function documentResult(r: DocumentAnalysisReport): PublicResult {
         : null,
       embedded_urls: r.embeddedUrls,
       qr_codes: r.qrAnalyses.map((q) => ({ payload: q.inputUrl, verdict: VERDICT[q.verificationStatus], risk_score: q.riskScore, destination_domain: q.destinationDomain })),
+    },
+  };
+}
+
+/**
+ * A signed ChekueIT code (CHKV1:…). It never answers `verified`: a genuine code
+ * can be copied onto another document, and this check does not see the document.
+ */
+export function issuerCodeResult(
+  token: SignedToken,
+  o: { profileName: string | null; payload: string; source: 'payload' | 'image'; referenceId: string; unused: boolean },
+): PublicResult {
+  const org = token.organizationName ?? 'The issuer';
+  const contact = `Contact ${org} through its official channels.`;
+  const bad = 'Do not accept the document that carries this code.';
+  const unproven = 'Ask the issuer to confirm the document through its official channels.';
+  const by: Record<SignedToken['status'], [verdict: PublicVerdict, risk: number, severity: PublicFinding['severity'], summary: string, recommendations: string[]]> = {
+    valid: ['safe_indicators', 0, 'info', `This code was signed by ${org}, an issuer ChekueIT has verified.`, ['Compare the signed details in details.issuer_code.claims with the document. If any differ, the document was changed.']],
+    revoked_document: ['high_risk', 95, 'critical', `The code is genuine, but ${org} has revoked this document.`, [bad, contact]],
+    revoked_key: ['high_risk', 90, 'critical', `${org} has revoked the key that signed this code.`, [bad, contact]],
+    invalid: ['high_risk', 90, 'critical', `The code claims to come from ${org}, but its signature does not match. It was altered or forged.`, [bad, contact]],
+    unknown_key: ['suspicious', 50, 'medium', 'The key that signed this code is not registered to any issuer ChekueIT has verified.', [unproven]],
+    malformed: ['suspicious', 50, 'medium', 'This is not a valid signed code. It may be damaged or imitated.', ['Scan the code again with a sharper image.', unproven]],
+    absent: ['suspicious', 50, 'medium', 'This is not a valid signed code. It may be damaged or imitated.', [unproven]],
+  };
+  const [verdict, risk, severity, summary, recommendations] = by[token.status];
+  return {
+    verdict,
+    risk_score: risk,
+    classification: CLASSIFICATION[classifyRiskScore(risk)],
+    summary,
+    findings: [{ type: `issuer_code_${token.status}`, severity, description: summary, source: 'issuer_signature', impact: risk }],
+    recommendations,
+    providers: [],
+    provider_coverage: null,
+    limitations: [
+      ...(token.status === 'valid' ? ['Only the code was checked, not the document it is printed on. A genuine code can be copied onto another document.'] : []),
+      ...(o.unused ? ['intended_purpose and expected_domain were not used, because this code holds no web address.'] : []),
+    ],
+    reference_id: o.referenceId,
+    report_signature: null,
+    details: {
+      payload_type: 'issuer_code',
+      qr_payload: o.payload,
+      decoded_from: o.source,
+      destination: null,
+      issuer_code: {
+        status: token.status,
+        organization_name: token.organizationName ?? null,
+        key_id: token.kid ?? null,
+        profile_name: o.profileName,
+        claims: token.status === 'valid' || token.status === 'revoked_document' ? token.claims ?? {} : null,
+      },
     },
   };
 }

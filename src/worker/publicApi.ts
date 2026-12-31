@@ -28,11 +28,11 @@ import {
   type ApiScope,
   type ResolvedKey,
 } from '../server/apiPlatform.ts';
-import { documentResult, urlResult, type PublicResult } from '../server/apiResults.ts';
+import { documentResult, issuerCodeResult, urlResult, type PublicResult } from '../server/apiResults.ts';
 import { db } from '../server/db.ts';
 import { alertQuota } from '../server/developerAlerts.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
-import { recordDocumentCheck } from '../server/issuer/engine.ts';
+import { checkSignedCode, isSignedQrPayload, recordDocumentCheck } from '../server/issuer/engine.ts';
 import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime, pdfPageCount } from '../server/documentPipeline.ts';
 import { QrDecodeError, decodeQrImage } from '../server/qrDecode.ts';
 import { signReport } from '../server/reportIntegrity.ts';
@@ -550,6 +550,11 @@ v1.post('/verify/qr', scope('qr:verify'), acceptVerification, async (c) => {
     inputSummary: { payload: qrPayload, source },
     metadata,
     run: async () => {
+      if (isSignedQrPayload(qrPayload)) {
+        // Sandbox checks do not count as somebody checking the issuer's document.
+        const { token, profileName } = await checkSignedCode(qrPayload, c.get('apiKey')!.environment === 'live' ? 'api' : null);
+        return issuerCodeResult(token, { profileName, payload: qrPayload, source, referenceId: sha256Hex(Buffer.from(qrPayload)).slice(0, 16), unused: Boolean(intended || expected) });
+      }
       const r = await runUrl(qrPayload, intended, expected);
       return { ...r, details: { ...r.details, qr_payload: qrPayload, decoded_from: source } };
     },
