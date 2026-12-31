@@ -245,12 +245,12 @@ export const paddle: BillingProvider = {
       const list = await must('Paddle could not list the payments', call<PaddleTx[]>('GET', `/transactions?subscription_id=${encodeURIComponent(id)}&origin=subscription_recurring&order_by=created_at[DESC]&per_page=5`));
       return list.map((d) => paddleTx(d, d.id));
     },
+  },
 
-    async refunded(txn) {
-      type Adjustment = { action: string; status: string; totals?: { total?: string } };
-      const list = await must('Paddle could not list the refunds', call<Adjustment[]>('GET', `/adjustments?transaction_id=${encodeURIComponent(txn)}&per_page=50`));
-      const sum = (action: string) => list.filter((a) => a.action === action && a.status === 'approved').reduce((n, a) => n + Number(a.totals?.total ?? 0), 0);
-      return Math.max(0, sum('refund') + sum('chargeback') - sum('chargeback_reverse'));
-    },
+  async refunded({ providerRef }) {
+    type Adjustment = { action: string; status: string; totals?: { total?: string } };
+    const list = await must('Paddle could not list the refunds', call<Adjustment[]>('GET', `/adjustments?transaction_id=${encodeURIComponent(providerRef ?? '')}&per_page=50`));
+    const sum = (action: string) => list.filter((a) => a.action === action && a.status === 'approved').reduce((n, a) => n + Number(a.totals?.total ?? 0), 0);
+    return Math.max(0, sum('refund') + sum('chargeback') - sum('chargeback_reverse'));
   },
 };

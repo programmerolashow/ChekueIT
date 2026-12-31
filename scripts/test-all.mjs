@@ -11,7 +11,7 @@ import { availableParallelism } from 'node:os';
 const offline = ['verdict', 'destination', 'issuer', 'docintel', 'identity', 'community', 'security', 'sentry', 'agreements', 'html-scan', 'qr-payload', 'ai-fallback', 'contract', 'entitlements', 'onboarding', 'email', 'seo', 'extension', 'sdk'];
 const database = [
   // Suites in one inner list share prices or due subscriptions, so they run one after another.
-  ['pricing', 'paddle', 'flutterwave', 'billing'],
+  ['pricing', 'paddle', 'flutterwave', 'billing', 'billing-rules'],
   ['guard-api'], ['admin-access'], ['i18n'], ['limits'], ['trust'], ['access-control'], ['webhook-delivery'], ['plans'], ['usage'], ['developer'], ['security-api'],
   ['account-data'], ['notifications'], ['org'], ['org-requests'], ['complaints'], ['experience'], ['retention'], ['phone'], ['integrations'],
   ['ops-alerts'], ['resend-webhook'], ['veryfi-webhook'],

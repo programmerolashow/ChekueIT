@@ -94,7 +94,7 @@ billing.get('/paddle/callback', async (c) => {
       break;
     }
   }
-  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'mismatch' ? 'review' : outcome === 'failed' ? 'failed' : 'pending';
+  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'mismatch' || outcome === 'held' ? 'review' : outcome === 'failed' ? 'failed' : 'pending';
   return c.redirect(`${origin}/#/billing?payment=${result}`, 302);
 });
 
@@ -110,7 +110,7 @@ billing.get('/:provider{paystack|flutterwave}/callback', async (c) => {
   }
   // Left the payment page without trying: the provider has never heard of it.
   if (outcome === 'unknown_reference' && c.req.query('status') === 'cancelled') outcome = 'failed';
-  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'mismatch' ? 'review' : outcome === 'failed' ? 'failed' : outcome === 'unknown_reference' ? 'unknown' : 'pending';
+  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'mismatch' || outcome === 'held' ? 'review' : outcome === 'failed' ? 'failed' : outcome === 'unknown_reference' ? 'unknown' : 'pending';
   return c.redirect(`${origin}/#/billing?payment=${result}`, 302);
 });
 
@@ -417,19 +417,13 @@ billingWebhooks.post('/paystack', async (c) => {
     if (type === 'charge.success' && reference) {
       outcome = await settleByReference(reference, undefined, publicOrigin(c.req.url));
     } else if (type === 'refund.processed' && reference) {
-      // Idempotent: the refunded amount only ever grows to what Paystack reports.
-      const amount = Math.max(0, Math.floor(Number(d.amount ?? 0)));
-      const rows = await sql`
-        UPDATE payments SET
-          refunded_kobo = LEAST(total_kobo, GREATEST(refunded_kobo, ${amount})),
-          status = CASE WHEN LEAST(total_kobo, GREATEST(refunded_kobo, ${amount})) >= total_kobo THEN 'refunded' ELSE 'partially_refunded' END,
-          updated_at = now()
-        WHERE reference = ${reference} AND status IN ('success', 'partially_refunded', 'refunded') RETURNING id`;
-      outcome = rows.length ? 'refund_recorded' : 'refund_unmatched';
+      // One payment can have several partial refunds: Paystack's own list says how much went back in all.
+      outcome = await syncRefunds(reference, 'paystack');
     } else if (type === 'charge.dispute.create') {
       outcome = await tellAboutDispute('Paystack', key, reference, 'dispute');
     } else if (type === 'refund.failed') {
       outcome = await tellAboutDispute('Paystack', key, reference, 'refund_failed');
+      if (reference) await syncRefunds(reference, 'paystack'); // it no longer counts as refunded
     } else if (type === 'refund.pending') {
       outcome = type;
     }

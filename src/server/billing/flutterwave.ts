@@ -157,6 +157,20 @@ async function customerId(email: string): Promise<string> {
   throw refused('Flutterwave could not register the customer', made);
 }
 
+type FlutterwaveRefund = { charge_id?: string; amount_refunded?: number; status?: string; created_datetime?: string | null };
+
+/** Their list has no filter by payment, so all of it is read. */
+async function allRefunds(): Promise<FlutterwaveRefund[]> {
+  const out: FlutterwaveRefund[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const r = await call<FlutterwaveRefund[]>('GET', `/refunds?page=${page}&size=50`);
+    if (r.json.status !== 'success' || !Array.isArray(r.json.data)) throw refused('Flutterwave could not list the refunds', r);
+    out.push(...r.json.data.filter((x) => x.status !== 'failed' && x.status !== 'cancelled'));
+    if (r.json.data.length < 50) return out;
+  }
+  throw new ProviderError('Flutterwave lists too many refunds to read at once.');
+}
+
 export const flutterwave: BillingProvider = {
   id: 'flutterwave',
   name: 'Flutterwave',
@@ -211,6 +225,22 @@ export const flutterwave: BillingProvider = {
     const r = await call<{ status?: string }>('POST', '/refunds', { charge_id: d.id, amount, reason: 'requested_by_customer' }, `refund:${d.id}:${amount}`);
     if (r.json.status !== 'success' || !r.json.data || r.json.data.status === 'failed') throw refused('Refund not accepted', r);
     return { status: String(r.json.data.status || 'pending') };
+  },
+
+  async refunded({ reference }) {
+    const d = await find(reference);
+    if (!d) throw new ProviderError('Flutterwave has no record of this payment.');
+    return (await allRefunds()).filter((r) => r.charge_id === d.id).reduce((n, r) => n + toMinor(r.amount_refunded ?? 0, d.currency), 0);
+  },
+
+  async recentlyRefunded(sinceIso) {
+    const ids = new Set((await allRefunds()).filter((r) => r.charge_id && Date.parse(r.created_datetime ?? '') >= Date.parse(sinceIso)).map((r) => r.charge_id!));
+    const refs: string[] = [];
+    for (const id of [...ids].slice(0, 20)) {
+      const { json } = await call<FlutterwaveCharge>('GET', `/charges/${encodeURIComponent(id)}`);
+      if (json.status === 'success' && json.data?.reference) refs.push(fromFlutterwaveRef(json.data.reference));
+    }
+    return refs;
   },
 
   verifyWebhook(rawBody, header) {

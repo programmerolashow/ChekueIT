@@ -146,6 +146,20 @@ export const paystack: BillingProvider = {
     return { status: String(json.data?.status ?? 'pending') };
   },
 
+  async refunded({ reference, sinceIso }) {
+    type Refund = { transaction_reference?: string | null; amount?: number; status?: string };
+    const from = encodeURIComponent(new Date(Date.parse(sinceIso) - 86_400_000).toISOString());
+    let sum = 0;
+    for (let page = 1; page <= 50; page++) {
+      const { httpStatus, json } = await call<Refund[]>('GET', `/refund?perPage=100&page=${page}&from=${from}`);
+      if (!json.status || !Array.isArray(json.data)) throw new ProviderError(json.message || `Paystack could not list the refunds (HTTP ${httpStatus}).`, httpStatus);
+      for (const r of json.data) if (r.transaction_reference === reference && r.status !== 'failed') sum += Math.max(0, Math.floor(Number(r.amount ?? 0)));
+      if (json.data.length < 100) return sum;
+    }
+    // Half a list would look like a refund that failed.
+    throw new ProviderError('Paystack lists too many refunds to read at once.');
+  },
+
   verifyWebhook(rawBody, signature) {
     const key = secretKey();
     if (!key || !signature || !/^[a-f0-9]{128}$/i.test(signature)) return false;

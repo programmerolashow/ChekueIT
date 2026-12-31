@@ -40,8 +40,6 @@ export interface Recurring {
   state(id: string): Promise<{ status: 'active' | 'past_due' | 'ended'; cancelling: boolean }>;
   /** Its latest renewal charges, the newest first. */
   renewals(id: string): Promise<ProviderTransaction[]>;
-  /** Given back so far on one payment, chargebacks included. */
-  refunded(providerRef: string): Promise<number>;
 }
 
 export interface BillingProvider {
@@ -59,6 +57,10 @@ export interface BillingProvider {
   verify(reference: string, transactionId?: string): Promise<ProviderTransaction | null>;
   chargeAuthorization(input: { email: string; amountKobo: number; currency: string; reference: string; authorizationCode: string; callbackUrl: string; metadata: Record<string, unknown> }): Promise<ProviderTransaction>;
   refund(input: { reference: string; providerRef?: string | null; amountKobo?: number }): Promise<{ status: string }>;
+  /** Given back so far on one payment, from the company's own record. Refunds that failed do not count. */
+  refunded?(p: { reference: string; providerRef: string | null; sinceIso: string }): Promise<number>;
+  /** Our references of payments refunded lately, for a company that sends no event about it. */
+  recentlyRefunded?(sinceIso: string): Promise<string[]>;
   verifyWebhook(rawBody: string, signature: string | undefined): boolean;
 }
 

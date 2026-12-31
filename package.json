@@ -39,6 +39,7 @@
     "test:access": "tsx scripts/access-control-test.mts",
     "test:limits": "tsx scripts/limits-test.mts",
     "test:trust": "tsx scripts/trust-test.mts",
+    "test:billing-rules": "tsx scripts/billing-rules-test.mts",
     "test:sdk": "tsx scripts/sdk-test.mts",
     "test:webhooks": "tsx scripts/webhook-delivery-test.mts",
     "test:csp": "tsx scripts/csp-test.mts",
