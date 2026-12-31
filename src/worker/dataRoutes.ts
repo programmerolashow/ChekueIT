@@ -33,6 +33,7 @@ import { isCountry, isCurrency, isTimeZone } from '../shared/regions.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { listNotifications, markSeen } from '../server/notifications.ts';
 import { isLanguage, LANGUAGES, languageOf } from '../shared/languages.ts';
+import { PAGE, readCursor, splitPage } from './paging.ts';
 import { appUsageFor, historyDaysFor, sentryUsageFor, teamUsageFor, usageWindow } from '../server/usage.ts';
 import { isDeletedEmail } from '../server/accountData.ts';
 import { reportsOlderThan } from '../server/retention.ts';
@@ -706,16 +707,23 @@ export const listVerifications = async (c: Context<DataEnv>) => {
   // Always the caller's own checks. Admins see other users' activity only in
   // the Administration panel (/api/admin/verifications), never in their own History.
   const sql = db();
+  const from = readCursor(c.req.query('before'));
+  if (!from) return c.json({ error: 'Invalid page. Reload your history.' }, 400);
   const days = me.adminRole !== null ? null : await historyDaysFor(me.uid);
   // Reports older than the plan shows stay saved (see /me/usage).
-  // The latest 100, plus older risky ones so they can still be reported (same rule as src/lib/reportDraft.ts).
-  const rows = await sql`
+  const { page, last, next } = splitPage(await sql`
+    SELECT *, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM verifications
+    WHERE owner_id = ${me.uid} AND (${days}::int IS NULL OR created_at > now() - make_interval(days => ${days}::int))
+      AND (created_at, id) < (${from.at}::timestamptz, ${from.id})
+    ORDER BY created_at DESC, id DESC LIMIT ${PAGE + 1}`);
+  // The first page also carries older risky checks, so they can still be reported (same rule as src/lib/reportDraft.ts).
+  const risky = c.req.query('before') || !last ? [] : await sql`
     SELECT * FROM verifications
-    WHERE owner_id = ${me.uid} AND (${days}::int IS NULL OR created_at > now() - make_interval(days => ${days}::int)) AND (
-      id IN (SELECT id FROM verifications WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 100)
-      OR verification_status IN ('SUSPICIOUS', 'HIGH RISK') OR risk_score >= 60 OR risk_classification IN ('High Risk', 'Critical Risk'))
-    ORDER BY created_at DESC LIMIT 400`;
-  return c.json({ verifications: rows.map(verificationOut) });
+    WHERE owner_id = ${me.uid} AND (${days}::int IS NULL OR created_at > now() - make_interval(days => ${days}::int))
+      AND (created_at, id) < (${last.at}::timestamptz, ${last.id})
+      AND (verification_status IN ('SUSPICIOUS', 'HIGH RISK') OR risk_score >= 60 OR risk_classification IN ('High Risk', 'Critical Risk'))
+    ORDER BY created_at DESC, id DESC LIMIT 300`;
+  return c.json({ verifications: [...page, ...risky].map(verificationOut), next });
 };
 data.get('/verifications', requireUser, listVerifications);
 

@@ -239,9 +239,10 @@ export async function saveVerificationToFirestore(params: {
   return verification;
 }
 
-export async function fetchVerificationsFromFirestore(_uid: string, _role: UserRole): Promise<UnifiedVerificationRecord[]> {
-  const { verifications } = await api<{ verifications: UnifiedVerificationRecord[] }>('/verifications');
-  return verifications;
+/** One page of the history, newest first. `next` opens the following page; null on the last one. */
+export async function fetchVerificationsFromFirestore(before?: string): Promise<{ records: UnifiedVerificationRecord[]; next: string | null }> {
+  const { verifications, next } = await api<{ verifications: UnifiedVerificationRecord[]; next: string | null }>(`/verifications${before ? `?${new URLSearchParams({ before })}` : ''}`);
+  return { records: verifications, next };
 }
 
 /** Saved reports the current plan does not show. They are kept. */

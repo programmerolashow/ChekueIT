@@ -23,6 +23,7 @@ import {
   type SavedAgreementAnalysis,
 } from '../types/agreements.ts';
 import { historyDaysFor } from '../server/usage.ts';
+import { PAGE, readCursor, splitPage } from './paging.ts';
 import { optionalAuth, requireFeature, requireUser, type DataEnv } from './dataRoutes.ts';
 
 /** Raw input accepted from the client: text (pasted, or extracted from a file in the browser) or a URL. */
@@ -151,13 +152,16 @@ agreementsData.use('*', optionalAuth, requireUser, requireFeature('history'));
 
 agreementsData.get('/', async (c) => {
   const me = c.get('caller')!;
+  const from = readCursor(c.req.query('before'));
+  if (!from) return c.json({ error: 'Invalid page. Reload your history.' }, 400);
   const days = me.adminRole !== null ? null : await historyDaysFor(me.uid);
-  const rows = await db()`
+  const { page, next } = splitPage(await db()`
     SELECT id, reference_id, title, organization_name, document_type, source_kind, source_name, risk_score,
-      risk_band, findings_count, high_concern_count, created_at
+      risk_band, findings_count, high_concern_count, created_at, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
     FROM agreement_analyses WHERE owner_id = ${me.uid} AND (${days}::int IS NULL OR created_at > now() - make_interval(days => ${days}::int))
-    ORDER BY created_at DESC LIMIT 200`;
-  return c.json({ analyses: rows.map(summaryOut) });
+      AND (created_at, id) < (${from.at}::timestamptz, ${from.id})
+    ORDER BY created_at DESC, id DESC LIMIT ${PAGE + 1}`);
+  return c.json({ analyses: page.map(summaryOut), next });
 });
 
 agreementsData.get('/:id', async (c) => {

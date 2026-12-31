@@ -35,9 +35,9 @@ export async function analyzeAgreementRequest(body: AgreementSubmission): Promis
   return analysis;
 }
 
-export async function listAgreementAnalyses(): Promise<AgreementSummaryRow[]> {
-  const { analyses } = await call<{ analyses: AgreementSummaryRow[] }>('/api/data/agreements');
-  return analyses;
+/** One page of saved reports, newest first. `next` opens the following page; null on the last one. */
+export async function listAgreementAnalyses(before?: string): Promise<{ analyses: AgreementSummaryRow[]; next: string | null }> {
+  return call(`/api/data/agreements${before ? `?${new URLSearchParams({ before })}` : ''}`);
 }
 
 export async function getAgreementAnalysis(id: string): Promise<SavedAgreementAnalysis> {

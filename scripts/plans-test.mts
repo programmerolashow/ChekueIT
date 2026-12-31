@@ -16,6 +16,8 @@ const reader = await user('reader');
 await sql`UPDATE app_users SET account_type = 'personal' WHERE id IN (${me.id}, ${reader.id})`;
 const key = (u: User, environment: 'test' | 'live') => call(u, 'POST', '/api/data/api-keys', { name: `Plan test ${environment}`, environment });
 const hook = (u: User) => call(u, 'POST', '/api/data/developer/webhooks', { url: 'https://example.com/hook', events: ['verification.completed'] });
+const pager = await user('pager');
+await sql`UPDATE app_users SET account_type = 'personal' WHERE id = ${pager.id}`;
 const wait = async (n: number) => {
   // The request log is written after the response.
   for (let i = 0; i < 20; i++) {
@@ -75,6 +77,42 @@ try {
       assert.equal((await call(reader, 'GET', '/api/data/me/usage')).json.hiddenReports, 1);
       await sql`INSERT INTO api_accounts (user_id, plan_id) VALUES (${reader.id}, 'personal_plus')`;
       assert.deepEqual(await list(), [fresh, old]);
+    }),
+    t('history pages: check 150 opens, nothing is missed or repeated, older risky checks come first', async () => {
+      // Rows share a time in groups of 40, so a page ends between rows of the same moment.
+      await sql`INSERT INTO verifications (id, reference_id, owner_id, type, subject_title, risk_score, risk_classification, verification_status, summary, report_payload, created_at)
+        SELECT 'ver_p' || ${run}::text || lpad(i::text, 3, '0'), 'ref_' || i, ${pager.id}, 'url', 'Page test', CASE WHEN i = 240 THEN 90 ELSE 5 END,
+          CASE WHEN i = 240 THEN 'Critical Risk' ELSE 'Low Risk' END, CASE WHEN i = 240 THEN 'HIGH RISK' ELSE 'SAFE INDICATORS' END, 'Page test', '{}'::jsonb,
+          now() - make_interval(hours => (i / 40) + 1) - interval '7 microseconds'
+        FROM generate_series(1, 250) i`;
+      const get = async (path: string, before?: string | null) => (await call(pager, 'GET', `/api/data/${path}${before ? `?before=${encodeURIComponent(before)}` : ''}`)).json;
+      const one = await get('verifications');
+      assert.equal(one.verifications.length, 101, 'the newest 100 and the older risky one');
+      assert.equal(one.verifications.at(-1).riskScore, 90);
+      const two = await get('verifications', one.next);
+      const three = await get('verifications', two.next);
+      assert.deepEqual([two.verifications.length, three.verifications.length, three.next], [100, 50, null]);
+      const pages = [...one.verifications.slice(0, 100), ...two.verifications, ...three.verifications].map((v: { id: string }) => v.id);
+      assert.equal(new Set(pages).size, 250);
+      assert.ok(pages.slice(100).includes(`ver_p${run}150`));
+      // A page never leaves the plan's window or the account.
+      await sql`UPDATE verifications SET created_at = now() - interval '40 days' WHERE owner_id = ${pager.id} AND id > ${`ver_p${run}200`}`;
+      const again = await get('verifications', (await get('verifications')).next);
+      assert.deepEqual([again.verifications.length, again.next], [100, null]);
+      assert.deepEqual((await call(me, 'GET', `/api/data/verifications?before=${encodeURIComponent(one.next)}`)).json.verifications, []);
+      for (const bad of ['nonsense', '2026-13-45T99:99:99.000000Z~x', '1']) {
+        assert.equal((await call(pager, 'GET', `/api/data/verifications?before=${bad}`)).status, 400);
+        assert.equal((await call(pager, 'GET', `/api/data/agreements?before=${bad}`)).status, 400);
+      }
+    }),
+    t('saved agreements open page by page', async () => {
+      await sql`INSERT INTO agreement_analyses (id, owner_id, reference_id, title, document_type, source_kind, risk_score, risk_band, report, created_at)
+        SELECT 'agr_' || left(md5(${run}::text || i), 24), ${pager.id}, 'ref_' || i, 'Page test', 'terms', 'text', 5, 'Low Concern', '{}'::jsonb, now() - make_interval(hours => (i / 40) + 1)
+        FROM generate_series(1, 130) i`;
+      const first = (await call(pager, 'GET', '/api/data/agreements')).json;
+      const second = (await call(pager, 'GET', `/api/data/agreements?before=${encodeURIComponent(first.next)}`)).json;
+      assert.deepEqual([first.analyses.length, second.analyses.length, second.next], [100, 30, null]);
+      assert.equal(new Set([...first.analyses, ...second.analyses].map((a: { id: string }) => a.id)).size, 130);
     }),
     t('public price list has no unlimited plan and no API limits on personal plans', async () => {
       const { plans } = (await call(null, 'GET', '/api/public-plans')).json as { plans: Array<Record<string, unknown>> };

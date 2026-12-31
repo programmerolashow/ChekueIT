@@ -37,10 +37,13 @@ type DateRangeFilter = 'all' | 'today' | '7d' | '30d' | 'custom';
 
 export function HistoryView({
   records,
+  onLoadOlder,
   onSelectReport,
   onDeleteRecord,
 }: {
   records: UnifiedVerificationRecord[];
+  /** Loads the next page of older records; null when all are loaded. */
+  onLoadOlder: (() => Promise<void>) | null;
   onSelectReport: (record: UnifiedVerificationRecord) => void;
   onDeleteRecord: (id: string) => Promise<void>;
 }) {
@@ -48,6 +51,20 @@ export function HistoryView({
   useEffect(() => {
     hiddenReports().then(setHidden).catch(() => undefined);
   }, []);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  const loadOlder = async () => {
+    if (!onLoadOlder || loadingOlder) return;
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      await onLoadOlder();
+    } catch (err) {
+      setOlderError(err instanceof Error ? err.message : 'Older records could not be loaded.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | VerificationType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | VerificationStatus>('all');
@@ -533,6 +550,15 @@ export function HistoryView({
               </table>
             </div>
           </>
+        )}
+        {onLoadOlder && (
+          <div className="flex flex-col items-center gap-2.5 px-4 py-4 border-t border-line text-center">
+            <p className="text-[13px] text-ink-muted">Search, filters and export cover only the records loaded so far.</p>
+            {olderError && <p role="alert" className="text-[13px] text-risk-critical-ink">{olderError}</p>}
+            <Button size="sm" loading={loadingOlder} onClick={() => void loadOlder()}>
+              Show older records
+            </Button>
+          </div>
         )}
       </Card>
     </div>

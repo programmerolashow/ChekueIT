@@ -58,6 +58,7 @@ the website. Its automatic website checks have their own daily limit (`guard_dai
 - **Kept as long as the plan shows it:** saved reports older than that are deleted, never before 90 days and always
   after a week's notice in the app. When a paid plan ends, everything stays for 90 more days. A shorter or longer period
   chosen in Settings goes first. `report_keep_days()` in the database decides.
+- **Every shown report opens:** history and saved agreements load 100 at a time, with a button for older ones.
 - **Hidden, not deleted:** team activity older than the plan shows comes back on a larger plan.
 - **Renewal:** a notice goes out three days before. A failed payment is tried again daily for three days.
 
