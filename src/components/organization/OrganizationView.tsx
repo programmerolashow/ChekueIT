@@ -66,7 +66,9 @@ export function OrganizationView({ canAdd, onCheckLink, onSelectReport }: { /** 
     open(tab); // an open document or batch belongs to the previous organisation
   };
 
-  const org = orgs?.find((o) => o.id === selected) ?? orgs?.[0];
+  const found = orgs?.find((o) => o.id === selected) ?? orgs?.[0];
+  const closed = found?.verificationStatus === 'suspended' || found?.verificationStatus === 'revoked';
+  const org = found;
   const tab: OrgTab = segments[0] && segments[0] in TABS ? (segments[0] as OrgTab) : 'home';
   const add = canAdd ? <Button size="sm" icon={Plus} onClick={() => setCreating(true)}>Add organisation</Button> : null;
 
@@ -97,6 +99,7 @@ export function OrganizationView({ canAdd, onCheckLink, onSelectReport }: { /** 
         <EmptyState icon={Building2} title="No organisation yet" description="Add your business or institution. ChekueIT reviews it before its documents can be confirmed." action={add} />
       ) : (
         <>
+          {closed && <Notice tone="critical" icon={AlertCircle}>This organisation is suspended. You can still view and export its records, but not change anything. Contact support to have it reviewed.</Notice>}
           <SegmentedControl<OrgTab> label="Organisation sections" value={tab} onChange={(t) => open(t)} options={ORDER[org.accountCategory].map((t) => ({ value: t, ...TABS[t] }))} />
           <div key={org.id}>
             {tab === 'home' && <HomeTab org={org} onOpen={(t) => open(t)} />}

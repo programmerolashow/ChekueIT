@@ -1989,7 +1989,7 @@ const PLAN_NUMBERS: Array<{ key: keyof PlanDraft; label: string; hint?: string }
   { key: 'checksPerMinute', label: 'Checks per minute in the app', hint: 'Leave empty for no limit.' },
   { key: 'checksPerHour', label: 'Checks per hour in the app', hint: 'Leave empty for no limit.' },
   { key: 'sentryMonthlyMessages', label: 'Sentry messages per month', hint: 'Leave empty for no limit.' },
-  { key: 'historyDays', label: 'Days of check history shown', hint: 'Leave empty to show all. Older reports are kept.' },
+  { key: 'historyDays', label: 'Days of check history shown', hint: 'Leave empty to keep all. Older reports are deleted, but never before 90 days.' },
   { key: 'maxMembers', label: 'Team members', hint: 'Pending invites count. Leave empty for 50.' },
   { key: 'activityDays', label: 'Days of activity log shown', hint: 'Leave empty to show all.' },
   { key: 'liveMonthlyQuota', label: 'Live API requests per month' },

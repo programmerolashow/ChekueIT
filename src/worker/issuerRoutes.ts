@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { importJWK } from 'jose';
 import { db } from '../server/db.ts';
+import { CLOSED_STATUSES, CLOSED_TEXT } from '../server/org.ts';
 import { ProfileValidationError, emptyDefinition, validateDefinition } from '../server/issuer/profile.ts';
 import type { IssuerDefinition, IssuerProfileRow, IssuerSigningKeyRow } from '../types/issuer.ts';
 import { optionalAuth, requireFeature, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
@@ -95,6 +96,14 @@ function readProfileBody(b: Record<string, unknown>): { name: string; documentCa
   return { name, documentCategory, definition: validateDefinition(b.definition) };
 }
 
+// A suspended organisation can be looked at, not changed.
+issuerData.use('/orgs/:orgId/*', async (c, next) => {
+  if (c.req.method === 'GET') return next();
+  const a = await orgRole(c.req.param('orgId') ?? '', c.get('caller')!);
+  if (a.role && CLOSED_STATUSES.includes(a.status!)) return c.json({ error: CLOSED_TEXT, code: 'org_suspended' }, 403);
+  return next();
+});
+
 issuerData.get('/orgs/:orgId', async (c) => {
   const me = c.get('caller')!;
   const orgId = c.req.param('orgId');
@@ -112,7 +121,7 @@ issuerData.get('/orgs/:orgId', async (c) => {
         WHERE org_id = ${orgId} AND channel <> 'test' AND created_at > now() - interval '14 days' GROUP BY 1 ORDER BY 1`,
   ]);
   return c.json({
-    organization: { id: orgId, name: access.name, verificationStatus: access.status, role: access.role },
+    organization: { id: orgId, name: access.name, verificationStatus: access.status, role: CLOSED_STATUSES.includes(access.status!) ? 'viewer' : access.role },
     profiles: profiles.map(profileOut),
     keys: keys.map(keyOut),
     activity: {

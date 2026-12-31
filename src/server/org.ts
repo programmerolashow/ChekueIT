@@ -50,6 +50,9 @@ export function validateRecord(raw: unknown): { ok: true; value: RecordInput } |
 
 /** Once a review has started to rely on them, identity details change only through ChekueIT. */
 export const LOCKED_STATUSES = ['verified', 'suspended', 'revoked'];
+/** ChekueIT closed the organisation: its members may look and export, nothing else. */
+export const CLOSED_STATUSES = ['suspended', 'revoked'];
+export const CLOSED_TEXT = 'This organisation is suspended. You can still view and export its records, but not change anything. Contact support to have it reviewed.';
 export const LOCKED_FIELDS = ['name', 'displayName', 'officialDomain', 'website', 'registrationNumber', 'region'] as const;
 /** Who may hold an API key that belongs to the organisation. */
 export const KEY_ROLES = ['owner', 'analyst'];

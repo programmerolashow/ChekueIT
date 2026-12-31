@@ -5,7 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { db } from './db.ts';
-import { KEY_ROLES } from './org.ts';
+import { CLOSED_STATUSES, KEY_ROLES } from './org.ts';
 
 export type ApiEnvironment = 'test' | 'live';
 
@@ -63,6 +63,8 @@ export interface ResolvedKey {
   environment: ApiEnvironment;
   scopes: ApiScope[];
   name: string;
+  /** The organisation it belongs to is suspended: reading works, new checks do not. */
+  orgClosed?: boolean;
 }
 
 export type KeyProblem = 'INVALID_API_KEY' | 'API_KEY_REVOKED' | 'API_KEY_EXPIRED' | 'ACCOUNT_SUSPENDED' | 'API_ACCESS_SUSPENDED';
@@ -73,6 +75,7 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
     SELECT k.id, k.owner_id, k.org_id, k.environment, k.scopes, k.name, k.status, k.expires_at,
            (k.org_id IS NULL OR EXISTS (SELECT 1 FROM organization_members m
               WHERE m.org_id = k.org_id AND m.user_id = k.owner_id AND m.member_role = ANY(${KEY_ROLES}))) AS org_ok,
+           EXISTS (SELECT 1 FROM organizations o WHERE o.id = k.org_id AND o.verification_status = ANY(${CLOSED_STATUSES})) AS org_closed,
            u.status AS user_status, a.access AS api_access,
            (u.developer_enabled OR EXISTS (SELECT 1 FROM admin_roles ar WHERE ar.user_id = k.owner_id AND ar.role IN ('SUPER_ADMIN', 'ADMIN'))) AS developer_ok
     FROM api_keys k
@@ -97,6 +100,7 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
       environment: env,
       scopes: ((r.scopes as string[]) ?? []).filter(isApiScope),
       name: String(r.name),
+      orgClosed: r.org_closed === true,
     },
   };
 }

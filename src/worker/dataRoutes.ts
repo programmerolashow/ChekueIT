@@ -36,7 +36,7 @@ import { isLanguage, LANGUAGES, languageOf } from '../shared/languages.ts';
 import { appUsageFor, historyDaysFor, sentryUsageFor, teamUsageFor, usageWindow } from '../server/usage.ts';
 import { isDeletedEmail } from '../server/accountData.ts';
 import { reportsOlderThan } from '../server/retention.ts';
-import { KEY_ROLES, LOCKED_STATUSES } from '../server/org.ts';
+import { CLOSED_STATUSES, KEY_ROLES, LOCKED_STATUSES } from '../server/org.ts';
 import { heldOrgTypes } from '../server/orgApplications.ts';
 
 type Role = 'user' | 'business' | 'admin';
@@ -133,12 +133,13 @@ export async function isAdminUser(uid: string): Promise<boolean> {
   return (await loadAccess(uid)).adminRole !== null;
 }
 
-/** Returns orgId when the caller belongs to it in one of these roles, else null. Admins get no exception. */
+/** Returns orgId when the caller belongs to it in one of these roles and it is not suspended, else null. Admins get no exception. */
 async function permittedOrgId(caller: Caller, raw: unknown, roles = ['owner', 'analyst', 'viewer']): Promise<string | null> {
   const orgId = str(raw, 128);
   if (!orgId || !ID.test(orgId)) return null;
   const sql = db();
-  const rows = await sql`SELECT 1 FROM organization_members WHERE org_id = ${orgId} AND user_id = ${caller.uid} AND member_role = ANY(${roles})`;
+  const rows = await sql`SELECT 1 FROM organization_members m JOIN organizations o ON o.id = m.org_id
+    WHERE m.org_id = ${orgId} AND m.user_id = ${caller.uid} AND m.member_role = ANY(${roles}) AND NOT o.verification_status = ANY(${CLOSED_STATUSES})`;
   return rows.length ? orgId : null;
 }
 
@@ -248,7 +249,8 @@ function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboard
     accountType: (r.account_type as string | null) ?? null,
     onboarding,
     orgId: r.org_id || '',
-    retentionDays: Number(r.retention_days),
+    /** null = as long as the plan. */
+    retentionDays: r.retention_days == null ? null : Number(r.retention_days),
     preferredLanguage: languageOf(r.preferred_language).code,
     /** False until the person has picked a language once. */
     languageChosen: r.language_updated_at != null,
@@ -607,8 +609,8 @@ data.patch('/me', requireUser, async (c) => {
   if (body.role !== undefined) return c.json({ error: 'Change your account type from Settings → How you use ChekueIT.' }, 400);
   let retention: number | null = null;
   if (body.retentionDays !== undefined) {
-    retention = Number(body.retentionDays);
-    if (!Number.isInteger(retention) || retention < 1 || retention > 3650) {
+    retention = body.retentionDays === null ? null : Number(body.retentionDays);
+    if (retention !== null && (!Number.isInteger(retention) || retention < 1 || retention > 3650)) {
       return c.json({ error: 'Retention must be 1-3650 days.' }, 400);
     }
     changed.push('retentionDays');
@@ -626,7 +628,7 @@ data.patch('/me', requireUser, async (c) => {
   await sql`UPDATE app_users SET
       display_name = COALESCE(${displayName}, display_name),
       role = CASE WHEN role = 'admin' THEN role ELSE COALESCE(${role}, role) END,
-      retention_days = COALESCE(${retention}, retention_days),
+      retention_days = CASE WHEN ${body.retentionDays !== undefined}::boolean THEN ${retention}::int ELSE retention_days END,
       updated_at = now()
     WHERE id = ${me.uid}`;
   if (orgId !== null) {
@@ -951,7 +953,7 @@ data.post('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   const appName = str(b.appName, 80) || null;
   // An organisation key reads every API check of the organisation, so viewers cannot make one.
   const orgId = await permittedOrgId(me, b.orgId, KEY_ROLES);
-  if (b.orgId && !orgId) return c.json({ error: 'Only the owner or an analyst of this organisation can do this.' }, 403);
+  if (b.orgId && !orgId) return c.json({ error: 'Only the owner or an analyst of an organisation that is not suspended can do this.' }, 403);
   const sql = db();
   const plan = await planFor(me.uid);
   const [{ n }] = await sql`SELECT count(*)::int AS n FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active'`;

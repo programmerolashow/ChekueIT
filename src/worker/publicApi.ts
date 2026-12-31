@@ -123,7 +123,9 @@ v1.use('*', async (c, next) => {
     sql`INSERT INTO api_requests (id, key_id, owner_id, org_id, environment, method, endpoint, status_code, error_code, duration_ms, billable, verification_id, ip)
         VALUES (${c.get('requestId')}, ${key?.id ?? null}, ${key?.ownerId ?? null}, ${key?.orgId ?? null}, ${key?.environment ?? null},
                 ${c.req.method}, ${path}, ${c.res.status}, ${c.get('errorCode') ?? null},
-                ${Date.now() - c.get('startedAt')}, ${c.get('billable') === true && c.res.status < 300}, ${c.get('verificationId') ?? null}, ${clientIp(c)})
+                ${Date.now() - c.get('startedAt')}, ${c.get('billable') === true && c.res.status < 300}
+                  AND NOT EXISTS (SELECT 1 FROM api_verifications WHERE id = ${c.get('verificationId') ?? null} AND status = 'failed'),
+                ${c.get('verificationId') ?? null}, ${clientIp(c)})
         ON CONFLICT (id) DO UPDATE SET endpoint = EXCLUDED.endpoint, status_code = EXCLUDED.status_code, error_code = EXCLUDED.error_code,
           duration_ms = EXCLUDED.duration_ms, billable = EXCLUDED.billable, verification_id = EXCLUDED.verification_id, ip = EXCLUDED.ip`
   );
@@ -212,6 +214,7 @@ const acceptVerification: MiddlewareHandler<V1Env> = async (c, next) => {
   const settings = await getSettings();
   if (settings.maintenance_mode.enabled) throw new ApiError('SERVICE_MAINTENANCE', settings.maintenance_mode.message);
   const key = c.get('apiKey')!;
+  if (key.orgClosed) throw new ApiError('ACCOUNT_SUSPENDED', 'The organisation this key belongs to is suspended. Earlier results can still be read.');
   const plan = await planFor(key.ownerId);
   const quota = key.environment === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota;
   const [claim, period] = await Promise.all([claimQuota(c.get('requestId'), key.ownerId, key.environment, quota), usageWindow(key.ownerId)]);
@@ -367,6 +370,11 @@ async function emit(key: Pick<ResolvedKey, 'ownerId' | 'environment'>, events: W
   await Promise.all(ids.map((id) => deliver(id).catch(() => undefined)));
 }
 
+/** A check that produced no result does not count towards the monthly quota. */
+async function giveBack(ids: string[]): Promise<void> {
+  if (ids.length) await db()`UPDATE api_requests SET billable = false WHERE verification_id = ANY(${ids}::text[]) AND method = 'POST' AND billable`;
+}
+
 async function executeJob(key: ResolvedKey, id: string, spec: JobSpec): Promise<void> {
   const sql = db();
   // Atomic claim: a job runs once even if the request and the cron both see it.
@@ -387,6 +395,7 @@ async function executeJob(key: ResolvedKey, id: string, spec: JobSpec): Promise<
     const [row] = await sql`
       UPDATE api_verifications SET status = 'failed', error_code = ${code}, error_message = ${message}, completed_at = now()
       WHERE id = ${id} AND status = 'processing' RETURNING *`;
+    if (row) await giveBack([id]);
     if (row) await emit(key, ['verification.failed'], { verification: verificationOut(row) });
   }
 }
@@ -407,6 +416,7 @@ export async function failTimedOutJobs(id: string | null = null): Promise<number
       RETURNING *),
     gone AS (DELETE FROM api_job_inputs WHERE verification_id IN (SELECT id FROM ended))
     SELECT * FROM ended`;
+  await giveBack(rows.map((r) => String(r.id)));
   await Promise.all(rows.map((r) => emit({ ownerId: String(r.owner_id), environment: r.environment as ApiEnvironment }, ['verification.failed'], { verification: verificationOut(r) }).catch((err) => console.error('[v1] timeout notice failed:', err))));
   return rows.length;
 }
@@ -462,6 +472,7 @@ async function submit(c: Context<V1Env>, input: ParsedInput, build: () => Promis
     } else {
       await executeJob(key, id, spec);
       const [done] = await sql`SELECT * FROM api_verifications WHERE id = ${id}`;
+      if (done.status === 'failed') c.set('billable', false);
       status = 200;
       body = { success: true, data: verificationOut(done), meta: meta(c) };
     }
@@ -827,7 +838,7 @@ v1.get('/usage', scope('usage:read'), async (c) => {
     quota: { limit: quota, used: totals.billable, remaining: Math.max(0, quota - totals.billable) },
     requests: { total: totals.requests, succeeded: totals.succeeded, failed: totals.failed, average_duration_ms: totals.avg_ms },
     by_endpoint: byEndpoint,
-    billing_note: 'Every accepted request counts toward the quota, reads included. Rejected requests (auth, validation, rate limit) are free. Reads keep working after the quota is used up.',
+    billing_note: 'Every accepted request counts toward the quota, reads included. Rejected requests (auth, validation, rate limit) and checks that failed are free. Reads keep working after the quota is used up.',
   });
 });
 

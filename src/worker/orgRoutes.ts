@@ -10,7 +10,7 @@ import { linkOrigin } from '../shared/site.ts';
 import { sendEmail } from '../server/email.ts';
 import { organizationInviteEmail } from '../server/emailTemplates.ts';
 import { notifyUser } from '../server/notifications.ts';
-import { LOCKED_FIELDS, LOCKED_STATUSES, REPLY_STATUSES, orgCan, validateRecord, type OrgAction, type OrgRole, type RecordInput } from '../server/org.ts';
+import { CLOSED_STATUSES, CLOSED_TEXT, LOCKED_FIELDS, LOCKED_STATUSES, REPLY_STATUSES, orgCan, validateRecord, type OrgAction, type OrgRole, type RecordInput } from '../server/org.ts';
 import { appUsageFor, usageWindow, userSubject } from '../server/usage.ts';
 import { toCsv } from '../shared/csv.ts';
 import { optionalAuth, orgOut, requireUser, verificationOut, type Caller, type DataEnv } from './dataRoutes.ts';
@@ -64,7 +64,12 @@ async function access(c: Context<DataEnv>, action: OrgAction): Promise<Access | 
     const need = orgCan('analyst', action) ? 'the owner or an analyst' : 'the owner';
     return c.json({ error: `Only ${need} of this organisation can do this.`, code: 'org_role' }, 403);
   }
-  return { orgId, role: a.role, status: a.status!, name: a.name!, me };
+  // Leaving the team and stopping to share one's own checks stay possible: that is about the person.
+  const closed = CLOSED_STATUSES.includes(a.status!);
+  const own = c.req.path.endsWith(`/members/${me.uid}`) || c.req.path.endsWith('/sharing');
+  if (c.req.method !== 'GET' && !own && closed) return c.json({ error: CLOSED_TEXT, code: 'org_suspended' }, 403);
+  // Everyone is a viewer then, so the pages offer nothing that would be refused.
+  return { orgId, role: closed ? 'viewer' : a.role, status: a.status!, name: a.name!, me };
 }
 
 // ─── Invites addressed to me ────────────────────────────────────────────────
@@ -93,8 +98,9 @@ orgData.post('/invites/:id/:answer{accept|decline}', async (c) => {
   const sql = db();
   if (accept) {
     // The plan may have changed since the invite was sent.
-    const [i] = await sql`SELECT i.org_id, (SELECT count(*)::int FROM organization_members m WHERE m.org_id = i.org_id) AS members
-      FROM organization_invites i WHERE i.id = ${c.req.param('id')} AND i.email = ${me.email} AND i.status = 'pending'`;
+    const [i] = await sql`SELECT i.org_id, o.verification_status, (SELECT count(*)::int FROM organization_members m WHERE m.org_id = i.org_id) AS members
+      FROM organization_invites i JOIN organizations o ON o.id = i.org_id WHERE i.id = ${c.req.param('id')} AND i.email = ${me.email} AND i.status = 'pending'`;
+    if (i && CLOSED_STATUSES.includes(String(i.verification_status))) return c.json({ error: 'This organisation is suspended, so nobody can join it now.', code: 'org_suspended' }, 409);
     if (i && Number(i.members) >= (await orgLimits(String(i.org_id))).members) return c.json({ error: 'This team is full on its current plan. Ask the owner to upgrade or make room.', code: 'plan_limit' }, 409);
   }
   // One statement: the invite is used once, and membership appears only with it.
@@ -416,6 +422,7 @@ orgData.put('/:orgId/sharing', async (c) => {
   const a = await access(c, 'read');
   if (a instanceof Response) return a;
   const on = (await body(c)).enabled === true;
+  if (on && CLOSED_STATUSES.includes(a.status)) return c.json({ error: CLOSED_TEXT, code: 'org_suspended' }, 403);
   const sql = db();
   const [rows] = await sql.transaction([
     sql`UPDATE organization_members SET share_checks_since = CASE WHEN ${on} THEN COALESCE(share_checks_since, now()) END

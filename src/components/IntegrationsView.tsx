@@ -424,7 +424,7 @@ function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) 
             <dt className="text-ink-muted">Resets</dt>
             <dd className="text-end text-ink">{new Date(data.period.end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} (UTC)</dd>
           </dl>
-          <p className="text-xs text-ink-faint">Every accepted request counts toward the quota, including reads. Errors and rejected requests do not.</p>
+          <p className="text-xs text-ink-faint">Every accepted request counts toward the quota, including reads. Errors, rejected requests and checks that failed do not.</p>
         </Card>
         <div className="lg:col-span-2">
           <DailyChart data={data.daily} />

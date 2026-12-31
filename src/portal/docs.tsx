@@ -470,8 +470,8 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
         </P>
         <H2>Monthly quota</H2>
         <P>
-          Every accepted request counts toward the quota of the key’s environment, reads included (Developer Free: 250 live, 1,000 sandbox). Rejected requests and
-          errors are free. Verification responses carry <C>X-Quota-Limit</C> and <C>X-Quota-Remaining</C>; at zero, new verifications get 429 QUOTA_EXCEEDED until
+          Every accepted request counts toward the quota of the key’s environment, reads included (Developer Free: 250 live, 1,000 sandbox). Rejected requests,
+          errors and checks that end as failed are free. Verification responses carry <C>X-Quota-Limit</C> and <C>X-Quota-Remaining</C>; at zero, new verifications get 429 QUOTA_EXCEEDED until
           the date in <C>resets_at</C>, while reads keep working. Paid plans reset on the day the subscription started, free plans on the 1st of the month in Lagos.
         </P>
         <H2>Other limits</H2>

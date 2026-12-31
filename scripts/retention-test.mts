@@ -33,9 +33,9 @@ await t('the count shown before shortening the period', async () => {
   const count = async (days: string) => call(b, 'GET', `/api/data/me/reports-older-than?days=${days}`);
   assert.deepEqual([(await count('30')).json.count, (await count('365')).json.count, (await count('0')).status], [3, 0, 400]);
 });
-await t('only reports past their own owner\'s period are deleted', async () => {
-  assert.deepEqual(await deleteExpiredReports(only), { reports: 2, agreements: 1, security: 1 });
-  assert.deepEqual([await left(a), await left(b)], [['d10', 'd25', 'd29'], ['d31', 'd89']]);
+await t('a chosen period: only reports past it are deleted', async () => {
+  assert.deepEqual(await deleteExpiredReports(only), { reports: 1, agreements: 1, security: 1 });
+  assert.deepEqual([await left(a), await left(b)], [['d10', 'd25', 'd29'], ['d31', 'd89', 'd91']]);
   assert.deepEqual(await deleteExpiredReports(only), { reports: 0, agreements: 0, security: 0 });
 });
 await t('a week\'s notice, once a month', async () => {
@@ -44,6 +44,46 @@ await t('a week\'s notice, once a month', async () => {
   const [na, nb] = [await notices(a), await notices(b)];
   assert.deepEqual([na.length, nb.length], [1, 1]);
   assert.match(na[0], /^2 saved reports .* 30 days/);
-  assert.match(nb[0], /^1 saved report .* 90 days/);
+  assert.match(nb[0], /^2 saved reports .* 90 days/);
+});
+const aged = (u: User, days: number) => sql`UPDATE notifications SET created_at = now() - make_interval(days => ${days}::int) WHERE user_id = ${u.id}`;
+await t('when the plan decides, nothing goes before the notice is a week old', async () => {
+  assert.deepEqual(await deleteExpiredReports(only), { reports: 0, agreements: 0, security: 0 });
+  await aged(b, 8);
+  assert.equal((await deleteExpiredReports(only)).reports, 1);
+  assert.deepEqual(await left(b), ['d31', 'd89']);
+});
+await t('how long each plan keeps reports', async () => {
+  const keep = async (u: User) => (await sql`SELECT report_keep_days(${u.id}) AS d`)[0].d;
+  const plan = (u: User, id: string, state = 'active', ended: string | null = null) => sql`
+    INSERT INTO subscriptions (id, user_id, plan_id, billing_interval, status, current_period_start, current_period_end, ended_at)
+    VALUES (${`sub_${u.id.replaceAll('-', '').slice(0, 24)}`}, ${u.id}, ${id}, 'monthly', ${state}, now() - interval '10 days', now() + interval '20 days', now() - ${ended}::interval)
+    ON CONFLICT (user_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, status = EXCLUDED.status, ended_at = EXCLUDED.ended_at`;
+  assert.deepEqual([await keep(a), await keep(b)], [30, 90]);
+  await plan(b, 'personal_plus');
+  assert.equal(await keep(b), 365);
+  await plan(b, 'personal_unlimited');
+  assert.equal(await keep(b), null, 'for ever');
+  await plan(b, 'personal_unlimited', 'cancelled', '80 days');
+  assert.equal(await keep(b), null, 'an ended plan still counts for 90 days');
+  await plan(b, 'personal_unlimited', 'suspended');
+  assert.equal(await keep(b), null, 'a suspended plan loses nothing');
+  await plan(b, 'personal_unlimited', 'cancelled', '91 days');
+  assert.equal(await keep(b), 90);
+});
+await t('a plan that ended: an old notice about another period is not enough', async () => {
+  await sql`UPDATE notifications SET dedupe_key = replace(dedupe_key, ':90:', ':365:') WHERE user_id = ${b.id}`;
+  await report(b, 'd200', 200);
+  assert.equal((await deleteExpiredReports(only)).reports, 0);
+  await warnBeforeDeletion(only);
+  assert.equal((await notices(b)).length, 2);
+});
+await t('Settings: choose a period, or go back to the plan', async () => {
+  const set = async (retentionDays: unknown) => (await call(b, 'PATCH', '/api/data/me', { retentionDays })).status;
+  const now = async () => (await sql`SELECT retention_days AS d FROM app_users WHERE id = ${b.id}`)[0].d;
+  assert.deepEqual([await set(180), await now()], [200, 180]);
+  assert.deepEqual([(await call(b, 'PATCH', '/api/data/me', { displayName: 'Same period' })).status, await now()], [200, 180]);
+  assert.deepEqual([await set(null), await now()], [200, null]);
+  assert.deepEqual([await set(0), await set('x')], [400, 400]);
 });
 await finish();

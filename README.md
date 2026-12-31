@@ -171,7 +171,7 @@ For Chrome, Edge, Brave, Opera and Firefox on computers. Tested automatically in
 
 Past checks with the full detail of each signed report, PDF export, and shareable report links. Shared copies are public, so query values, fragments, sign-in details, long tokens and Wi-Fi passwords inside links are hidden before the copy is signed.
 
-Reports are kept for the period chosen in Settings (90 days by default). An hourly job deletes older ones, after an in-app notice a week before (`src/server/retention.ts`).
+Reports are kept as long as the plan shows them (at least 90 days), or for the period chosen in Settings. An hourly job deletes older ones, after an in-app notice a week before (`src/server/retention.ts`).
 
 ### Organisations and institutions (`#/organization`)
 

@@ -12,7 +12,7 @@ const worker = (await import('../src/worker/index.ts')).default;
 const { setBillingProvidersForTests } = await import('../src/server/billing/providers.ts');
 const { tellAdmins } = await import('../src/server/billing/pricing.ts');
 const { tellAdministrators } = await import('../src/server/opsAlerts.ts');
-const { failTimedOutJobs } = await import('../src/worker/publicApi.ts');
+const { failTimedOutJobs, processQueuedJobs } = await import('../src/worker/publicApi.ts');
 const { evaluateIssuer, verifySignedToken } = await import('../src/server/issuer/engine.ts');
 
 const reason = 'Automated test';
@@ -100,6 +100,32 @@ try {
   await t('a document that waited long but only just started is not cut off', async () => {
     const v = await job('document', 'processing', '20 minutes', '1 minute');
     assert.equal(await failTimedOutJobs(v), 0);
+  });
+  await t('a check that fails is not counted; one that works is', async () => {
+    const used = async (v: string) => (await sql`SELECT billable FROM api_requests WHERE verification_id = ${v} AND method = 'POST'`)[0]?.billable;
+    const logged = async (v: string) => {
+      for (let i = 0; i < 40 && (await used(v)) === undefined; i++) await new Promise((r) => setTimeout(r, 100));
+      return used(v);
+    };
+    const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), crypto.randomBytes(64)]).toString('base64');
+    const send = async () => {
+      const r = (await (await api(secret, 'POST', '/verify/document', { file_base64: png, async: true })).json()) as any;
+      assert.equal(r.data?.status, 'queued', JSON.stringify(r));
+      assert.equal(await logged(r.data.id), true, 'counted while it waits');
+      return r.data.id as string;
+    };
+    const late = await send();
+    await sql`UPDATE api_verifications SET created_at = now() - interval '20 minutes' WHERE id = ${late}`;
+    await failTimedOutJobs(late);
+    assert.equal(await used(late), false, 'timed out');
+    const broken = await send();
+    await sql`UPDATE api_job_inputs SET file_base64 = 'eHh4' WHERE verification_id = ${broken}`;
+    await processQueuedJobs(20);
+    assert.equal((await sql`SELECT status FROM api_verifications WHERE id = ${broken}`)[0].status, 'failed');
+    assert.equal(await used(broken), false, 'failed');
+    const fine = (await (await api(secret, 'POST', '/issuers/verify-document', { sha256: hash() })).json()) as any;
+    assert.equal(fine.data.status, 'completed');
+    assert.equal(await logged(fine.data.id), true);
   });
   await t('staff can suspend API access, and the user cannot undo it', async () => {
     const plan = async () => (await sql`SELECT effective_plan_id(${dev.id}) AS p`)[0].p;
