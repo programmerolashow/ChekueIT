@@ -13,7 +13,7 @@ import { toCsv } from '../shared/csv.ts';
 import { promptStats } from '../server/feedbackEngagement.ts';
 import { FEEDBACK_ID, feedbackOut, listFeedback, resultFeedback, type FeedbackFilter } from '../server/experienceFeedback.ts';
 import { APPLICATION_CATEGORIES, isInstitutionCategory } from '../shared/orgApplication.ts';
-import { APPLICATION_ID, applicationOut, decide, DECISIONS as REQUEST_DECISIONS, DOCUMENT_ID, isDecision, tellApplicant } from '../server/orgApplications.ts';
+import { APPLICATION_ID, ApplicationError, applicationOut, decide, DECISIONS as REQUEST_DECISIONS, DOCUMENT_ID, isDecision, tellApplicant } from '../server/orgApplications.ts';
 import { linkOrigin } from '../shared/site.ts';
 import crypto from 'node:crypto';
 import { profileOut } from './issuerRoutes.ts';
@@ -33,7 +33,9 @@ import { getProviderHealthStatus } from '../server/threatIntel.ts';
 import { platformProviderStatus, probePlatformProviders } from './platformProviders.ts';
 import { AUDIENCES, PLAN_ID, adminPlanOut, validatePlan, type Audience } from '../server/plans.ts';
 import { appUsageFor } from '../server/usage.ts';
+import { tellAdmins } from '../server/billing/pricing.ts';
 import { allProviders, billingProvider } from '../server/billing/providers.ts';
+import type { BillingProvider } from '../server/billing/types.ts';
 import { paymentOut, settleByReference } from '../server/billing/service.ts';
 import { invoiceOut } from './billingRoutes.ts';
 import { complaintAdminRoutes, developerQueueRoutes } from './adminComplaintRoutes.ts';
@@ -469,7 +471,7 @@ admin.get('/users/:id', can('users.read'), async (c) => {
   const [orgs, recent, keys, devProfile, emails, usage] = await Promise.all([
     sql`SELECT o.id, o.name, o.verification_status, m.member_role FROM organization_members m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = ${id}`,
     sql`SELECT id, reference_id, type, verification_status, risk_score, created_at FROM verifications WHERE owner_id = ${id} ORDER BY created_at DESC LIMIT 10`,
-    sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active FROM api_keys WHERE owner_id = ${id}`,
+    sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active, (SELECT access FROM api_accounts WHERE user_id = ${id}) AS access FROM api_keys WHERE owner_id = ${id}`,
     sql`SELECT developer_type, primary_role, primary_technology, intents, project_name, website_url, repository_url, expected_usage FROM developer_profiles WHERE user_id = ${id}`,
     sql`SELECT kind, subject, status, error, attempts, updated_at FROM email_log WHERE user_id = ${id} ORDER BY created_at DESC LIMIT 10`,
     appUsageFor(id),
@@ -494,6 +496,7 @@ admin.get('/users/:id', can('users.read'), async (c) => {
       createdAtIso: iso(v.created_at),
     })),
     activeApiKeys: keys[0].active,
+    apiSuspended: keys[0].access === 'suspended',
     usage,
     emails: emails.map((e) => ({ kind: e.kind, subject: e.subject, status: e.status, error: e.error ?? null, attempts: Number(e.attempts), updatedAtIso: iso(e.updated_at) })),
     developerProfile: devProfile[0]
@@ -580,6 +583,39 @@ admin.post('/users/:id/developer', can('users.update'), async (c) => {
     WHERE id = ${id} RETURNING email`;
   if (!row) return c.json({ error: 'User not found.' }, 404);
   await adminAudit(c, body.enabled ? 'USER_DEVELOPER_ENABLED' : 'USER_DEVELOPER_DISABLED', 'user', id, { reason, metadata: { email: row.email } });
+  return c.json({ ok: true });
+});
+
+/**
+ * Stops or restores the developer API for one account and leaves the rest of
+ * it alone. Unlike developer tools, the user cannot switch this back on.
+ */
+admin.post('/users/:id/api-access', can('users.suspend'), async (c) => {
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (typeof body.suspended !== 'boolean') return c.json({ error: 'suspended must be true or false.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const action = body.suspended ? 'USER_API_SUSPEND' : 'USER_API_RESTORE';
+  const refused = await refuseAdminTarget(c, action, id, reason);
+  if (refused) return refused;
+  const sql = db();
+  const [user] = await sql`SELECT email FROM app_users WHERE id = ${id}`;
+  if (!user) return c.json({ error: 'User not found.' }, 404);
+  const access = body.suspended ? 'suspended' : 'enabled';
+  // A new row needs a plan. A default plan here is ignored by effective_plan_id(), so nobody's plan changes.
+  const rows = await sql`
+    INSERT INTO api_accounts AS a (user_id, plan_id, access, suspended_reason)
+    SELECT ${id}, p.id, ${access}, ${body.suspended ? reason.slice(0, 500) : null} FROM api_plans p WHERE p.is_default AND p.audience = 'personal' LIMIT 1
+    ON CONFLICT (user_id) DO UPDATE SET access = EXCLUDED.access, suspended_reason = EXCLUDED.suspended_reason, updated_at = now()
+      WHERE a.access <> EXCLUDED.access
+    RETURNING user_id`;
+  if (!rows.length) return c.json({ error: body.suspended ? 'API access is already suspended.' : 'API access is not suspended.' }, 409);
+  await adminAudit(c, action, 'user', id, { reason, metadata: { email: user.email } });
+  await notifyUser(id, body.suspended
+    ? { kind: 'support', title: 'Your API access was suspended', body: `Your API keys are refused until ChekueIT restores access. Reason: ${reason}`, page: 'support' }
+    : { kind: 'support', title: 'Your API access was restored', body: 'Your API keys work again.', page: 'integrations' });
   return c.json({ ok: true });
 });
 
@@ -877,7 +913,14 @@ admin.post('/organization-requests/:id/decision', can('organisations.review'), a
   if (!(decision.from as readonly string[]).includes(String(a.status))) return c.json({ error: `This application is ${String(a.status).replaceAll('_', ' ')}, so that is not possible.` }, 409);
   if (Number(body.version) !== Number(a.version)) return c.json({ error: 'This application changed since you opened it. Reload and read it again.', code: 'changed' }, 409);
   const verified = name === 'approve' && body.verified === true;
-  const { ok, orgId } = await decide(a, name, me.uid, message || null, verified);
+  let decided: Awaited<ReturnType<typeof decide>>;
+  try {
+    decided = await decide(a, name, me.uid, message || null, verified);
+  } catch (err) {
+    if (err instanceof ApplicationError) return c.json({ error: err.message, code: err.code }, err.status);
+    throw err;
+  }
+  const { ok, orgId } = decided;
   if (!ok) return c.json({ error: 'This application changed since you opened it. Reload and read it again.', code: 'changed' }, 409);
   await adminAudit(c, action, 'organization_application', id, {
     reason: message || null,
@@ -1680,8 +1723,16 @@ admin.post('/billing/payments/:id/refund', can('billing.manage'), async (c) => {
   const [p] = await sql`SELECT * FROM payments WHERE id = ${id}`;
   if (!p) return c.json({ error: 'Payment not found.' }, 404);
   if (p.status !== 'success') return c.json({ error: 'Only a successful payment that has not been refunded can be refunded.' }, 409);
+  let r: Awaited<ReturnType<BillingProvider['refund']>>;
   try {
-    const r = await billingProvider(p.provider).refund({ reference: String(p.reference), providerRef: p.provider_ref as string | null });
+    r = await billingProvider(p.provider).refund({ reference: String(p.reference), providerRef: p.provider_ref as string | null });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await adminAudit(c, 'PAYMENT_REFUND', 'payment', id, { reason, metadata: { reference: p.reference, error: msg }, result: 'failed' }).catch(() => {});
+    return c.json({ error: `${billingProvider(p.provider).name} refused the refund: ${msg}` }, 502);
+  }
+  // From here the money is on its way back: a problem on our side must not read as a refusal.
+  try {
     // Paddle reviews refunds first; its webhook records the refund once approved.
     if (r.status !== 'pending_approval') await sql`UPDATE payments SET refunded_kobo = total_kobo, status = 'refunded', updated_at = now() WHERE id = ${id} AND status = 'success'`;
     let ended = false;
@@ -1694,9 +1745,9 @@ admin.post('/billing/payments/:id/refund', can('billing.manage'), async (c) => {
     await adminAudit(c, 'PAYMENT_REFUND', 'payment', id, { reason, metadata: { reference: p.reference, amountKobo: Number(p.total_kobo), currency: p.currency, providerStatus: r.status, subscriptionEnded: ended } });
     return c.json({ ok: true, providerStatus: r.status, subscriptionEnded: ended });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    await adminAudit(c, 'PAYMENT_REFUND', 'payment', id, { reason, metadata: { reference: p.reference, error: msg }, result: 'failed' }).catch(() => {});
-    return c.json({ error: `${billingProvider(p.provider).name} refused the refund: ${msg}` }, 502);
+    console.error(`[billing] refund of ${p.reference} was accepted but not fully saved:`, err);
+    await tellAdmins(`refund_unsaved:${id}`, 'A refund was accepted but not saved', `${billingProvider(p.provider).name} accepted the refund of ${p.reference}, but ChekueIT could not record all of it. Do not refund it again. Check the payment and its subscription.`).catch(() => {});
+    return c.json({ error: `${billingProvider(p.provider).name} accepted the refund, but ChekueIT could not save all of it. Do not refund it again. Reload and check the payment and its subscription.`, code: 'refund_accepted' }, 500);
   }
 });
 

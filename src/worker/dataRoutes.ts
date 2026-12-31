@@ -20,7 +20,7 @@ import {
 import { EVENT_DESCRIPTIONS, WEBHOOK_EVENTS, deliver, encryptSecret, enqueueEvent, newWebhookSecret, validateWebhookUrl } from '../server/webhooks.ts';
 import { hasGlobalDataAccess, isAdminRole, permissionsFor, type AdminRole } from '../server/rbac.ts';
 import { featuresFor, type Feature } from '../server/entitlements.ts';
-import { validateOnboarding } from '../server/onboarding.ts';
+import { ORG_TYPE_FOR_INSTITUTION, validateOnboarding } from '../server/onboarding.ts';
 import { sendEmail } from '../server/email.ts';
 import { redactForSharing, redactText } from '../shared/destination.ts';
 import { communityIntel } from '../server/community/intel.ts';
@@ -142,11 +142,11 @@ async function permittedOrgId(caller: Caller, raw: unknown, roles = ['owner', 'a
   return rows.length ? orgId : null;
 }
 
-export async function audit(caller: Caller, action: string, targetType: string, targetId: string, details: string) {
+export async function audit(caller: Caller, action: string, targetType: string, targetId: string, details: string, orgId: string | null = null) {
   const sql = db();
-  await sql`INSERT INTO audit_logs (id, actor_id, actor_email, action, target_type, target_id, details)
+  await sql`INSERT INTO audit_logs (id, actor_id, actor_email, action, target_type, target_id, details, org_id)
     VALUES (${makeId('log')}, ${caller.uid}, ${caller.email.slice(0, 254)}, ${action.slice(0, 100)},
-            ${targetType.slice(0, 60)}, ${targetId.slice(0, 128)}, ${details.slice(0, 600) || '-'})`;
+            ${targetType.slice(0, 60)}, ${targetId.slice(0, 128)}, ${details.slice(0, 600) || '-'}, ${orgId})`;
 }
 
 /** Sets authUser when a valid Neon Auth bearer token is present (guests allowed). */
@@ -780,6 +780,8 @@ data.delete('/verifications/:id', requireUser, async (c) => {
 
 // ─── Organizations & authoritative records ──────────────────────────────────
 
+/** Types that are institutions; the others are businesses. Same rule as onboarding. */
+const INSTITUTION_TYPES = [...new Set(Object.values(ORG_TYPE_FOR_INSTITUTION))];
 export const ORG_TYPES = [
   'business', 'company', 'financial_institution', 'recruitment_agency',
   'professional_body', 'government', 'educational_institution', 'other',
@@ -853,12 +855,12 @@ data.post('/organizations', requireUser, requireFeature('organization'), async (
   // New organisations are 'pending' until a platform admin verifies them; only
   // verified issuers can register records that confirm documents.
   const [rows] = await sql.transaction([
-    sql`INSERT INTO organizations (id, name, official_domain, sector, owner_id, org_type, website, contact_email)
-        VALUES (${id}, ${name}, ${domain}, ${sector}, ${me.uid}, ${orgType}, ${website}, ${contactEmail}) RETURNING *`,
+    sql`INSERT INTO organizations (id, name, official_domain, sector, owner_id, org_type, account_category, website, contact_email)
+        VALUES (${id}, ${name}, ${domain}, ${sector}, ${me.uid}, ${orgType}, ${INSTITUTION_TYPES.includes(orgType) ? 'institution' : 'business'}, ${website}, ${contactEmail}) RETURNING *`,
     sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${id}, ${me.uid}, ${me.email}, 'owner')`,
     sql`UPDATE app_users SET org_id = ${id}, updated_at = now() WHERE id = ${me.uid}`,
   ]);
-  await audit(me, 'ORG_CREATED', 'organization', id, `Submitted organization "${name}" (${domain}) for verification.`);
+  await audit(me, 'ORG_CREATED', 'organization', id, `Submitted organization "${name}" (${domain}) for verification.`, id);
   return c.json({ organization: orgOut(rows[0]) });
 });
 
@@ -963,6 +965,14 @@ data.post('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   return c.json({ record: keyOut(row), rawSecret: secret });
 });
 
+/** The same end date, or, for a key that has already ended, the same length of time again. */
+function renewedExpiry(old: Record<string, unknown>): string | null {
+  if (!old.expires_at) return null;
+  const end = new Date(old.expires_at as string).getTime();
+  if (end > Date.now()) return iso(old.expires_at);
+  return new Date(Date.now() + Math.max(86400_000, end - new Date(old.created_at as string).getTime())).toISOString();
+}
+
 /** Rotation: a new key with the same settings; the old one stops working now. */
 data.post('/api-keys/:id/rotate', requireUser, requireFeature('developer'), async (c) => {
   const me = c.get('caller')!;
@@ -976,7 +986,7 @@ data.post('/api-keys/:id/rotate', requireUser, requireFeature('developer'), asyn
     environment: old.environment as ApiEnvironment,
     scopes: (old.scopes as string[]) ?? [],
     orgId: (old.org_id as string | null) ?? null,
-    expiresAt: old.expires_at ? iso(old.expires_at) : null,
+    expiresAt: renewedExpiry(old),
     rotatedFrom: id,
   });
   if (!issued) return c.json({ error: 'Active key not found.' }, 404);

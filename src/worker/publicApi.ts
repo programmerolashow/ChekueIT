@@ -227,6 +227,7 @@ const acceptVerification: MiddlewareHandler<V1Env> = async (c, next) => {
   }
   await next();
   // Idempotent replays set no billable flag, so they never count here.
+  if (c.get('billable') === true && c.res.status < 300) c.header('X-Quota-Remaining', String(Math.max(0, quota - used - 1)));
   if (c.get('billable') === true && c.res.status < 300) background(c, alertQuota(key.ownerId, key.environment, used + 1, quota, period.end));
 };
 
@@ -295,8 +296,16 @@ function optString(v: unknown, field: string, max: number): string | undefined {
 }
 
 function metadataOf(v: unknown): Record<string, string> {
-  if (v === undefined || v === null) return {};
-  if (typeof v !== 'object' || Array.isArray(v)) throw new ApiError('INVALID_REQUEST', 'metadata must be an object of string values.');
+  if (v === undefined || v === null || v === '') return {};
+  if (typeof v === 'string') {
+    // Form uploads carry it as JSON text.
+    try {
+      v = JSON.parse(v);
+    } catch {
+      throw new ApiError('INVALID_REQUEST', 'metadata must be an object of string values. In a form upload, send it as JSON text.');
+    }
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new ApiError('INVALID_REQUEST', 'metadata must be an object of string values.');
   const entries = Object.entries(v as Record<string, unknown>);
   if (entries.length > 20) throw new ApiError('INVALID_REQUEST', 'metadata may hold at most 20 keys.');
   const out: Record<string, string> = {};
@@ -351,7 +360,7 @@ function eventsFor(type: JobType, result: PublicResult): WebhookEvent[] {
   return ev;
 }
 
-async function emit(key: ResolvedKey, events: WebhookEvent[], data: Record<string, unknown>) {
+async function emit(key: Pick<ResolvedKey, 'ownerId' | 'environment'>, events: WebhookEvent[], data: Record<string, unknown>) {
   const ids: string[] = [];
   for (const e of events) ids.push(...(await enqueueEvent(key.ownerId, key.environment, e, data)));
   // First attempt right away; failures are retried by the cron trigger.
@@ -380,6 +389,26 @@ async function executeJob(key: ResolvedKey, id: string, spec: JobSpec): Promise<
       WHERE id = ${id} AND status = 'processing' RETURNING *`;
     if (row) await emit(key, ['verification.failed'], { verification: verificationOut(row) });
   }
+}
+
+/**
+ * Ends jobs that never finished: the uploaded file goes, and the developer is
+ * told. Waiting documents are timed from their arrival, running ones from
+ * their start. `id` narrows it to one job (someone is reading it).
+ */
+export async function failTimedOutJobs(id: string | null = null): Promise<number> {
+  const sql = db();
+  const rows = await sql`
+    WITH ended AS (
+      UPDATE api_verifications SET status = 'failed', error_code = 'VERIFICATION_TIMEOUT',
+        error_message = 'The verification did not finish in time. Retry the request.', completed_at = now()
+      WHERE status IN ('queued', 'processing') AND (${id}::text IS NULL OR id = ${id})
+        AND COALESCE(started_at, created_at) < now() - make_interval(mins => CASE WHEN type = 'document' THEN ${QUEUED_TIMEOUT_MINUTES}::int ELSE ${JOB_TIMEOUT_MINUTES}::int END)
+      RETURNING *),
+    gone AS (DELETE FROM api_job_inputs WHERE verification_id IN (SELECT id FROM ended))
+    SELECT * FROM ended`;
+  await Promise.all(rows.map((r) => emit({ ownerId: String(r.owner_id), environment: r.environment as ApiEnvironment }, ['verification.failed'], { verification: verificationOut(r) }).catch((err) => console.error('[v1] timeout notice failed:', err))));
+  return rows.length;
 }
 
 /**
@@ -718,13 +747,9 @@ async function readOwned(c: Context<V1Env>, id: string, type?: JobType) {
       AND (owner_id = ${key.ownerId} OR (${key.orgId}::text IS NOT NULL AND org_id = ${key.orgId}))`;
   if (!row || (type && row.type !== type)) throw new ApiError('VERIFICATION_NOT_FOUND', 'No verification with this id.');
   // A job stuck past the timeout is reported as failed rather than "processing" forever.
-  const limitMin = row.type === 'document' ? QUEUED_TIMEOUT_MINUTES : JOB_TIMEOUT_MINUTES;
-  if ((row.status === 'queued' || row.status === 'processing') && Date.now() - new Date(String(row.created_at)).getTime() > limitMin * 60_000) {
-    const [upd] = await sql`
-      UPDATE api_verifications SET status = 'failed', error_code = 'VERIFICATION_TIMEOUT',
-        error_message = 'The verification did not finish in time. Retry the request.', completed_at = now()
-      WHERE id = ${id} AND status IN ('queued', 'processing') RETURNING *`;
-    return verificationOut(upd ?? row);
+  if ((row.status === 'queued' || row.status === 'processing') && (await failTimedOutJobs(id))) {
+    const [now] = await sql`SELECT * FROM api_verifications WHERE id = ${id}`;
+    return verificationOut(now ?? row);
   }
   return verificationOut(row);
 }

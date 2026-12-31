@@ -390,6 +390,8 @@ npm test                     # every suite below except the real browsers, three
 npm test -- offline          # only those that need no database or keys (GitHub runs these on every push)
 npm run test:verdicts        # what a verdict may claim: links, documents, PDF and shared reports
 npm run test:limits          # quotas and payment events under load (uses the database in .env)
+npm run test:trust           # revoked codes, API suspension, timeouts, refunds, alerts (uses the database in .env)
+npm run test:sdk             # both SDKs against a local server (needs Python)
 npm run test:access          # who may do what (uses the database in .env)
 npm run test:webhooks        # webhook delivery (uses the database in .env)
 npm run test:csp             # content security policy in a real Chrome (run npm run build first)

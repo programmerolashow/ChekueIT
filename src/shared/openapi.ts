@@ -136,7 +136,7 @@ const idempotency = { $ref: '#/components/parameters/IdempotencyKey' };
 const asyncField = bool('Return 202 immediately and finish in the background. Documents are queued and start within about a minute.');
 const metadataField: Schema = {
   type: 'object',
-  description: 'Up to 20 string values (keys ≤ 40 chars, values ≤ 500 chars) echoed back on the verification and in webhooks.',
+  description: 'Up to 20 string values (keys ≤ 40 chars, values ≤ 500 chars) echoed back on the verification and in webhooks. In a form upload, send it as JSON text.',
   additionalProperties: { type: 'string' },
 };
 

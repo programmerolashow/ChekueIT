@@ -21,6 +21,7 @@ import type {
 import { ISSUER_RESULT_LABEL, SIGNED_QR_PREFIX } from '../../types/issuer.ts';
 import type { AuthoritativeMatchInfo, ExtractedDocumentField } from '../../types/security.ts';
 import { db, isDbConfigured } from '../db.ts';
+import { nameMatches } from '../org.ts';
 
 export interface ActiveProfile {
   id: string;
@@ -138,10 +139,26 @@ export async function verifySignedToken(payload: string): Promise<SignedToken> {
     for (const [name, v] of Object.entries(parsed).slice(0, 30)) {
       if (['string', 'number', 'boolean'].includes(typeof v)) claims[name.slice(0, 40)] = String(v).slice(0, 200);
     }
-    return { status: 'valid', ...base, claims };
+    return { status: (await documentRevoked(base.orgId, claims)) ? 'revoked_document' : 'valid', ...base, claims };
   } catch {
     return { status: 'invalid', ...base };
   }
+}
+
+/**
+ * Whether the issuer has withdrawn the document a genuine code belongs to. The
+ * reference is the "ref" claim, or, for profiles that name it differently, any
+ * signed value that is a reference in the issuer's register. One reference can
+ * cover several people, so the signed name decides when there is one.
+ */
+async function documentRevoked(orgId: string, claims: Record<string, string>): Promise<boolean> {
+  const { typ: _typ, prf: _prf, ...signed } = claims;
+  const refs = (signed.ref ? [signed.ref] : Object.values(signed)).map((v) => v.trim().toLowerCase()).filter((v) => v.length >= 2);
+  if (!refs.length) return false;
+  const rows = await db()`SELECT status, recipient_name FROM authoritative_records WHERE org_id = ${orgId} AND lower(reference_number) = ANY(${refs}::text[]) LIMIT 200`;
+  const named = rows.filter((r) => Object.values(signed).some((v) => nameMatches(v, String(r.recipient_name))));
+  const about = named.length ? named : rows;
+  return about.length > 0 && about.every((r) => r.status === 'revoked');
 }
 
 /* ----------------------------------------------------- context resolution */
@@ -254,6 +271,19 @@ export function evaluateIssuer(input: {
   const verified: string[] = [];
   const notVerified: string[] = [];
 
+  if (!profile && token.status === 'revoked_document') {
+    return {
+      result: 'issuer_verification_failed',
+      headline: ISSUER_RESULT_LABEL.issuer_verification_failed,
+      explanation: signatureDetail(token),
+      matchedBy: 'none',
+      claimedIssuer: ctx.claimedIssuer,
+      signature,
+      checks: [{ id: 'sig', label: 'Issuer signature', layer: 'cryptographic', outcome: 'fail', severity: 'critical', detail: signatureDetail(token) }],
+      verified: [],
+      notVerified: ['That the document is still valid.'],
+    };
+  }
   if (!profile) {
     // A token whose key ChekueIT does not know proves nothing, and is a warning sign if it imitates our format.
     const unknownToken = token.status !== 'absent';
@@ -450,7 +480,7 @@ export function evaluateIssuer(input: {
     tampering_detected: contentMismatch.length
       ? `The issuer's signature is genuine, but the document was changed after signing: ${contentMismatch.join('; ')}.`
       : `The verification code's signature does not verify against ${profile.organizationName}'s registered key: the code or its contents were altered.`,
-    issuer_verification_failed: `The document fails ${profile.organizationName}'s own verification requirements.`,
+    issuer_verification_failed: token.status === 'revoked_document' ? signatureDetail(token) : `The document fails ${profile.organizationName}'s own verification requirements.`,
   }[result];
 
   return {
@@ -481,6 +511,8 @@ function signatureDetail(t: SignedToken): string {
       return `The signature does not verify against ${t.organizationName}'s registered key ${t.kid}. The code or its contents were altered.`;
     case 'revoked_key':
       return `Signed with key ${t.kid}, which ${t.organizationName} has revoked.`;
+    case 'revoked_document':
+      return `The code is genuine, but ${t.organizationName} has revoked this document.`;
     case 'unknown_key':
       return `Signed with key "${t.kid}", which is not registered to any issuer ChekueIT has verified.`;
     case 'malformed':

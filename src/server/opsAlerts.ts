@@ -71,7 +71,7 @@ export async function billingAlerts(): Promise<OpsAlert[]> {
 export async function tellAdministrators(a: OpsAlert, only?: string[]): Promise<number> {
   const admins = await db()`
     SELECT u.id, u.email FROM admin_roles r JOIN app_users u ON u.id = r.user_id
-    WHERE r.role IN ('SUPER_ADMIN', 'ADMIN', 'SECURITY_ADMIN') AND u.status <> 'suspended'
+    WHERE r.role = ANY(${a.key.startsWith('ops:billing_events') || a.key.startsWith('ops:renewals') ? ['SUPER_ADMIN', 'ADMIN', 'BILLING_ADMIN'] : ['SUPER_ADMIN', 'ADMIN', 'SECURITY_ADMIN']}::text[]) AND u.status <> 'suspended'
       AND (${only ?? null}::text[] IS NULL OR u.id = ANY(${only ?? null}::text[]))`;
   for (const u of admins) {
     const key = `${a.key}:${u.id}`;

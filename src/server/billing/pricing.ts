@@ -13,6 +13,9 @@
 import { ALL_CURRENCIES, BASE_CURRENCY, currencyOf, decimalsOf } from '../../shared/currencies.ts';
 import { isCountry } from '../../shared/regions.ts';
 import { db } from '../db.ts';
+import { SITE_URL } from '../../shared/site.ts';
+import { sendEmail } from '../email.ts';
+import { opsAlertEmail } from '../emailTemplates.ts';
 import { notifyUser } from '../notifications.ts';
 import { getSettings } from '../settings.ts';
 import { offeredProviders } from './providers.ts';
@@ -352,8 +355,16 @@ export async function waysToPay(market: Market): Promise<Array<{ provider: Billi
 /* ─────────────────────────────── Schedule ───────────────────────────────── */
 
 export async function tellAdmins(key: string, title: string, body: string): Promise<void> {
-  const rows = await db()`SELECT user_id FROM admin_roles WHERE role IN ('SUPER_ADMIN', 'BILLING_ADMIN')`;
-  for (const r of rows) await notifyUser(String(r.user_id), { kind: 'billing', title, body, page: 'admin', dedupeKey: `${key}:${r.user_id}` });
+  const rows = await db()`SELECT r.user_id, u.email FROM admin_roles r JOIN app_users u ON u.id = r.user_id
+    WHERE r.role IN ('SUPER_ADMIN', 'BILLING_ADMIN') AND u.status <> 'suspended'`;
+  for (const r of rows) {
+    const dedupeKey = `${key}:${r.user_id}`;
+    await notifyUser(String(r.user_id), { kind: 'billing', title, body, page: 'admin', dedupeKey });
+    // Prices can wait for the next visit; a payment, refund or dispute cannot.
+    if (/^(rates|prices)_/.test(key)) continue;
+    const { subject, html, text } = opsAlertEmail({ title, body, appUrl: SITE_URL });
+    await sendEmail({ dedupeKey, kind: 'ops_alert', userId: String(r.user_id), to: String(r.email), subject, html, text }).catch((err) => console.error('[billing] admin email failed:', err));
+  }
 }
 
 /** How far the published prices are from what today's inputs would give, in percent (the largest one). */

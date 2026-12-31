@@ -623,7 +623,7 @@ interface UserDetail {
   user: AdminUser;
   organisations: Array<{ id: string; name: string; verificationStatus: AdminOrg['verificationStatus']; memberRole: string }>;
   recentVerifications: Array<{ id: string; referenceId: string; type: string; verificationStatus: string; riskScore: number; createdAtIso: string | null }>;
-  activeApiKeys: number;
+  activeApiKeys: number; apiSuspended: boolean;
   usage: AdminUsage;
   emails: Array<{ kind: string; subject: string; status: 'sending' | 'sent' | 'failed' | 'skipped'; error: string | null; attempts: number; updatedAtIso: string | null }>;
   developerProfile: {
@@ -690,6 +690,7 @@ function UserDetailSheet({
             <Row k="Checks this month" v={usageLabel(detail.usage, u.adminRole !== null)} />
             <Row k="Active API keys" v={detail.activeApiKeys} />
             <Row k="Developer tools" v={u.developerEnabled ? 'On' : 'Off'} />
+            <Row k="API access" v={detail.apiSuspended ? 'Suspended' : 'Allowed'} />
             <Row k="Name" v={[u.firstName, u.lastName].filter(Boolean).join(' ') || '—'} />
             <Row k="Location" v={[u.region, u.country].filter(Boolean).join(', ') || '—'} />
             <Row k="Phone" v={u.phone ? `${u.phone}${u.phoneSource === 'google' ? ' (from Google)' : ' (entered by user)'}` : '—'} />
@@ -802,6 +803,29 @@ function UserDetailSheet({
                   }
                 >
                   {u.developerEnabled ? 'Turn off developer tools' : 'Turn on developer tools'}
+                </Button>
+              )}
+              {can('users.suspend') && u.adminRole !== 'SUPER_ADMIN' && (u.developerEnabled || detail.apiSuspended) && (
+                <Button
+                  size="sm"
+                  icon={Plug}
+                  onClick={() =>
+                    ask({
+                      title: detail.apiSuspended ? `Restore API access for ${u.email}?` : `Suspend API access for ${u.email}?`,
+                      description: detail.apiSuspended
+                        ? 'Their API keys work again at once. They are told.'
+                        : 'Their API keys are refused at once and they cannot switch this back on. The rest of the account keeps working. They are told the reason.',
+                      confirmLabel: detail.apiSuspended ? 'Restore' : 'Suspend',
+                      tone: detail.apiSuspended ? 'primary' : 'danger',
+                      run: async (reason) => {
+                        await adminApi(`/users/${u.id}/api-access`, { method: 'POST', body: { suspended: !detail.apiSuspended, reason } });
+                        load();
+                        onChanged();
+                      },
+                    })
+                  }
+                >
+                  {detail.apiSuspended ? 'Restore API access' : 'Suspend API access'}
                 </Button>
               )}
               {can('billing.manage') && <UserPlanControl userId={u.id} email={u.email} current={detail.usage.planId} ask={ask} onSaved={load} />}

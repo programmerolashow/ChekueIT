@@ -21,7 +21,7 @@
 
 The Worker enforces these with `requireFeature()` on `/api/data/api-keys*`, `/developer/*` and `/organizations*`. API keys of an account without developer tools answer `API_ACCESS_SUSPENDED`. The UI (`nav.ts canSee`) only hides what the server would refuse anyway.
 
-Developer tools turn on with a developer onboarding, the Settings switch (audited), or an admin (`POST /api/admin/users/:id/developer`, reason required). Turning them off keeps keys and webhooks, but they stop working.
+Developer tools turn on with a developer onboarding, the Settings switch (audited), or an admin (`POST /api/admin/users/:id/developer`, reason required). Turning them off keeps keys and webhooks, but they stop working. To stop only the API for one account, an administrator who may suspend users uses "Suspend API access" on the user (`POST /api/admin/users/:id/api-access`, reason required, audited, the user is told); the user cannot switch it back on.
 
 ## Onboarding
 

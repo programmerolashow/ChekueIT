@@ -105,7 +105,7 @@ JSON with `"runtime":"cloudflare-workers"`.
 - Workers **Paid** is recommended. Free allows 10 ms of CPU and 50 outbound
   requests per request; one URL analysis makes roughly 8–12 requests and
   document analysis parses large base64 bodies.
-- Request body: 100 MB (the API caps JSON at 16 MB).
+- Request body: 100 MB (the API caps JSON at 20 MB).
 - A single static asset may be at most 25 MiB. The main JS chunk is about
   9.7 MB, so it fits, but code-splitting is worth doing.
 

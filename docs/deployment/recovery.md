@@ -6,8 +6,8 @@
 |---|---|---|
 | A service fails two checks in a row, or recovers | The app checks itself every 15 minutes (`src/server/opsAlerts.ts`) | Super Admin, Admin and Security Admin: bell and email |
 | 10 or more failed requests or scheduled jobs in 15 minutes | Same | Same |
-| A payment event or an automatic renewal without a result | Same | Same |
-| A payment with the wrong amount, a dispute, a refund that failed | At once (`src/server/billing`, `billingRoutes.ts`) | Super Admin and Billing Admin: bell |
+| A payment event or an automatic renewal without a result | Same | Super Admin, Admin and Billing Admin: bell and email |
+| A payment with the wrong amount, a dispute, a refund that failed | At once (`src/server/billing`, `billingRoutes.ts`) | Super Admin and Billing Admin: bell and email |
 | The site or the database does not answer at all | GitHub checks from outside about every 30 minutes (`.github/workflows/uptime.yml`, runs from `main`) | GitHub emails the person who last changed the schedule |
 
 Public status page: https://chekueit.digital/status. Error details: Cloudflare, Workers, `chekueit`, Logs.

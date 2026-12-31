@@ -16,3 +16,4 @@ coverage/
 # Built extension packages
 extensions/browser-guard/dist-*/
 extensions/browser-guard/*.zip
+__pycache__/

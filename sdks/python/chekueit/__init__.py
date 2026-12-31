@@ -85,8 +85,13 @@ class ChekueIT:
             body = json.loads(raw)
         except ValueError:
             raise ChekueITError("INVALID_RESPONSE", f"Unexpected response (HTTP {status}).", status)
+        if not isinstance(body, dict):
+            raise ChekueITError("INVALID_RESPONSE", f"Unexpected response (HTTP {status}).", status)
         if not body.get("success"):
             err = body.get("error") or {}
+            if isinstance(err, str):  # a refusal from in front of the API, as plain text
+                code = {429: "RATE_LIMIT_EXCEEDED", 413: "FILE_TOO_LARGE", 503: "SERVICE_MAINTENANCE"}.get(status, "UNKNOWN")
+                raise ChekueITError(code, err, status)
             raise ChekueITError(err.get("code", "UNKNOWN"), err.get("message", ""), status,
                                 (body.get("meta") or {}).get("request_id"), err.get("details"))
         return body["data"]
@@ -118,25 +123,30 @@ class ChekueIT:
                                  idempotency_key=idempotency_key)
         if image is None:
             raise ValueError("pass payload or image")
-        form = {"async": "true" if async_ else None, "intended_purpose": intended_purpose, "expected_domain": expected_domain}
+        form = {"async": "true" if async_ else None, "intended_purpose": intended_purpose, "expected_domain": expected_domain,
+                "metadata": json.dumps(metadata) if metadata else None}
         return self._request("POST", "/verify/qr", form=form, file=(file_name, self._read(image)), idempotency_key=idempotency_key)
 
     def verify_document(self, file: Any, file_name: str = None, claimed_category: str = None,
                         expected_issuer: str = None, expected_domain: str = None, async_: bool = False,
-                        idempotency_key: str = None) -> dict:
+                        idempotency_key: str = None, metadata: Dict[str, str] = None) -> dict:
         """PDF, PNG or JPEG (path, bytes or file object). Typically 60-150 s; consider async_=True."""
         name = file_name or (file if isinstance(file, str) else "document")
         form = {"async": "true" if async_ else None, "claimed_category": claimed_category,
-                "expected_issuer": expected_issuer, "expected_domain": expected_domain}
+                "expected_issuer": expected_issuer, "expected_domain": expected_domain,
+                "metadata": json.dumps(metadata) if metadata else None}
         return self._request("POST", "/verify/document", form=form,
                              file=(name.replace("\\", "/").split("/")[-1], self._read(file)), idempotency_key=idempotency_key)
 
-    def verify_issuer_document(self, sha256: str = None, file: Any = None, idempotency_key: str = None) -> dict:
+    def verify_issuer_document(self, sha256: str = None, file: Any = None, idempotency_key: str = None,
+                               async_: bool = False, metadata: Dict[str, str] = None) -> dict:
         if sha256:
-            return self._request("POST", "/issuers/verify-document", {"sha256": sha256}, idempotency_key=idempotency_key)
+            return self._request("POST", "/issuers/verify-document", {"sha256": sha256, "async": async_ or None, "metadata": metadata},
+                                 idempotency_key=idempotency_key)
         if file is None:
             raise ValueError("pass sha256 or file")
-        return self._request("POST", "/issuers/verify-document", form={}, file=("document", self._read(file)),
+        return self._request("POST", "/issuers/verify-document",
+                             form={"async": "true" if async_ else None, "metadata": json.dumps(metadata) if metadata else None}, file=("document", self._read(file)),
                              idempotency_key=idempotency_key)
 
     def get_verification(self, verification_id: str) -> dict:

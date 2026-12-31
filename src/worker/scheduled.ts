@@ -17,7 +17,7 @@ import { recordAppError, runOpsAlerts } from '../server/opsAlerts.ts';
 import { deleteExpiredReports, warnBeforeDeletion } from '../server/retention.ts';
 import { remindSecurityChecks } from '../server/security/store.ts';
 import { processDueDeliveries } from '../server/webhooks.ts';
-import { processQueuedJobs } from './publicApi.ts';
+import { failTimedOutJobs, processQueuedJobs } from './publicApi.ts';
 import { runPricing } from '../server/billing/pricing.ts';
 import { runBillingCycle } from '../server/billing/service.ts';
 
@@ -27,10 +27,7 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
   const tasks: Promise<unknown>[] = [
     processDueDeliveries(),
     processQueuedJobs(),
-    sql`UPDATE api_verifications SET status = 'failed', error_code = 'VERIFICATION_TIMEOUT',
-          error_message = 'The verification did not finish in time. Retry the request.', completed_at = now()
-        WHERE status IN ('queued', 'processing')
-          AND created_at < now() - (CASE WHEN type = 'document' THEN interval '15 minutes' ELSE interval '5 minutes' END)`,
+    failTimedOutJobs(),
   ];
   // Every 15 min: probes count against provider free tiers (VirusTotal: 500/day).
   if (now.getUTCMinutes() % 15 === 0) tasks.push(recordServiceHealth().then(runOpsAlerts));
@@ -47,6 +44,8 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
     );
   }
   if (now.getUTCMinutes() === 0) {
+    // Files are deleted when a job starts or times out; this catches anything left behind.
+    tasks.push(sql`DELETE FROM api_job_inputs i USING api_verifications v WHERE v.id = i.verification_id AND v.status <> 'queued'`);
     tasks.push(sql`DELETE FROM api_idempotency WHERE created_at < now() - interval '24 hours'`);
     tasks.push(sql`DELETE FROM service_checks WHERE checked_at < now() - interval '90 days'`);
     tasks.push(sql`DELETE FROM site_scans WHERE expires_at < now()`);

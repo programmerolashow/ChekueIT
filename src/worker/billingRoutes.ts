@@ -94,7 +94,7 @@ billing.get('/paddle/callback', async (c) => {
       break;
     }
   }
-  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'failed' || outcome === 'mismatch' ? 'failed' : 'pending';
+  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'mismatch' ? 'review' : outcome === 'failed' ? 'failed' : 'pending';
   return c.redirect(`${origin}/#/billing?payment=${result}`, 302);
 });
 
@@ -110,7 +110,7 @@ billing.get('/:provider{paystack|flutterwave}/callback', async (c) => {
   }
   // Left the payment page without trying: the provider has never heard of it.
   if (outcome === 'unknown_reference' && c.req.query('status') === 'cancelled') outcome = 'failed';
-  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'failed' || outcome === 'mismatch' ? 'failed' : outcome === 'unknown_reference' ? 'unknown' : 'pending';
+  const result = outcome === 'settled' || outcome === 'already_settled' ? 'success' : outcome === 'mismatch' ? 'review' : outcome === 'failed' ? 'failed' : outcome === 'unknown_reference' ? 'unknown' : 'pending';
   return c.redirect(`${origin}/#/billing?payment=${result}`, 302);
 });
 

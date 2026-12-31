@@ -50,7 +50,7 @@ export function validateRecord(raw: unknown): { ok: true; value: RecordInput } |
 
 /** Once a review has started to rely on them, identity details change only through ChekueIT. */
 export const LOCKED_STATUSES = ['verified', 'suspended', 'revoked'];
-export const LOCKED_FIELDS = ['name', 'displayName', 'officialDomain', 'website', 'registrationNumber'] as const;
+export const LOCKED_FIELDS = ['name', 'displayName', 'officialDomain', 'website', 'registrationNumber', 'region'] as const;
 /** Who may hold an API key that belongs to the organisation. */
 export const KEY_ROLES = ['owner', 'analyst'];
 /** States where the organisation can answer the reviewer and go back in the queue. */

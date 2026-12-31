@@ -482,7 +482,7 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
             ['Active keys', '1'],
             ['Webhook endpoints', '0 (from the Plus plan up)'],
             ['QR image size', '4 megapixels'],
-            ['Request body', '16 MB'],
+            ['Request body', '20 MB'],
           ]}
         />
         <P>Your current numbers are in the dashboard and at <C>GET /v1/usage</C> and <C>GET /v1/account</C>.</P>

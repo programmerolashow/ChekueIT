@@ -259,6 +259,8 @@ export const isDecision = (v: unknown): v is Decision => typeof v === 'string' &
  * when the application changed meanwhile. Approval is one transaction: either
  * the account, organisation, owner role and status all change, or none do.
  */
+/** An approval must not quietly pass over an organisation ChekueIT has turned down or stopped. */
+const CLOSED = ['rejected', 'suspended', 'revoked'];
 export async function decide(app: Row, decision: Decision, reviewerId: string, message: string | null, verified: boolean): Promise<{ ok: boolean; orgId: string | null }> {
   const sql = db();
   const { to } = DECISIONS[decision];
@@ -269,8 +271,11 @@ export async function decide(app: Row, decision: Decision, reviewerId: string, m
   let existing = false;
   if (decision === 'approve') {
     // An organisation of the same name this person already registered is reused, not duplicated.
-    const [own] = await sql`SELECT id FROM organizations WHERE owner_id = ${uid} AND lower(name) = lower(${app.legal_name})
+    const [own] = await sql`SELECT id, verification_status FROM organizations WHERE owner_id = ${uid} AND lower(name) = lower(${app.legal_name})
       AND account_category = ${isInstitutionCategory(String(app.category)) ? 'institution' : 'business'} ORDER BY created_at LIMIT 1`;
+    if (own && CLOSED.includes(String(own.verification_status))) {
+      throw new ApplicationError(`This applicant already has an organisation with this name, and it is ${own.verification_status}. Decide about that organisation first, under Organisations.`, 409, undefined, 'organisation_closed');
+    }
     existing = !!own;
     orgId = own ? String(own.id) : `org_${hex(8)}`;
   }

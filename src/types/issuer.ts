@@ -107,7 +107,7 @@ export interface IssuerCheck {
   detail: string;
 }
 
-export type SignatureStatus = 'valid' | 'invalid' | 'unknown_key' | 'revoked_key' | 'malformed' | 'absent';
+export type SignatureStatus = 'valid' | 'invalid' | 'unknown_key' | 'revoked_key' | 'revoked_document' | 'malformed' | 'absent';
 
 export interface IssuerEvaluation {
   result: IssuerResult;

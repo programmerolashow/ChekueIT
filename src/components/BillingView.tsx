@@ -463,7 +463,7 @@ export function BillingView({ uid }: { uid: string | null }) {
         actions={<Button size="sm" icon={RefreshCw} onClick={() => void load()}>Refresh</Button>}
       />
 
-      {flag === 'success' && (
+      {flag === 'success' && active && (
         <Notice tone="low" icon={CheckCircle2} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
           Payment confirmed. Your plan is active and a receipt is on its way to your email.
         </Notice>
@@ -473,7 +473,12 @@ export function BillingView({ uid }: { uid: string | null }) {
           The payment did not go through and you have not been charged. Your plan has not changed. You can try again.
         </Notice>
       )}
-      {(flag === 'pending' || flag === 'unknown') && (
+      {flag === 'review' && (
+        <Notice tone="critical" icon={AlertCircle} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
+          A payment arrived, but the amount does not match your order, so your plan has not changed. Do not pay again. Our team has been told. Contact support if you need help.
+        </Notice>
+      )}
+      {(flag === 'pending' || flag === 'unknown' || (flag === 'success' && data && !active)) && (
         <Notice tone="neutral" icon={AlertTriangle} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
           We haven't had confirmation of your payment yet. If you completed the payment, your plan updates within a few minutes. Refresh to check.
         </Notice>

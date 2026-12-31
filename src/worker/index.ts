@@ -20,6 +20,7 @@ import { AiUnavailableError } from '../server/intel/ai.ts';
 import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, type AgreementRequestBody } from './agreementRoutes.ts';
 import { admin } from './adminRoutes.ts';
 import { issuerData, orgRole } from './issuerRoutes.ts';
+import { ERROR_STATUS, newRequestId } from '../server/apiPlatform.ts';
 import { isSignedQrPayload, loadApprovedProfiles, loadProfileForTest, recordIssuerEvent, verifySignedToken, type ActiveProfile } from '../server/issuer/engine.ts';
 import { checkIdentity } from '../server/identity/checker.ts';
 import { communityData, communityPublic } from './communityRoutes.ts';
@@ -115,6 +116,7 @@ app.use('*', async (c, next) => {
 });
 app.use('*', async (c, next) => {
   if (configError && c.req.path !== '/api/health') {
+    if (c.req.path.startsWith('/api/v1')) return apiRefusal(c, 'SERVICE_MAINTENANCE', 'The service is not available right now. Try again later.');
     return c.json({ error: 'Service is not fully configured yet. Please try again later.' }, 503);
   }
   await next();
@@ -125,11 +127,22 @@ function clientIp(c: Context<AppEnv>): string {
   return c.req.header('cf-connecting-ip') ?? 'unknown';
 }
 
-function limit(binding: 'ANALYSIS_LIMITER' | 'API_LIMITER', message?: string): MiddlewareHandler<AppEnv> {
+/** Refusals before the developer API is reached, in the same shape as its own errors. */
+function apiRefusal(c: Context<AppEnv>, code: 'RATE_LIMIT_EXCEEDED' | 'FILE_TOO_LARGE' | 'SERVICE_MAINTENANCE', message: string) {
+  const id = newRequestId();
+  c.header('X-Request-Id', id);
+  return c.json({ success: false, error: { code, message }, meta: { request_id: id, timestamp: new Date().toISOString(), environment: null } }, ERROR_STATUS[code]);
+}
+
+function limit(binding: 'ANALYSIS_LIMITER' | 'API_LIMITER', message?: string, refuse?: typeof apiRefusal): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const limiter = c.env[binding];
     if (limiter) {
       const { success } = await limiter.limit({ key: clientIp(c) });
+      if (!success && refuse) {
+        c.header('Retry-After', '60');
+        return refuse(c, 'RATE_LIMIT_EXCEEDED', 'Too many requests from this address. Wait a minute and try again.');
+      }
       if (!success) {
         return c.json(
           { error: message ?? 'Too many requests, please try again later.' },
@@ -151,7 +164,7 @@ const apiLimit = limit('API_LIMITER');
 // Also counts bodies sent without a content-length.
 const bodyLimit: MiddlewareHandler<AppEnv> = limitBody({
   maxSize: MAX_JSON_BYTES,
-  onError: (c) => c.json({ error: 'Request body too large (max 16 MB).' }, 413),
+  onError: (c) => c.json({ error: 'Request body too large (max 20 MB).' }, 413),
 });
 
 async function readJson<T>(c: Context<AppEnv>): Promise<T | null> {
@@ -539,8 +552,8 @@ const issuerCodeRoute = async (c: Context<AppEnv>) => {
     result: {
       status: token.status,
       kid: token.kid ?? null,
-      organizationName: token.status === 'valid' || token.status === 'invalid' || token.status === 'revoked_key' ? token.organizationName ?? null : null,
-      claims: token.status === 'valid' ? token.claims ?? {} : null,
+      organizationName: ['valid', 'invalid', 'revoked_key', 'revoked_document'].includes(token.status) ? token.organizationName ?? null : null,
+      claims: token.status === 'valid' || token.status === 'revoked_document' ? token.claims ?? {} : null,
       profileName,
       checkedMs: Date.now() - t0,
     },
@@ -770,7 +783,7 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
 
 // Public developer API v1 (API-key auth, usage logging, quotas). Per-IP
 // ceiling blunts key guessing; per-key limits come from the plan.
-app.use('/v1/*', apiLimit, bodyLimit);
+app.use('/v1/*', limit('API_LIMITER', undefined, apiRefusal), limitBody({ maxSize: MAX_JSON_BYTES, onError: (c) => apiRefusal(c as Context<AppEnv>, 'FILE_TOO_LARGE', 'The request body is larger than 20 MB.') }));
 app.route('/v1', v1);
 
 app.notFound((c) => c.json({ error: 'Not found' }, 404));

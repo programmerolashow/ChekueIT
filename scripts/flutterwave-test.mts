@@ -150,7 +150,7 @@ try {
   await t('a payment for a smaller amount is refused', async () => {
     const p = await lastPayment(ada.id);
     Object.assign(chargeFor(p.reference), { status: 'succeeded', amount: 100 });
-    assert.equal(await comeBack(chargeFor(p.reference)), 'failed');
+    assert.equal(await comeBack(chargeFor(p.reference)), 'review');
     assert.match(String((await lastPayment(ada.id)).failure_reason), /mismatch/);
     assert.equal(await loadSubscription(ada.id), null);
   });
