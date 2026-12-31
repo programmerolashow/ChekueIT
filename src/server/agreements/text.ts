@@ -5,6 +5,8 @@
  * (scripts/agreements-test.mts).
  */
 
+import { firstInner, hasPasswordInput, removeComments, replaceElements, replaceTags } from '../htmlScan.ts';
+
 /** Longest document analysed. Longer input is cut, and the report says so. */
 export const MAX_ANALYSED_CHARS = 400_000;
 /** Shortest input worth analysing. */
@@ -23,7 +25,9 @@ export function sanitizeAgreementText(raw: string): string {
     .replace(/[​-‍⁠﻿­]/g, '')
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    .replace(/<\/?\s*(untrusted_document|untrusted_input|chekueit[a-z_]*)[^>]*>/gi, '')
+    .replace(/<\/?\s*(untrusted_document|untrusted_input|chekueit[a-z_]{0,40})[^>]{0,200}>/gi, '')
+    // Longer or unclosed ones: removing the start is enough to disarm them.
+    .replace(/<\/?\s*(untrusted_document|untrusted_input|chekueit)/gi, '')
     .replace(/\t/g, ' ')
     .replace(/[  ]{2,}/g, ' ')
     .replace(/ *\n */g, '\n')
@@ -281,27 +285,19 @@ export function decodeEntities(s: string): string {
   });
 }
 
-function stripBlocks(html: string, tags: string[]): string {
-  let out = html;
-  for (const t of tags) {
-    out = out.replace(new RegExp(`<${t}\\b[^>]*>[\\s\\S]*?<\\/${t}\\s*>`, 'gi'), ' ');
-    out = out.replace(new RegExp(`<${t}\\b[^>]*\\/?>`, 'gi'), ' ');
-  }
-  return out;
-}
+const BLOCK_START = /^<(p|div|section|article|tr|table|blockquote|dd|dt|pre)\b/i;
+const BLOCK_END = /^<\/(p|div|section|article|tr|li|ul|ol|table|blockquote|dd|dt|pre)\s*>/i;
 
 function htmlFragmentToText(fragment: string): string {
-  let s = fragment;
-  s = s.replace(/<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]\s*>/gi, (_m, inner: string) => {
-    const t = inner.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  let s = replaceElements(fragment, ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'], (inner) => {
+    const t = replaceTags(inner).replace(/\s+/g, ' ').trim();
     return t ? `\n\n## ${t}\n\n` : '\n\n';
   });
-  s = s.replace(/<li\b[^>]*>/gi, '\n• ');
-  s = s.replace(/<br\s*\/?>/gi, '\n');
-  s = s.replace(/<\/(p|div|section|article|tr|li|ul|ol|table|blockquote|dd|dt|pre)\s*>/gi, '\n\n');
-  s = s.replace(/<(p|div|section|article|tr|table|blockquote|dd|dt|pre)\b[^>]*>/gi, '\n\n');
-  s = s.replace(/<\/t[dh]\s*>/gi, ' ');
-  s = s.replace(/<[^>]+>/g, ' ');
+  s = replaceTags(s, (tag) => {
+    if (/^<li\b/i.test(tag)) return '\n• ';
+    if (/^<br\b/i.test(tag)) return '\n';
+    return BLOCK_START.test(tag) || BLOCK_END.test(tag) ? '\n\n' : ' ';
+  });
   s = decodeEntities(s);
   return s
     .replace(/[ \t ]+/g, ' ')
@@ -326,25 +322,25 @@ export interface HtmlExtraction {
  * <main>/<article> when it holds most of the content.
  */
 export function htmlToAgreementText(html: string): HtmlExtraction {
-  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const title = titleMatch ? decodeEntities(titleMatch[1]).replace(/\s+/g, ' ').trim().slice(0, 200) || null : null;
-  const hasPasswordField = /<input[^>]+type\s*=\s*["']?password/i.test(html);
+  const rawTitle = firstInner(html, 'title');
+  const title = rawTitle !== null ? decodeEntities(rawTitle).replace(/\s+/g, ' ').trim().slice(0, 200) || null : null;
+  const hasPasswordField = hasPasswordInput(html);
   const looksLikeChallenge =
     /cf-challenge|challenge-platform|g-recaptcha|h-captcha|hcaptcha|turnstile|captcha-delivery|verify you are (a )?human|are you a robot|access denied/i.test(html);
 
-  let s = html.replace(/<!--[\s\S]*?-->/g, ' ');
-  s = stripBlocks(s, ['head', 'script', 'style', 'noscript', 'template', 'svg', 'iframe', 'object', 'canvas', 'video', 'audio']);
+  let s = removeComments(html);
+  s = replaceElements(s, ['head', 'script', 'style', 'noscript', 'template', 'svg', 'iframe', 'object', 'canvas', 'video', 'audio']);
   const before = s.length;
-  s = stripBlocks(s, ['nav', 'header', 'footer', 'aside', 'form', 'button', 'select', 'dialog']);
-  s = s.replace(/<(div|section|ul)\b[^>]*role\s*=\s*["'](navigation|banner|contentinfo|search)["'][^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
+  s = replaceElements(s, ['nav', 'header', 'footer', 'aside', 'form', 'button', 'select', 'dialog']);
+  s = replaceElements(s, ['div', 'section', 'ul'], () => ' ', (tag) => /role\s*=\s*["'](navigation|banner|contentinfo|search)["']/i.test(tag));
   const removedChrome = s.length < before;
 
   const bodyText = htmlFragmentToText(s);
   let text = bodyText;
   let usedMainRegion = false;
-  const region = /<main\b[^>]*>([\s\S]*?)<\/main\s*>/i.exec(s) ?? /<article\b[^>]*>([\s\S]*?)<\/article\s*>/i.exec(s);
+  const region = firstInner(s, 'main') ?? firstInner(s, 'article');
   if (region) {
-    const regionText = htmlFragmentToText(region[1]);
+    const regionText = htmlFragmentToText(region);
     if (regionText.length >= 1500 && regionText.length >= bodyText.length * 0.5) {
       text = regionText;
       usedMainRegion = true;

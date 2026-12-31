@@ -7,6 +7,7 @@
  *   - it answers, without leaving that domain.
  * Addresses are never built from guesses or AI output.
  */
+import { openTags } from '../htmlScan.ts';
 import { validateUrlForSsrf } from '../ssrf.ts';
 
 export type PageIntent = 'login' | 'register' | 'payment' | 'apply' | 'account' | 'support' | 'download';
@@ -138,7 +139,12 @@ export interface PageLink {
 export function linksForIntent(html: string, pageUrl: string, domains: string[], intent: PageIntent): PageLink[] {
   const re = INTENTS.find(([i]) => i === intent)![1];
   const found = new Map<string, string>();
-  for (const m of html.matchAll(/<a\s([^>]{1,2000})>([\s\S]{0,600}?)<\/a>/gi)) {
+  for (const link of openTags(html, ['a'])) {
+    if (link.tag.length > 2000) continue;
+    const inner = html.slice(link.end, link.end + 604);
+    const close = inner.search(/<\/a>/i);
+    if (close < 0) continue;
+    const m = [link.tag, link.tag.slice(2, -1), inner.slice(0, close)];
     const href = /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[1]);
     const raw = (href?.[1] ?? href?.[2] ?? href?.[3] ?? '').replace(/&amp;/gi, '&').trim();
     if (!raw || raw.startsWith('#')) continue;

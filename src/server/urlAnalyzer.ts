@@ -1,3 +1,4 @@
+import { hasPasswordInput, openTags } from './htmlScan.ts';
 import { geminiKeys } from './geminiClient.ts';
 import crypto from 'node:crypto';
 import { isIP } from './ip.ts';
@@ -242,7 +243,7 @@ export async function safeInspectHttpChain(initialUrl: string): Promise<{
         siteName = head.siteName;
         pageRedirect = head.redirectHost;
 
-        if (/<input[^>]+type\s*=\s*["']?password/i.test(text)) {
+        if (hasPasswordInput(text)) {
           hasPasswordField = true;
           sensitiveInputSignals.push('Password input field detected in HTML');
         }
@@ -250,10 +251,11 @@ export async function safeInspectHttpChain(initialUrl: string): Promise<{
           sensitiveInputSignals.push('Sensitive financial or identity input field name detected');
         }
 
-        const formActions = text.matchAll(/<form[^>]+action\s*=\s*["']([^"']+)["']/gi);
-        for (const m of formActions) {
+        for (const { tag } of openTags(text, ['form'])) {
+          const action = /action\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+          if (!action) continue;
           try {
-            const actionUrl = new URL(m[1], currentUrl);
+            const actionUrl = new URL(action, currentUrl);
             if (actionUrl.hostname !== parsed.hostname) {
               externalFormActions.push(actionUrl.hostname);
             }
