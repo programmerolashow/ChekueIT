@@ -27,6 +27,7 @@ import { TeamCard, type TeamMember } from './TeamCard';
 import illiasPhoto from '../assets/team/olanrewaju-illias.webp';
 import firdauzPhoto from '../assets/team/mustapha-ololade-firdauz.webp';
 import abdulhakeemPhoto from '../assets/team/abdulhakeem-abdulraheem.webp';
+import sulaimanPhoto from '../assets/team/sulaiman-ismail-bello.webp';
 import {
   AlertTriangle,
   ArrowRight,
@@ -1569,7 +1570,7 @@ const TEAM: TeamMember[] = [
       { label: 'GitHub', href: 'https://github.com/programmerolashow' },
       { label: 'Email', href: 'mailto:olanrewajuillias@gmail.com' },
     ],
-    mark: ['bg-red-600', 'bg-red-600/60'],
+    mark: ['#fc413d', '#ff5fa2'],
   },
   {
     name: 'Mustapha Ololade Firdauz',
@@ -1582,7 +1583,7 @@ const TEAM: TeamMember[] = [
       { label: 'X (Twitter)', href: 'https://x.com/Firdauz_001' },
       { label: 'TikTok', href: 'https://www.tiktok.com/@firdauz_001' },
     ],
-    mark: ['bg-risk-elevated', 'bg-risk-elevated/60'],
+    mark: ['#ffcc00', '#ffee4d'],
   },
   {
     name: 'Abdulhakeem Abdulraheem',
@@ -1596,7 +1597,21 @@ const TEAM: TeamMember[] = [
       { label: 'X (Twitter)', href: 'https://x.com/dev_keem' },
       { label: 'Email', href: 'mailto:abdulhakeemabdulraheem258@gmail.com' },
     ],
-    mark: ['bg-risk-low', 'bg-risk-low/60'],
+    mark: ['#1fa34f', '#7ddc8a'],
+  },
+  {
+    name: 'Sulaiman Ismail Bello',
+    role: 'Fullstack Developer',
+    photo: sulaimanPhoto,
+    eyebrow: 'Fullstack Developer',
+    headline: 'Cybersecurity',
+    links: [
+      { label: 'Portfolio', href: 'https://sulash-portfolio.vercel.app/' },
+      { label: 'LinkedIn', href: 'https://www.linkedin.com/in/sulaiman-ismail-bello-a76b72391' },
+      { label: 'GitHub', href: 'https://github.com/As-Sulamy' },
+      { label: 'Email', href: 'mailto:sulaimanbello249@gmail.com' },
+    ],
+    mark: ['#3186ff', '#a8a0ff'],
   },
 ];
 
@@ -1607,7 +1622,7 @@ function Team() {
         <SectionHead center eyebrow="Our team" title="Meet the people behind ChekueIT." />
         <div className="mx-auto mt-12 sm:mt-14 grid max-w-3xl grid-cols-1 gap-x-10 gap-y-14 sm:grid-cols-2 lg:max-w-none lg:grid-cols-3">
           {TEAM.map((m, i) => (
-            <Reveal key={m.name} delay={i * 0.08} className="min-w-0 sm:last:odd:col-span-2 lg:last:odd:col-span-1">
+            <Reveal key={m.name} delay={i * 0.08} className="min-w-0 sm:first:col-span-full sm:last:col-span-full lg:last:col-span-1">
               <TeamCard member={m} />
             </Reveal>
           ))}
