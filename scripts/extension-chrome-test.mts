@@ -5,6 +5,8 @@
  *   npm run build && npm run test:extension-chrome -- guard [folder for screenshots]
  *   npm run test:extension-chrome -- links [folder for screenshots]
  * guard: a paid plan, warnings, files, Sentry, and what happens when the plan ends.
+ *   npm run test:extension-chrome -- page [folder for screenshots]
+ * page: reading open pages for warning signs, with Chrome's permission given beforehand.
  * links: a free account, checking links from everywhere, and what an upgrade adds.
  * Each part takes about a minute. Run them one after the other: they share a port and a build.
  */
@@ -24,10 +26,10 @@ const PORT = 4193;
 const SITES = 4194;
 const HOME = `http://localhost:${PORT}`;
 const part = process.argv[2];
-if (part !== 'guard' && part !== 'links') throw new Error('Say which part to run: guard or links.');
+if (part !== 'guard' && part !== 'links' && part !== 'page') throw new Error('Say which part to run: guard, links or page.');
 const shots = process.argv[3];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function until<T>(what: string, f: () => Promise<T>, ms = 15_000): Promise<NonNullable<T>> {
+async function until<T>(what: string, f: () => Promise<T>, ms = 30_000): Promise<NonNullable<T>> {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(120)) {
     const v = await f().catch(() => null);
     if (v) return v as NonNullable<T>;
@@ -92,15 +94,27 @@ const qrPng = await (async () => {
   const { default: QRCode } = await import('qrcode');
   return QRCode.toBuffer(QR_LINK, { width: 420, margin: 4 });
 })();
+/** Pages made for the reader. What is typed in them must never leave the browser. */
+const qrScam = await import('qrcode').then(({ default: Q }) => Q.toDataURL(`https://${scam}/pay`, { width: 300, margin: 4 }));
+const typed = `typed-secret-${run}`;
+const PAGES: Record<string, string> = {
+  '/bank': `<title>GTBank - Internet Banking</title><h1>Welcome back</h1><p>Your account has been suspended.</p><form action="http://collector-${run}.net/take"><input type="password" name="pwd" value="${typed}"><input name="cardNumber" value="${typed}"><input name="atmPin" value="${typed}"></form>`,
+  '/links': `<title>Links</title><h1>Useful links</h1><p>private-text-${run}</p><a href="http://evil-${run}.net/x">https://gtbank.com/login</a> <a href="http://${scam}/">Prize</a> <a href="http://good-${run}.com/">A friend</a>`,
+  '/code': `<title>Pay here</title><h1>Pay here</h1><img alt="QR code" src="/qr.png"><img src="${qrScam}">`,
+  '/calm': '<title>Garden club</title><h1>Garden club</h1><p>We meet on Friday.</p>',
+  '/late': '<title>App</title><div id="a">Loading</div><script>setTimeout(() => { history.pushState({}, "", "/late?step=2"); document.title = "PayPal"; document.getElementById("a").innerHTML = "<h1>PayPal</h1><input type=password>" }, 1500)</script>',
+};
 const sites = http.createServer((q, s) => {
   const u = new URL(q.url!, 'http://x');
   if (u.pathname === '/to') return void s.writeHead(302, { location: u.searchParams.get('u')! }).end();
   if (u.pathname === '/qr.png') return void s.setHeader('content-type', 'image/png').end(qrPng);
+  const made = PAGES[u.pathname];
+  if (made) return void s.setHeader('content-type', 'text/html').end(made);
   s.setHeader('content-type', 'text/html').end(`<title>${q.headers.host}</title><h1>Site ${q.headers.host}</h1><input type="password" value="typed-secret-${run}">${u.pathname === '/qr' ? '<img src="/qr.png">' : ''}`);
 }).listen(SITES);
 
 /* Chrome, driven over a pipe. */
-execFileSync(process.execPath, ['scripts/build-extension.mjs', '--dev', `--port=${PORT}`], { stdio: 'pipe' });
+execFileSync(process.execPath, ['scripts/build-extension.mjs', '--dev', `--port=${PORT}`, ...(part === 'page' ? ['--allowed'] : [])], { stdio: 'pipe' });
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'chekueit-guard-'));
 // The stand-in websites have no certificates, and Chrome refuses plain http by default.
 fs.mkdirSync(path.join(profile, 'Default'));
@@ -177,13 +191,23 @@ let step = 'start';
 let ended = false;
 const stopAll = setTimeout(() => {
   console.error(`FAIL out of time during: ${step}`);
-  chrome.kill();
+  closeChrome();
   void clean().then(finish);
-}, 170_000);
+}, 240_000);
+/** With everything it started, or its files stay in use. */
+function closeChrome() {
+  if (chrome.exitCode !== null) return;
+  if (process.platform !== 'win32') return void chrome.kill();
+  try {
+    execFileSync('taskkill', ['/PID', String(chrome.pid), '/T', '/F'], { stdio: 'ignore' });
+  } catch {
+    chrome.kill();
+  }
+}
 async function clean() {
   ended = true;
   clearTimeout(stopAll);
-  chrome.kill();
+  closeChrome();
   website.close();
   sites.close();
   await sql`DELETE FROM community_indicators WHERE id = ${indicator}`;
@@ -191,7 +215,7 @@ async function clean() {
   await sql`DELETE FROM usage_counters WHERE subject LIKE ANY(${[paid, free].map((u) => `%:${u.id}`)}::text[])`;
   await sql`DELETE FROM subscriptions WHERE user_id = ${free.id}`;
   await sql`DELETE FROM extension_link_codes WHERE user_id = ANY(${[paid.id, free.id]}::text[])`;
-  await sleep(800); // Chrome lets go of its files
+  await sleep(2500); // Chrome lets go of its files
   try {
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   } catch {
@@ -236,6 +260,7 @@ await check('not connected: the popup offers to connect, and nothing is watched 
   assert.equal(await menu('link'), false);
   assert.deepEqual(sent, []);
 });
+let panel!: Page;
 /** Connects the extension as a person would: code in the popup, approval on the website. */
 async function connect(u: User) {
   who = u;
@@ -256,6 +281,7 @@ async function connect(u: User) {
   return p;
 }
 if (part === 'links') await linksPart();
+else if (part === 'page') await pagePart();
 else await guardPart();
 
 async function guardPart() {
@@ -315,7 +341,6 @@ await check('when ChekueIT does not answer, the website is "could not tell"', as
   assert.deepEqual([v.level, Boolean(v.problem)], ['unknown', true]);
 });
 /* The real toolbar click: gives the extension this tab, as a person would. */
-let panel!: Page;
 await check('the side panel opens from the popup and verifies the website', async () => {
   await tab.go(`http://gtbank-login-${run}.com/qr`);
   await level(`gtbank-login-${run}.com`);
@@ -446,6 +471,134 @@ await check('disconnecting ends the key on the server', async () => {
 });
 }
 
+/* ------------------------------------------------------- page: reading pages */
+async function pagePart() {
+const pageOf = (url: string) => until(`the page ${url} to be read`, async () => {
+  const all = await sw.ev<Record<string, any>>('chrome.storage.session.get(null)');
+  return Object.entries(all).find(([k, s]) => k.startsWith('page:') && s.url.startsWith(url))?.[1];
+}).catch(async (e) => {
+  // Says why, instead of only that nothing came.
+  const now = await sw.ev("Promise.all([chrome.storage.session.get(null), chrome.storage.local.get(['settings', 'snapshot']), chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] }), chrome.tabs.query({})]).then(([m, l, may, tabs]) => JSON.stringify({ may, settings: l.settings, access: l.snapshot?.data.access.allowed, age: Date.now() - l.snapshot?.at, tabs: tabs.map((t) => [t.id, t.url, t.status]), memory: Object.fromEntries(Object.entries(m).filter(([k]) => /^(tab|page):/.test(k)).map(([k, v]) => [k, v.url, v.status ?? v.view?.level])) }))");
+  throw new Error(e.message + ' ' + now);
+});
+const noPage = async () => assert.deepEqual(Object.keys(await sw.ev<object>('chrome.storage.session.get(null)')).filter((k) => k.startsWith('page:')), []);
+const badge = () => sw.ev<string[]>("chrome.tabs.query({}).then((l) => Promise.all(l.map((t) => chrome.action.getBadgeText({ tabId: t.id }))))");
+const site = (n: string) => `http://${n}-${run}.com`;
+/** Nothing read from a page may reach ChekueIT. */
+const nothingSent = () => assert.ok(!sent.some((x) => /typed-secret|private-text|collector|GTBank|Garden/.test(x.body)), JSON.stringify(sent));
+
+await check('pages are not read until the person turns it on', async () => {
+  const p = await connect(paid);
+  await p.click('Only check when I ask');
+  await p.has('Verify This Website');
+  await p.close();
+  sent.length = 0;
+  await tab.go(`${site('quiet')}/bank`);
+  await level(`quiet-${run}.com`);
+  await sleep(2000);
+  await noPage();
+  assert.ok(!sent.some((x) => x.path.endsWith('/page-rules')));
+});
+await check('asked for once: the side panel reads this page', async () => {
+  await cdp('Page.bringToFront', {}, tab.s);
+  const target = (await targets()).find((x) => x.type === 'tab' && x.url.startsWith(site('quiet')));
+  await cdp('Extensions.triggerAction', { id: ext, targetId: target!.targetId });
+  const popup = await Page.attach((await until('the popup', async () => (await targets()).find((x) => x.type !== 'tab' && x.url.startsWith(`${inside}/popup.html`)))).targetId);
+  await popup.has(`quiet-${run}.com`);
+  await popup.click('Open Browser Guard');
+  panel = await Page.attach((await until('the side panel', async () => (await targets()).find((x) => x.type !== 'tab' && x.url.startsWith(`${inside}/panel.html`)))).targetId);
+  await panel.has('On this page');
+  await panel.has('Browser Guard can read every page');
+  await panel.click('Check this page');
+  await panel.has('This page calls itself GTBank and asks for a password, a card number and a PIN');
+  await panel.has('suspicion, not proof');
+  await panel.has('Shops never need your card PIN');
+  await panel.has('says your account is blocked');
+  await panel.has(`goes to another website, collector-${run}.net`);
+  await panel.has('The official GTBank website');
+  await panel.shot('p1-imitation', 400, 1100);
+  assert.ok((await badge()).includes('?'));
+  nothingSent();
+  assert.ok(!JSON.stringify(await sw.ev('chrome.storage.session.get(null)')).includes(typed), 'what was typed is not even kept in memory');
+});
+await check('turned on: every page is read, and the mark follows it', async () => {
+  await panel.click('Settings');
+  await panel.click('Read pages for warning signs');
+  await until('the setting', async () => (await stored('local', 'settings'))?.pageChecks === true);
+  await panel.shot('p2-settings', 400, 1000);
+  await panel.click('Overview');
+  sent.length = 0;
+  await tab.go(`${site('calm')}/calm`);
+  const from = Date.now();
+  assert.equal((await pageOf(site('calm'))).result.level, 'none');
+  console.log(`     a page was read ${Date.now() - from} ms after it was opened`);
+  await panel.has('Nothing on the page looked wrong. That does not prove the website is honest.');
+  assert.ok(!(await badge()).includes('?'));
+  await tab.go(`${site('fake')}/bank`);
+  assert.equal((await pageOf(site('fake'))).result.level, 'caution');
+  await until('the mark', async () => (await badge()).includes('?'));
+  const events = await stored('local', 'events');
+  assert.equal(events[0].host, `fake-${run}.com`);
+  nothingSent();
+});
+await check('misleading and confirmed scam links are listed', async () => {
+  await tab.go(`${site('list')}/links`);
+  const r = (await pageOf(site('list'))).result;
+  assert.deepEqual(r.links.map((l: any) => [l.host, l.confirmed]), [[scam, true], [`evil-${run}.net`, false]]);
+  await panel.has(`The link says gtbank.com, but opens evil-${run}.net.`);
+  await panel.shot('p3-links', 400, 1000);
+  nothingSent();
+});
+await check('QR codes in pictures are read on this device', async () => {
+  await tab.go(`${site('code')}/code`);
+  const p = await pageOf(site('code'));
+  assert.deepEqual(p.qr.map((q: any) => [q.host, q.confirmed]).sort(), [[scam, true], [`qr-target-${run}.com`, false]].sort());
+  assert.equal(p.result.level, 'caution');
+  await panel.has(`Opens qr-target-${run}.com`);
+  await panel.shot('p4-qr', 400, 1000);
+  assert.ok(!sent.some((x) => x.path.endsWith('/check')), 'a code is checked only when asked');
+});
+await check('a page that changes after loading is read again', async () => {
+  await tab.go(`${site('late')}/late`);
+  const p = await until('the second look', async () => {
+    const x = await pageOf(site('late'));
+    return x.result.level === 'caution' ? x : null;
+  });
+  assert.equal(p.result.findings[0].code, 'imitation');
+});
+await check('mail, paused and official websites are not read', async () => {
+  await tab.go(`http://webmail.example-${run}.com/bank`);
+  assert.equal((await pageOf('http://webmail.')).status, 'private');
+  await panel.has('does not read mail or chat');
+  await tab.go('http://gtbank.com/bank');
+  await level('gtbank.com');
+  await sleep(1800);
+  await noPage();
+  await sw.ev(`chrome.storage.local.get('settings').then((r) => { r.settings.pausedSites = ['paused-${run}.com']; return chrome.storage.local.set(r) })`);
+  await tab.go(`${site('paused')}/bank`);
+  await level(`paused-${run}.com`);
+  await sleep(1800);
+  await noPage();
+});
+await check('when the plan ends, the server refuses the rules and pages are no longer read', async () => {
+  await subscribe('expired');
+  await sw.ev("chrome.storage.session.remove('pageRules')");
+  await tab.go(`${site('ended')}/bank`);
+  await sleep(2500);
+  await noPage();
+  const p = await popupPage(); // looks up the account again
+  await p.has('Full protection');
+  await p.close();
+  await panel.has('Your subscription has ended');
+  assert.ok(!(await panel.text()).includes('On this page'));
+  // Someone edits what the extension stores: still no rules.
+  await sw.ev("chrome.storage.local.get('snapshot').then((r) => { r.snapshot.data.access.allowed = true; r.snapshot.data.access.reason = 'active'; return chrome.storage.local.set(r) })");
+  await tab.go(`${site('edited')}/bank`);
+  await sleep(2500);
+  await noPage();
+});
+}
+
 /* ------------------------------------------------ links: the free account */
 async function linksPart() {
 const checks = () => sent.filter((x) => x.path.endsWith('/check')).map((x) => JSON.parse(x.body).url as string);
@@ -572,7 +725,7 @@ await check('no page of the extension reported an error, and no website was cont
   // The right-clicks and the shortcut were simulated, and Chrome opens the panel only for a real one.
   assert.deepEqual(crashes.filter((e) => !e.includes('may only be called in response to a user gesture')), []);
   assert.ok(crashes.length <= 2, String(crashes));
-  assert.ok(asked.length > 0);
+  assert.equal(asked.length > 0, part !== 'page', 'reading pages asks no source');
 });
 await clean();
 await finish();

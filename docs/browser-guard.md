@@ -13,6 +13,7 @@ The server decides on every request (`src/worker/extensionRoutes.ts`). What the 
 | Confirmed scams stopped, look-alike names marked | Yes | Yes |
 | Sentry and saved chats | Within the plan's messages | Within the plan's messages |
 | Automatic check of each website's name | No | Yes, once turned on |
+| Reading pages for warning signs, links and QR codes | No | On request, or on every page once allowed |
 | QR codes, receipts and documents | No | Yes |
 
 Full protection comes with a plan where `api_plans.browser_guard` is on (never a free one: the database refuses it), an
@@ -40,6 +41,7 @@ for 90 days has to be connected again.
 | `POST /check {url}` | basic | `UrlAnalysisReport`, signed. With `source: "qr"`: full |
 | `GET`, `POST /history` | basic | Latest checks; saves a signed report |
 | `POST /sentry/message`, `/sentry/conversations` | basic | Sentry |
+| `GET /page-rules` | full | `PageRules`: phrases, and the websites never read |
 | `POST /scan {host}` | full | `SiteScan`: the automatic check of a website's name |
 | `POST /document`, `/issuer-code` | full | The website's own document and issuer checks |
 
@@ -58,7 +60,34 @@ Reading requests are tried twice. Checks are tried once, because a second try co
 
 In the address bar, Chrome gives the extension only what follows the word "chekueit". Ordinary typing and searches never reach it.
 
+## Reading pages
+
+1. `src/collect.ts` runs inside the page. It takes the title, the kinds of private fields (from their names and labels, never
+   their values), where those forms send, links to other websites, which rule phrases appear, and pictures that may be QR codes.
+   The page's text does not leave the page.
+2. `src/server/pageSignals.ts` judges that in the extension. Nothing is sent to ChekueIT. Results stay in memory until the tab
+   moves on.
+3. Signs that mark a page "be careful": it calls itself a known organisation and asks for private details on another address; it
+   asks for a wallet recovery phrase, or a card number with a PIN; private details over an unencrypted connection; scam wording
+   beside such a request; a link, form or QR code that leads to a confirmed scam.
+4. A page sign never blocks a page and is always worded as a suspicion. Links that say one address and open another, or imitate a
+   known name, are listed without marking the page.
+
+The rules come from the server, for full protection only, and are kept for up to 6 hours. Without them no page is read. The code
+that reads is in the extension, so this limit protects the service, not a secret.
+
+Never read: mail and chat websites, incognito windows, paused websites and Chrome's own pages. Official websites on the brand
+list are read only when the person asks.
+
+Reading every page needs Chrome's permission for all websites. It is optional, asked for when the person turns it on, and
+given back when they turn it off. Without it the person can allow one website, or click the toolbar icon on a page.
+
 ## Known limits
+
+- Only the top page is read, not frames inside it, and wording rules know English only.
+- QR codes are read from pictures the page is allowed to share. For others the panel offers "QR codes on this page". Codes drawn
+  as SVG or as a background are found only that way.
+- A scam page that names no known organisation and uses no known wording gets no warning. That is said on screen.
 
 - Chrome does not let an extension change what a keyword is called, or react to the address bar without it.
 - "Dangerous" pages can still be opened after a second confirmation. Phase 3 changes this for confirmed scams.

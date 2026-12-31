@@ -4,6 +4,7 @@
  * storage.session (memory only, gone when Chrome closes): open tabs and site results.
  * Both are closed to web pages and content scripts (see background.ts).
  */
+import type { PageResult } from '../../../src/server/pageSignals.ts';
 import type { GuardAccount, SiteLevel, SiteScan } from '../../../src/shared/browserGuard.ts';
 import type { Outcome } from './checks.ts';
 import type { KnownBrand } from './shared.ts';
@@ -11,6 +12,8 @@ import type { KnownBrand } from './shared.ts';
 export interface Settings {
   /** Send the name of each website visited to ChekueIT for a quick check. Off until the person chooses. */
   siteChecks: boolean;
+  /** Read every page for warning signs, on this device. Needs Chrome's permission as well. */
+  pageChecks: boolean;
   phishingWarnings: boolean;
   redirectWarnings: boolean;
   notifications: boolean;
@@ -18,7 +21,7 @@ export interface Settings {
   /** Websites where Browser Guard does nothing. */
   pausedSites: string[];
 }
-export const DEFAULT_SETTINGS: Settings = { siteChecks: false, phishingWarnings: true, redirectWarnings: true, notifications: false, contextMenu: true, pausedSites: [] };
+export const DEFAULT_SETTINGS: Settings = { siteChecks: false, pageChecks: false, phishingWarnings: true, redirectWarnings: true, notifications: false, contextMenu: true, pausedSites: [] };
 
 export interface Snapshot {
   data: GuardAccount;
@@ -62,6 +65,24 @@ export interface TabState {
   view: SiteView;
   /** Last page in this tab without a danger warning. */
   safeUrl: string | null;
+}
+/** A QR code found on a page, read on this device. */
+export interface PageQr {
+  payload: string;
+  /** Where it leads, when it is a link. */
+  host: string | null;
+  confirmed: boolean;
+  reason: string | null;
+}
+/** What reading the page in a tab showed. In memory only, and gone when the tab moves on. */
+export interface PageState {
+  url: string;
+  at: number;
+  /** private: mail and chat are never read. cannot: Chrome closes this page to extensions. */
+  status: 'read' | 'needs_access' | 'private' | 'cannot';
+  result?: PageResult;
+  qr?: PageQr[];
+  unreadPictures?: number;
 }
 export type Task = { id: number } & (
   | { kind: 'verify'; url: string }

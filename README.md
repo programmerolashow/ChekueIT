@@ -154,7 +154,8 @@ Source in `extensions/browser-guard/`; linking page at `#/extension`.
 - **Side panel:** website, link, QR code and document checks, Sentry with its history, activity, settings and account. Right-click works on links, selected text, pictures and pages. Checks and Sentry messages use the same allowance and history as the website.
 - **Same logic as the server:** normalisation and look-alike detection are bundled from ChekueIT's own server modules, and `npm run test:extension` proves they match exactly.
 - **Linking by device code:** the extension shows a code like `ABCD-EFGH`, the signed-in user approves it at `#/extension`, and the browser that approved it hands back a one-time secret, so a code approved elsewhere connects nothing. The extension receives a scoped token (stored only as a hash, usable only on `/api/extension/*`, revocable at any time; five browsers at most, 90 unused days end it). The extension never sees a password.
-- **Permissions:** `storage`, `contextMenus`, `webNavigation`, `alarms`, `activeTab`, `sidePanel`, optional `notifications`, and host access to ChekueIT only. No content scripts. Reasons: [docs/browser-guard-store.md](docs/browser-guard-store.md).
+- **Reading pages (off until the person allows it):** forms that ask for private details, imitation of known organisations, misleading links and QR codes are looked for on the device. Page text and typed values are never sent, and mail and chat websites are skipped.
+- **Permissions:** `storage`, `contextMenus`, `webNavigation`, `alarms`, `activeTab`, `sidePanel`, `scripting`, optional `notifications` and optional access to websites. Required host access is ChekueIT only. Reasons: [docs/browser-guard-store.md](docs/browser-guard-store.md).
 - **Install** (not yet in the Chrome Web Store): `npm run build:extension`, open `chrome://extensions`, turn on Developer mode, then Load unpacked → `extensions/browser-guard/dist`. For a local server: `npm run build:extension -- --dev` → `dist-dev`.
 
 ### Installable app (PWA) and share target
@@ -392,7 +393,7 @@ npm run test:community       # community reporting and indicators
 npm run test:sentry          # Sentry routing and safety
 npm run test:extension       # Browser Guard parity with the server
 npm run test:guard           # Browser Guard access, connecting and website checks (uses the database in .env)
-npm run test:extension-chrome -- guard   # Browser Guard in a real Chrome; also -- links (run npm run build first)
+npm run test:extension-chrome -- guard   # Browser Guard in a real Chrome; also -- page and -- links (run npm run build first)
 npm run test:agreements      # Agreement Intelligence
 npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating

@@ -9,6 +9,7 @@ import { saveSession, type Task } from '../state.ts';
 import { ask, mount, useGuard, type GuardState } from './common.tsx';
 import { Gate } from './Gate.tsx';
 import { LinkForm } from './links.tsx';
+import { PageLine } from './page.tsx';
 import { SiteCard, useCurrentTab } from './site.tsx';
 import { FullProtection } from './Gate.tsx';
 
@@ -27,6 +28,7 @@ function Home({ guard }: { guard: GuardState }) {
   return (
     <main className="space-y-3 p-4">
       <SiteCard view={state?.view ?? null} />
+      {full && state?.view.level !== 'danger' && <PageLine tab={tab} />}
       <Button block variant="primary" icon={FileSearch} disabled={!web} onClick={() => state && go({ kind: 'verify', url: state.url })}>Verify This Website</Button>
       <LinkForm onCheck={(text) => void ask({ type: 'link:check', text }).then(() => window.close())} />
       <div className={full ? 'grid grid-cols-2 gap-2' : 'grid'}>

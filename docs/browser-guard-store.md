@@ -25,6 +25,7 @@ The server needs migration `0042_browser_guard_premium.sql` before this version 
 npm run test:guard                             # who has access, connecting, website checks (development database)
 npm run build                                  # the website, needed by the next two
 npm run test:extension-chrome -- guard         # a paid plan in a real Chrome (development database)
+npm run test:extension-chrome -- page          # reading pages
 npm run test:extension-chrome -- links         # a free account and link checks. Run it after the other, not beside it
 npm run test:extension && npm run lint:extension
 ```
@@ -64,7 +65,7 @@ npm run test:extension && npm run lint:extension
 > • Be stopped before websites that ChekueIT moderators confirmed as scams
 > • Ask Sentry, ChekueIT's assistant, beside the page
 >
-> Paid plans add automatic website checks, QR codes, receipts and documents, and more checks each month.
+> Paid plans add page checks for fake forms, misleading links and QR codes, automatic website checks, receipts and documents, and more checks each month.
 >
 > You choose what is sent. Automatic website checks are off until you turn them on. They send only the website's name, never the page or what you type, and never in incognito windows.
 >
@@ -83,6 +84,8 @@ npm run test:extension && npm run lint:extension
 | `storage` | Keeps the connection to the person's account, their settings, recent warnings and the list of confirmed scams. |
 | `webNavigation` | Reads the address a tab is opening, including redirects, to compare it with the list of confirmed scams on the device and show a warning. |
 | `contextMenus` | Adds "Verify with ChekueIT" and "Analyse with ChekueIT Sentry" to the right-click menu. |
+| `scripting` | Reads the open page for warning signs when the person asks, or on every page if they allowed it. Runs only code inside the extension. |
+| All websites (optional) | Asked for only when the person turns on "Read pages for warning signs". Reading happens on the device, never values that are typed, never mail or chat websites. Turning it off gives the permission back. |
 | Address bar keyword and shortcuts | Not permissions. What is typed after "chekueit" is read on the device, and sent only when the person presses Enter. |
 | `alarms` | Refreshes the list of confirmed scams and the plan status regularly. |
 | `activeTab` | After the person clicks the extension or presses its shortcut, reads the address of that tab and, when they choose Scan QR codes, takes a picture of the visible part to read QR codes on the device. |
@@ -97,7 +100,7 @@ npm run test:extension && npm run lint:extension
 - Personally identifiable information: the account's name and email address are shown in the extension.
 - Authentication information: a key that connects this browser to the account. Never a password.
 - Web history: website names, only when automatic checks are on.
-- Website content: links, selected text, pictures and files the person chooses to check.
+- Website content: links, selected text, pictures and files the person chooses to check. Pages read for warning signs stay on the device.
 
 A document the person chooses may contain other kinds of data, such as the financial details on a receipt. Read the dashboard's definitions and tick those kinds as well where they apply.
 

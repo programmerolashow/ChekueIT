@@ -100,4 +100,65 @@ await t('user code canonicalisation', () => {
   assert.equal(canonicalUserCode('ABCD-EFG0'), null, '0 is not in the alphabet');
   assert.equal(canonicalUserCode('ABC'), null);
 });
+/* Reading pages. */
+const { judgePage, isPrivatePage, PAGE_RULES } = await import('../src/server/pageSignals.ts');
+const scamHash = (u: string) => new URL(u).hostname.endsWith('confirmed-scam.com');
+const judge = (url: string, d: object = {}) => judgePage({ title: '', siteName: '', heading: '', article: false, fields: [], sendsTo: [], links: [], phrases: [], pictures: [], unreadPictures: 0, ...d }, url, PAGE_RULES, [], scamHash);
+const codesOf = (r: ReturnType<typeof judge>) => r.findings.map((f) => f.code);
+
+await t('a page that calls itself a bank and asks for a password is suspected, never confirmed', () => {
+  for (const d of [{ title: 'GTBank - Internet Banking' }, { title: 'Login | GTBank' }, { siteName: 'GTBank' }, { heading: 'Welcome to Zenith Bank' }, { title: 'Sign in to PayPal' }]) {
+    const r = judge('https://secure-portal.example.net/x', { ...d, fields: ['password'] });
+    assert.equal(r.level, 'caution', JSON.stringify(d));
+    assert.equal(r.findings[0]!.code, 'imitation');
+    assert.match(r.findings[0]!.text, /suspicion, not proof/);
+    assert.ok(r.brand!.domains.length);
+  }
+});
+await t('honest pages raise no warning', () => {
+  const quiet: Array<[string, object]> = [
+    ['https://ibank.gtbank.com/login', { title: 'GTBank Internet Banking', fields: ['password', 'otp', 'pin', 'card'] }],
+    ['https://nairaland.com/1', { title: 'GTBank transfer code: how to use it - Nairaland', heading: 'GTBank transfer code', fields: ['password'] }],
+    ['https://blog.example.ng/', { title: 'How PayPal works in Nigeria | My Blog', siteName: 'My Blog', fields: ['password'] }],
+    ['https://news.example.com/', { title: 'PayPal', article: true }],
+    ['https://paystack.okta.com/', { title: 'Paystack - Sign In', fields: ['password'] }],
+    ['https://checkout.paystack.com/abc', { title: 'Paystack Checkout', fields: ['card', 'cvv', 'pin', 'otp'] }],
+    ['https://shop.example.com/cart', { title: 'Checkout', fields: ['card', 'cvv'], links: [{ href: 'https://paystack.com/', text: 'Secured by Paystack' }] }],
+    ['https://portal.school.edu.ng/', { title: 'Student Portal Login', fields: ['password'] }],
+    ['https://firstbank.example.com/', { title: 'First Bank', fields: ['password'] }],
+    ['https://news.example.com/scam', { title: 'Beware', article: true, phrases: ['blocked', 'profit', 'support', 'coins_back'], fields: ['password'] }],
+    ['https://fintech.example.com/join', { title: 'Join', fields: ['bvn', 'password'] }],
+  ];
+  for (const [url, d] of quiet) assert.equal(judge(url, d).level, 'none', `${url}: ${JSON.stringify(judge(url, d).findings)}`);
+});
+await t('private details asked for in the wrong place', () => {
+  assert.deepEqual(codesOf(judge('https://a.example.com/', { fields: ['seed'] })), ['seed']);
+  assert.deepEqual(codesOf(judge('https://a.example.com/', { fields: ['card', 'pin'] })), ['card_pin']);
+  assert.deepEqual(codesOf(judge('http://a.example.com/', { fields: ['password'] })), ['not_encrypted']);
+  assert.equal(judge('https://a.example.com/', { fields: ['password'], sendsTo: ['https://auth.example.com'] }).findings.length, 0);
+  const away = judge('https://a.example.com/', { fields: ['password'], sendsTo: ['https://collector.net'] });
+  assert.deepEqual([away.level, codesOf(away)], ['none', ['sends_elsewhere']]);
+  assert.equal(judge('https://a.example.com/', { fields: ['password'], sendsTo: ['https://x.confirmed-scam.com'] }).level, 'caution');
+});
+await t('scam wording counts only beside a request for private details, unless it needs none', () => {
+  assert.equal(judge('https://a.example.com/', { phrases: ['blocked', 'profit', 'fee'] }).level, 'none');
+  assert.equal(judge('https://a.example.com/', { phrases: ['blocked'], fields: ['password'] }).level, 'caution');
+  assert.equal(judge('https://a.example.com/', { phrases: ['support'] }).level, 'caution');
+});
+await t('links that are not what they say are listed, and honest ones are not', () => {
+  const r = judge('https://a.example.com/', { links: [
+    { href: 'https://evil.net/x', text: 'https://gtbank.com/login' }, { href: 'https://gtbank-verify.com/', text: 'Bank' }, { href: 'https://www.confirmed-scam.com/', text: 'Prize' },
+    { href: 'https://t.co/abc', text: 'example.org/story' }, { href: 'https://track.mail.net/c?to=https%3A%2F%2Fshop.com', text: 'www.shop.com' }, { href: 'https://www.wikipedia.org/', text: 'wikipedia.org' },
+    { href: 'https://example.com/other', text: 'https://gtbank.com' }, { href: 'https://github.com/x', text: 'config.js' }, { href: 'https://news.net/a%zz', text: 'www.paper.com' },
+  ] });
+  assert.deepEqual(r.links.map((l) => l.host), ['www.confirmed-scam.com', 'evil.net', 'gtbank-verify.com', 'news.net']);
+  assert.equal(r.links[1]!.reason, 'The link says gtbank.com, but opens evil.net.');
+  assert.deepEqual([r.level, codesOf(r)], ['caution', ['scam_link']]);
+  assert.equal(judge('https://a.example.com/', { links: [{ href: 'https://evil.net/x', text: 'https://gtbank.com/login' }] }).level, 'none', 'a link alone does not mark the page');
+});
+await t('mail and chat are never read', () => {
+  for (const h of ['mail.google.com', 'web.whatsapp.com', 'webmail.school.edu.ng', 'mail.company.com', 'teams.microsoft.com']) assert.ok(isPrivatePage(h, PAGE_RULES), h);
+  for (const h of ['google.com', 'example.com', 'mailchimp.com', 'www.royalmail.com']) assert.ok(!isPrivatePage(h, PAGE_RULES), h);
+});
+
 console.log(`${passed} passed`);

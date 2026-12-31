@@ -83,6 +83,8 @@ await build({
 
 const manifest = JSON.parse(readFileSync(path.join(root, 'static/manifest.json'), 'utf8').replaceAll('__SERVER__', server));
 if (dev) {
+  // Tests only: nobody is there to answer Chrome's question.
+  if (process.argv.includes('--allowed')) manifest.host_permissions.push(...manifest.optional_host_permissions);
   manifest.name += ' (development)';
   delete manifest.homepage_url;
 }

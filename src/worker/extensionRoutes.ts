@@ -18,6 +18,7 @@
  *   GET    /api/extension/me              account, plan access and what is left this month
  *   DELETE /api/extension/session         disconnects this browser
  *   GET    /api/extension/blocklist       hashes of moderator-confirmed scams plus the brand list
+ *   GET    /api/extension/page-rules      full: how pages are read for warning signs, in the browser
  *   POST   /api/extension/scan            full: automatic check of one website name (no AI, not metered, daily cap)
  *   GET    /api/extension/history         the account's latest checks
  *   POST   /api/extension/history         saves a server-signed report, as the website does
@@ -28,6 +29,7 @@
  *
  * Website side: GET /api/data/extension/access, GET/DELETE /api/data/extension/devices[/:id]
  */
+import { PAGE_RULES } from '../server/pageSignals.ts';
 import crypto from 'node:crypto';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
@@ -206,6 +208,9 @@ extensionPublic.use('/sentry/conversations/*', extensionAuth);
 extensionPublic.route('/sentry', assistantData);
 
 let blocklistCache: { at: number; body: unknown } | null = null;
+/** How to read a page for warning signs. The reading happens in the browser, so this is where the plan is checked. */
+extensionPublic.get('/page-rules', extensionAuth, requireGuard, (c) => c.json({ rules: PAGE_RULES }));
+
 extensionPublic.get('/blocklist', extensionAuth, async (c) => {
   if (!blocklistCache || Date.now() - blocklistCache.at > 5 * 60_000) {
     const rows = await db()`

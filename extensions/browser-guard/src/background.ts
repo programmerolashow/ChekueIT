@@ -7,15 +7,18 @@
  * - Automatic website checks, on plans with full protection and only after the
  *   person turns them on: the NAME of a
  *   website (never the page, its text or what is typed) goes to ChekueIT once.
+ * - Reading pages for warning signs (pages.ts), on the same plans: when asked, or on
+ *   every page once the person allows it. The page stays on this device.
  * - Everything else is sent only when the person asks for it.
  */
 import { bareUrl, publicHost, type SiteScan } from '../../../src/shared/browserGuard.ts';
 import { api, ApiError, forget, loadAccount } from './api.ts';
 import { SERVER } from './config.ts';
+import { EVERY_WEBSITE, pageKey, readPage } from './pages.ts';
 import { candidateHashes, isKnownOfficial, lookalikeFor, readLink, registrableOf, type KnownBrand, type LinkReading } from './shared.ts';
 import {
   accessOf, addEvent, getSettings, isOn, local, saveLocal, saveSession, session,
-  type Access, type Blocklist, type CheckJob, type Link, type SiteView, type TabState, type Task,
+  type Access, type Blocklist, type CheckJob, type Link, type PageState, type SiteView, type TabState, type Task,
 } from './state.ts';
 
 const ACCOUNT_MAX_AGE = 15 * 60_000;
@@ -92,11 +95,13 @@ const tabKey = (id: number) => `tab:${id}`;
 const LEAD = { danger: ['!', '#9c1c38'], caution: ['?', '#b54708'] } as const;
 
 async function show(tabId: number, view: SiteView): Promise<void> {
-  const mark = view.level === 'danger' || view.level === 'caution' ? LEAD[view.level] : null;
+  const page = view.level === 'danger' ? undefined : await session<PageState>(pageKey(tabId));
+  const level = view.level === 'danger' || view.level === 'caution' ? view.level : page?.result?.level === 'caution' ? 'caution' : null;
+  const mark = level && LEAD[level];
   // null hands the tab back to the general mark.
   await chrome.action.setBadgeText({ tabId, text: mark ? mark[0] : null as unknown as string }).catch(() => {});
   if (mark) await chrome.action.setBadgeBackgroundColor({ tabId, color: mark[1] }).catch(() => {});
-  const title = view.level === 'danger' ? `ChekueIT: do not trust ${view.host}` : view.level === 'caution' ? `ChekueIT: be careful on ${view.host}` : 'ChekueIT Browser Guard';
+  const title = level === 'danger' ? `ChekueIT: do not trust ${view.host}` : level === 'caution' ? `ChekueIT: be careful on ${view.host}` : 'ChekueIT Browser Guard';
   await chrome.action.setTitle({ tabId, title }).catch(() => {});
 }
 
@@ -203,6 +208,46 @@ async function look(tabId: number, url: string, redirectedFrom?: string): Promis
   return keep(view);
 }
 
+/* ------------------------------------------------------ What the page shows */
+
+async function checkPage(tabId: number): Promise<PageState | null> {
+  const l = await blocklist();
+  const state = await readPage(tabId, l?.data.brands ?? [], l?.set ?? new Set());
+  const site = await tabState(tabId);
+  if (!state || !site) return state;
+  await show(tabId, site.view);
+  const host = site.view.host;
+  if (state.result?.level === 'caution' && site.view.level !== 'danger' && !(await allowed(host))) {
+    const reason = state.result.findings[0]!.text;
+    await addEvent({ at: Date.now(), host, kind: 'warned', reason });
+    if ((await getSettings()).notifications) chrome.notifications?.create(`site:${host}`, { type: 'basic', iconUrl: 'icons/icon-128.png', title: `Be careful on ${host}`, message: reason.slice(0, 220) });
+  }
+  return state;
+}
+/** After a page has loaded: only with full protection, the setting, Chrome's permission, and never in incognito. */
+async function autoPage(tabId: number, url: string): Promise<void> {
+  const host = publicHost(url);
+  if (!host || (await accessNow()) !== 'active') return;
+  const s = await getSettings();
+  if (!s.pageChecks || s.pausedSites.includes(host) || new URL(SERVER).hostname === host) return;
+  const l = await blocklist();
+  if (isKnownOfficial(host, l?.data.brands ?? [])) return;
+  if (!(await chrome.permissions.contains(EVERY_WEBSITE)) || (await chrome.tabs.get(tabId).then((t) => t.incognito, () => true))) return;
+  await checkPage(tabId).catch(() => undefined); // without an answer nothing is said about the page
+}
+const later = new Map<number, ReturnType<typeof setTimeout>>();
+/** Many pages finish drawing just after they load. */
+function pageSoon(tabId: number, url: string): void {
+  clearTimeout(later.get(tabId));
+  later.set(tabId, setTimeout(() => {
+    later.delete(tabId);
+    void autoPage(tabId, url);
+  }, 900));
+}
+chrome.webNavigation.onCompleted.addListener((d) => {
+  if (d.frameId === 0 && /^https?:/i.test(d.url)) pageSoon(d.tabId, d.url);
+});
+
 /** Where each tab's current navigation began, to notice being sent somewhere else. */
 const began = new Map<number, string>();
 
@@ -219,6 +264,8 @@ chrome.webNavigation.onBeforeNavigate.addListener(async (d) => {
 
 chrome.webNavigation.onCommitted.addListener(async (d) => {
   if (d.frameId !== 0) return;
+  clearTimeout(later.get(d.tabId));
+  await chrome.storage.session.remove(pageKey(d.tabId));
   if (d.url.startsWith(chrome.runtime.getURL(''))) return; // our warning page keeps the state it shows
   const start = began.get(d.tabId);
   began.delete(d.tabId);
@@ -235,10 +282,13 @@ chrome.webNavigation.onHistoryStateUpdated.addListener(async (d) => {
   if (d.frameId !== 0) return;
   const s = await tabState(d.tabId);
   if (s && publicHost(s.url) === publicHost(d.url)) await saveSession(tabKey(d.tabId), { ...s, url: d.url });
+  // A new view of the same website, drawn without loading a page.
+  if (/^https?:/i.test(d.url)) pageSoon(d.tabId, d.url);
 });
 chrome.tabs.onRemoved.addListener((id) => {
   began.delete(id);
-  void chrome.storage.session.remove(tabKey(id));
+  clearTimeout(later.get(id));
+  void chrome.storage.session.remove([tabKey(id), pageKey(id)]);
 });
 
 /* -------------------------------------------------------------- Connecting */
@@ -358,6 +408,7 @@ export type Msg =
   | { type: 'link:cancel' }
   | { type: 'disconnect' }
   | { type: 'look'; tabId: number; url: string }
+  | { type: 'page:check'; tabId: number }
   | { type: 'link:view'; text: string }
   | { type: 'link:check'; text: string }
   | { type: 'leave'; tabId: number }
@@ -382,6 +433,8 @@ async function handle(m: Msg): Promise<unknown> {
     }
     case 'look':
       return look(m.tabId, m.url);
+    case 'page:check':
+      return checkPage(m.tabId);
     case 'link:view':
       return viewLink(m.text);
     case 'link:check':

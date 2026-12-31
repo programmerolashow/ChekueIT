@@ -5,6 +5,7 @@ import { SERVER } from '../config.ts';
 import { patchSettings, type Settings as S } from '../state.ts';
 import { ask, openTab, type GuardState } from './common.tsx';
 import { FullProtection } from './Gate.tsx';
+import { allowEveryPage } from './page.tsx';
 import { useCurrentTab } from './site.tsx';
 
 function Switch({ on, label, text, onChange }: { on: boolean; label: string; text: string; onChange: (v: boolean) => void }) {
@@ -31,6 +32,20 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
     if (!on) await chrome.permissions.remove({ permissions: ['notifications'] }).catch(() => false);
     set({ notifications: on });
   };
+  /** Chrome keeps its own list, and the person can change it there. */
+  const [mayRead, setMayRead] = useState(true);
+  useEffect(() => void chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] }).then(setMayRead), [s.pageChecks]);
+  const pages = async (on: boolean) => {
+    setNote(null);
+    if (on) {
+      const yes = await allowEveryPage();
+      setMayRead(yes);
+      if (!yes) setNote('Chrome needs your permission before Browser Guard can read pages.');
+      return;
+    }
+    set({ pageChecks: false });
+    await chrome.permissions.remove({ origins: ['http://*/*', 'https://*/*'] }).catch(() => false);
+  };
   const pause = async (site: string, on: boolean) => {
     await patchSettings({ pausedSites: on ? [...new Set([...s.pausedSites, site])] : s.pausedSites.filter((x) => x !== site) });
     if (tab && state && site === host) await ask({ type: 'look', tabId: tab.id, url: state.url });
@@ -40,6 +55,7 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
       <Card padded={false} className="px-4 py-1">
         <div className="divide-y divide-line">
           {guard.access === 'active' && <Switch on={s.siteChecks} label="Automatic website checks" text="Sends the name of each website you visit, such as example.com, to ChekueIT for a quick check. Never in incognito windows." onChange={(v) => set({ siteChecks: v })} />}
+          {guard.access === 'active' && <Switch on={s.pageChecks && mayRead} label="Read pages for warning signs" text="Looks at each page you open for forms that ask for private details, misleading links and QR codes. Pages are read on this device and not sent. Never mail, chat or incognito windows." onChange={(v) => void pages(v)} />}
           <Switch on={s.phishingWarnings} label="Phishing warnings" text="Shows a full-page warning before confirmed scams and dangerous websites." onChange={(v) => set({ phishingWarnings: v })} />
           <Switch on={s.redirectWarnings} label="Redirect warnings" text="Tells you when a link sends you to a different website that has warning signs." onChange={(v) => set({ redirectWarnings: v })} />
           <Switch on={s.notifications} label="Notifications" text="A Chrome notification when a website has warning signs." onChange={(v) => void notify(v)} />
@@ -63,7 +79,7 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
           <ul className="divide-y divide-line">{s.pausedSites.map((p) => <li key={p} className="flex items-center justify-between gap-2 py-2 text-sm text-ink"><span className="min-w-0 break-all">{p}</span><Button size="sm" onClick={() => void pause(p, false)}>Protect again</Button></li>)}</ul>
         ) : <p className="text-[13px] text-ink-muted">Browser Guard is on for every website.</p>}
       </Card>
-      <p className="px-1 text-xs leading-5 text-ink-faint">Browser Guard does not read pages, passwords, card details or messages. <a className="underline underline-offset-2" href={`${SERVER}/privacy`} target="_blank" rel="noreferrer">Privacy policy</a></p>
+      <p className="px-1 text-xs leading-5 text-ink-faint">Browser Guard never reads what you type, such as passwords and card details, or your messages. <a className="underline underline-offset-2" href={`${SERVER}/privacy`} target="_blank" rel="noreferrer">Privacy policy</a></p>
     </div>
   );
 }

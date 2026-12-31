@@ -77,6 +77,7 @@ export function FullProtection({ guard, short }: { guard: GuardState; short?: bo
       {!short && (
         <ul className="list-disc space-y-1 ps-4 text-[13px] leading-5 text-ink">
           <li>Automatic checks of the websites you visit</li>
+          <li>Reading pages for fake forms, misleading links and QR codes</li>
           <li>QR codes on pages and in pictures</li>
           <li>Documents and receipts</li>
           <li>More checks and Sentry messages each month</li>
@@ -140,7 +141,7 @@ function Consent({ full }: { full: boolean }) {
         {full && <Row icon={Globe} title="Sent only if you turn it on">The name of each website you visit, such as example.com, goes to ChekueIT for a quick check. Not the page, its text or what you type. ChekueIT keeps the result for the website, not that you visited it.</Row>}
         <Row icon={Link2} title="Sent only when you ask">{full ? 'A link, website, selected text, file or QR code' : 'A link, website or selected text'} you choose to verify, and the page address if you share it with Sentry.</Row>
       </ul>
-      <p className="text-[13px] leading-5 text-ink-muted">Browser Guard never reads passwords, card details or messages. You can change this in Settings. <a className="underline underline-offset-2" href={`${SERVER}/privacy`} target="_blank" rel="noreferrer">Privacy policy</a></p>
+      <p className="text-[13px] leading-5 text-ink-muted">Browser Guard never reads what you type or your messages. You can change this in Settings. <a className="underline underline-offset-2" href={`${SERVER}/privacy`} target="_blank" rel="noreferrer">Privacy policy</a></p>
       <div className="space-y-2">
         {full && <Button block variant="primary" disabled={busy} onClick={() => void choose(true)}>Turn on automatic website checks</Button>}
         <Button block variant={full ? 'secondary' : 'primary'} disabled={busy} onClick={() => void choose(false)}>{full ? 'Only check when I ask' : 'Continue'}</Button>

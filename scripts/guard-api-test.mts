@@ -40,7 +40,7 @@ async function connect(u: User): Promise<User> {
   return { id: u.id, token: p.json.token };
 }
 /** Full protection only. The host and bodies are empty, so an allowed call ends in 400 and uses nothing up. */
-const FULL: Array<[string, string, unknown?]> = [['POST', '/scan', { host: '' }], ['POST', '/document', {}], ['POST', '/issuer-code', {}], ['POST', '/check', { source: 'qr' }]];
+const FULL: Array<[string, string, unknown?]> = [['GET', '/page-rules'], ['POST', '/scan', { host: '' }], ['POST', '/document', {}], ['POST', '/issuer-code', {}], ['POST', '/check', { source: 'qr' }]];
 /** Every connected account. */
 const BASIC: Array<[string, string, unknown?]> = [
   ['GET', '/blocklist'], ['GET', '/history'], ['POST', '/history', {}], ['POST', '/check', {}], ['POST', '/sentry/message', {}],

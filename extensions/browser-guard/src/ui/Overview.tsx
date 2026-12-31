@@ -8,6 +8,7 @@ import { page } from '../config.ts';
 import { patchSettings, type Task } from '../state.ts';
 import { Loading, openTab, useAction, type GuardState } from './common.tsx';
 import { Report } from './Report.tsx';
+import { allowEveryPage, PageCard } from './page.tsx';
 import { SiteCard, useCurrentTab } from './site.tsx';
 import { Allowance } from './Account.tsx';
 import { FullProtection } from './Gate.tsx';
@@ -81,6 +82,7 @@ export function Overview({ guard, task, take }: { guard: GuardState; task: Task 
         </Card>
       )}
       {outcome && !busy && <Report outcome={outcome} onClose={() => setOutcome(null)} />}
+      {full && tab && web && state?.view.level !== 'danger' && <PageCard key={url} tab={tab} url={url} busy={busy} onLink={verify} onQr={(q) => start('Checking the QR code…', () => checkQr(q))} />}
 
       <Card padded={false} className="space-y-3 p-4">
         <h2 className="text-[15px] font-semibold text-ink">Check something else</h2>
@@ -97,6 +99,11 @@ export function Overview({ guard, task, take }: { guard: GuardState; task: Task 
       {full && !guard.settings.siteChecks && (
         <Notice tone="neutral" action={<Button size="sm" onClick={() => void patchSettings({ siteChecks: true })}>Turn on</Button>}>
           Automatic website checks are off. They send only the name of each website you visit, such as example.com, never the page or what you type.
+        </Notice>
+      )}
+      {full && !guard.settings.pageChecks && (
+        <Notice tone="neutral" action={<Button size="sm" onClick={() => void allowEveryPage()}>Turn on</Button>}>
+          Browser Guard can read every page you open for warning signs. Chrome will ask for your permission. Pages stay on this device, and mail and chat websites are skipped.
         </Notice>
       )}
       <Allowance usage={guard.snapshot?.data.usage ?? null} automatic={full} />
