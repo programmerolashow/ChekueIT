@@ -1,6 +1,6 @@
 # Browser Guard: how it works
 
-The Chrome extension in `extensions/browser-guard`. Building it and the store listing: [browser-guard-store.md](browser-guard-store.md).
+The browser extension in `extensions/browser-guard`, for Chrome, Edge, Brave, Opera and Firefox. Building it and the store listing: [browser-guard-store.md](browser-guard-store.md).
 
 ## Who gets what
 
@@ -129,6 +129,35 @@ When a person with full protection shares the open page, the extension adds the 
 `card_pin`) and the name of the imitated organisation. The server accepts only codes and names it knows and turns them into its
 own sentences, so a page cannot speak to Sentry. The page's text is never sent.
 
+## Browsers
+
+One code base. `src/browser.ts` holds what differs, and `scripts/build-extension.mjs` writes each browser's manifest.
+
+| Browser | Package | Panel beside the page | Tested |
+| --- | --- | --- | --- |
+| Chrome 116+ | `…-<version>.zip` | Side panel | All five parts, automatically |
+| Edge | `…-edge.zip` | Side panel | The same five parts, automatically |
+| Firefox 140+ (computer) | `…-firefox.zip` | Firefox's sidebar | Its own test: installing, the plan, blocking, page reading, link warnings, downloads |
+| Brave | Chrome's package | Side panel | **Not tested**: not installed on the build computer |
+| Opera | `…-opera.zip` | Opera's sidebar, or a tab when opened from a button | **Not tested** in Opera. The tab version is tested in Chrome |
+
+Firefox differs in three ways: address bar suggestions are plain text, "Back to safety" without a good page opens a blank page
+(extensions may not open its new tab page), and a small download has often arrived before it can be held, so it is deleted
+instead when the person says so. Phones are not supported.
+
+## Security of the extension
+
+- No internal key or password is in the package. It holds one key per browser, made after approval, that works for
+  `/api/extension` only and can be ended from the website.
+- Every paid feature is refused by the server without the plan. Page, link and download checks run on the device, so the server
+  refuses their rules instead. Someone who changes the extension's own code could still run local checks. That costs
+  ChekueIT nothing and gives no access to checks, Sentry or anyone's data.
+- Web pages cannot talk to the extension. The one script it runs in pages may ask a single question (a link's warning) and
+  cannot read what the extension stores through it.
+- The extension's pages load no code or pictures from elsewhere, and only talk to chekueit.digital. The build refuses to package
+  a development address.
+- Text from websites is only ever drawn as text, and spreadsheet cells that would run as formulas are made plain.
+
 ## Known limits
 
 - A page can begin to load before the extension stops it. Chrome's own blocking rules cannot be used, because the list holds only
@@ -141,4 +170,6 @@ own sentences, so a page cannot speak to Sentry. The page's text is never sent.
 - A scam page that names no known organisation and uses no known wording gets no warning. That is said on screen.
 
 - Chrome does not let an extension change what a keyword is called, or react to the address bar without it.
-- The extension is in English only, and has been tested in Chrome only. Other browsers are Phase 5.
+- The extension is in English only.
+- Browser permission questions are answered beforehand in the tests, and signing in with a real Google account is not part of them.
+- Threat lists and the AI are stood in for in the tests.

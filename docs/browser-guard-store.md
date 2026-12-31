@@ -1,13 +1,13 @@
-# Browser Guard: building, loading and the Chrome Web Store
+# Browser Guard: building, loading and the browser stores
 
 What the extension does, who gets what, and its API: [browser-guard.md](browser-guard.md).
 
-Browser Guard has not been submitted to or approved by the Chrome Web Store. This page holds everything needed to submit it.
+Browser Guard has not been submitted to or approved by any store. This page holds everything needed to submit it.
 
 ## Build and load it
 
 ```bash
-npm run build:extension                        # extensions/browser-guard/dist and chekueit-browser-guard-<version>.zip
+npm run build:extension                        # extensions/browser-guard/dist, and a zip for Chrome, Edge, Opera and Firefox
 npm run build:extension -- --dev               # extensions/browser-guard/dist-dev, for a server on localhost:3000
 ```
 
@@ -29,8 +29,11 @@ npm run test:extension-chrome -- page          # reading pages
 npm run test:extension-chrome -- protect       # link warnings, look-alikes and blocking
 npm run test:extension-chrome -- assist        # downloads, Sentry with a page, the dashboard
 npm run test:extension-chrome -- links         # a free account and link checks. Run it after the other, not beside it
+npm run test:extension-firefox                 # Firefox (development database)
 npm run test:extension && npm run lint:extension
 ```
+
+`CHROME_PATH` runs the Chrome test in another Chromium browser, such as Edge.
 
 ## New version
 
@@ -118,3 +121,40 @@ The reviewer needs an account with a paid plan to see everything. Create one for
 > 3. Choose Turn on automatic website checks, open any website and click the icon again to see the result.
 > 4. Choose Verify This Website, or right-click a link and choose Verify with ChekueIT.
 > 5. Type chekueit in the address bar, press Space, enter example.com and press Enter.
+
+## Other stores
+
+The listing, permissions table and reviewer instructions above serve every store. Replace "Chrome" in the description with the
+store's browser. Submit after the website is deployed.
+
+**Microsoft Edge Add-ons** (partner.microsoft.com, free)
+
+1. Upload `chekueit-browser-guard-<version>-edge.zip`.
+2. Privacy: yes, it handles personal information. Link https://chekueit.digital/privacy.
+3. Paste the reviewer instructions into "Notes for certification".
+
+**Firefox Add-ons** (addons.mozilla.org, free)
+
+1. Upload `chekueit-browser-guard-<version>-firefox.zip`. Choose Firefox for computers only, not Android.
+2. The code is minified, so Mozilla asks for the source: the repository without `.env` files and `node_modules`, Node 24,
+   `npm ci`, then `npm run build:extension`.
+3. The manifest declares what is sent, and Firefox shows it before installing:
+   sign-in information (this browser's key), personal details (name and email of the account), browsing activity (names of
+   websites when automatic checks are on, and addresses the person asks about), website content (links, text and files the person chooses).
+4. The add-on's id, `browser-guard@chekueit.digital`, must never change after the first upload.
+
+**Opera add-ons** (addons.opera.com, free)
+
+1. Try the package in Opera first: it has not been tested there.
+2. Upload `chekueit-browser-guard-<version>-opera.zip`.
+
+**Brave** installs from the Chrome Web Store. Nothing to submit.
+
+## Checklist before submitting anywhere
+
+- [ ] `hackathon` merged into `main` and deployed. `/privacy` and the Browser Guard page show "Links and downloads".
+- [ ] A new version number, and all tests above passed.
+- [ ] The package loaded by hand once: connect with a real Google account, answer the permission questions, turn each setting on and off.
+- [ ] New screenshots if the screens changed. The ones in `store/` were made for 1.0 and do not show link warnings, downloads or the dashboard.
+- [ ] Once it is available outside the Chrome Web Store: the website texts that say "Chrome" (search `src/i18n/catalog.json`), in all languages.
+- [ ] A reviewer account with a paid plan, entered only in the store's own form.

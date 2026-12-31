@@ -40,8 +40,8 @@ export function PageCard({ tab, url, onLink, onQr, busy: other }: { tab: Current
       </div>
       {!p && <p className="text-[13px] leading-5 text-ink-muted">Looks for forms that ask for private details, misleading links and QR codes. The page is read on this device and not sent.</p>}
       {p?.status === 'private' && <p className="text-[13px] leading-5 text-ink-muted">Browser Guard does not read mail or chat websites.</p>}
-      {p?.status === 'cannot' && <p className="text-[13px] leading-5 text-ink-muted">Chrome does not let extensions read this page.</p>}
-      {p?.status === 'needs_access' && <p className="text-[13px] leading-5 text-ink-muted">Chrome needs your permission before Browser Guard can read this website.</p>}
+      {p?.status === 'cannot' && <p className="text-[13px] leading-5 text-ink-muted">Your browser does not let extensions read this page.</p>}
+      {p?.status === 'needs_access' && <p className="text-[13px] leading-5 text-ink-muted">Your browser needs your permission before Browser Guard can read this website.</p>}
       {r && !found && <p className="text-[13px] leading-5 text-ink-muted">Nothing on the page looked wrong. That does not prove the website is honest.</p>}
       {r && r.findings.length > 0 && <ul className="list-disc space-y-1 ps-4 text-[13px] leading-5 text-ink">{r.findings.map((f) => <li key={f.code} className="wrap-anywhere">{f.text}</li>)}</ul>}
       {r?.brand && <OfficialSites brand={r.brand.name} domains={r.brand.domains} />}

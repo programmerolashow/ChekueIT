@@ -9,11 +9,13 @@ export interface CurrentTab {
   windowId: number;
   title: string;
 }
+/** Set when the panel had to open in a tab of its own: the page it is about. */
+const about = Number(new URLSearchParams(location.search).get('for')) || null;
 export function useCurrentTab(): { tab: CurrentTab | null; state: TabState | null } {
   const [tab, setTab] = useState<CurrentTab | null>(null);
   useEffect(() => {
     const read = async () => {
-      const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const [t] = about ? [await chrome.tabs.get(about).catch(() => undefined)] : await chrome.tabs.query({ active: true, currentWindow: true });
       setTab(t?.id === undefined ? null : { id: t.id, windowId: t.windowId, title: t.title ?? '' });
     };
     void read();

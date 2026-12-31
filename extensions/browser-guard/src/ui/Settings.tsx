@@ -3,7 +3,8 @@ import { publicHost } from '../../../../src/shared/browserGuard.ts';
 import { Button, Card, cx, Notice } from '../../../../src/components/ui/primitives';
 import { SERVER } from '../config.ts';
 import { patchSettings, type Settings as S } from '../state.ts';
-import { ask, openTab, type GuardState } from './common.tsx';
+import { openShortcuts } from '../browser.ts';
+import { ask, type GuardState } from './common.tsx';
 import { FullProtection } from './Gate.tsx';
 import { allowEveryPage } from './page.tsx';
 import { useCurrentTab } from './site.tsx';
@@ -28,7 +29,7 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
   const paused = !!host && s.pausedSites.includes(host);
   const notify = async (on: boolean) => {
     setNote(null);
-    if (on && !(await chrome.permissions.request({ permissions: ['notifications'] }))) return setNote('Chrome needs your permission to show notifications.');
+    if (on && !(await chrome.permissions.request({ permissions: ['notifications'] }))) return setNote('Your browser needs your permission to show notifications.');
     if (!on) await chrome.permissions.remove({ permissions: ['notifications'] }).catch(() => false);
     set({ notifications: on });
   };
@@ -39,7 +40,7 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
   useEffect(() => void chrome.permissions.contains({ permissions: ['downloads'] }).then(setMayWatch), [s.downloadChecks]);
   const downloads = async (on: boolean) => {
     setNote(null);
-    if (on && !(await chrome.permissions.request({ permissions: ['downloads'] }))) return setNote('Chrome needs your permission before Browser Guard can check downloads.');
+    if (on && !(await chrome.permissions.request({ permissions: ['downloads'] }))) return setNote('Your browser needs your permission before Browser Guard can check downloads.');
     if (!on) await chrome.permissions.remove({ permissions: ['downloads'] }).catch(() => false);
     set({ downloadChecks: on });
   };
@@ -48,7 +49,7 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
     if (on) {
       const yes = await allowEveryPage({ [key]: true });
       setMayRead(yes);
-      if (!yes) setNote('Chrome needs your permission before Browser Guard can do this.');
+      if (!yes) setNote('Your browser needs your permission before Browser Guard can do this.');
       return;
     }
     await patchSettings({ [key]: false });
@@ -70,7 +71,7 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
           {guard.access === 'active' && <Switch on={s.downloadChecks && mayWatch} label="Download checks" text="Holds a download when its name or origin looks wrong, such as a program named like a PDF. Files are not opened or sent, and this is not a virus scan." onChange={(v) => void downloads(v)} />}
           {guard.access === 'active' && <Switch on={s.askLookalikes} label="Ask before look-alike websites" text="Pauses before a website whose name imitates a well-known one, so you can choose the official website instead." onChange={(v) => set({ askLookalikes: v })} />}
           <Switch on={s.redirectWarnings} label="Redirect warnings" text="Tells you when a link sends you to a different website that has warning signs." onChange={(v) => set({ redirectWarnings: v })} />
-          <Switch on={s.notifications} label="Notifications" text="A Chrome notification when a website has warning signs." onChange={(v) => void notify(v)} />
+          <Switch on={s.notifications} label="Notifications" text="A notification from your browser when a website has warning signs." onChange={(v) => void notify(v)} />
           <Switch on={s.contextMenu} label="Right-click menu" text={guard.access === 'active' ? 'Adds ChekueIT to the menu for links, selected text, pictures and pages.' : 'Adds ChekueIT to the menu for links, selected text and pages.'} onChange={(v) => set({ contextMenu: v })} />
         </div>
         {note && <Notice tone="elevated" className="mb-3">{note}</Notice>}
@@ -82,7 +83,7 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
           <li>Address bar: type chekueit, press Space, then paste a link.</li>
           {keys.map((k) => <li key={k.name}>{k.name === 'verify-page' ? 'Verify this website: ' : 'Open Browser Guard: '}<kbd className="font-mono text-ink">{k.shortcut || 'no shortcut set'}</kbd></li>)}
         </ul>
-        <Button size="sm" onClick={() => openTab('chrome://extensions/shortcuts')}>Change shortcuts</Button>
+        <Button size="sm" onClick={openShortcuts}>Change shortcuts</Button>
       </Card>
       <Card padded={false} className="space-y-3 p-4">
         <h2 className="text-[15px] font-semibold text-ink">Websites</h2>

@@ -12,6 +12,7 @@
  *   npm run test:extension-chrome -- assist [folder for screenshots]
  * assist: downloads, the dashboard, and Sentry knowing what was found on the page.
  * links: a free account, checking links from everywhere, and what an upgrade adds.
+ * CHROME_PATH runs the same in another browser built on Chromium, such as Edge.
  * Each part takes about a minute. Run them one after the other: they share a port and a build.
  */
 import assert from 'node:assert/strict';
@@ -347,6 +348,14 @@ await check('a look-alike reached through a redirect gets a warning, not a block
   assert.ok((await tab.text()).includes('Site gtbank-login'));
   const badge = await sw.ev("chrome.tabs.query({}).then((l) => Promise.all(l.map((t) => chrome.action.getBadgeText({ tabId: t.id }))))");
   assert.ok(badge.includes('?'));
+  // Also when the person moves on the moment a page opens.
+  const missed: number[] = [];
+  for (let i = 0; i < 8; i++) {
+    await tab.go(`http://plain-${run}.com/`);
+    await tab.go(`http://plain-${run}.com/to?u=${encodeURIComponent(`http://gtbank-login-${run}${i}.com/`)}`);
+    if (!/You started/.test((await level(`gtbank-login-${run}${i}.com`)).reasons[0])) missed.push(i);
+  }
+  assert.deepEqual(missed, [], 'where it started is always known');
 });
 await check('when ChekueIT does not answer, the website is "could not tell"', async () => {
   broken = '/api/extension/scan';
@@ -573,6 +582,13 @@ await check('Sentry is told what was found on the page, as codes and never its t
   assert.ok(!/typed-secret|collector|has been suspended/.test(JSON.stringify(sent)));
   await panel.shot('d2-sentry', 400, 900);
 });
+await check('where a browser cannot open the panel beside the page, it opens in a tab and stays about that page', async () => {
+  const id = await sw.ev<number>(`chrome.tabs.query({}).then((l) => l.find((t) => t.url?.includes('quiet-${run}')).id)`);
+  const p = await Page.open(`${inside}/panel.html?for=${id}`);
+  await p.has(`quiet-${run}.com`);
+  await p.has('This page calls itself GTBank');
+  await p.close();
+});
 await check('the dashboard counts what happened, and its details come with the plan', async () => {
   const d = await Page.open(`${inside}/dashboard.html`);
   await d.has('Warnings per day');
@@ -668,7 +684,14 @@ await check('"Back to safety" returns once, and does not go round in circles', a
   await tab.has('ChekueIT stopped this website');
   const here = await tab.ev<number>('chrome.tabs.getCurrent().then((t) => t.id)');
   await tab.click('Back to safety');
-  await until('an empty tab', async () => /^chrome:\/\/(newtab|new-tab-page)/.test(await tab.ev('location.href')) && (await tab.ev('document.readyState')) === 'complete');
+  // Edge fetches its new tab page from Microsoft, which cannot be reached here: what counts is which page it opened.
+  const opened = async () => {
+    const h = await cdp('Page.getNavigationHistory', {}, tab.s);
+    return `${h.entries[h.currentIndex].userTypedURL} ${h.entries[h.currentIndex].url}`;
+  };
+  await until('an empty tab', async () => /(^| )(chrome|edge):\/\/(newtab|new-tab-page)|ntp\.msn\.com/.test(await opened()) && (await tab.ev('document.readyState')) === 'complete').catch(async (e) => {
+    throw new Error(`${e.message}: ${await opened()}`);
+  });
   // The way out works: from here the person can go anywhere.
   await sw.ev(`chrome.tabs.update(${here}, { url: ${JSON.stringify(`${site('shop')}/calm`)} })`);
   await tab.has("Garden club");

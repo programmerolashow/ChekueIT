@@ -65,7 +65,7 @@ export async function qrCodesOnScreen(windowId: number): Promise<string[]> {
   try {
     shot = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
   } catch {
-    throw new Error('Chrome lets Browser Guard see this page only after you click its icon in the toolbar. Click it on this page and choose "Scan QR codes".');
+    throw new Error('Your browser lets Browser Guard see this page only after you click its icon in the toolbar. Click it on this page and choose "Scan QR codes".');
   }
   const bytes = Uint8Array.from(atob(shot.split(',')[1]!), (c) => c.charCodeAt(0));
   return qrCodesIn(new File([bytes], 'screen.png', { type: 'image/png' }));
