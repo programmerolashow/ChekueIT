@@ -48,11 +48,21 @@ async function hold(h: HeldDownload): Promise<void> {
   await addEvent({ at: h.at, host: h.host, kind: h.action === 'block' ? 'download_stopped' : 'download_held', reason: `${h.name.slice(0, 120)}: ${h.reasons[0]}` });
   await chrome.tabs.create({ url: chrome.runtime.getURL(`download.html#${h.id}`) });
 }
-/** Stops it, and deletes it when it had already arrived. */
+/**
+ * Stops it, and deletes it when it had already arrived. A small file can arrive
+ * while it is being stopped, so this waits until the browser says how it ended:
+ * nobody may be told that a file is gone while it is still there.
+ */
 async function remove(id: number): Promise<void> {
   await chrome.downloads.cancel(id).catch(() => undefined);
-  const [now] = await chrome.downloads.search({ id });
-  if (now?.state === 'complete' && now.exists) await chrome.downloads.removeFile(id);
+  for (let tries = 0; tries < 40; tries++) {
+    const [now] = await chrome.downloads.search({ id });
+    if (!now || now.state === 'interrupted' || (now.state === 'complete' && !now.exists)) return;
+    if (now.state === 'complete') return chrome.downloads.removeFile(id);
+    await new Promise((r) => setTimeout(r, 100));
+    await chrome.downloads.cancel(id).catch(() => undefined);
+  }
+  throw new Error('The file could not be deleted. Delete it from your downloads folder and do not open it.');
 }
 
 export async function decide(id: number, keep: boolean): Promise<void> {

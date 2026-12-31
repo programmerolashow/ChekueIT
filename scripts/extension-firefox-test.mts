@@ -76,7 +76,7 @@ const prefs: Record<string, unknown> = {
   'dom.block_download_insecure': false, 'browser.safebrowsing.downloads.enabled': false,
 };
 fs.writeFileSync(path.join(profile, 'user.js'), Object.entries(prefs).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
-const firefox = spawn(process.env.FIREFOX_PATH ?? 'C:/Program Files/Mozilla Firefox/firefox.exe', ['--headless', '--no-remote', '--remote-allow-system-access', '--profile', profile, `--remote-debugging-port=${BIDI}`, 'about:blank'], { stdio: 'ignore' });
+const firefox = spawn(process.env.FIREFOX_PATH ?? 'C:/Program Files/Mozilla Firefox/firefox.exe', ['--headless', '--no-remote', '--remote-allow-system-access', '--profile', profile, `--remote-debugging-port=${BIDI}`, 'about:blank'], { stdio: 'ignore', env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' } });
 
 let ended = false;
 const stopAll = setTimeout(() => {
@@ -128,6 +128,14 @@ const ev = async <T = any>(context: string, expression: string): Promise<T> => {
   return JSON.parse(r.result.value);
 };
 const open = async (url: string) => {
+  if (url.startsWith(inside)) {
+    // Since Firefox 162 a remote-controlled tab may not open an extension's pages, so the browser window opens them, as a click on the toolbar does.
+    const [win] = (await bidi('browsingContext.getTree', { 'moz:scope': 'chrome' })).contexts;
+    const list = async () => (await bidi('browsingContext.getTree')).contexts as Array<{ context: string; url: string }>;
+    const before = new Set((await list()).map((c) => c.context));
+    await ev(win.context, `void gBrowser.addTab(${JSON.stringify(url)}, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() })`);
+    return until(url, async () => (await list()).find((c) => !before.has(c.context) && c.url.startsWith(url))?.context);
+  }
   const { context } = await bidi('browsingContext.create', { type: 'tab' });
   await bidi('browsingContext.navigate', { context, url, wait: 'none' });
   return context as string;
