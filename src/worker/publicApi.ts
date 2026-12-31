@@ -32,6 +32,7 @@ import { documentResult, urlResult, type PublicResult } from '../server/apiResul
 import { db } from '../server/db.ts';
 import { alertQuota } from '../server/developerAlerts.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
+import { recordDocumentCheck } from '../server/issuer/engine.ts';
 import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime, pdfPageCount } from '../server/documentPipeline.ts';
 import { QrDecodeError, decodeQrImage } from '../server/qrDecode.ts';
 import { signReport } from '../server/reportIntegrity.ts';
@@ -627,6 +628,8 @@ async function runDocument(key: ResolvedKey, doc: DocInput, fields: Record<strin
       documentIntelligence: settings.document_intelligence_enabled && key.environment === 'live',
     })
   );
+  // Sandbox checks are a developer trying things out, not somebody checking a document.
+  if (key.environment === 'live') await recordDocumentCheck(report.issuerVerification, authoritativeMatch, 'api');
   const result = documentResult(report);
   if (doc.mime === 'application/pdf') result.limitations.push('QR codes inside PDFs are not extracted by the API yet; submit them to /v1/verify/qr.');
   return result;
@@ -704,6 +707,7 @@ v1.post('/issuers/verify-document', scope('issuers:verify'), acceptVerification,
     metadata,
     run: async () => {
       const m = await lookupAuthoritativeHash(hash);
+      if (c.get('apiKey')!.environment === 'live') await recordDocumentCheck(null, m, 'api');
       const verified = m.matched && m.status === 'active';
       const revoked = m.matched && m.status === 'revoked';
       return {

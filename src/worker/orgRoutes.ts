@@ -143,7 +143,7 @@ orgData.get('/:orgId/home', async (c) => {
       (SELECT count(*)::int FROM organization_members WHERE org_id = ${a.orgId}) AS members,
       (SELECT count(*)::int FROM organization_invites WHERE org_id = ${a.orgId} AND status = 'pending' AND expires_at > now()) AS invites,
       (SELECT count(*)::int FROM issuer_profiles WHERE org_id = ${a.orgId}) AS profiles,
-      (SELECT count(*)::int FROM issuer_profiles WHERE org_id = ${a.orgId} AND status = 'approved') AS live_profiles,
+      (SELECT count(*)::int FROM issuer_profiles WHERE org_id = ${a.orgId} AND status <> 'suspended' AND approved_definition IS NOT NULL) AS live_profiles,
       (SELECT count(*)::int FROM issuer_signing_keys WHERE org_id = ${a.orgId} AND status = 'active') AS signing_keys,
       (SELECT count(*)::int FROM issuer_verification_events WHERE org_id = ${a.orgId} AND channel <> 'test' AND created_at > now() - interval '30 days') AS checks_30d,
       (SELECT count(*)::int FROM link_batches WHERE org_id = ${a.orgId}) AS batches`,

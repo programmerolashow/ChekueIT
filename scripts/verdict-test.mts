@@ -195,11 +195,13 @@ const definition = {
   rules: [{ id: 'q', kind: 'signed_qr_required', severity: 'critical', description: '' }],
 };
 let register: Row[] = [];
+let hasProfile = true;
+let keyStatus = 'active';
 const issuers = (q: string, p: string): Row[] =>
   q.includes('issuer_signing_keys')
-    ? [{ alg: 'EdDSA', public_jwk: jwk, status: 'active', org_id: 'o1', org_name: 'Demo Bank', verification_status: 'verified' }]
+    ? [{ alg: 'EdDSA', public_jwk: jwk, status: keyStatus, org_id: 'o1', org_name: 'Demo Bank', verification_status: 'verified' }]
     : q.includes('FROM issuer_profiles p JOIN')
-    ? [{ id: 'p1', org_id: 'o1', org_name: 'Demo Bank', name: 'Receipt', document_category: 'receipt', approved_version: '1', approved_definition: definition }]
+    ? !hasProfile ? [] : [{ id: 'p1', org_id: 'o1', org_name: 'Demo Bank', name: 'Receipt', document_category: 'receipt', approved_version: '1', approved_definition: definition }]
     : q.includes('authoritative_records')
     ? register
     : scamKnown(q, p);
@@ -266,6 +268,27 @@ await t('pages drawn in a browser cannot make a PDF VERIFIED', async () => {
   assert.match(JSON.stringify(r.limitations), /first 3 of 9 pages/);
   const known = await doc(reading(), { ...pdf, authoritativeMatch: await lookup([record]) });
   assert.equal(known.verificationStatus, 'VERIFIED');
+});
+await t('an issuer with a key but no profile: a genuine code is not called unknown, a bad one counts', async () => {
+  hasProfile = false;
+  register = [];
+  try {
+    const good = await doc(reading(), { embeddedQrPayloads: [signed] });
+    assert.equal(good.issuerVerification!.result, 'inconclusive');
+    assert.notEqual(good.verificationStatus, 'VERIFIED');
+    assert.doesNotMatch(JSON.stringify(good), /not signed by any key/);
+    const altered = await doc(reading(), { embeddedQrPayloads: [signed.slice(0, -6) + (signed.endsWith('AAAAAA') ? 'BBBBBB' : 'AAAAAA')] });
+    assert.deepEqual([altered.issuerVerification!.result, altered.verificationStatus], ['tampering_detected', 'HIGH RISK']);
+    keyStatus = 'revoked';
+    const revoked = await doc(reading(), { embeddedQrPayloads: [signed] });
+    assert.equal(revoked.issuerVerification!.result, 'issuer_verification_failed');
+    assert.ok(revoked.riskScore >= good.riskScore + 40, `${good.riskScore} -> ${revoked.riskScore}`);
+    keyStatus = 'retired';
+    assert.equal((await doc(reading(), { embeddedQrPayloads: [signed] })).riskScore, good.riskScore);
+  } finally {
+    hasProfile = true;
+    keyStatus = 'active';
+  }
 });
 await t('checking the same file twice adds no risk', async () => {
   const once = await doc(reading({ ocrText: 'letter' }));

@@ -25,6 +25,7 @@ export async function loadSigner(text: string, keys: IssuerSigningKeyRow[]): Pro
   const fingerprint = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
   const row = keys.find((k) => k.fingerprint === fingerprint);
   if (!row) throw new Error('This key is not registered to your organisation. Register its public key under Recognition, Signing keys.');
+  if (row.status === 'retired') throw new Error(`Key ${row.kid} is retired. Use an active key.`);
   if (row.status !== 'active') throw new Error(`Key ${row.kid} was revoked. Use an active key.`);
   const key = await importJWK(jwk as Parameters<typeof importJWK>[0], row.alg);
   return {

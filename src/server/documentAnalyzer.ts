@@ -381,6 +381,9 @@ ${qrSummaryText}${tokenNote}
       const i = scoreFactors.findIndex((f) => f.category === 'Authoritative Verification' && f.severity === 'info');
       if (i >= 0) scoreFactors.splice(i, 1);
     }
+  }
+  // Also without a profile: a revoked or altered code from a known issuer counts.
+  if (issuer?.orgId) {
     const failedWarnings = issuer.checks.filter((c) => c.outcome === 'fail' && c.severity === 'warning').length;
     const issuerFactor: Record<string, Omit<ScoreFactor, 'category'>> = {
       issuer_confirmed: { factor: 'Issuer registry confirmation', impact: 0, severity: 'info', evidence: issuer.explanation },

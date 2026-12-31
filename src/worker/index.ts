@@ -21,7 +21,7 @@ import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, ty
 import { admin } from './adminRoutes.ts';
 import { issuerData, orgRole } from './issuerRoutes.ts';
 import { ERROR_STATUS, newRequestId } from '../server/apiPlatform.ts';
-import { isSignedQrPayload, loadApprovedProfiles, loadProfileForTest, recordIssuerEvent, verifySignedToken, type ActiveProfile } from '../server/issuer/engine.ts';
+import { isSignedQrPayload, loadApprovedProfiles, loadProfileForTest, profileForToken, recordDocumentCheck, recordIssuerEvent, verifySignedToken, type ActiveProfile } from '../server/issuer/engine.ts';
 import { checkIdentity } from '../server/identity/checker.ts';
 import { communityData, communityPublic } from './communityRoutes.ts';
 import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
@@ -542,19 +542,19 @@ const issuerCodeRoute = async (c: Context<AppEnv>) => {
   if (!isSignedQrPayload(payload)) return c.json({ error: 'This is not a ChekueIT issuer verification code.' }, 400);
   const t0 = Date.now();
   const token = await verifySignedToken(payload);
-  let profileName: string | null = null;
-  if (token.status === 'valid' && token.orgId) {
-    const profiles = await loadApprovedProfiles(token.orgId);
-    const typ = (token.claims?.typ ?? '').toLowerCase();
-    profileName = (profiles.find((p) => p.documentCategory.toLowerCase() === typ) ?? profiles[0])?.name ?? null;
-  }
+  const profile = token.status === 'valid' && token.orgId ? profileForToken(await loadApprovedProfiles(token.orgId), token) : null;
+  await recordIssuerEvent({
+    orgId: token.orgId,
+    profileId: profile?.id,
+    result: token.status === 'valid' ? 'signature_valid' : token.status === 'invalid' ? 'tampering_detected' : 'issuer_verification_failed',
+  }, 'qr');
   return c.json({
     result: {
       status: token.status,
       kid: token.kid ?? null,
       organizationName: ['valid', 'invalid', 'revoked_key', 'revoked_document'].includes(token.status) ? token.organizationName ?? null : null,
       claims: token.status === 'valid' || token.status === 'revoked_document' ? token.claims ?? {} : null,
-      profileName,
+      profileName: profile?.name ?? null,
       checkedMs: Date.now() - t0,
     },
   });
@@ -665,7 +665,7 @@ const analyzeDocumentRoute = async (c: Context<AppEnv>) => {
       issuerTestProfile,
       documentIntelligence: settings.document_intelligence_enabled,
     });
-    await recordIssuerEvent(report.issuerVerification, issuerTestProfile ? 'test' : 'app');
+    await recordDocumentCheck(report.issuerVerification, authoritativeMatch, issuerTestProfile ? 'test' : 'app');
     const signed = signReport(report);
     await settleCheck(reservation).catch((e) => console.error('[usage] settle failed:', e));
     return c.json({ report: signed });

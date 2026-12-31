@@ -7,7 +7,7 @@
  *   POST   /api/data/issuer/orgs/:orgId/profiles/:id/submit   send for ChekueIT review (owner)
  *   DELETE /api/data/issuer/orgs/:orgId/profiles/:id          delete (owner)
  *   POST   /api/data/issuer/orgs/:orgId/keys                  register a PUBLIC key (owner)
- *   PATCH  /api/data/issuer/orgs/:orgId/keys/:id              revoke (owner)
+ *   PATCH  /api/data/issuer/orgs/:orgId/keys/:id              retire, use again or revoke (owner)
  *
  * Editing never changes what verification uses: the engine reads the last
  * admin-approved snapshot (issuer_profiles.approved_definition).
@@ -54,7 +54,10 @@ async function audit(me: Caller, orgId: string, action: string, targetType: stri
 
 export function profileOut(r: Record<string, unknown>): IssuerProfileRow {
   const definition = { ...emptyDefinition(), ...((r.definition as IssuerDefinition) ?? {}) };
-  const approved = (r.approved_definition as IssuerDefinition | null) ?? null;
+  // Same key order as the draft, so the two can be compared as text.
+  const approved = r.approved_definition ? { ...emptyDefinition(), ...(r.approved_definition as IssuerDefinition) } : null;
+  const approvedName = approved && String(r.approved_name ?? r.name);
+  const approvedCategory = approved && String(r.approved_document_category ?? r.document_category);
   return {
     id: String(r.id),
     orgId: String(r.org_id),
@@ -64,12 +67,14 @@ export function profileOut(r: Record<string, unknown>): IssuerProfileRow {
     definition,
     status: r.status as IssuerProfileRow['status'],
     approvedDefinition: approved,
+    approvedDocumentCategory: approvedCategory,
+    isLive: approved != null && r.status !== 'suspended',
     approvedVersion: Number(r.approved_version ?? 0),
     approvedAtIso: iso(r.approved_at),
     reviewReason: (r.review_reason as string | null) ?? null,
     submittedAtIso: iso(r.submitted_at),
     updatedAtIso: iso(r.updated_at)!,
-    hasUnapprovedChanges: approved != null && JSON.stringify(approved) !== JSON.stringify(definition),
+    hasUnapprovedChanges: approved != null && (approvedName !== r.name || approvedCategory !== r.document_category || JSON.stringify(approved) !== JSON.stringify(definition)),
   };
 }
 
@@ -81,6 +86,7 @@ function keyOut(r: Record<string, unknown>): IssuerSigningKeyRow {
     fingerprint: String(r.fingerprint),
     label: (r.label as string | null) ?? null,
     status: r.status as IssuerSigningKeyRow['status'],
+    revokeReason: (r.revoke_reason as string | null) ?? null,
     createdAtIso: iso(r.created_at)!,
     publicJwk: r.public_jwk as Record<string, string>,
   };
@@ -166,11 +172,12 @@ issuerData.put('/orgs/:orgId/profiles/:id', async (c) => {
     if (e instanceof ProfileValidationError) return c.json({ error: e.message, field: e.field }, 400);
     throw e;
   }
-  // Any edit goes back to draft; an approved snapshot stays live until re-approval.
+  // An edit is a draft; the approved copy stays in use until the next approval.
   const [row] = await db()`
     UPDATE issuer_profiles SET name = ${p.name}, document_category = ${p.documentCategory},
       definition = ${JSON.stringify(p.definition)}::jsonb,
-      status = CASE WHEN status = 'suspended' THEN 'suspended' WHEN approved_definition IS NOT NULL AND approved_definition = ${JSON.stringify(p.definition)}::jsonb THEN 'approved' ELSE 'draft' END,
+      status = CASE WHEN status = 'suspended' THEN 'suspended' WHEN approved_definition = ${JSON.stringify(p.definition)}::jsonb
+        AND COALESCE(approved_name, name) = ${p.name} AND COALESCE(approved_document_category, document_category) = ${p.documentCategory} THEN 'approved' ELSE 'draft' END,
       updated_at = now()
     WHERE id = ${id} AND org_id = ${orgId} RETURNING *`;
   if (!row) return c.json({ error: 'Not found.' }, 404);
@@ -263,10 +270,24 @@ issuerData.post('/orgs/:orgId/keys', async (c) => {
 issuerData.patch('/orgs/:orgId/keys/:id', async (c) => {
   const me = c.get('caller')!;
   const { orgId, id } = c.req.param();
-  if ((await orgRole(orgId, me)).role !== 'owner') return c.json({ error: 'Only the organisation owner can revoke keys.' }, 403);
-  const rows = await db()`UPDATE issuer_signing_keys SET status = 'revoked', revoked_at = now()
-    WHERE id = ${id} AND org_id = ${orgId} AND status = 'active' RETURNING kid`;
-  if (!rows.length) return c.json({ error: 'Not found or already revoked.' }, 404);
-  await audit(me, orgId, 'ISSUER_KEY_REVOKED', 'issuerSigningKey', id, `Revoked signing key ${rows[0].kid}.`);
-  return c.json({ ok: true });
+  if ((await orgRole(orgId, me)).role !== 'owner') return c.json({ error: 'Only the organisation owner can change signing keys.' }, 403);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const to = (['active', 'retired', 'revoked'] as const).find((s) => s === b.status);
+  if (!to) return c.json({ error: 'Choose active, retired or revoked.', field: 'status' }, 400);
+  const reason = typeof b.reason === 'string' ? b.reason.trim().replace(/\s+/g, ' ').slice(0, 300) : '';
+  if (to === 'revoked' && reason.length < 5) return c.json({ error: 'A reason of at least 5 characters is required.', field: 'reason' }, 400);
+  // Revoked is final. A key that was only retired can be used again.
+  const [row] = await db()`UPDATE issuer_signing_keys SET status = ${to},
+      retired_at = CASE ${to}::text WHEN 'retired' THEN now() WHEN 'active' THEN NULL ELSE retired_at END,
+      revoked_at = CASE WHEN ${to}::text = 'revoked' THEN now() END,
+      revoke_reason = ${to === 'revoked' ? reason : null}
+    WHERE id = ${id} AND org_id = ${orgId} AND status <> 'revoked' AND status <> ${to} RETURNING *`;
+  if (!row) return c.json({ error: 'This key was already changed. Reload the page.' }, 409);
+  const [action, text] = {
+    active: ['ISSUER_KEY_REACTIVATED', `Put signing key ${row.kid} back in use.`],
+    retired: ['ISSUER_KEY_RETIRED', `Retired signing key ${row.kid}. Codes it signed stay valid.`],
+    revoked: ['ISSUER_KEY_REVOKED', `Revoked signing key ${row.kid}: ${reason}`],
+  }[to];
+  await audit(me, orgId, action, 'issuerSigningKey', id, text);
+  return c.json({ key: keyOut(row) });
 });

@@ -322,6 +322,23 @@ function SigningKeys({ data, orgId, onChange }: { data: IssuerPortalData; orgId:
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+  const setStatus = async (id: string, status: 'active' | 'retired' | 'revoked', why?: string) => {
+    setBusy(true);
+    setKeyError(null);
+    try {
+      await issuerApi.setKeyStatus(orgId, id, status, why);
+      setRevoking(null);
+      onChange();
+    } catch (e) {
+      setKeyError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const register = async (publicJwk: unknown) => {
     setBusy(true);
     setError(null);
@@ -371,17 +388,41 @@ function SigningKeys({ data, orgId, onChange }: { data: IssuerPortalData; orgId:
                   <div className="text-xs text-ink-faint">{k.alg} · {k.label ?? 'No label'} · fingerprint {k.fingerprint.slice(0, 16)}…</div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Badge tone={k.status === 'active' ? 'low' : 'neutral'}>{k.status === 'active' ? 'Active' : 'Revoked'}</Badge>
-                  {isOwner && k.status === 'active' && (
-                    <Button size="sm" variant="ghost" onClick={async () => { try { await issuerApi.revokeKey(orgId, k.id); onChange(); } catch (e) { setError(errorText(e)); } }}>
-                      Revoke
-                    </Button>
+                  <Badge tone={k.status === 'active' ? 'low' : 'neutral'}>{k.status === 'active' ? 'Active' : k.status === 'retired' ? 'Retired' : 'Revoked'}</Badge>
+                  {isOwner && k.status !== 'revoked' && revoking !== k.id && (
+                    <>
+                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void setStatus(k.id, k.status === 'active' ? 'retired' : 'active')}>
+                        {k.status === 'active' ? 'Retire' : 'Use again'}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => { setRevoking(k.id); setReason(''); setKeyError(null); }}>Revoke</Button>
+                    </>
                   )}
                 </div>
+                {k.status === 'revoked' && k.revokeReason && <p className="w-full text-xs text-ink-muted wrap-anywhere">{k.revokeReason}</p>}
+                {revoking === k.id && (
+                  <div className="w-full space-y-3">
+                    <Notice tone="critical">
+                      Every code signed with this key stops being trusted, including codes already printed. This cannot be undone. If you are only replacing the key, retire it instead.
+                    </Notice>
+                    <Field label="Why are you revoking this key?" htmlFor="isk-reason">
+                      <Input id="isk-reason" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+                    </Field>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="danger" loading={busy} disabled={reason.trim().length < 5} onClick={() => void setStatus(k.id, 'revoked', reason)}>Revoke key</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setRevoking(null)}>Cancel</Button>
+                    </div>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
         )}
+        {data.keys.length > 0 && (
+          <p className="text-[13px] text-ink-muted">
+            Retire a key when you replace it: codes already printed keep working. Revoke it only if someone else may have the private key.
+          </p>
+        )}
+        {keyError && <Notice tone="critical">{keyError}</Notice>}
       </Card>
       {isOwner && (
         <Card className="space-y-3">
@@ -444,7 +485,7 @@ export function IssuerNetworkPanel({ orgId, section, onSection }: { orgId: strin
   const role = data.organization.role;
   const canEdit = role === 'owner' || role === 'analyst';
   const verified = data.organization.verificationStatus === 'verified';
-  const live = data.profiles.filter((p) => p.status === 'approved').length;
+  const live = data.profiles.filter((p) => p.isLive).length;
   const total30 = Object.values(data.activity.last30Days).reduce((a, b) => a + (b ?? 0), 0);
 
   const act = async (id: string, fn: () => Promise<unknown>) => {
@@ -548,6 +589,9 @@ export function IssuerNetworkPanel({ orgId, section, onSection }: { orgId: strin
                       {p.hasUnapprovedChanges && <Badge tone="elevated">Unapproved changes</Badge>}
                     </div>
                   </div>
+                  {p.isLive && p.status !== 'approved' && (
+                    <p className="text-[13px] text-ink-muted">Version {p.approvedVersion} stays in use until ChekueIT approves your changes.</p>
+                  )}
                   {p.reviewReason && (p.status === 'rejected' || p.status === 'suspended') && (
                     <Notice tone="elevated">ChekueIT: {p.reviewReason}</Notice>
                   )}
@@ -605,7 +649,7 @@ export function IssuerNetworkPanel({ orgId, section, onSection }: { orgId: strin
                 {data.activity.recent.map((e) => (
                   <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]">
                     <span className="text-ink">{ISSUER_RESULT_LABEL[e.result]}{e.channel === 'test' && <span className="text-ink-faint"> · test run</span>}</span>
-                    <span className="text-ink-faint">{e.profileName ?? 'Deleted profile'} · {new Date(e.createdAtIso).toLocaleString(dateLocale(), inZone())}</span>
+                    <span className="text-ink-faint">{e.profileName ?? (e.channel === 'qr' ? 'QR code' : e.channel === 'public' ? 'Public page' : 'No profile')} · {new Date(e.createdAtIso).toLocaleString(dateLocale(), inZone())}</span>
                   </li>
                 ))}
               </ul>

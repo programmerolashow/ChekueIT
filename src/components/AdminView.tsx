@@ -1065,7 +1065,10 @@ function IssuerProfilesTab({ can, ask }: { can: (p: string) => boolean; ask: (r:
         </Card>
       ) : (
         <div className="space-y-3">
-          {data.profiles.map((p) => (
+          {data.profiles.map((p) => {
+            // An unsent draft is the organisation's own business: show what is live.
+            const shown = p.status === 'draft' && p.approvedDefinition ? p.approvedDefinition : p.definition;
+            return (
             <Card key={p.id} className="space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -1080,13 +1083,13 @@ function IssuerProfilesTab({ can, ask }: { can: (p: string) => boolean; ask: (r:
               <div className="grid gap-3 md:grid-cols-3 text-[13px]">
                 <div>
                   <div className="text-xs font-semibold text-ink-muted mb-1">Names and domains</div>
-                  <p className="text-ink wrap-anywhere">{p.definition.aliases.join(', ')}</p>
-                  <p className="text-ink-faint wrap-anywhere">{p.definition.domains.join(', ') || 'No domains'}</p>
+                  <p className="text-ink wrap-anywhere">{shown.aliases.join(', ')}</p>
+                  <p className="text-ink-faint wrap-anywhere">{shown.domains.join(', ') || 'No domains'}</p>
                 </div>
                 <div>
                   <div className="text-xs font-semibold text-ink-muted mb-1">Fields</div>
                   <ul className="space-y-0.5">
-                    {p.definition.fields.map((f) => (
+                    {shown.fields.map((f) => (
                       <li key={f.key} className="text-ink">
                         {f.label} {f.required && <span className="text-ink-faint">(required)</span>} {f.signedClaim && <span className="font-mono text-ink-faint">signed: {f.signedClaim}</span>}
                       </li>
@@ -1096,13 +1099,13 @@ function IssuerProfilesTab({ can, ask }: { can: (p: string) => boolean; ask: (r:
                 <div>
                   <div className="text-xs font-semibold text-ink-muted mb-1">Rules</div>
                   <ul className="space-y-0.5">
-                    {p.definition.rules.map((r) => (
+                    {shown.rules.map((r) => (
                       <li key={r.id} className="text-ink">
                         {RULE_KIND_LABEL[r.kind]}: <span className="text-ink-muted wrap-anywhere">{r.kind === 'field_pattern' ? <code className="font-mono">{r.pattern}</code> : r.kind === 'value_in_list' ? r.values.join(', ') : r.kind === 'text_present' ? r.text : 'yes'}</span>{' '}
                         <span className="text-ink-faint">({r.severity})</span>
                       </li>
                     ))}
-                    {p.definition.rules.length === 0 && <li className="text-ink-faint">No rules</li>}
+                    {shown.rules.length === 0 && <li className="text-ink-faint">No rules</li>}
                   </ul>
                 </div>
               </div>
@@ -1115,7 +1118,7 @@ function IssuerProfilesTab({ can, ask }: { can: (p: string) => boolean; ask: (r:
                 {p.status === 'submitted' && can('organisations.review') && (
                   <Button size="sm" variant="ghost" onClick={() => decide(p, 'reject', 'Request changes', 'danger')}>Request changes</Button>
                 )}
-                {['approved', 'submitted'].includes(p.status) && can('organisations.approve') && (
+                {(p.isLive || p.status === 'submitted') && can('organisations.approve') && (
                   <Button size="sm" variant="ghost" onClick={() => decide(p, 'suspend', 'Suspend profile', 'danger')}>Suspend</Button>
                 )}
                 {p.status === 'suspended' && p.approvedVersion > 0 && can('organisations.approve') && (
@@ -1123,7 +1126,8 @@ function IssuerProfilesTab({ can, ask }: { can: (p: string) => boolean; ask: (r:
                 )}
               </div>
             </Card>
-          ))}
+          );
+          })}
         </div>
       )}
     </div>
