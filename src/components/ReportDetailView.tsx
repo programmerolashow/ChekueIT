@@ -236,6 +236,20 @@ export function ReportDetailView({
         </div>
       )}
 
+      {record.sharedUpdate && (
+        <div
+          role="alert"
+          className="bg-red-50 dark:bg-red-950/60 border border-red-300 dark:border-red-800 rounded-lg px-4 py-3 flex items-start gap-2 text-xs text-red-900 dark:text-red-200"
+        >
+          <AlertTriangle className="w-4 h-4 text-red-700 dark:text-red-400 shrink-0 mt-0.5" />
+          {record.sharedUpdate === 'issuer_revoked' ? (
+            <span>The issuer has revoked this document since this report was made. Do not rely on the result below.</span>
+          ) : (
+            <span>This website has been confirmed as a scam since this report was made. Do not rely on the result below.</span>
+          )}
+        </div>
+      )}
+
       <ReportPrompt draft={draftFromRecord(record)} className="chekueit-no-print" />
 
       {/* Top Report Header */}
@@ -355,6 +369,16 @@ export function ReportDetailView({
         <div className="space-y-6">
           {payload.issuerVerification && <IssuerEvidencePanel evaluation={payload.issuerVerification} />}
           {payload.documentIntelligence && <DocumentIntelligencePanel report={payload.documentIntelligence} />}
+          {(payload.limitations?.length ?? 0) > 0 && (
+            <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-5">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2.5">What this check could not confirm</h3>
+              <ul className="space-y-1.5 list-disc ps-4 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                {payload.limitations!.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* File & Hash Metadata */}
             <div className="bg-white dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-3">

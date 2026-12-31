@@ -22,7 +22,7 @@ export async function lookupAuthoritativeHash(sha256Hash: string): Promise<Autho
   try {
     const sql = db();
     const rows = await sql`
-      SELECT a.id, a.reference_number, a.issued_date, a.status, o.name AS org_name, o.verification_status
+      SELECT a.id, a.reference_number, a.issued_date, a.status, a.org_id, COALESCE(o.display_name, o.name) AS org_name, o.verification_status
       FROM authoritative_records a JOIN organizations o ON o.id = a.org_id
       WHERE a.sha256_hash = ${sha256Hash}
       ORDER BY (o.verification_status = 'verified') DESC, (a.status = 'revoked') DESC, a.created_at ASC
@@ -35,6 +35,7 @@ export async function lookupAuthoritativeHash(sha256Hash: string): Promise<Autho
       matched: true,
       recordId: r.id,
       organizationName: r.org_name ?? undefined,
+      orgId: String(r.org_id),
       issuerVerified: true,
       status: r.status === 'revoked' ? 'revoked' : 'active',
       referenceNumber: r.reference_number,
@@ -43,7 +44,19 @@ export async function lookupAuthoritativeHash(sha256Hash: string): Promise<Autho
     };
   } catch (err) {
     console.error('Authoritative hash lookup failed:', err);
-    return { matched: false };
+    return { matched: false, lookupFailed: true };
   }
 }
 
+/** Longer PDFs are read from the pages the browser rendered. */
+const MAX_EXACT_PDF_PAGES = 50;
+
+export function pdfPageCount(bytes: Buffer): number {
+  const n = (bytes.toString('latin1').match(/\/Type\s*\/Page(?!s)/g) ?? []).length;
+  return Math.max(1, Math.min(n, 500));
+}
+
+/** True when the AI can be given the PDF itself, so nobody can show it other pages. */
+export function canReadExactPdf(bytes: Buffer): boolean {
+  return !bytes.includes('/Encrypt') && pdfPageCount(bytes) <= MAX_EXACT_PDF_PAGES;
+}

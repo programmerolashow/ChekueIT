@@ -32,7 +32,7 @@ import { documentResult, urlResult, type PublicResult } from '../server/apiResul
 import { db } from '../server/db.ts';
 import { alertQuota } from '../server/developerAlerts.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
-import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime } from '../server/documentPipeline.ts';
+import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime, pdfPageCount } from '../server/documentPipeline.ts';
 import { QrDecodeError, decodeQrImage } from '../server/qrDecode.ts';
 import { signReport } from '../server/reportIntegrity.ts';
 import { API_VERSION_DATE, openApiSpec } from '../shared/openapi.ts';
@@ -509,11 +509,6 @@ v1.post('/verify/qr', scope('qr:verify'), acceptVerification, async (c) => {
 });
 
 /* --------------------------------------------------------------- Documents */
-
-function pdfPageCount(bytes: Buffer): number {
-  const n = (bytes.toString('latin1').match(/\/Type\s*\/Page(?!s)/g) ?? []).length;
-  return Math.max(1, Math.min(n, 500));
-}
 
 async function readDocument(c: Context<V1Env>, input: ParsedInput): Promise<{ bytes: Buffer; mime: DocumentMime; fileName: string; sha256: string }> {
   if (!input.file) throw new ApiError('INVALID_REQUEST', 'Attach the document as multipart field "file" or JSON field "file_base64".');

@@ -57,7 +57,8 @@ import { marketFor } from '../server/billing/pricing.ts';
 import { getSettings } from '../server/settings.ts';
 import { analyzeUrl } from '../server/urlAnalyzer.ts';
 import { meterCheck, meterSentry, refundCheck, sentryUsageFor, settleCheck, type CheckKind, type Reservation } from '../server/usage.ts';
-import { lookupAuthoritativeHash, sniffDocumentType } from '../server/documentPipeline.ts';
+import { canReadExactPdf, lookupAuthoritativeHash, sniffDocumentType } from '../server/documentPipeline.ts';
+import { decodeQrImage } from '../server/qrDecode.ts';
 import type {
   AuthoritativeMatchInfo,
   DocumentAnalysisReport,
@@ -595,17 +596,30 @@ const analyzeDocumentRoute = async (c: Context<AppEnv>) => {
     }
     const sha256Hash = crypto.createHash('sha256').update(fileBytes).digest('hex');
 
-    // Images: analyse the hashed file itself, so the verdict is bound to the
-    // fingerprint. PDFs cannot be rendered on Workers; their page images are
-    // client-rendered and the report says so.
+    // Analyse the hashed file itself, so the verdict is bound to the fingerprint.
+    // Only a PDF the AI cannot open is read from the pages the browser drew, and
+    // the report says so.
     const isImage = sniffed !== 'application/pdf';
-    const pageImages = isImage
-      ? [{ mimeType: sniffed, data: body.rawBase64 }]
+    const exact = isImage || canReadExactPdf(fileBytes);
+    const drawnPages = isImage
+      ? []
       : body.pageImagesBase64
           .slice(0, 3)
           .filter((p) => p && typeof p.data === 'string')
           .map((p) => ({ mimeType: p.mimeType === 'image/png' ? 'image/png' : 'image/jpeg', data: p.data }));
+    const pageImages = exact ? [{ mimeType: sniffed, data: body.rawBase64 }] : drawnPages;
     if (!pageImages.length) return c.json({ error: 'No document pages were provided for analysis.' }, 400);
+
+    // Read again here, so leaving a harmful QR code out of the request does not hide it.
+    const qrInFile: string[] = [];
+    if (sniffed !== 'application/pdf') {
+      try {
+        const payload = decodeQrImage(fileBytes, sniffed);
+        if (payload) qrInFile.push(payload.slice(0, 4096));
+      } catch {
+        // Too large to decode here: the codes the browser found are still checked.
+      }
+    }
 
     const metered = await meter(c, 'document');
     if (metered.blocked) return metered.blocked;
@@ -622,14 +636,13 @@ const analyzeDocumentRoute = async (c: Context<AppEnv>) => {
       fileSizeBytes: fileBytes.length,
       rawBase64: body.rawBase64,
       pageImagesBase64: pageImages,
-      inputBinding: isImage ? 'exact_file' : 'client_rendered_pdf',
+      fallbackPageImages: exact ? drawnPages : undefined,
+      inputBinding: exact ? 'exact_file' : 'client_rendered_pdf',
       minProvidersForSafe: settings.intel_min_providers_for_safe,
       disabledProviders: settings.providers_disabled,
       extractedPdfText: typeof body.extractedPdfText === 'string' ? body.extractedPdfText : undefined,
       pageCount: Math.max(1, Number(body.pageCount) || 1),
-      embeddedQrPayloads: Array.isArray(body.embeddedQrPayloads)
-        ? body.embeddedQrPayloads.filter((p): p is string => typeof p === 'string').map((p) => p.slice(0, 4096))
-        : [],
+      embeddedQrPayloads: [...qrInFile, ...(Array.isArray(body.embeddedQrPayloads) ? body.embeddedQrPayloads.filter((p): p is string => typeof p === 'string').map((p) => p.slice(0, 4096)) : [])],
       claimedCategory: typeof body.claimedCategory === 'string' ? body.claimedCategory.slice(0, 100) : undefined,
       expectedIssuer: typeof body.expectedIssuer === 'string' ? body.expectedIssuer.slice(0, 140) : undefined,
       expectedDomain: typeof body.expectedDomain === 'string' ? body.expectedDomain.slice(0, 200) : undefined,

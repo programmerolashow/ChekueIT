@@ -315,7 +315,7 @@ export async function checkIdentity(input: IdentityInput): Promise<IdentityRepor
     if (community.status === 'malicious') {
       score += 6;
       findings.push({ source: 'threat_intel', severity: 'danger', title: 'Confirmed community scam reports', detail: community.details });
-    } else {
+    } else if (community.status !== 'unavailable') {
       findings.push({ source: 'threat_intel', severity: 'info', title: 'Reported by the community (unconfirmed)', detail: community.details });
     }
   }

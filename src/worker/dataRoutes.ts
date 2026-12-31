@@ -23,6 +23,10 @@ import { featuresFor, type Feature } from '../server/entitlements.ts';
 import { validateOnboarding } from '../server/onboarding.ts';
 import { sendEmail } from '../server/email.ts';
 import { redactForSharing, redactText } from '../shared/destination.ts';
+import { communityIntel } from '../server/community/intel.ts';
+import { lookupAuthoritativeHash } from '../server/documentPipeline.ts';
+import { extractRegistrableDomain } from '../server/threatIntel.ts';
+import type { DocumentAnalysisReport, UrlAnalysisReport } from '../types/security.ts';
 import { welcomeEmail } from '../server/emailTemplates.ts';
 import { linkOrigin } from '../shared/site.ts';
 import { isCountry, isCurrency, isTimeZone } from '../shared/regions.ts';
@@ -1177,6 +1181,19 @@ data.post('/developer/deliveries/:id/retry', requireUser, requireFeature('develo
 
 // ─── Shared reports (public read) ───────────────────────────────────────────
 
+/** A shared report never changes, but a document can be revoked or a scam confirmed after it was made. */
+async function sharedUpdate(r: Record<string, unknown>): Promise<'issuer_revoked' | 'confirmed_scam' | null> {
+  const p = (r.report_payload ?? {}) as Partial<DocumentAnalysisReport & UrlAnalysisReport>;
+  if (typeof p.sha256Hash === 'string') {
+    const now = await lookupAuthoritativeHash(p.sha256Hash);
+    if (now.matched && now.status === 'revoked' && p.authoritativeMatch?.status !== 'revoked') return 'issuer_revoked';
+  }
+  if (r.verification_status === 'HIGH RISK') return null;
+  const hosts = [p, ...(p.qrAnalyses ?? [])].map((x) => x.destinationDomain).filter((h): h is string => typeof h === 'string' && h.includes('.'));
+  const known = await communityIntel(hosts.slice(0, 6).flatMap((h) => [h, extractRegistrableDomain(h)]).map((value) => ({ kind: 'domain' as const, value })));
+  return known?.status === 'malicious' ? 'confirmed_scam' : null;
+}
+
 data.get('/shared/:id', async (c) => {
   const id = c.req.param('id').trim();
   if (!SHARE_ID.test(id)) return c.json({ report: null });
@@ -1197,6 +1214,7 @@ data.get('/shared/:id', async (c) => {
       summary: redactText(String(r.summary)),
       reportPayload: redactForSharing(r.report_payload),
       sharedIntegrity: r.integrity === 'server_signed' ? 'server_signed' : 'legacy_unverified',
+      sharedUpdate: await sharedUpdate(r),
       createdAtIso: r.original_created_at || iso(r.created_at),
     },
   });

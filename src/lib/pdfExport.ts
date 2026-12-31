@@ -122,6 +122,10 @@ export function buildVerificationReportPdfDoc(record: UnifiedVerificationRecord)
   addKeyValue('Risk Assessment', `${record.riskScore}/100 (${record.riskClassification})`, true);
   addWrappedText(record.summary, 10, false, [51, 65, 85]);
   y += 4;
+  const warn = (text: string) => addWrappedText(text, 10, false, [185, 28, 28]);
+  if (record.sharedIntegrity === 'legacy_unverified') warn('Integrity not verifiable: this report was shared before ChekueIT signed its reports. Do not rely on its verdict.');
+  if (record.sharedUpdate === 'issuer_revoked') warn('The issuer has revoked this document since this report was made. Do not rely on the result below.');
+  if (record.sharedUpdate === 'confirmed_scam') warn('This website has been confirmed as a scam since this report was made. Do not rely on the result below.');
 
   const payload = record.reportPayload;
 
@@ -149,11 +153,19 @@ export function buildVerificationReportPdfDoc(record: UnifiedVerificationRecord)
         ? `Matched (${payload.authoritativeMatch.status?.toUpperCase()}) · ${payload.authoritativeMatch.organizationName || 'Registered Org'} · Ref ${payload.authoritativeMatch.referenceNumber || 'N/A'}`
         : 'No authoritative registry match found'
     );
+    if (payload.inputBinding) {
+      addKeyValue('What was analysed', payload.inputBinding === 'exact_file' ? 'The fingerprinted file itself.' : 'Pages rendered from this PDF in the submitter’s browser. The fingerprint is of the original file.');
+    }
+    const issuer = payload.issuerVerification;
+    if (issuer) {
+      addKeyValue('Issuer Check', issuer.headline);
+      addWrappedText(issuer.explanation);
+    }
     addKeyValue('Duplicate Check', payload.duplicateIndicator.details);
 
     if (payload.extractedFields.length > 0) {
       addSectionHeading('Extracted Document Fields');
-      payload.extractedFields.slice(0, 12).forEach((f) => {
+      payload.extractedFields.forEach((f) => {
         addKeyValue(f.label, `${f.value} (${f.confidence} confidence)`);
       });
     }
@@ -239,7 +251,7 @@ export function buildVerificationReportPdfDoc(record: UnifiedVerificationRecord)
     if (payload.threatIntel.length > 0) {
       addSectionHeading('Threat Intelligence Providers');
       payload.threatIntel.forEach((ti) => {
-        addWrappedText(`${ti.provider} (${INTEL_LABEL[ti.status] ?? ti.status}): ${cleanStoredText(ti.details)}`);
+        addWrappedText(`${ti.provider} (${INTEL_LABEL[ti.status] ?? ti.status}, ${new Date(ti.checkedAt).toUTCString()}): ${cleanStoredText(ti.details)}`);
         y += 2;
       });
     }
@@ -260,6 +272,15 @@ export function buildVerificationReportPdfDoc(record: UnifiedVerificationRecord)
       addWrappedText(`   Evidence: ${factor.evidence}`, 9);
       y += 3;
     });
+  }
+
+  // What a clean result does not say, so the PDF never claims more than the page.
+  const limits = isDocumentReport(payload)
+    ? [...(payload.limitations ?? []), ...(payload.issuerVerification?.notVerified ?? [])]
+    : (payload.destination?.limitations ?? []);
+  if (limits.length > 0) {
+    addSectionHeading('What this check could not confirm');
+    Array.from(new Set(limits)).forEach((l) => addWrappedText(`• ${l}`));
   }
 
   // Footer on each page

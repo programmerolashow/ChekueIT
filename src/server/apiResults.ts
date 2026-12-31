@@ -79,8 +79,9 @@ export function urlResult(r: UrlAnalysisReport): PublicResult {
   const limitations: string[] = [];
   const unavailable = r.threatIntel.filter((t) => t.status === 'unavailable' || t.status === 'unconfigured').map((t) => t.provider);
   if (unavailable.length) limitations.push(`Not checked by: ${unavailable.join(', ')}.`);
-  if (r.verificationStatus === 'UNVERIFIED') limitations.push('Too few threat-intelligence providers answered to call this destination safe.');
-  if (r.ssrfBlocked) limitations.push('The destination resolves to a private or reserved network and was not fetched.');
+  if (r.verificationStatus === 'UNVERIFIED' && r.intelCoverage && r.intelCoverage.answered < 2) limitations.push('Too few threat-intelligence providers answered to call this destination safe.');
+  for (const l of r.destination?.limitations ?? []) limitations.push(l);
+  if (r.ssrfBlocked && r.verificationStatus !== 'ANALYSIS FAILED') limitations.push('The destination resolves to a private or reserved network and was not fetched.');
   return {
     verdict: VERDICT[r.verificationStatus],
     risk_score: r.riskScore,
@@ -125,6 +126,7 @@ export function documentResult(r: DocumentAnalysisReport): PublicResult {
   if ((r.authoritativeMatch.unverifiedIssuerClaims ?? 0) > 0) limitations.push('Records from unverified organisations exist for this file and were not trusted.');
   const di = r.documentIntelligence;
   if (di) limitations.push(...di.limitations);
+  if (r.limitations) limitations.push(...r.limitations);
   const findings: PublicFinding[] = [
     ...r.scoreFactors.map((f) => ({ type: slug(f.factor), severity: f.severity, description: f.evidence || f.factor, source: f.category, impact: f.impact })),
   ];

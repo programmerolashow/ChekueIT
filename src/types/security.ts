@@ -146,6 +146,10 @@ export interface AuthoritativeMatchInfo {
   matched: boolean;
   recordId?: string;
   organizationName?: string;
+  /** Names can be written in several ways, so issuers are compared by this. */
+  orgId?: string;
+  /** The registry could not be read, so nothing is known either way. */
+  lookupFailed?: boolean;
   /** True when the issuing organisation has been verified by a ChekueIT admin. */
   issuerVerified?: boolean;
   /** Records for this hash held by organisations that are NOT verified (never trusted). */
@@ -178,8 +182,9 @@ export interface DocumentAnalysisReport {
   fileSizeBytes: number;
   sha256Hash: string;
   /**
-   * exact_file: the analysed image is the fingerprinted file itself.
-   * client_rendered_pdf: PDF pages were rendered in the submitter's browser.
+   * exact_file: the fingerprinted file itself was analysed.
+   * client_rendered_pdf: PDF pages were rendered in the submitter's browser, so
+   * only a registry record of the file can make the document verified.
    */
   inputBinding?: 'exact_file' | 'client_rendered_pdf';
   pageCount: number;
@@ -205,6 +210,8 @@ export interface DocumentAnalysisReport {
   scoreFactors: ScoreFactor[];
   recommendedActions: string[];
   aiForensicNotes: string;
+  /** What this check could not establish. Absent on reports made before 2027. */
+  limitations?: string[];
   /** Issuer Verification Network evidence, when a claimed issuer or issuer code was found. */
   issuerVerification?: IssuerEvaluation;
   /** Present only when an outside provider was asked. */
@@ -228,6 +235,8 @@ export interface UnifiedVerificationRecord {
   createdAtIso: string;
   /** Only set on records loaded from a public share link. */
   sharedIntegrity?: 'server_signed' | 'legacy_unverified';
+  /** What became known after the shared report was made. Only on share links. */
+  sharedUpdate?: 'issuer_revoked' | 'confirmed_scam' | null;
 }
 
 export interface ProviderHealthInfo {

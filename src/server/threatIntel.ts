@@ -1,3 +1,4 @@
+import { getDomain } from 'tldts';
 import { geminiKeys } from './geminiClient.ts';
 import type { ProviderHealthInfo, ThreatProviderResult } from '../types/security.ts';
 
@@ -49,15 +50,10 @@ export async function fetchWithTimeout(url: string, init: RequestInit = {}, time
   }
 }
 
+/** The part someone registers, by the public suffix list: "greenfield.sch.ng", not "sch.ng". */
 export function extractRegistrableDomain(hostname: string): string {
-  const parts = hostname.toLowerCase().split('.').filter(Boolean);
-  if (parts.length <= 2) return parts.join('.');
-  const secondLevelSuffixes = new Set(['co', 'com', 'org', 'net', 'edu', 'gov', 'ac', 'mil']);
-  const penultimate = parts[parts.length - 2];
-  if (parts.length >= 3 && parts[parts.length - 1].length === 2 && secondLevelSuffixes.has(penultimate)) {
-    return parts.slice(-3).join('.');
-  }
-  return parts.slice(-2).join('.');
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  return getDomain(host) ?? host;
 }
 
 export async function lookupRdapDomainAge(hostname: string): Promise<RdapInfo> {
@@ -155,6 +151,17 @@ async function checkUrlhaus(targetUrl: string, hostname: string): Promise<Threat
       };
     }
 
+    // Any other answer ("invalid_url", an error, an empty body) is not a clean result.
+    if (data.query_status !== 'no_results') {
+      return {
+        provider: 'URLhaus (abuse.ch)',
+        configured: true,
+        status: 'unavailable',
+        details: 'URLhaus could not answer this time, so it was not checked.',
+        checkedAt,
+      };
+    }
+
     // Also check host
     const hostForm = new URLSearchParams();
     hostForm.set('host', hostname);
@@ -164,26 +171,24 @@ async function checkUrlhaus(targetUrl: string, hostname: string): Promise<Threat
       body: hostForm.toString(),
     }, 3500);
 
-    if (!hostRes.ok) {
+    const hostData = (hostRes.ok ? await hostRes.json().catch(() => ({})) : {}) as { query_status?: string; url_count?: number };
+    if (hostData.query_status !== 'ok' && hostData.query_status !== 'no_results') {
       return {
         provider: 'URLhaus (abuse.ch)',
         configured: true,
-        status: 'clean',
+        status: 'unknown',
         details: 'The link is not on URLhaus. The website itself could not be looked up this time, so it was not checked.',
         checkedAt,
       };
     }
-    {
-      const hostData = (await hostRes.json()) as { query_status?: string; url_count?: number };
-      if (hostData.query_status === 'ok' && (hostData.url_count ?? 0) > 0) {
-        return {
-          provider: 'URLhaus (abuse.ch)',
-          configured: true,
-          status: 'suspicious',
-          details: `Host "${hostname}" has ${hostData.url_count} malicious URLs catalogued on URLhaus.`,
-          checkedAt,
-        };
-      }
+    if (hostData.query_status === 'ok' && Number(hostData.url_count ?? 0) > 0) {
+      return {
+        provider: 'URLhaus (abuse.ch)',
+        configured: true,
+        status: 'suspicious',
+        details: `Host "${hostname}" has ${hostData.url_count} malicious URLs catalogued on URLhaus.`,
+        checkedAt,
+      };
     }
 
     return {
@@ -232,6 +237,16 @@ async function checkOpenPhish(targetUrl: string, hostname: string): Promise<Thre
         } catch {
           // ignore malformed line
         }
+      }
+      // A maintenance page or an empty file is not a list with nothing on it.
+      if (!hosts.size || (hosts.size < urls.size / 2 && !/^https?:/i.test(text.trim()))) {
+        return {
+          provider: 'OpenPhish Feed',
+          configured: true,
+          status: 'unavailable',
+          details: 'The OpenPhish list could not be loaded this time, so it was not checked.',
+          checkedAt,
+        };
       }
       openPhishFeedCache = { urls, hosts, expiresAt: now + FEED_TTL_MS };
     }
@@ -389,7 +404,7 @@ async function checkVirusTotal(targetUrl: string): Promise<ThreatProviderResult>
     }
 
     const data = (await res.json()) as {
-      data?: { attributes?: { last_analysis_stats?: { malicious?: number; suspicious?: number } } };
+      data?: { attributes?: { last_analysis_stats?: { malicious?: number; suspicious?: number; harmless?: number; undetected?: number } } };
     };
     const stats = data.data?.attributes?.last_analysis_stats;
     const malicious = stats?.malicious ?? 0;
@@ -410,6 +425,17 @@ async function checkVirusTotal(targetUrl: string): Promise<ThreatProviderResult>
         configured: true,
         status: 'suspicious',
         details: `${suspicious} security vendors flagged this URL as suspicious.`,
+        checkedAt,
+      };
+    }
+
+    // Nobody gave an opinion (every scan timed out, or none ran yet).
+    if (!((stats?.harmless ?? 0) + (stats?.undetected ?? 0))) {
+      return {
+        provider: 'VirusTotal v3',
+        configured: true,
+        status: 'unknown',
+        details: 'VirusTotal has no finished analysis of this URL, so it offers no verdict either way.',
         checkedAt,
       };
     }

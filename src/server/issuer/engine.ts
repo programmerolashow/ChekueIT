@@ -187,12 +187,16 @@ export async function resolveIssuerContext(input: {
   return { token, profile: null, matchedBy: 'none', claimedIssuer: input.expectedIssuer, tokenPayloads };
 }
 
-/** After OCR: find an approved profile whose issuer name appears in the document text. */
-export async function matchProfileByText(ctx: IssuerContext, ocrText: string): Promise<IssuerContext> {
+/**
+ * After OCR: find an approved profile whose issuer name appears in the document
+ * text. Many documents only mention a bank, so the kind of document must match
+ * too: a letter is not a failed receipt.
+ */
+export async function matchProfileByText(ctx: IssuerContext, ocrText: string, sameKind: (profileCategory: string) => boolean): Promise<IssuerContext> {
   if (ctx.profile || !ocrText.trim()) return ctx;
   const profiles = await loadApprovedProfiles();
   const head = ocrText.slice(0, 6000);
-  const profile = profiles.find((p) => [p.organizationName, ...p.definition.aliases].some((a) => containsPhrase(head, a)));
+  const profile = profiles.find((p) => sameKind(p.documentCategory) && [p.organizationName, ...p.definition.aliases].some((a) => containsPhrase(head, a)));
   return profile ? { ...ctx, profile, matchedBy: 'document_text', claimedIssuer: profile.organizationName } : ctx;
 }
 
@@ -378,8 +382,9 @@ export function evaluateIssuer(input: {
   }
 
   // 4. Issuer registry (exact file fingerprint).
-  const registryHit = authMatch.matched && authMatch.status === 'active' && authMatch.organizationName === profile.organizationName;
-  if (authMatch.matched && authMatch.organizationName === profile.organizationName) {
+  const ownRecord = authMatch.matched && (authMatch.orgId ? authMatch.orgId === profile.orgId : authMatch.organizationName === profile.organizationName);
+  const registryHit = ownRecord && authMatch.status === 'active';
+  if (ownRecord) {
     checks.push({
       id: 'registry',
       label: 'Issuer registry record',
@@ -399,9 +404,12 @@ export function evaluateIssuer(input: {
   const sigCheck = checks.find((c) => c.id === 'sig')!;
   const sigValid = sigCheck.outcome === 'pass';
   const claimsChecked = checks.filter((c) => c.id.startsWith('claim_') && c.outcome === 'pass').length;
+  // Values the issuer signed that could not be compared with the document. An
+  // unreadable amount may be a changed amount, so all of them must be compared.
+  const unread = signedFields.filter((f) => token.claims?.[f.signedClaim!] != null && !values[f.key]).map((f) => f.label);
 
   let result: IssuerResult;
-  if (authMatch.matched && authMatch.status === 'revoked' && authMatch.organizationName === profile.organizationName) {
+  if (ownRecord && authMatch.status === 'revoked') {
     result = 'issuer_verification_failed';
   } else if (token.status === 'invalid' || (sigValid && contentMismatch.length)) {
     result = 'tampering_detected';
@@ -409,8 +417,10 @@ export function evaluateIssuer(input: {
     result = 'issuer_confirmed';
   } else if (token.status === 'revoked_key' || (token.status !== 'absent' && !sigValid) || (sigCheck.outcome === 'fail' && requireSig?.severity === 'critical') || criticalStructural.length) {
     result = 'issuer_verification_failed';
-  } else if (sigValid && claimsChecked > 0) {
+  } else if (sigValid && claimsChecked > 0 && !unread.length) {
     result = 'signature_valid';
+  } else if (sigValid && unread.length) {
+    result = 'inconclusive';
   } else if (warningStructural.length || (sigCheck.outcome === 'fail')) {
     result = 'suspicious_indicators';
   } else if (checks.some((c) => c.layer === 'structural' && c.outcome === 'pass')) {
@@ -426,6 +436,7 @@ export function evaluateIssuer(input: {
   if (checks.some((c) => c.layer === 'structural' && c.outcome === 'pass')) {
     verified.push(`The layout and fields are consistent with ${profile.organizationName}'s approved profile "${profile.name}".`);
   }
+  if (sigValid && unread.length) notVerified.push(`These signed details could not be read from the document, so they were not compared: ${unread.join(', ')}.`);
   if (!registryHit && !sigValid) notVerified.push('No cryptographic or registry proof that the issuer produced this document.');
   if (sigValid && !registryHit) notVerified.push('The issuer\'s own records were not queried for this transaction.');
   notVerified.push('Values that the issuer did not sign were read by OCR and can be edited without breaking a signature.');

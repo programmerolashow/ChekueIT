@@ -19,7 +19,7 @@ const MIN_PROVIDERS_FOR_SAFE = 2;
 import { generateJson, ThinkingLevel } from './intel/ai.ts';
 import { validateUrlForSsrf } from './ssrf.ts';
 import { extractRegistrableDomain, lookupRdapDomainAge, runThreatIntelligence, type RdapInfo } from './threatIntel.ts';
-import { findLookalike } from './identity/lookalike.ts';
+import { findLookalike, splitHost } from './identity/lookalike.ts';
 import { countSubdomainLevels, hasMixedUnicodeScripts, SENSITIVE_QUERY_KEYS, SUSPICIOUS_TLDS, URL_SHORTENERS } from './linkSignals.ts';
 import { hideSecrets, parseQrPayload, PAYMENT_URI, qrVerdict } from './qrPayload.ts';
 import { findAddresses } from './intel/webAddress.ts';
@@ -94,7 +94,10 @@ async function inspectTlsCertificate(hostname: string, port = 443): Promise<TlsI
     }
     return { checked: true, valid: true, protocol: 'HTTPS' };
   } catch (err) {
-    if (controller.signal.aborted) return { checked: true, valid: false, error: 'TLS handshake timed out.' };
+    // A website that is down or slow says nothing about its certificate.
+    const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
+    const reason = `${err instanceof Error ? err.message : ''} ${cause?.code ?? ''} ${cause?.message ?? ''}`;
+    if (controller.signal.aborted || !/certificate|cert_|self.signed|\bssl\b|\btls\b|handshake|altname/i.test(reason)) return { checked: false, valid: false };
     return {
       checked: true,
       valid: false,
@@ -328,6 +331,14 @@ export async function safeInspectHttpChain(initialUrl: string): Promise<{
   };
 }
 
+const isOnDomain = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
+
+/** "https://www.Bank.com/login" and "bank.com" mean the same official domain. */
+const cleanDomain = (d: string | undefined) => (d ?? '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#:].*$/, '').replace(/^www\./, '') || undefined;
+
+/** Most the AI's opinion may add to a link's score: never enough to call it suspicious by itself. */
+const AI_LINK_POINTS = 15;
+
 async function evaluateContextAndPhishingWithAi(params: {
   inputUrl: string;
   finalUrl: string;
@@ -346,26 +357,26 @@ async function evaluateContextAndPhishingWithAi(params: {
   aiReasoning: string;
   aiRecommendations: string[];
 }> {
+  // Without the AI only the domain the person typed can be compared. No opinion is not a warning.
+  const rulesOnly = (explanation: string, aiReasoning: string) => ({
+    contextMismatch: params.intendedPurpose
+      ? {
+          intendedPurpose: params.intendedPurpose,
+          expectedDomain: params.expectedDomain,
+          destinationDomain: params.destinationDomain,
+          matchAssessment: !params.expectedDomain
+            ? ('not_applicable' as const)
+            : isOnDomain(params.destinationDomain, params.expectedDomain) ? ('aligned' as const) : ('unverified_mismatch' as const),
+          explanation,
+          credentialHarvestingRisk: params.hasPasswordField,
+        }
+      : undefined,
+    aiPhishingScoreAdjustment: 0,
+    aiReasoning,
+    aiRecommendations: [],
+  });
   if (!geminiKeys().length) {
-    return {
-      contextMismatch: params.intendedPurpose
-        ? {
-            intendedPurpose: params.intendedPurpose,
-            expectedDomain: params.expectedDomain,
-            destinationDomain: params.destinationDomain,
-            matchAssessment:
-              params.expectedDomain &&
-              !params.destinationDomain.endsWith(params.expectedDomain.toLowerCase())
-                ? 'unverified_mismatch'
-                : 'aligned',
-            explanation: 'The AI review is not set up, so this was assessed with our standard rules only.',
-            credentialHarvestingRisk: params.hasPasswordField,
-          }
-        : undefined,
-      aiPhishingScoreAdjustment: 0,
-      aiReasoning: 'Deterministic security heuristics applied.',
-      aiRecommendations: [],
-    };
+    return rulesOnly('The AI review is not set up, so this was assessed with our standard rules only.', 'Deterministic security heuristics applied.');
   }
 
   try {
@@ -467,22 +478,8 @@ Telemetry:
       aiReasoning: parsed.reasoning || 'Semantic URL inspection complete.',
       aiRecommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations.slice(0, 4) : [],
     };
-  } catch (err) {
-    return {
-      contextMismatch: params.intendedPurpose
-        ? {
-            intendedPurpose: params.intendedPurpose,
-            expectedDomain: params.expectedDomain,
-            destinationDomain: params.destinationDomain,
-            matchAssessment: 'unverified_mismatch',
-            explanation: 'The AI review could not run this time. Check the destination yourself before continuing.',
-            credentialHarvestingRisk: params.hasPasswordField,
-          }
-        : undefined,
-      aiPhishingScoreAdjustment: 0,
-      aiReasoning: 'AI semantic check fell back to deterministic rules.',
-      aiRecommendations: [],
-    };
+  } catch {
+    return rulesOnly('The AI review could not run this time. Check the destination yourself before continuing.', 'AI semantic check fell back to deterministic rules.');
   }
 }
 
@@ -688,6 +685,7 @@ export async function analyzeUrl(params: {
   }
 
   const scoreFactors: ScoreFactor[] = [];
+  const expectedDomain = cleanDomain(params.expectedDomain);
 
   // 1. Safe SSRF-guarded HTTP inspection & redirect trace
   const httpResult = await safeInspectHttpChain(initialParsed.toString());
@@ -729,7 +727,10 @@ export async function analyzeUrl(params: {
   let threatIntel: Awaited<ReturnType<typeof runThreatIntelligence>> = [];
 
   if (!httpResult.ssrfBlocked) {
-    const [tlsRes, rdapRes, intelRes] = await Promise.all([
+    // The address as given and every stop on the way count too: a scam that forwards
+    // to an ordinary website is still a scam. VirusTotal is saved for the destination.
+    const visited = Array.from(new Set([initialParsed.toString(), ...httpResult.redirectChain.map((h) => h.url)])).filter((u) => u !== httpResult.finalUrl);
+    const [tlsRes, rdapRes, intelRes, earlierRes] = await Promise.all([
       !usesHttps || httpResult.unreachable
         ? Promise.resolve<TlsInspection>({ checked: false, valid: false })
         : finalHopReachedOverHttps(httpResult.redirectChain, destinationDomain)
@@ -738,15 +739,20 @@ export async function analyzeUrl(params: {
         : inspectTlsCertificate(destinationDomain, Number(finalParsed.port) || 443),
       hasIpLiteral ? Promise.resolve({ domainAgeDays: null, status: 'Direct IP address has no RDAP domain record' }) : lookupRdapDomainAge(destinationDomain),
       runThreatIntelligence(httpResult.finalUrl, destinationDomain, params.disabledProviders ?? []),
+      Promise.all(visited.slice(0, 4).map((u) => runThreatIntelligence(u, new URL(u).hostname.toLowerCase(), params.disabledProviders ?? [], ['virustotal']))),
     ]);
     tlsInfo = tlsRes;
     rdapInfo = rdapRes;
-    threatIntel = intelRes;
-    const community = await communityIntel([
-      { kind: 'url', value: httpResult.finalUrl },
-      { kind: 'domain', value: destinationDomain },
-      ...(initialParsed.toString() !== httpResult.finalUrl ? [{ kind: 'url' as const, value: initialParsed.toString() }, { kind: 'domain' as const, value: initialParsed.hostname }] : []),
-    ]);
+    // Only confirmed listings of an earlier stop count: a link shortener's own name says nothing.
+    const listed = earlierRes.flat().filter((r) => r.status === 'malicious');
+    threatIntel = intelRes.map((r) => (r.status === 'malicious' ? r : (listed.find((e) => e.provider === r.provider) ?? r)));
+    const community = await communityIntel(
+      [httpResult.finalUrl, ...visited].flatMap((u) => {
+        const host = new URL(u).hostname.toLowerCase();
+        // A confirmed scam domain covers its subdomains too.
+        return [{ kind: 'url' as const, value: u }, { kind: 'domain' as const, value: host }, { kind: 'domain' as const, value: splitHost(host).registrable }];
+      })
+    );
     if (community) threatIntel = [...threatIntel, community];
   } else {
     scoreFactors.push({
@@ -834,13 +840,23 @@ export async function analyzeUrl(params: {
     });
   }
 
-  if (hasPunycode || hasUnicodeHomoglyph) {
+  // Look-alike letters already counted as an imitation above are not counted twice,
+  // and an ordinary name in another alphabet (bücher.de) is not a warning sign.
+  if (hasUnicodeHomoglyph && lookalike?.kind !== 'homoglyph') {
     scoreFactors.push({
       factor: 'Punycode / Homograph Domain Risk',
       category: 'Impersonation',
       impact: 30,
       severity: 'high',
       evidence: `Hostname "${destinationDomain}" uses IDN/Punycode encoding that can visually spoof legitimate brands.`,
+    });
+  } else if (hasPunycode && !lookalike) {
+    scoreFactors.push({
+      factor: 'Name in Another Alphabet',
+      category: 'URL Structure',
+      impact: 5,
+      severity: 'info',
+      evidence: `"${destinationDomain}" uses letters outside a to z. That is normal in many languages, but check the spelling before you trust it.`,
     });
   }
 
@@ -937,7 +953,7 @@ export async function analyzeUrl(params: {
       scoreFactors.push({
         factor: `${intel.provider} Malicious Hit`,
         category: 'Threat Intelligence',
-        impact: 55,
+        impact: 60, // one confirmed listing is enough for high risk
         severity: 'critical',
         evidence: intel.details,
       });
@@ -975,7 +991,7 @@ export async function analyzeUrl(params: {
         finalUrl: httpResult.finalUrl,
         destinationDomain,
         intendedPurpose: params.intendedPurpose,
-        expectedDomain: params.expectedDomain,
+        expectedDomain,
         pageTitle: httpResult.pageTitle,
         hasPasswordField: httpResult.hasPasswordField,
         sensitiveInputSignals: httpResult.sensitiveInputSignals,
@@ -984,32 +1000,36 @@ export async function analyzeUrl(params: {
         quick: params.quick,
       });
 
-  if (aiEval.contextMismatch) {
-    if (aiEval.contextMismatch.matchAssessment === 'deceptive_mismatch') {
-      scoreFactors.push({
-        factor: 'Deceptive QR/URL Context Mismatch',
-        category: 'Context Verification',
-        impact: 38,
-        severity: 'critical',
-        evidence: aiEval.contextMismatch.explanation,
-      });
-    } else if (aiEval.contextMismatch.matchAssessment === 'unverified_mismatch') {
-      scoreFactors.push({
-        factor: 'Unverified Destination Mismatch',
-        category: 'Context Verification',
-        impact: 18,
-        severity: 'medium',
-        evidence: aiEval.contextMismatch.explanation,
-      });
+  // Facts first: the person said which domain they expected.
+  const wrongDomain = Boolean(expectedDomain && !isOnDomain(destinationDomain, expectedDomain));
+  if (wrongDomain) {
+    const evidence = `The link opens ${destinationDomain}, not ${expectedDomain}, the official domain you entered.`;
+    scoreFactors.push({ factor: 'Unverified Destination Mismatch', category: 'Context Verification', impact: 18, severity: 'medium', evidence });
+    if (aiEval.contextMismatch && aiEval.contextMismatch.matchAssessment !== 'deceptive_mismatch') {
+      aiEval.contextMismatch = { ...aiEval.contextMismatch, matchAssessment: 'unverified_mismatch', explanation: evidence };
     }
   }
 
-  if (aiEval.aiPhishingScoreAdjustment > 0) {
+  // The AI's opinion adds a little to other evidence and can stop a link being
+  // called safe. It never makes a link suspicious or high risk by itself.
+  const aiDeceptive = !httpResult.ssrfBlocked && aiEval.contextMismatch?.matchAssessment === 'deceptive_mismatch';
+  const aiDoubts = aiDeceptive || aiEval.aiPhishingScoreAdjustment >= 15;
+  if (aiDeceptive) {
+    scoreFactors.push({
+      factor: 'Deceptive QR/URL Context Mismatch',
+      category: 'AI Threat Analysis',
+      impact: 10,
+      severity: 'medium',
+      evidence: aiEval.contextMismatch!.explanation,
+    });
+  }
+  const aiPoints = Math.min(aiEval.aiPhishingScoreAdjustment, AI_LINK_POINTS - (aiDeceptive ? 10 : 0));
+  if (aiPoints > 0) {
     scoreFactors.push({
       factor: 'AI Semantic Phishing & Impersonation Risk',
       category: 'AI Threat Analysis',
-      impact: aiEval.aiPhishingScoreAdjustment,
-      severity: aiEval.aiPhishingScoreAdjustment >= 15 ? 'high' : 'medium',
+      impact: aiPoints,
+      severity: aiDoubts ? 'medium' : 'low',
       evidence: aiEval.aiReasoning,
     });
   }
@@ -1039,21 +1059,21 @@ export async function analyzeUrl(params: {
   const intelCoverage = { answered: intelAnswered, total: threatIntel.length };
   const insufficientCoverage = !httpResult.ssrfBlocked && intelAnswered < (params.minProvidersForSafe ?? MIN_PROVIDERS_FOR_SAFE);
 
-  // An unreachable site was never inspected, so a low score is not evidence of safety either.
-  let verificationStatus: VerificationStatus = insufficientCoverage || httpResult.unreachable ? 'UNVERIFIED' : 'SAFE INDICATORS';
-  if (httpResult.ssrfBlocked && totalScore >= 60) {
-    verificationStatus = 'HIGH RISK';
-  } else if (totalScore >= 60) {
-    verificationStatus = 'HIGH RISK';
-  } else if (totalScore >= 20) {
-    verificationStatus = 'SUSPICIOUS';
-  } else if (
-    params.expectedDomain &&
-    (destinationDomain === params.expectedDomain.toLowerCase() ||
-      destinationDomain.endsWith(`.${params.expectedDomain.toLowerCase()}`))
-  ) {
-    verificationStatus = insufficientCoverage || httpResult.unreachable ? 'UNVERIFIED' : 'SAFE INDICATORS';
-  }
+  // A page nobody could read is not evidence of safety either. The websites of
+  // organisations we know often refuse robots, and we know who owns those.
+  const lastHop = httpResult.redirectChain[httpResult.redirectChain.length - 1];
+  const inspected = Boolean(lastHop && lastHop.statusCode >= 200 && lastHop.statusCode < 300 && lastHop.url === httpResult.finalUrl && !httpResult.ssrfBlocked);
+  const owner = ownerOf(destinationDomain, verifiedBrands);
+  const notRead = inspected || httpResult.ssrfBlocked || httpResult.unreachable
+    ? null
+    : !lastHop || lastHop.statusCode === 0
+    ? 'The website did not answer, so its page could not be read.'
+    : lastHop.statusCode >= 400
+    ? `The website answered with an error (HTTP ${lastHop.statusCode}), so its page could not be read.`
+    : 'The link was still redirecting, so its final page could not be read.';
+  const inconclusive = insufficientCoverage || Boolean(httpResult.unreachable) || Boolean(notRead && !owner) || aiDoubts;
+
+  const verificationStatus: VerificationStatus = totalScore >= 60 ? 'HIGH RISK' : totalScore >= 20 ? 'SUSPICIOUS' : inconclusive ? 'UNVERIFIED' : 'SAFE INDICATORS';
 
   const recommendedActions: string[] = [];
   if (totalScore >= 60) {
@@ -1070,6 +1090,9 @@ export async function analyzeUrl(params: {
     recommendedActions.push(
       `Inconclusive: only ${intelAnswered} of ${threatIntel.length} threat-intelligence providers returned a result. Treat this link as unverified and confirm the domain independently.`
     );
+  } else if (inconclusive) {
+    if (notRead) recommendedActions.push(notRead);
+    recommendedActions.push('Do not treat this link as safe until you have confirmed it through an official channel.');
   } else {
     recommendedActions.push('No active threats detected by available checks, though users should still confirm the domain matches their intended institution.');
   }
@@ -1102,11 +1125,13 @@ export async function analyzeUrl(params: {
     : httpResult.unreachable && totalScore < 20
     ? `${destinationDomain} could not be reached (${httpResult.unreachable.replace(/\.$/, '')}), so its content was not inspected. Treat the link as unverified.`
     : totalScore >= 60
-    ? `High-risk destination (${destinationDomain}): ${scoreFactors[0]?.factor || 'multiple threat indicators detected'}.`
+    ? `High-risk destination (${destinationDomain}): ${[...scoreFactors].sort((a, b) => b.impact - a.impact)[0]?.factor || 'multiple threat indicators detected'}.`
     : totalScore >= 20
     ? `Suspicious indicators found on ${destinationDomain} (${riskClassification}, score ${totalScore}/100).`
     : insufficientCoverage
     ? `Inconclusive for ${destinationDomain}: only ${intelAnswered} of ${threatIntel.length} threat-intelligence providers responded, so a low score is not evidence of safety.`
+    : inconclusive
+    ? `Inconclusive for ${destinationDomain}: nothing harmful was found, but not everything could be checked, so this is not evidence of safety.`
     : `Available security checks found no malicious indicators on ${destinationDomain} (${riskClassification}).`;
 
   const report: UrlAnalysisReport = {
@@ -1136,7 +1161,6 @@ export async function analyzeUrl(params: {
   };
 
   const needsOfficial = verificationStatus === 'SUSPICIOUS' || verificationStatus === 'HIGH RISK' || Boolean(lookalike || pathBrand || (aiEval.contextMismatch && aiEval.contextMismatch.matchAssessment !== 'aligned'));
-  const lastHop = httpResult.redirectChain[httpResult.redirectChain.length - 1];
   const domainRecord: DomainRecord | null = httpResult.ssrfBlocked || hasIpLiteral ? null : {
     domain: extractRegistrableDomain(destinationDomain),
     available: rdapInfo.domainAgeDays !== null || Boolean(rdapInfo.registrar),
@@ -1147,12 +1171,11 @@ export async function analyzeUrl(params: {
     nameservers: rdapInfo.nameservers ?? [],
     ipAddresses: lastHop?.resolvedIp && lastHop.host === destinationDomain ? [lastHop.resolvedIp] : [],
   };
-  const inspected = Boolean(lastHop && lastHop.statusCode > 0 && lastHop.url === httpResult.finalUrl && !httpResult.ssrfBlocked);
   report.destination = buildDestination(report, {
     official: needsOfficial
       ? await findOfficialDestination(
           {
-            destinationHost: destinationDomain, lookalike, pathBrand, expectedDomain: params.expectedDomain, intendedPurpose: params.intendedPurpose,
+            destinationHost: destinationDomain, lookalike, pathBrand, expectedDomain, intendedPurpose: params.intendedPurpose,
             pageTitle: httpResult.pageTitle, checkedUrl: httpResult.finalUrl, hasPasswordField: httpResult.hasPasswordField,
           },
           verifiedBrands
@@ -1161,7 +1184,8 @@ export async function analyzeUrl(params: {
           return null;
         })
       : null,
-    belongsTo: ownerOf(destinationDomain, verifiedBrands),
+    belongsTo: owner,
+    notRead,
     domainRecord,
     pageRedirect: httpResult.pageRedirect ?? null,
     preview: {
@@ -1170,7 +1194,7 @@ export async function analyzeUrl(params: {
       description: httpResult.pageDescription ?? null,
       siteName: httpResult.siteName ?? null,
       httpStatus: inspected ? lastHop.statusCode : null,
-      reason: inspected ? null : httpResult.ssrfBlocked ? 'The link points to a private or restricted address, so ChekueIT did not open it.' : 'The website did not respond, so there is nothing to preview.',
+      reason: inspected ? null : httpResult.ssrfBlocked ? 'The link points to a private or restricted address, so ChekueIT did not open it.' : notRead ?? 'The website did not respond, so there is nothing to preview.',
     },
   });
   return report;

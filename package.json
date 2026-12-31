@@ -41,6 +41,7 @@
     "test:notifications": "tsx scripts/notifications-test.mts",
     "test:agreements": "tsx scripts/agreements-test.mts",
     "test:html": "tsx scripts/html-scan-test.mts",
+    "test:verdicts": "tsx scripts/verdict-test.mts",
     "test:issuer": "tsx scripts/issuer-test.mts",
     "test:org": "tsx scripts/org-test.mts",
     "test:complaints": "tsx scripts/complaints-test.mts",
