@@ -106,6 +106,33 @@ try {
     assert.deepEqual([profile.isLive, await types(), (await loadApprovedProfiles(org)).length], [false, [], 0]);
     await sql`DELETE FROM issuer_profiles WHERE id = ${profile.id}`;
   });
+  await t('the developer API checks a signed code against the key, and never calls it verified', async () => {
+    const k = await want(200, call(dev, 'POST', '/api/data/api-keys', { name: 'Codes', environment: 'test' }));
+    const check = async (payload: string, extra: object = {}) => {
+      const r = await api(k.rawSecret, 'POST', '/verify/qr', { payload, ...extra });
+      const { data } = (await r.json()) as any;
+      assert.deepEqual([r.status, data.status, data.type], [200, 'completed', 'qr']);
+      return data.result;
+    };
+    const genuine = await code({ ref: 'OK-1', name: 'Ada Obi' });
+    const [good, revoked, altered, unknown, damaged, link] = await Promise.all([
+      check(` ${genuine} `, { expected_domain: 'example.com' }), check(await code({ ref: 'REV-1', name: 'Ada Obi' })),
+      check(`${genuine.slice(0, -8)}${genuine.endsWith('AAAAAAAA') ? 'BBBBBBBB' : 'AAAAAAAA'}`), check((await code({ ref: 'OK-1' })).replace(/^CHKV1:[^.]+/, `CHKV1:${Buffer.from('{"alg":"EdDSA","kid":"nobody-knows"}').toString('base64url')}`)),
+      check('CHKV1:broken'), check('plain words'),
+    ]);
+    const brief = (r: any) => [r.verdict, r.classification, r.details.issuer_code.status];
+    assert.deepEqual(brief(good), ['safe_indicators', 'low_risk', 'valid']);
+    assert.deepEqual(good.details.issuer_code.claims, { ref: 'OK-1', name: 'Ada Obi' });
+    assert.equal(good.details.issuer_code.organization_name, `Issuer Test ${run}`);
+    assert.equal(good.limitations.length, 2);
+    assert.deepEqual(brief(revoked), ['high_risk', 'critical_risk', 'revoked_document']);
+    assert.deepEqual(brief(altered), ['high_risk', 'critical_risk', 'invalid']);
+    assert.equal(altered.details.issuer_code.claims, null, 'altered details are not repeated');
+    assert.deepEqual([brief(unknown), brief(damaged)], [['suspicious', 'elevated_risk', 'unknown_key'], ['suspicious', 'elevated_risk', 'malformed']]);
+    assert.equal(link.details.issuer_code, undefined, 'other payloads are analysed as before');
+    await sql`DELETE FROM api_verifications WHERE key_id = ${k.record.id}`;
+    await sql`DELETE FROM api_keys WHERE id = ${k.record.id}`;
+  });
   await t('a retired key: printed codes stay valid; a revoked key: they all fail', async () => {
     const [{ id: keyId }] = await sql`SELECT id FROM issuer_signing_keys WHERE kid = ${kid}`;
     const set = (body: object, who = owner) => call(who, 'PATCH', `${at}/keys/${keyId}`, body);
@@ -135,16 +162,21 @@ try {
     await want(200, call(null, 'POST', `/api/issuers/${org}/check`, { reference: 'OK-1' }));
     await want(200, call(null, 'POST', `/api/issuers/${org}/check`, { reference: 'NOT-THERE' }));
     await scan({ ref: 'OK-1' });
+    // The same code through the developer API, one key per environment.
     for (const environment of ['live', 'test']) {
       const k = await want(200, call(dev, 'POST', '/api/data/api-keys', { name: 'Count', environment }));
-      const r = await api(k.rawSecret, 'POST', '/issuers/verify-document', { sha256: file.h });
+      const [r, q] = await Promise.all([
+        api(k.rawSecret, 'POST', '/issuers/verify-document', { sha256: file.h }),
+        api(k.rawSecret, 'POST', '/verify/qr', { payload: await code({ ref: 'OK-1' }) }),
+      ]);
+      assert.equal(((await q.json()) as any).data.result.details.issuer_code.status, 'revoked_key');
       await sql`DELETE FROM api_verifications WHERE key_id = ${k.record.id}`;
       await sql`DELETE FROM api_keys WHERE id = ${k.record.id}`;
       assert.ok(r.ok, `${environment} ${r.status}`);
     }
     const seen = await sql`SELECT channel, result FROM issuer_verification_events WHERE org_id = ${org} ORDER BY channel, result`;
-    assert.deepEqual(seen.map((e) => `${e.channel} ${e.result}`), ['api issuer_confirmed', 'public inconclusive', 'public issuer_confirmed', 'qr issuer_verification_failed']);
-    assert.equal((await want(200, call(owner, 'GET', `/api/data/org/${org}/home`))).counts.documentChecks30d, 4);
+    assert.deepEqual(seen.map((e) => `${e.channel} ${e.result}`), ['api issuer_confirmed', 'api issuer_verification_failed', 'public inconclusive', 'public issuer_confirmed', 'qr issuer_verification_failed']);
+    assert.equal((await want(200, call(owner, 'GET', `/api/data/org/${org}/home`))).counts.documentChecks30d, 5);
   });
 } finally {
   await tidy(() => sql`DELETE FROM api_verifications WHERE owner_id = ${dev.id}`);

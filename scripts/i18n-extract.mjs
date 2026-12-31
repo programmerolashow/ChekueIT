@@ -165,7 +165,7 @@ for (const s of [
   '{0} checks a month, shared by your team', '{0} Sentry messages a month, shared', '{0} API keys', '1 API key', 'Webhooks: {0}', 'of {0}', '{0}: {1}', '{0}/100 · {1}',
   'Low {0}, Moderate {1}, Elevated {2}, High {3}, Critical {4}', 'Organisation Free', 'Pro', 'Ref {0}', 'Try:', 'event', 'events', 'reporter', 'reporters',
   'User login', 'User logout', 'Security alert triggered', 'User settings updated', 'Phone saved', 'Feedback submitted', 'Verify URL', 'Verify QR', 'Verify document',
-  'Organisation created', 'Organisation application submitted', 'Organisation application withdrawn', 'Issuer key registered', 'Issuer key revoked',
+  'Organisation created', 'Organisation application submitted', 'Organisation application withdrawn', 'Issuer key registered', 'Issuer key retired', 'Issuer key reactivated', 'Issuer key revoked',
   'Issuer profile created', 'Issuer profile deleted', 'Issuer profile submitted', 'Issuer profile updated',
 ]) if (!found.has(s)) found.set(s, new Set(['core']));
 // Labels the search above takes for code.

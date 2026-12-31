@@ -166,6 +166,23 @@ async function documentRevoked(orgId: string, claims: Record<string, string>): P
   return about.length > 0 && about.every((r) => r.status === 'revoked');
 }
 
+/**
+ * Checks a signed code on its own, without the document it was printed on, and
+ * counts the check for the issuer. No channel: not counted (sandbox).
+ */
+export async function checkSignedCode(payload: string, channel: 'qr' | 'api' | null): Promise<{ token: SignedToken; profileName: string | null }> {
+  const token = await verifySignedToken(payload);
+  const profile = token.status === 'valid' && token.orgId ? profileForToken(await loadApprovedProfiles(token.orgId), token) : null;
+  if (channel) {
+    await recordIssuerEvent({
+      orgId: token.orgId,
+      profileId: profile?.id,
+      result: token.status === 'valid' ? 'signature_valid' : token.status === 'invalid' ? 'tampering_detected' : 'issuer_verification_failed',
+    }, channel);
+  }
+  return { token, profileName: profile?.name ?? null };
+}
+
 /** The profile a signed code names, or else the organisation's first one. */
 export function profileForToken(profiles: ActiveProfile[], token: SignedToken): ActiveProfile | null {
   const typ = token.claims?.typ ? norm(token.claims.typ) : '';

@@ -109,7 +109,7 @@ Organisations teach ChekueIT how to recognise their own documents, such as recei
 - **Signing keys:** *retire* a key when replacing it (printed codes stay valid); *revoke* it, with a reason, only if someone else may have the private key (every code it signed fails).
 - **Review:** Super Admins approve profiles, request changes, suspend them or revoke an issuer. Every decision is audit-logged.
 - **Engine** (`src/server/issuer/`): matches the claimed issuer from the OCR text and applies only **admin-approved** profiles from **verified** organisations. No scripts are executed.
-- **Signed QR codes** (`CHKV1:<compact JWS>`) are verified with WebCrypto against the issuer's registered key, and the signed values are compared with the printed ones, so an edited amount is caught.
+- **Signed QR codes** (`CHKV1:<compact JWS>`) are verified with WebCrypto against the issuer's registered key, and the signed values are compared with the printed ones, so an edited amount is caught. `POST /v1/verify/qr` checks them too.
 - **Evidence ranking, never inverted:** issuer registry record > valid signature > pattern match. A pattern match alone is never presented as proof.
 - **Result classes:** Issuer Confirmed, Digital Signature Valid, Issuer Pattern Matched, Inconclusive, Suspicious Indicators, Tampering Detected, Issuer Verification Failed. A document from an issuer with no profile is **inconclusive, never fraud**.
 - **Fast path:** `POST /api/analyze/issuer-code` checks a signed issuer code instantly, with no AI and no network fetch, and is not metered.
