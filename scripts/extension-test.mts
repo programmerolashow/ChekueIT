@@ -65,6 +65,36 @@ await t('look-alike works in the bundle (homoglyph via punycode)', () => {
   assert.equal(m?.brand, 'GTBank');
 });
 await t('official domain is not a look-alike', () => assert.equal(shared.lookalikeFor('https://www.gtbank.com/', []), null));
+/* Links as people type and paste them. The bundled module is what the address bar and the popup use. */
+const read = (v: string) => shared.readLink(v);
+const codes = (v: string) => { const r = read(v); assert.ok(r.ok, v + ': ' + r.message); return r.signals.map((s: { code: string }) => s.code) as string[]; };
+await t('links are read however they are written', () => {
+  for (const [v, host] of [
+    ['example.com', 'example.com'], ['  EXAMPLE.com/Path ', 'example.com'], ['<https://example.com/a>', 'example.com'], ['"example.com"', 'example.com'], ['hxxps://evil[.]com/x', 'evil.com'],
+    ['example.com:8080/a', 'example.com'], ['exam\u200bple.com', 'example.com'], ['http://2130706432.com', '2130706432.com'], ['http://134744072/', '8.8.8.8'], ['bücher.de', 'xn--bcher-kva.de'],
+  ] as const) assert.equal(read(v).host, host, v);
+  assert.equal(read('https://en.wikipedia.org/wiki/A_(b)').url, 'https://en.wikipedia.org/wiki/A_(b)');
+});
+await t('what is not a public web link is refused with a reason', () => {
+  for (const [v, reason] of [
+    ['', 'empty'], ['hello', 'not_a_link'], ['is this safe', 'not_a_link'], ['javascript:alert(1)', 'not_web'], ['data:text/html,x', 'not_web'], ['file:///c:/x', 'not_web'], ['mailto:a@b.com', 'not_web'], ['chrome://settings', 'not_web'],
+    ['localhost:3000', 'private'], ['192.168.1.1', 'private'], ['http://127.1/', 'private'], ['http://[::1]/', 'private'], ['printer.local', 'private'], ['https://a.com/' + 'x'.repeat(2100), 'too_long'],
+  ] as const) assert.equal(read(v).reason, reason, v);
+});
+await t('warning signs in a link', () => {
+  for (const [v, code] of [
+    ['https://gtbank-login.com/', 'imitation'], ['https://xn--gtbnk-6ve.com/', 'mixed_scripts'], ['münchen.de', 'international'], ['http://8.8.8.8/login', 'ip_address'], ['https://gtbank.com@evil.top/', 'hidden_host'],
+    ['bit.ly/abc', 'shortener'], ['https://a.com/go?next=https%3A%2F%2Fother.net%2Fx', 'sends_on'], ['https://a.com/?token=1', 'private_details'], ['https://a.b.c.d.example.com', 'many_subdomains'],
+    ['https://prize.top', 'often_abused'], ['https://example.com:8443/', 'odd_port'], ['http://example.com/', 'not_encrypted'],
+  ] as const) assert.ok(codes(v).includes(code), v + ' ' + codes(v));
+  assert.equal(read('https://gtbank.com@evil.top/').host, 'evil.top');
+  assert.deepEqual(read('https://gtbank-login.com/').lookalike.officialDomains.includes('gtbank.com'), true);
+  assert.ok(!codes('https://a.com/go?next=https%3A%2F%2Fwww.a.com%2Fx').includes('sends_on'), 'the same website');
+});
+await t('ordinary bank, school, shop and government links raise no warning', () => {
+  for (const v of ['https://www.gtbank.com/login', 'https://ibank.zenithbank.com/', 'https://portal.nimc.gov.ng/', 'https://www.jamb.gov.ng/efacility', 'https://unilorin.edu.ng/', 'https://www.jumia.com.ng/phones/', 'https://www.amazon.co.uk/dp/B0', 'https://www.gov.uk/pay-council-tax', 'https://medium.com/@author/post', 'https://accounts.google.com/signin?continue=https%3A%2F%2Fmail.google.com', 'https://github.com/a/b', 'https://konga.com', 'https://www.paypal.com/signin'])
+    assert.deepEqual(read(v).signals.filter((s: { weight: string }) => s.weight === 'warning'), [], v);
+});
 await t('user code canonicalisation', () => {
   assert.equal(canonicalUserCode('abcd efgh'), 'ABCD-EFGH');
   assert.equal(canonicalUserCode('ABCD-EFG0'), null, '0 is not in the alphabet');

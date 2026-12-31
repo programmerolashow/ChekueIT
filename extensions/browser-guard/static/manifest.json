@@ -2,8 +2,13 @@
   "manifest_version": 3,
   "name": "ChekueIT Browser Guard",
   "short_name": "ChekueIT",
-  "version": "1.0.0",
-  "description": "Warns you about scam websites, verifies links, QR codes and documents, and puts Sentry beside the page. Needs a paid ChekueIT plan.",
+  "version": "1.1.0",
+  "description": "Check links from the address bar, a right-click or the toolbar, get warned about confirmed scam websites, and ask Sentry about a page.",
+  "omnibox": { "keyword": "chekueit" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+C" } },
+    "verify-page": { "suggested_key": { "default": "Alt+Shift+V" }, "description": "Verify the website in this tab" }
+  },
   "minimum_chrome_version": "116",
   "homepage_url": "https://chekueit.digital/",
   "permissions": ["storage", "contextMenus", "webNavigation", "alarms", "activeTab", "sidePanel"],

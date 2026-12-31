@@ -1,20 +1,21 @@
 /**
  * ChekueIT Browser Guard: service worker.
  *
- * Works only while the connected account has a plan with Browser Guard.
- * - On this device: every page address is compared with the list of confirmed
- *   scams and with well-known names. Nothing is sent.
- * - Automatic website checks, only after the person turns them on: the NAME of a
+ * - On this device, for every connected account: page addresses are compared with
+ *   the list of confirmed scams and with well-known names, and links typed after
+ *   "chekueit" in the address bar are read for warning signs. Nothing is sent.
+ * - Automatic website checks, on plans with full protection and only after the
+ *   person turns them on: the NAME of a
  *   website (never the page, its text or what is typed) goes to ChekueIT once.
  * - Everything else is sent only when the person asks for it.
  */
 import { bareUrl, publicHost, type SiteScan } from '../../../src/shared/browserGuard.ts';
 import { api, ApiError, forget, loadAccount } from './api.ts';
 import { SERVER } from './config.ts';
-import { candidateHashes, isKnownOfficial, lookalikeFor, registrableOf, type KnownBrand } from './shared.ts';
+import { candidateHashes, isKnownOfficial, lookalikeFor, readLink, registrableOf, type KnownBrand, type LinkReading } from './shared.ts';
 import {
-  accessOf, addEvent, getSettings, local, saveLocal, saveSession, session,
-  type Blocklist, type Link, type SiteView, type TabState, type Task,
+  accessOf, addEvent, getSettings, isOn, local, saveLocal, saveSession, session,
+  type Access, type Blocklist, type CheckJob, type Link, type SiteView, type TabState, type Task,
 } from './state.ts';
 
 const ACCOUNT_MAX_AGE = 15 * 60_000;
@@ -35,14 +36,14 @@ function once<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 /* -------------------------------------------------------- Account and list */
 
-async function isActive(): Promise<boolean> {
+async function accessNow(): Promise<Access> {
   const { auth, snapshot } = await local('auth', 'snapshot');
   const access = accessOf(auth, snapshot);
   if (auth && (!snapshot || Date.now() - snapshot.at > ACCOUNT_MAX_AGE)) {
-    const p = once('account', loadAccount).then((a) => a.access.allowed, () => false);
+    const p = once('account', loadAccount).then((a): Access => (a.access.allowed ? 'active' : 'basic'), (): Access => 'unconfirmed');
     if (access === 'unconfirmed') return p; // nothing known yet, so wait for the answer
   }
-  return access === 'active';
+  return access;
 }
 
 let list: { data: Blocklist; set: Set<string> } | null = null;
@@ -72,16 +73,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
 /** Right-click entries and the toolbar mark follow the account and the settings. */
 async function syncLook(): Promise<void> {
   const { auth, snapshot, consentAt } = await local('auth', 'snapshot', 'consentAt');
-  const active = accessOf(auth, snapshot) === 'active';
-  await chrome.action.setBadgeText({ text: active && !consentAt ? '1' : '' });
+  const access = accessOf(auth, snapshot);
+  await chrome.action.setBadgeText({ text: isOn(access) && !consentAt ? '1' : '' });
   await chrome.action.setBadgeBackgroundColor({ color: '#0b6b57' });
   await chrome.contextMenus.removeAll();
-  if (!active || !(await getSettings()).contextMenu) return;
+  if (!isOn(access) || !(await getSettings()).contextMenu) return;
   const web = ['http://*/*', 'https://*/*'];
   const add = (o: chrome.contextMenus.CreateProperties) => chrome.contextMenus.create({ documentUrlPatterns: web, ...o }, () => void chrome.runtime.lastError);
   add({ id: 'link', title: 'Verify with ChekueIT', contexts: ['link'], targetUrlPatterns: web });
-  add({ id: 'text', title: 'Analyse with ChekueIT Sentry', contexts: ['selection'] });
-  add({ id: 'image', title: 'Check QR codes on this screen with ChekueIT', contexts: ['image'] });
+  add({ id: 'text', title: 'Check selected text with ChekueIT', contexts: ['selection'] });
+  if (access === 'active') add({ id: 'image', title: 'Check QR codes on this screen with ChekueIT', contexts: ['image'] });
   add({ id: 'page', title: 'Verify this website with ChekueIT', contexts: ['page'] });
 }
 
@@ -158,7 +159,8 @@ async function look(tabId: number, url: string, redirectedFrom?: string): Promis
     return view;
   };
   if (!host || !/^https?:/i.test(url)) return keep({ host: '', level: 'not_web', reasons: [] });
-  if (!(await isActive())) return keep({ host, level: 'off', reasons: [] });
+  const access = await accessNow();
+  if (!isOn(access)) return keep({ host, level: 'off', reasons: [] });
   const settings = await getSettings();
   if (settings.pausedSites.includes(host)) return keep({ host, level: 'paused', reasons: [] });
 
@@ -173,14 +175,14 @@ async function look(tabId: number, url: string, redirectedFrom?: string): Promis
   const official = isKnownOfficial(host, l?.data.brands ?? []) || new URL(SERVER).hostname === host;
   if (first.level !== 'danger') {
     if (official) view = { ...view, level: 'none' };
-    else if (settings.siteChecks && !(await chrome.tabs.get(tabId).then((t) => t.incognito, () => true))) {
+    else if (access === 'active' && settings.siteChecks && !(await chrome.tabs.get(tabId).then((t) => t.incognito, () => true))) {
       await keep(first.level === 'caution' ? view : { ...view, level: 'checking' });
       try {
         const scan = await siteScan(host);
         view = complete({ host, level: scan.level, reasons: scan.reasons, scan });
       } catch (e) {
-        // No answer is never good news: say that it was not checked.
-        view = { ...view, level: first.level === 'caution' ? 'caution' : 'unknown', problem: e instanceof Error ? e.message : 'This website could not be checked.' };
+        // The plan ended meanwhile: the basics go on. Otherwise no answer is never good news: say that it was not checked.
+        if (!(e instanceof ApiError && e.code === 'subscription_required')) view = { ...view, level: first.level === 'caution' ? 'caution' : 'unknown', problem: e instanceof Error ? e.message : 'This website could not be checked.' };
       }
       const now = await tabState(tabId);
       if (!now || publicHost(now.url) !== host) return view; // the person has moved on
@@ -208,7 +210,7 @@ chrome.webNavigation.onBeforeNavigate.addListener(async (d) => {
   if (d.frameId !== 0 || !/^https?:/i.test(d.url)) return;
   began.set(d.tabId, d.url);
   const host = publicHost(d.url);
-  if (!host || !(await isActive())) return;
+  if (!host || !isOn(await accessNow())) return;
   const s = await getSettings();
   if (!s.phishingWarnings || s.pausedSites.includes(host) || (await allowed(host))) return;
   const view = await deviceView(d.url, host);
@@ -284,6 +286,71 @@ chrome.tabs.onUpdated.addListener((_id, change) => {
   if (secret) void once('link', () => finishLink(secret));
 });
 
+/* ------------------------------------------- Checking a link on its own page */
+
+export interface LinkView {
+  reading: LinkReading;
+  /** On the list of scams ChekueIT moderators confirmed. */
+  confirmed: boolean;
+}
+/** What this device can say about a link. Nothing is sent. */
+async function viewLink(text: string): Promise<LinkView> {
+  const l = isOn(await accessNow()) ? await blocklist() : null;
+  const reading = readLink(text, l?.data.brands ?? []);
+  return { reading, confirmed: reading.ok && !!l && candidateHashes(reading.url).some((h) => l.set.has(h)) };
+}
+
+const KEPT_CHECKS = 15;
+/** The link travels through memory, not through the page's address, so no website can start a check. */
+async function openCheck(text: string, where: 'here' | 'tab' | 'behind' = 'tab'): Promise<void> {
+  const all = Object.entries(await chrome.storage.session.get(null)).filter(([k]) => k.startsWith('check:')) as Array<[string, CheckJob]>;
+  const old = all.sort((a, b) => b[1].at - a[1].at).slice(KEPT_CHECKS - 1).map(([k]) => k);
+  if (old.length) await chrome.storage.session.remove(old);
+  const id = crypto.randomUUID();
+  await saveSession(`check:${id}`, { text: text.slice(0, 2100), at: Date.now() } satisfies CheckJob);
+  const url = chrome.runtime.getURL(`check.html#${id}`);
+  if (where === 'here') await chrome.tabs.update({ url });
+  else await chrome.tabs.create({ url, active: where === 'tab' });
+}
+
+/* ------------------------------------------------- "chekueit" in the address bar */
+
+/** Suggestions are XML: what a person pastes must never become part of it. */
+const xml = (t: string) => t.replace(/[^\x20-\x7E\u00A0-\uD7FF\uE000-\uFFFD]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+const THIS_PAGE = 'this website';
+async function currentWebsite(): Promise<string | null> {
+  const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const s = t?.id === undefined ? undefined : await tabState(t.id);
+  return s && publicHost(s.url) ? s.url : null;
+}
+let typing = 0;
+chrome.omnibox.onInputStarted.addListener(() => chrome.omnibox.setDefaultSuggestion({ description: 'Paste a link to check it with ChekueIT' }));
+chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
+  const turn = ++typing;
+  const typed = text.trim().toLowerCase();
+  const { reading: r, confirmed } = await viewLink(text);
+  const here = typed.length < 3 || THIS_PAGE.startsWith(typed) ? await currentWebsite() : null;
+  if (turn !== typing) return; // an answer for older text
+  const more: chrome.omnibox.SuggestResult[] = [];
+  let first = 'Paste a link to check it with ChekueIT';
+  if (r.ok) {
+    first = `Check <url>${xml(r.shownHost)}</url> with ChekueIT`;
+    const sign = confirmed ? 'Confirmed scam' : r.lookalike ? `Looks like ${r.lookalike.brand}, but is not its website` : r.signals.find((x) => x.weight === 'warning')?.text;
+    if (sign) first += ` <dim>- ${xml(sign)}</dim>`;
+    const official = r.lookalike?.officialDomains[0];
+    if (official) more.push({ content: official, description: `Check ${xml(r.lookalike!.brand)}'s official website instead: <url>${xml(official)}</url>` });
+  } else if (typed && r.reason !== 'empty' && !here) first = xml(r.message);
+  if (here && typed !== THIS_PAGE) more.push({ content: THIS_PAGE, description: `Check the website in this tab: <url>${xml(publicHost(here)!)}</url>` });
+  chrome.omnibox.setDefaultSuggestion({ description: first });
+  suggest(more);
+});
+chrome.omnibox.onInputEntered.addListener(async (text, disposition) => {
+  const where = disposition === 'currentTab' ? 'here' : disposition === 'newBackgroundTab' ? 'behind' : 'tab';
+  const here = text.trim().toLowerCase() === THIS_PAGE ? await currentWebsite() : null;
+  // The website being asked about stays open.
+  await openCheck(here ?? text, here && where === 'here' ? 'tab' : where);
+});
+
 /* ----------------------------------------- Requests from the extension's pages */
 
 export type Msg =
@@ -291,6 +358,8 @@ export type Msg =
   | { type: 'link:cancel' }
   | { type: 'disconnect' }
   | { type: 'look'; tabId: number; url: string }
+  | { type: 'link:view'; text: string }
+  | { type: 'link:check'; text: string }
   | { type: 'leave'; tabId: number }
   | { type: 'open-anyway'; tabId: number };
 
@@ -313,6 +382,10 @@ async function handle(m: Msg): Promise<unknown> {
     }
     case 'look':
       return look(m.tabId, m.url);
+    case 'link:view':
+      return viewLink(m.text);
+    case 'link:check':
+      return openCheck(m.text);
     case 'leave': {
       const s = await tabState(m.tabId);
       await chrome.tabs.update(m.tabId, { url: s?.safeUrl && /^https?:/i.test(s.safeUrl) ? s.safeUrl : 'chrome://newtab/' });
@@ -340,6 +413,22 @@ chrome.runtime.onMessage.addListener((m: Msg, sender, reply) => {
 
 /* ------------------------------------------------------- Right-click and timers */
 
+/** A link written as plain text gets a link check. Anything else goes to Sentry. */
+function fromText(id: number, text: string): Task {
+  const r = readLink(text);
+  return r.ok ? { id, kind: 'verify', url: r.text } : { id, kind: 'sentry', text: text.slice(0, 3500) };
+}
+
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command !== 'verify-page' || !tab) return;
+  void chrome.sidePanel.open({ windowId: tab.windowId });
+  void (async () => {
+    // The shortcut lets the extension see this tab's address, as a click on its icon does.
+    const url = tab.url ?? (tab.id === undefined ? undefined : (await tabState(tab.id))?.url);
+    await saveSession('task', (url && publicHost(url) ? { id: Date.now(), kind: 'verify', url } : { id: Date.now(), kind: 'open', tab: 'overview' }) satisfies Task);
+  })();
+});
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab) return;
   // First and without waiting: Chrome only opens the panel directly from the click.
@@ -348,7 +437,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   const url = info.pageUrl ?? tab.url ?? '';
   const task: Task | null =
     info.menuItemId === 'link' && info.linkUrl ? { id, kind: 'verify', url: info.linkUrl.slice(0, 2048) }
-      : info.menuItemId === 'text' && info.selectionText ? { id, kind: 'sentry', text: info.selectionText.slice(0, 3500) }
+      : info.menuItemId === 'text' && info.selectionText ? fromText(id, info.selectionText)
         : info.menuItemId === 'image' ? { id, kind: 'qr' }
           : info.menuItemId === 'page' && bareUrl(url) ? { id, kind: 'verify', url } : null;
   if (task) void saveSession('task', task);
@@ -357,8 +446,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 async function refresh(): Promise<void> {
   const { auth } = await local('auth');
   if (!auth) return;
-  const a = await once('account', loadAccount).catch(() => null);
-  if (a?.access.allowed) await blocklist(true);
+  if (await once('account', loadAccount).catch(() => null)) await blocklist(true);
 }
 chrome.runtime.onInstalled.addListener((d) => {
   void chrome.alarms.create('refresh', { periodInMinutes: 30 });

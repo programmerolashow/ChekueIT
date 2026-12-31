@@ -5,6 +5,7 @@
  * Both are closed to web pages and content scripts (see background.ts).
  */
 import type { GuardAccount, SiteLevel, SiteScan } from '../../../src/shared/browserGuard.ts';
+import type { Outcome } from './checks.ts';
 import type { KnownBrand } from './shared.ts';
 
 export interface Settings {
@@ -68,6 +69,14 @@ export type Task = { id: number } & (
   | { kind: 'qr' }
   | { kind: 'open'; tab: 'overview' | 'sentry' | 'activity' | 'settings' | 'account' }
 );
+/** A link being checked on its own page (check.html#<id>). Kept in memory, so opening the page again does not use another check. */
+export interface CheckJob {
+  text: string;
+  at: number;
+  startedAt?: number;
+  outcome?: Outcome;
+  error?: string;
+}
 export interface Link {
   userCode: string;
   pollSecret: string;
@@ -94,7 +103,9 @@ export async function patchSettings(patch: Partial<Settings>): Promise<void> {
 
 /** Without an answer from the server for this long, protection stops until it can be confirmed again. */
 export const OFFLINE_MS = 24 * 60 * 60_000;
-export type Access = 'disconnected' | 'locked' | 'active' | 'unconfirmed';
+/** basic: every account. active: full protection, from a paid plan or an administrator role. */
+export type Access = 'disconnected' | 'basic' | 'active' | 'unconfirmed';
+export const isOn = (a: Access) => a === 'basic' || a === 'active';
 /**
  * What to show. This is only the display: the server decides again on every
  * request, so editing these values unlocks nothing.
@@ -102,7 +113,7 @@ export type Access = 'disconnected' | 'locked' | 'active' | 'unconfirmed';
 export function accessOf(auth: { token: string } | undefined, snapshot: Snapshot | undefined, now = Date.now()): Access {
   if (!auth) return 'disconnected';
   if (!snapshot || Math.abs(now - snapshot.at) > OFFLINE_MS) return 'unconfirmed';
-  return snapshot.data.access.allowed ? 'active' : 'locked';
+  return snapshot.data.access.allowed ? 'active' : 'basic';
 }
 
 export async function addEvent(e: GuardEvent): Promise<void> {

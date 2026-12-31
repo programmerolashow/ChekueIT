@@ -24,7 +24,7 @@ import { checkIdentity } from '../server/identity/checker.ts';
 import { communityData, communityPublic } from './communityRoutes.ts';
 import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
 import { sentryTurn } from '../server/assistant/sentry.ts';
-import { extensionAuth, extensionData, extensionPublic, requireGuard } from './extensionRoutes.ts';
+import { extensionAuth, extensionData, extensionPublic, requireGuard, requireGuardForQr } from './extensionRoutes.ts';
 import { orgData } from './orgRoutes.ts';
 import { recordFeature } from '../server/feedbackEngagement.ts';
 import { experienceData } from './experienceRoutes.ts';
@@ -641,11 +641,13 @@ app.post('/analyze/document', analysisLimit, bodyLimit, optionalAuth, maintenanc
 
 // ChekueIT Browser Guard: the same checks, metered as the connected account. The plan is
 // looked up on every request. Automatic website checks are POST /api/extension/scan.
-const guard = [extensionAuth, requireGuard] as unknown as [MiddlewareHandler<AppEnv>, MiddlewareHandler<AppEnv>];
-app.post('/extension/check', analysisLimit, bodyLimit, ...guard, maintenanceGate, analyzeUrlRoute);
+type Guards = [MiddlewareHandler<AppEnv>, MiddlewareHandler<AppEnv>];
+const guard = [extensionAuth, requireGuard] as unknown as Guards;
+const guardForQr = [extensionAuth, requireGuardForQr] as unknown as Guards;
+app.post('/extension/check', analysisLimit, bodyLimit, ...guardForQr, maintenanceGate, analyzeUrlRoute);
 app.post('/extension/document', analysisLimit, bodyLimit, ...guard, maintenanceGate, analyzeDocumentRoute);
 app.post('/extension/issuer-code', analysisLimit, bodyLimit, ...guard, maintenanceGate, issuerCodeRoute);
-app.post('/extension/sentry/message', analysisLimit, bodyLimit, ...guard, maintenanceGate, sentryRoute);
+app.post('/extension/sentry/message', analysisLimit, bodyLimit, guard[0], maintenanceGate, sentryRoute);
 
 // Agreement Intelligence: signed-in accounts only (reports are saved to the
 // owner's history). Validation runs before metering; a failed fetch or

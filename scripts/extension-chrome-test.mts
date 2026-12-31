@@ -2,7 +2,11 @@
  * Browser Guard in a real Chrome: the built extension, the built website and the
  * real Worker with the database in .env. Websites are served from this computer,
  * and accounts are throwaway.
- *   npm run build && npm run test:extension-chrome [folder for screenshots]
+ *   npm run build && npm run test:extension-chrome -- guard [folder for screenshots]
+ *   npm run test:extension-chrome -- links [folder for screenshots]
+ * guard: a paid plan, warnings, files, Sentry, and what happens when the plan ends.
+ * links: a free account, checking links from everywhere, and what an upgrade adds.
+ * Each part takes about a minute. Run them one after the other: they share a port and a build.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -19,7 +23,9 @@ import { normaliseIndicator } from '../src/server/community/indicators.ts';
 const PORT = 4193;
 const SITES = 4194;
 const HOME = `http://localhost:${PORT}`;
-const shots = process.argv[2];
+const part = process.argv[2];
+if (part !== 'guard' && part !== 'links') throw new Error('Say which part to run: guard or links.');
+const shots = process.argv[3];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until<T>(what: string, f: () => Promise<T>, ms = 15_000): Promise<NonNullable<T>> {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(120)) {
@@ -32,9 +38,9 @@ async function until<T>(what: string, f: () => Promise<T>, ms = 15_000): Promise
 const [paid, free] = (await Promise.all(['paid', 'free'].map(user))) as [User, User];
 await sql`UPDATE app_users SET country = 'NG', timezone = 'Africa/Lagos', region_confirmed_at = now(), language_updated_at = now() WHERE id = ANY(${[paid.id, free.id]}::text[])`;
 const [plan] = await sql`SELECT id FROM api_plans WHERE browser_guard AND audience = 'personal' AND active ORDER BY price_monthly_kobo LIMIT 1`;
-const subscribe = (status: string) => sql`
+const subscribe = (status: string, u: User = paid) => sql`
   INSERT INTO subscriptions (id, user_id, plan_id, billing_interval, status, current_period_start, current_period_end)
-  VALUES (${`sub_${paid.id.replace(/-/g, '').slice(0, 24)}`}, ${paid.id}, ${plan!.id}, 'monthly', ${status}, now(), now() + interval '20 days')
+  VALUES (${`sub_${u.id.replace(/-/g, '').slice(0, 24)}`}, ${u.id}, ${plan!.id}, 'monthly', ${status}, now(), now() + interval '20 days')
   ON CONFLICT (user_id) DO UPDATE SET status = EXCLUDED.status`;
 await subscribe('active');
 const scam = `known-scam-${run}.com`;
@@ -42,7 +48,7 @@ const indicator = `cin_${crypto.randomBytes(10).toString('hex')}`;
 await sql`INSERT INTO community_indicators (id, kind, value_normalized, value_hash, status, reviewed_at) VALUES (${indicator}, 'domain', ${scam}, ${normaliseIndicator('domain', scam).hash}, 'confirmed', now())`;
 
 /** The plan's checks-a-minute limit applies here too, so earlier checks are moved back in time. */
-const cool = () => sql`UPDATE usage_events SET created_at = created_at - interval '2 hours' WHERE user_id = ${paid.id}`;
+const cool = () => sql`UPDATE usage_events SET created_at = created_at - interval '2 hours' WHERE user_id = ANY(${[paid.id, free.id]}::text[])`;
 
 /* The website and its API. `who` is the person signed in there. */
 let who: User = free;
@@ -183,6 +189,7 @@ async function clean() {
   await sql`DELETE FROM community_indicators WHERE id = ${indicator}`;
   await sql`DELETE FROM site_scans WHERE result->>'host' LIKE ${`%${run}%`}`;
   await sql`DELETE FROM usage_counters WHERE subject LIKE ANY(${[paid, free].map((u) => `%:${u.id}`)}::text[])`;
+  await sql`DELETE FROM subscriptions WHERE user_id = ${free.id}`;
   await sql`DELETE FROM extension_link_codes WHERE user_id = ANY(${[paid.id, free.id]}::text[])`;
   await sleep(800); // Chrome lets go of its files
   try {
@@ -229,37 +236,37 @@ await check('not connected: the popup offers to connect, and nothing is watched 
   assert.equal(await menu('link'), false);
   assert.deepEqual(sent, []);
 });
-await check('a free account is refused on the website', async () => {
-  const p = await popupPage();
-  await p.click('Connect ChekueIT Account');
-  const site = await Page.attach((await until('the ChekueIT tab', async () => (await targets()).find((x) => x.type === 'page' && x.url.startsWith(`${HOME}/#/extension?code=`)))).targetId);
-  await site.has('Browser Guard is part of the paid plans', 30_000);
-  await site.shot('2-website-locked', 1280, 800);
-  assert.equal(await stored('local', 'auth'), undefined);
-  await site.close();
-  await p.click('Cancel');
-  await p.close();
-});
-await check('a subscriber connects through the website, and chooses what is checked', async () => {
-  who = paid;
+/** Connects the extension as a person would: code in the popup, approval on the website. */
+async function connect(u: User) {
+  who = u;
   const p = await popupPage();
   await p.click('Connect ChekueIT Account');
   await p.has('Waiting for your approval');
   const code = (await stored('session', 'link')).userCode;
   const site = await Page.attach((await until('the ChekueIT tab', async () => (await targets()).find((x) => x.type === 'page' && x.url.startsWith(`${HOME}/#/extension?code=`)))).targetId);
   await until('the code on the website', () => site.ev(`document.querySelector('#ext-code')?.value === ${JSON.stringify(code)}`), 30_000);
-  await site.shot('3-website-approve', 1280, 900);
+  if (u === free) await site.has('Paid plans add automatic website checks');
+  await site.shot(`website-approve-${part}`, 1280, 900);
   await site.click('Connect this browser');
   await site.has('is approved');
   await until('the connection', () => stored('local', 'auth'));
   await p.has('What Browser Guard checks');
-  await p.shot('4-choice', 360, 640);
   await until('the secret to leave the address', async () => !(await site.ev<string>('location.hash')).includes('linked'), 9000);
+  await site.close();
+  return p;
+}
+if (part === 'links') await linksPart();
+else await guardPart();
+
+async function guardPart() {
+await check('a subscriber connects through the website, and chooses what is checked', async () => {
+  const p = await connect(paid);
+  await p.shot('4-choice', 360, 640);
   await p.click('Turn on automatic website checks');
   await p.has('Verify This Website');
   await p.close();
-  await site.close();
   assert.equal(await until('the right-click menu', () => menu('link')), true);
+  assert.equal(await until('the picture entry', () => menu('image')), true);
 });
 await check('a website: only its name is sent, and nothing known is not called safe', async () => {
   sent.length = 0;
@@ -405,28 +412,28 @@ await check('activity, settings and account', async () => {
   await panel.has('Renews on');
   await panel.shot('11-account', 400, 900);
 });
-await check('an ended subscription locks everything, and editing the browser does not unlock it', async () => {
+await check('an ended subscription ends full protection, keeps the basics, and editing the browser does not bring it back', async () => {
   await subscribe('expired');
   await panel.click('Overview');
-  await panel.type('input[aria-label="Link to check"]', 'example.com');
-  await panel.click('Check');
+  sent.length = 0;
+  await tab.go(`http://evil-later-${run}.com/`);
   await panel.has('Your subscription has ended');
-  await panel.shot('12-locked', 400, 720);
-  assert.equal(await stored('local', 'blocklist'), undefined);
+  assert.ok(!(await panel.text()).includes('Document or receipt'));
+  await panel.shot('12-basic', 400, 900);
+  assert.equal((await level(`evil-later-${run}.com`)).level, 'unchecked', 'the server gave no answer about it');
   await tab.go(`http://${scam}/`);
-  await tab.has('Site known-scam');
+  await tab.has('ChekueIT stopped this website');
   // Someone edits what the extension stores.
   await sw.ev("chrome.storage.local.get('snapshot').then((r) => { r.snapshot.data.access.allowed = true; r.snapshot.data.access.reason = 'active'; return chrome.storage.local.set(r) })");
   await until('the panel to believe it', async () => !(await panel.text()).includes('Your subscription has ended'));
-  sent.length = 0;
   await tab.go(`http://evil-again-${run}.com/`);
   await panel.has('Your subscription has ended');
-  assert.equal(await stored('local', 'blocklist'), undefined, 'the server gave nothing');
+  assert.equal((await level(`evil-again-${run}.com`)).level, 'unchecked');
 });
 await check('paying again brings it back without connecting again', async () => {
   await subscribe('active');
   await panel.click('I have a plan now');
-  await panel.has('Verify This Website');
+  await panel.has('Document or receipt');
 });
 await check('disconnecting ends the key on the server', async () => {
   const { token } = await stored('local', 'auth');
@@ -437,8 +444,132 @@ await check('disconnecting ends the key on the server', async () => {
   assert.equal((await fetchRaw(null, 'GET', '/api/extension/me', undefined, { authorization: `Bearer ${token}` })).status, 401);
   assert.equal(await stored('local', 'auth'), undefined);
 });
+}
+
+/* ------------------------------------------------ links: the free account */
+async function linksPart() {
+const checks = () => sent.filter((x) => x.path.endsWith('/check')).map((x) => JSON.parse(x.body).url as string);
+const checkPage = async () => Page.attach((await until('the check page', async () => (await targets()).find((x) => x.type === 'page' && x.url.startsWith(`${inside}/check.html`)))).targetId);
+const type = (text: string) => sw.ev<{ first: string; more: Array<{ content: string; description: string }> }>(`new Promise((ok) => {
+  const real = chrome.omnibox.setDefaultSuggestion.bind(chrome.omnibox); let first = '';
+  chrome.omnibox.setDefaultSuggestion = (d) => { first = d.description; return real(d); };
+  chrome.omnibox.onInputChanged.dispatch(${JSON.stringify(text)}, (more) => { chrome.omnibox.setDefaultSuggestion = real; ok({ first, more }); });
+})`);
+await check('a free account connects and gets the basics', async () => {
+  const p = await connect(free);
+  assert.ok(!(await p.text()).includes('Sent only if you turn it on'), 'nothing is offered that the plan does not have');
+  await p.click('Continue');
+  await p.has('Verify This Website');
+  await p.has('Full protection');
+  assert.ok(!(await p.text()).includes('Scan QR codes'));
+  await p.shot('l1-popup-free', 360, 640);
+  await p.close();
+  assert.equal(await until('the right-click menu', () => menu('link')), true);
+  assert.equal(await menu('image'), false);
+});
+await check('free: a confirmed scam is stopped, and no website is sent anywhere', async () => {
+  sent.length = 0;
+  await tab.go(`http://${scam}/`);
+  await tab.has('ChekueIT stopped this website');
+  await tab.go(`http://plain-${run}.com/`);
+  assert.equal((await level(`plain-${run}.com`)).level, 'unchecked');
+  assert.ok(!sent.some((x) => x.path.endsWith('/scan') || x.body.includes(run)), JSON.stringify(sent));
+});
+await check('address bar: warning signs appear while typing and nothing is sent', async () => {
+  sent.length = 0;
+  const like = await type(`gtbank-login-${run}.com/reset?token=private`);
+  assert.match(like.first, /Looks like GTBank, but is not its website/);
+  assert.equal(like.more[0]?.content, 'gtbank.com');
+  assert.match((await type(scam)).first, /Confirmed scam/);
+  assert.match((await type('https://gtbank.com@evil.top/')).first, /evil\.top/);
+  assert.match((await type('javascript:alert(1)')).first, /Only web links/);
+  assert.match((await type('<b>&"x')).first, /not a (valid )?link/);
+  assert.ok(!/<b>/.test((await type('example.com/<b>&')).first), 'typed text never becomes markup');
+  assert.equal((await type('')).more[0]?.content, 'this website');
+  assert.deepEqual(checks(), []);
+});
+await check('address bar: Enter opens the result page, and one check is used even after a reload', async () => {
+  sent.length = 0;
+  await sw.ev(`chrome.omnibox.onInputEntered.dispatch('gtbank-login-${run}.com/pay', 'newForegroundTab')`);
+  const c = await checkPage();
+  await c.has('Link check');
+  await c.has('imitating GTBank');
+  await c.has('What was found', 45_000);
+  assert.ok(!(await c.text()).includes('No verified official destination'), 'does not contradict the official website shown above');
+  await c.has('Saved to your history');
+  assert.deepEqual(checks(), [`gtbank-login-${run}.com/pay`]);
+  await c.shot('l2-check', 1000, 1300);
+  await cdp('Page.reload', {}, c.s);
+  await sleep(1500);
+  await c.has('What was found');
+  assert.equal(checks().length, 1);
+  await c.close();
+});
+await check('popup: a pasted link is read at once, then checked on its own page', async () => {
+  await cool();
+  sent.length = 0;
+  const p = await popupPage();
+  await p.has('Verify This Website');
+  await p.type('input[aria-label="Link to check"]', 'javascript:alert(1)');
+  await p.has('Only web links');
+  assert.equal(await p.ev("[...document.querySelectorAll('button')].find((b) => b.innerText === 'Check').disabled"), true);
+  await p.type('input[aria-label="Link to check"]', 'http://8.8.8.8/login');
+  await p.has('uses a number instead of a name');
+  assert.deepEqual(checks(), []);
+  await p.shot('l3-popup-signs', 360, 700);
+  await p.click('Check');
+  const c = await checkPage();
+  await c.has('What was found', 45_000);
+  assert.deepEqual(checks(), ['http://8.8.8.8/login']);
+  await c.close();
+});
+await check('the plan limit and a failed check are said plainly, and can be tried again', async () => {
+  // The free plan allows one check a minute.
+  await sw.ev(`chrome.omnibox.onInputEntered.dispatch('second-${run}.com', 'newForegroundTab')`);
+  const c = await checkPage();
+  await c.has('Check again', 30_000);
+  const said = await c.text();
+  assert.ok(!/What was found|No known|Safe indicators/i.test(said), said);
+  await cool();
+  broken = '/api/extension/check';
+  await c.click('Check again');
+  await c.has('Broken on purpose', 30_000);
+  broken = '';
+  await c.click('Check again');
+  await c.has('Saved to your history', 45_000);
+  await c.close();
+});
+await check('right-click on a link written as text, and the keyboard shortcut', async () => {
+  const names = await sw.ev<Array<{ name: string; shortcut: string }>>('chrome.commands.getAll()');
+  assert.deepEqual(names.map((n) => n.name).sort(), ['_execute_action', 'verify-page']);
+  await sw.ev(`chrome.tabs.query({}).then((l) => chrome.contextMenus.onClicked.dispatch({ menuItemId: 'text', selectionText: ' hxxps://written-${run}[.]com/a ' }, l[0]))`);
+  await until('the link task', async () => (await stored('session', 'task'))?.url === `https://written-${run}.com/a`);
+  await sw.ev(`chrome.tabs.query({}).then((l) => chrome.commands.onCommand.dispatch('verify-page', { ...l.find((t) => t.id !== undefined), url: 'http://shortcut-${run}.com/' }))`);
+  await until('the page task', async () => (await stored('session', 'task'))?.url === `http://shortcut-${run}.com/`);
+  await sw.ev("chrome.storage.session.remove('task')");
+});
+await check('a website cannot open the result page or start a check', async () => {
+  sent.length = 0;
+  await tab.go(`http://plain-${run}.com/`);
+  await tab.has('Site plain-');
+  await tab.ev(`void window.open('${inside}/check.html#00000000-0000-4000-8000-000000000000')`);
+  await sleep(1000);
+  const opened = (await targets()).filter((x) => x.type === 'page' && x.url.startsWith(`${inside}/check.html`));
+  for (const o of opened) assert.ok(!(await (await Page.attach(o.targetId)).text()).includes('Link check'), 'blocked by Chrome');
+  assert.deepEqual(checks(), []);
+});
+await check('a paid plan adds full protection without connecting again', async () => {
+  await subscribe('active', free);
+  const p = await popupPage();
+  await p.has('Scan QR codes');
+  assert.ok(!(await p.text()).includes('Full protection'));
+  await p.close();
+  assert.equal(await until('the picture entry', () => menu('image')), true);
+});
+}
+
 await check('no page of the extension reported an error, and no website was contacted from here', async () => {
-  // The two right-clicks above were simulated, and Chrome opens the panel only for a real one.
+  // The right-clicks and the shortcut were simulated, and Chrome opens the panel only for a real one.
   assert.deepEqual(crashes.filter((e) => !e.includes('may only be called in response to a user gesture')), []);
   assert.ok(crashes.length <= 2, String(crashes));
   assert.ok(asked.length > 0);

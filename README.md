@@ -147,7 +147,8 @@ Explains terms of service, privacy policies and contracts in plain English. Ever
 
 Source in `extensions/browser-guard/`; linking page at `#/extension`.
 
-- **Paid plans only.** The server looks up the plan (`api_plans.browser_guard`) on every request, so an ended or lowered plan stops working at once. Every administrator role has access without a plan. Nothing the browser says about its plan is used, and development builds follow the same rule.
+- **Two levels.** Every account gets link checks, Sentry and confirmed-scam warnings, within its plan's own limits. Full protection (automatic website checks, QR codes, documents) needs a paid plan (`api_plans.browser_guard`) or any administrator role. The server decides on every request, so an ended plan falls back to the basics at once. Details and API: [docs/browser-guard.md](docs/browser-guard.md).
+- **Link checks from anywhere:** type `chekueit`, Space and a link in the address bar, right-click, the toolbar button or Alt+Shift+V. Warning signs show on the device while typing; the full check opens on its own result page.
 - **On the device:** the extension downloads hashes of moderator-confirmed scams and compares every page locally. A confirmed scam is stopped with a warning page; a look-alike of a known brand gets a badge and an explanation.
 - **Automatic website checks (off until the person chooses):** only the website's name is sent, never in incognito. No AI is used, results are shared and cached (`site_scans`), and a daily limit applies (`guard_daily_site_checks`). No answer is shown as "Could not tell", never as safe.
 - **Side panel:** website, link, QR code and document checks, Sentry with its history, activity, settings and account. Right-click works on links, selected text, pictures and pages. Checks and Sentry messages use the same allowance and history as the website.
@@ -391,7 +392,7 @@ npm run test:community       # community reporting and indicators
 npm run test:sentry          # Sentry routing and safety
 npm run test:extension       # Browser Guard parity with the server
 npm run test:guard           # Browser Guard access, connecting and website checks (uses the database in .env)
-npm run test:extension-chrome # Browser Guard in a real Chrome (run npm run build first)
+npm run test:extension-chrome -- guard   # Browser Guard in a real Chrome; also -- links (run npm run build first)
 npm run test:agreements      # Agreement Intelligence
 npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating

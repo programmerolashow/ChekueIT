@@ -1,7 +1,8 @@
 /**
- * ChekueIT Browser Guard: who may use it, and the automatic website check.
+ * ChekueIT Browser Guard: who has full protection, and the automatic website check.
+ * Every account can use the basics (src/worker/extensionRoutes.ts lists them).
  *
- * Access follows the plan in force (effective_plan_id: paid, past due inside
+ * Full protection follows the plan in force (effective_plan_id: paid, past due inside
  * the grace period, or given by an administrator), or the paid plan of the
  * organisation the person works in. api_plans.browser_guard says which plans
  * include it; the database refuses it on a free plan. Every administrator has it

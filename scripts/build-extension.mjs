@@ -73,7 +73,7 @@ await build({
   plugins: [englishOnly, usedIcons, react({ jsxImportSource: '@/src/i18n' }), tailwindcss()],
   build: {
     outDir: dist, emptyOutDir: true, target: 'chrome116', modulePreload: { polyfill: false }, chunkSizeWarningLimit: 2000,
-    rolldownOptions: { input: Object.fromEntries(['popup', 'panel', 'guard'].map((n) => [n, path.join(root, `${n}.html`)])) },
+    rolldownOptions: { input: Object.fromEntries(['popup', 'panel', 'guard', 'check'].map((n) => [n, path.join(root, `${n}.html`)])) },
   },
 });
 await build({

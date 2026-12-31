@@ -14,14 +14,14 @@ function Meter({ label, used, limit }: { label: string; used: number; limit: num
     </div>
   );
 }
-export function Allowance({ usage }: { usage: GuardUsage | null }) {
+export function Allowance({ usage, automatic }: { usage: GuardUsage | null; automatic: boolean }) {
   if (!usage) return null;
   return (
     <Card padded={false} className="space-y-3 p-4">
       <h2 className="text-[15px] font-semibold text-ink">Left on your plan</h2>
       <Meter label="Checks" used={usage.checks.used} limit={usage.checks.limit} />
       <Meter label="Sentry messages" used={usage.sentry.used} limit={usage.sentry.limit} />
-      <p className="text-xs leading-5 text-ink-faint">{`Shared with the ChekueIT website. Starts again on ${day(usage.checks.resetsAtIso)}. Automatic website checks do not use it: ${usage.siteChecks.used} of ${usage.siteChecks.limit} today.`}</p>
+      <p className="text-xs leading-5 text-ink-faint">{`Shared with the ChekueIT website. Starts again on ${day(usage.checks.resetsAtIso)}.${automatic ? ` Automatic website checks do not use it: ${usage.siteChecks.used} of ${usage.siteChecks.limit} today.` : ''}`}</p>
     </Card>
   );
 }
@@ -40,14 +40,14 @@ export function Account({ guard }: { guard: GuardState }) {
             <p className="text-sm text-ink">{a.access.teamName ? `${a.access.planName}, through ${a.access.teamName}` : a.access.planName}</p>
             {a.access.periodEndIso && <p className="text-xs text-ink-faint">{`${a.access.endsThen ? 'Ends' : 'Renews'} on ${day(a.access.periodEndIso)}`}</p>}
           </div>
-          <Badge tone="low">Active</Badge>
+          <Badge tone={a.access.allowed ? 'low' : 'neutral'}>{a.access.allowed ? 'Full protection' : 'Basic protection'}</Badge>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" iconRight={ArrowUpRight} onClick={() => openTab(page('dashboard'))}>Open ChekueIT</Button>
-          <Button size="sm" iconRight={ArrowUpRight} onClick={() => openTab(page('billing'))}>Manage plan</Button>
+          <Button size="sm" iconRight={ArrowUpRight} onClick={() => openTab(page('billing'))}>{a.access.allowed ? 'Manage plan' : 'View plans'}</Button>
         </div>
       </Card>
-      <Allowance usage={a.usage} />
+      <Allowance usage={a.usage} automatic={a.access.allowed} />
       <Card padded={false} className="space-y-3 p-4">
         <h2 className="text-[15px] font-semibold text-ink">This browser</h2>
         {error && <Notice tone="elevated">{error}</Notice>}

@@ -39,13 +39,23 @@ async function connect(u: User): Promise<User> {
   assert.equal(p.json.status, 'approved');
   return { id: u.id, token: p.json.token };
 }
-/** Every door into the extension API except /me and /session. */
-const PROTECTED: Array<[string, string, unknown?]> = [
-  ['GET', '/blocklist'], ['POST', '/scan', { host: 'example.com' }], ['GET', '/history'], ['POST', '/history', {}], ['POST', '/check', { url: 'https://example.com' }],
-  ['POST', '/document', {}], ['POST', '/issuer-code', { payload: 'x' }], ['POST', '/sentry/message', { message: 'hello' }], ['GET', '/sentry/conversations'], ['GET', '/sentry/conversations/cnv_00000000000000000000'], ['DELETE', '/sentry/conversations/cnv_00000000000000000000'],
+/** Full protection only. The host and bodies are empty, so an allowed call ends in 400 and uses nothing up. */
+const FULL: Array<[string, string, unknown?]> = [['POST', '/scan', { host: '' }], ['POST', '/document', {}], ['POST', '/issuer-code', {}], ['POST', '/check', { source: 'qr' }]];
+/** Every connected account. */
+const BASIC: Array<[string, string, unknown?]> = [
+  ['GET', '/blocklist'], ['GET', '/history'], ['POST', '/history', {}], ['POST', '/check', {}], ['POST', '/sentry/message', {}],
+  ['GET', '/sentry/conversations'], ['GET', '/sentry/conversations/cnv_00000000000000000000'], ['DELETE', '/sentry/conversations/cnv_00000000000000000000'],
 ];
-const statuses = (u: User | null) => Promise.all(PROTECTED.map(async ([m, p, b]) => (await fetchRaw(u, m, X + p, b)).status));
-const all = (n: number) => PROTECTED.map(() => n);
+const ask = (u: User | null, list: typeof FULL) => Promise.all(list.map(async ([m, p, b]) => (await fetchRaw(u, m, X + p, b)).status));
+const statuses = (u: User | null) => ask(u, [...FULL, ...BASIC]);
+/** Full protection is refused and the basics are not. */
+const basicOnly = async (u: User, why?: string) => {
+  assert.deepEqual(await ask(u, FULL), FULL.map(() => 403), why);
+  const rest = await ask(u, BASIC);
+  assert.ok(rest.every((c) => c !== 401 && c !== 403 && c < 500), `${why}: ${rest}`);
+};
+const fullStatus = async (u: User) => (await fetchRaw(u, 'POST', `${X}/scan`, { host: '' })).status;
+const all = (n: number) => [...FULL, ...BASIC].map(() => n);
 
 await setSub(paid, 'active');
 let ext = await connect(paid);
@@ -62,11 +72,23 @@ await t('1. a paid subscriber connects, and the token works', async () => {
   assert.equal(me.json.access.reason, 'active');
   assert.ok(me.json.usage.checks.remaining > 0 && me.json.access.periodEndIso);
 });
-await t('2. a free account cannot connect a browser', async () => {
-  const l = await start();
-  const a = await approve(free, l.userCode);
-  assert.deepEqual([a.status, a.json.code, a.json.access.reason], [403, 'subscription_required', 'no_subscription']);
-  assert.equal((await poll(l.pollSecret)).json.status, 'pending');
+await t('2. a free account connects and gets the basics only, within its own limits', async () => {
+  const b = await connect(free);
+  const me = (await call(b, 'GET', `${X}/me`)).json;
+  assert.deepEqual([me.access.allowed, me.access.reason], [false, 'no_subscription']);
+  const [p] = await sql`SELECT app_monthly_checks, sentry_monthly_messages FROM api_plans WHERE id = effective_plan_id(${free.id})`;
+  assert.deepEqual([me.usage.checks.limit, me.usage.sentry.limit], [Number(p!.app_monthly_checks), Number(p!.sentry_monthly_messages)]);
+  await basicOnly(b, 'free');
+  const refused = await call(b, 'POST', `${X}/check`, { url: 'https://example.com', source: 'qr', access: { allowed: true } });
+  assert.deepEqual([refused.status, refused.json.code], [403, 'subscription_required']);
+  // The limit belongs to the account, so the server counts and stops it, whatever the extension shows.
+  assert.equal((await call(b, 'POST', `${X}/check`, { url: `https://free-${run}.example.org/` })).status, 200);
+  assert.equal((await call(b, 'GET', `${X}/me`)).json.usage.checks.used, 1);
+  await sql`UPDATE usage_events SET created_at = created_at - interval '2 hours' WHERE user_id = ${free.id}`;
+  const [w] = await sql`SELECT period FROM usage_window(${free.id})`;
+  const [row] = await sql`UPDATE usage_counters SET used = ${Number(p!.app_monthly_checks)} WHERE period = ${w!.period} AND subject LIKE ${`%${free.id}`} AND subject NOT LIKE 'sentry:%' AND subject NOT LIKE 'guard:%' RETURNING used`;
+  assert.ok(row, 'the counter exists');
+  assert.equal((await call(b, 'POST', `${X}/check`, { url: `https://free2-${run}.example.org/` })).status, 429);
 });
 await t('approving in one browser never connects another one', async () => {
   const stranger = await start();
@@ -84,15 +106,15 @@ await t('7. without a valid token every door is closed', async () => {
   assert.deepEqual(await statuses(paid), all(401), 'a website sign-in is not an extension token');
   assert.equal((await fetchRaw(ext, 'GET', '/api/data/verifications')).status, 401, 'an extension token opens nothing else');
 });
-await t('3. an ended subscription loses access at once', async () => {
+await t('3. an ended subscription loses full protection at once and keeps the basics', async () => {
   for (const [status, extra, reason] of [
     ['expired', {}, 'expired'], ['cancelled', {}, 'expired'], ['suspended', {}, 'suspended'],
     ['active', { end: '-2 days' }, 'expired'], ['past_due', { end: '-3 days', grace: '-1 hour' }, 'payment_failed'],
   ] as const) {
     await setSub(paid, status, extra);
-    assert.deepEqual(await statuses(ext), all(403), status);
+    await basicOnly(ext, status);
     const me = await call(ext, 'GET', `${X}/me`);
-    assert.deepEqual([me.status, me.json.access.allowed, me.json.access.reason, me.json.usage], [200, false, reason, null], status);
+    assert.deepEqual([me.status, me.json.access.allowed, me.json.access.reason], [200, false, reason], status);
   }
 });
 await t('4. a cancelled plan works until the paid period ends, and a failed payment until the grace period does', async () => {
@@ -106,24 +128,23 @@ await t('4. a cancelled plan works until the paid period ends, and a failed paym
 await t('5 and 6. the same connected browser follows upgrades and downgrades', async () => {
   await setSub(other, 'active');
   const b = await connect(other);
-  assert.equal((await call(b, 'GET', `${X}/blocklist`)).status, 200);
+  assert.equal(await fullStatus(b), 400);
   await sql`DELETE FROM subscriptions WHERE user_id = ${other.id}`;
-  assert.equal((await call(b, 'GET', `${X}/blocklist`)).status, 403);
+  assert.equal(await fullStatus(b), 403);
   await setSub(other, 'active');
-  assert.equal((await call(b, 'GET', `${X}/blocklist`)).status, 200, 'no need to connect again');
+  assert.equal(await fullStatus(b), 400, 'no need to connect again');
 });
 await t('8. nothing the browser says about its plan is believed', async () => {
   await setSub(other, 'expired');
-  const [d] = await sql`SELECT id FROM extension_devices WHERE user_id = ${other.id}`;
-  assert.ok(d);
   const l = await start();
-  const r = await call(other, 'POST', '/api/data/extension/link/approve', { userCode: l.userCode, access: { allowed: true }, plan: 'scale', browserGuard: true });
-  assert.equal(r.status, 403);
-  const check = await call({ id: other.id, token: ext.token.slice(0, -1) + (ext.token.endsWith('0') ? '1' : '0') }, 'POST', `${X}/check`, { url: 'https://example.com', access: { allowed: true } });
-  assert.equal(check.status, 401);
+  const a = await call(other, 'POST', '/api/data/extension/link/approve', { userCode: l.userCode, access: { allowed: true }, plan: 'scale', browserGuard: true });
+  const b: User = { id: other.id, token: (await poll(l.pollSecret, a.json.confirm)).json.token };
+  await basicOnly(b, 'claimed a plan');
+  assert.equal((await call(b, 'POST', `${X}/scan`, { host: 'example.com', access: { allowed: true } })).status, 403);
+  const forged = await call({ id: other.id, token: ext.token.slice(0, -1) + (ext.token.endsWith('0') ? '1' : '0') }, 'POST', `${X}/check`, { url: 'https://example.com' });
+  assert.equal(forged.status, 401);
 });
 await t('every administrator role has it without a plan, until the role ends', async () => {
-  assert.equal((await approve(admin, (await start()).userCode)).status, 403, 'not an administrator yet');
   await sql`INSERT INTO admin_roles (user_id, role) VALUES (${admin.id}, 'SUPER_ADMIN')`;
   const b = await connect(admin);
   for (const role of ADMIN_ROLES) {
@@ -135,7 +156,7 @@ await t('every administrator role has it without a plan, until the role ends', a
   }
   assert.equal((await fetchRaw(b, 'GET', '/api/admin/overview')).status, 401, 'the extension key opens no administration');
   await sql`DELETE FROM admin_roles WHERE user_id = ${admin.id}`;
-  assert.deepEqual(await statuses(b), all(403));
+  await basicOnly(b, 'the role has ended');
 });
 await t("a team member uses the organisation's plan, and loses it with the organisation", async () => {
   const org = `org_guard${run}`;
@@ -147,7 +168,7 @@ await t("a team member uses the organisation's plan, and loses it with the organ
   const b = await connect(member);
   assert.equal((await call(b, 'GET', `${X}/me`)).json.access.teamName, 'Guard Test');
   await setSub(other, 'expired', { plan: plan('organization') });
-  assert.equal((await call(b, 'GET', `${X}/blocklist`)).status, 403);
+  assert.equal(await fullStatus(b), 403);
 });
 half = 'checks';
 await t('9. a website check uses one monthly check, and can be saved to the same history', async () => {

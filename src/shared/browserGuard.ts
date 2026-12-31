@@ -3,6 +3,7 @@
 export type GuardReason = 'active' | 'no_subscription' | 'plan_not_included' | 'expired' | 'payment_failed' | 'suspended';
 
 export interface GuardAccess {
+  /** Full protection. Without it an account still has link checks, Sentry and the list of confirmed scams. */
   allowed: boolean;
   reason: GuardReason;
   /** The plan that gives access, or the plan the person is on now. */
@@ -26,6 +27,7 @@ export interface GuardAccount {
   account: { email: string; name: string };
   deviceId: string;
   access: GuardAccess;
+  /** null only until the server has answered. */
   usage: GuardUsage | null;
 }
 
