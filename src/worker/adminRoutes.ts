@@ -954,7 +954,8 @@ admin.get('/issuer-profiles', can('organisations.read'), async (c) => {
            (SELECT count(*)::int FROM issuer_signing_keys k WHERE k.org_id = p.org_id AND k.status = 'active') AS active_keys,
            (SELECT count(*)::int FROM issuer_verification_events e WHERE e.profile_id = p.id AND e.channel <> 'test') AS uses
     FROM issuer_profiles p JOIN organizations o ON o.id = p.org_id
-    WHERE (${st}::text IS NULL OR p.status = ${st}) AND p.status <> 'draft'
+    WHERE (${st}::text IS NULL OR p.status = ${st} OR (${st} = 'approved' AND p.approved_definition IS NOT NULL AND p.status <> 'suspended'))
+      AND (p.status <> 'draft' OR p.approved_definition IS NOT NULL)
     ORDER BY (p.status = 'submitted') DESC, p.updated_at DESC LIMIT 100`;
   return c.json({
     profiles: rows.map((r) => ({
@@ -995,7 +996,9 @@ admin.post('/issuer-profiles/:id/review', can('organisations.review'), async (c)
     await adminAudit(c, action, 'issuer_profile', id, { reason, result: 'denied', metadata: { why: 'own_organisation' } });
     return c.json({ error: 'You cannot approve a profile of an organisation you own. Another administrator must review it.' }, 403);
   }
-  if (!decision.from.includes(String(p.status))) return c.json({ error: `Cannot ${body.decision} a profile that is ${p.status}.` }, 409);
+  // A live copy can be taken out whatever happens to the draft next to it.
+  const suspendsLive = decision.to === 'suspended' && p.approved_definition && p.status !== 'suspended';
+  if (!suspendsLive && !decision.from.includes(String(p.status))) return c.json({ error: `Cannot ${body.decision} a profile that is ${p.status}.` }, 409);
   if (decision.to === 'approved' && p.org_status !== 'verified') {
     return c.json({ error: 'The organisation itself must be verified before its profiles can be approved.' }, 409);
   }
@@ -1013,6 +1016,7 @@ admin.post('/issuer-profiles/:id/review', can('organisations.review'), async (c)
     }
     updated = await sql`
       UPDATE issuer_profiles SET status = 'approved', approved_definition = ${JSON.stringify(definition)}::jsonb,
+        approved_name = name, approved_document_category = document_category,
         approved_version = approved_version + 1, approved_at = now(), review_reason = ${reason}, reviewed_by = ${me.uid},
         reviewed_at = now(), updated_at = now()
       WHERE id = ${id} AND status = ${p.status} AND date_trunc('milliseconds', updated_at) = ${iso(p.updated_at)}::timestamptz RETURNING *`;

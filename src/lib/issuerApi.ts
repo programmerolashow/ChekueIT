@@ -35,7 +35,7 @@ export interface IssuerPortalData {
   activity: {
     last30Days: Partial<Record<IssuerResult, number>>;
     daily: Array<{ day: string; count: number }>;
-    recent: Array<{ id: string; result: IssuerResult; channel: 'app' | 'api' | 'test'; profileName: string | null; createdAtIso: string }>;
+    recent: Array<{ id: string; result: IssuerResult; channel: 'app' | 'api' | 'test' | 'qr' | 'public'; profileName: string | null; createdAtIso: string }>;
   };
 }
 
@@ -51,7 +51,8 @@ export const issuerApi = {
   deleteProfile: (orgId: string, id: string) => call<{ ok: true }>(`${base(orgId)}/profiles/${id}`, { method: 'DELETE' }),
   registerKey: (orgId: string, k: { publicJwk: unknown; label?: string; kid?: string }) =>
     call<{ key: IssuerSigningKeyRow }>(`${base(orgId)}/keys`, { method: 'POST', body: k }),
-  revokeKey: (orgId: string, id: string) => call<{ ok: true }>(`${base(orgId)}/keys/${id}`, { method: 'PATCH', body: { status: 'revoked' } }),
+  setKeyStatus: (orgId: string, id: string, status: IssuerSigningKeyRow['status'], reason?: string) =>
+    call<{ key: IssuerSigningKeyRow }>(`${base(orgId)}/keys/${id}`, { method: 'PATCH', body: { status, reason } }),
   /** Runs the document pipeline with the DRAFT rules. Nothing is saved to history. */
   testProfile: (orgId: string, profileId: string, doc: ProcessedDocumentClientResult) =>
     call<{ report: DocumentAnalysisReport }>('/api/analyze/document', {

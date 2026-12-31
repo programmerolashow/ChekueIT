@@ -5,6 +5,7 @@
  */
 import { Hono } from 'hono';
 import { db } from '../server/db.ts';
+import { recordIssuerEvent } from '../server/issuer/engine.ts';
 import { nameMatches } from '../server/org.ts';
 
 export const issuersPublic = new Hono();
@@ -35,7 +36,8 @@ const NOT_VERIFIED = { error: 'ChekueIT has no verified organisation at this add
 issuersPublic.get('/:id', async (c) => {
   const o = await verifiedOrg(c.req.param('id'));
   if (!o) return c.json(NOT_VERIFIED, 404);
-  const types = await db()`SELECT DISTINCT document_category FROM issuer_profiles WHERE org_id = ${o.id} AND status = 'approved' ORDER BY 1 LIMIT 20`;
+  const types = await db()`SELECT DISTINCT COALESCE(approved_document_category, document_category) AS document_category FROM issuer_profiles
+    WHERE org_id = ${o.id} AND status <> 'suspended' AND approved_definition IS NOT NULL ORDER BY 1 LIMIT 20`;
   return c.json({ issuer: publicOrg(o), documentTypes: types.map((t) => t.document_category) });
 });
 
@@ -49,10 +51,15 @@ issuersPublic.post('/:id/check', async (c) => {
   if (o.public_check !== true) return c.json({ error: 'This organisation does not offer certificate checks by reference.', code: 'check_off' }, 403);
   const rows = await db()`SELECT document_category, recipient_name, issued_date, status, revoked_at FROM authoritative_records
     WHERE org_id = ${o.id} AND lower(reference_number) = lower(${reference}) ORDER BY (status = 'active') DESC, created_at DESC LIMIT 20`;
-  if (!rows.length) return c.json({ result: 'not_found' });
+  const orgId = String(o.id);
+  if (!rows.length) {
+    await recordIssuerEvent({ orgId, result: 'inconclusive' }, 'public');
+    return c.json({ result: 'not_found' });
+  }
   // One reference can cover several files. With a name, the record for that person answers.
   const named = name ? rows.find((r) => nameMatches(name, String(r.recipient_name))) : undefined;
   const r = named ?? rows[0];
+  await recordIssuerEvent({ orgId, result: r.status === 'active' ? 'issuer_confirmed' : 'issuer_verification_failed' }, 'public');
   return c.json({
     result: r.status === 'active' ? 'active' : 'revoked',
     documentType: r.document_category,

@@ -25,7 +25,7 @@ export function QrPage({ org, onBack, onChanged }: { org: Org; onBack: () => voi
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const live = useMemo(() => (data?.profiles ?? []).filter((p) => p.approvedVersion > 0 && p.approvedDefinition), [data]);
+  const live = useMemo(() => (data?.profiles ?? []).filter((p) => p.isLive), [data]);
   const profile = live.find((p) => p.id === profileId) ?? live[0];
   const fields = useMemo<CodeField[]>(() => {
     if (kind === 'link') return [{ claim: 'ref', label: 'Reference number', required: true }];
@@ -41,7 +41,7 @@ export function QrPage({ org, onBack, onChanged }: { org: Org; onBack: () => voi
 
   const make = async (values: Record<string, string>): Promise<string> => {
     if (kind === 'link') return certificateLink(linkOrigin(window.location.origin), org.id, values.ref);
-    return signer!.sign({ ...(profile ? { typ: profile.documentCategory, prf: profile.id } : {}), ...values });
+    return signer!.sign({ ...(profile ? { typ: profile.approvedDocumentCategory ?? profile.documentCategory, prf: profile.id } : {}), ...values });
   };
 
   const turnOn = async () => {

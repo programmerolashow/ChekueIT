@@ -65,25 +65,29 @@ function rowToProfile(r: Record<string, unknown>, useDraft = false): ActiveProfi
     id: String(r.id),
     orgId: String(r.org_id),
     organizationName: String(r.org_name ?? ''),
-    name: String(r.name),
-    documentCategory: String(r.document_category),
+    name: String((useDraft ? null : r.approved_name) ?? r.name),
+    documentCategory: String((useDraft ? null : r.approved_document_category) ?? r.document_category),
     version: Number(r.approved_version ?? 0),
     definition: (useDraft ? r.definition : r.approved_definition) as IssuerDefinition,
   };
 }
 
-/** Approved profiles of verified organisations (optionally for one organisation). */
+/**
+ * The approved copies of verified organisations' profiles (optionally for one
+ * organisation). A copy stays in use while a newer draft is edited, reviewed or
+ * turned down; only a suspension takes it out.
+ */
 export async function loadApprovedProfiles(orgId?: string): Promise<ActiveProfile[]> {
   if (!isDbConfigured()) return [];
   const sql = db();
   const rows = orgId
     ? await sql`
         SELECT p.*, COALESCE(o.display_name, o.name) AS org_name FROM issuer_profiles p JOIN organizations o ON o.id = p.org_id
-        WHERE p.org_id = ${orgId} AND p.status = 'approved' AND p.approved_definition IS NOT NULL AND o.verification_status = 'verified'
+        WHERE p.org_id = ${orgId} AND p.status <> 'suspended' AND p.approved_definition IS NOT NULL AND o.verification_status = 'verified'
         ORDER BY p.approved_at ASC LIMIT 50`
     : await sql`
         SELECT p.*, COALESCE(o.display_name, o.name) AS org_name FROM issuer_profiles p JOIN organizations o ON o.id = p.org_id
-        WHERE p.status = 'approved' AND p.approved_definition IS NOT NULL AND o.verification_status = 'verified'
+        WHERE p.status <> 'suspended' AND p.approved_definition IS NOT NULL AND o.verification_status = 'verified'
         ORDER BY p.approved_at ASC LIMIT 500`;
   return rows.map((r) => rowToProfile(r));
 }
@@ -105,7 +109,8 @@ export function isSignedQrPayload(p: string): boolean {
 
 /**
  * Verifies CHKV1:<compact JWS>. The key is looked up by `kid`; it must be
- * registered, active, and belong to an organisation ChekueIT has verified.
+ * registered, not revoked, and belong to an organisation ChekueIT has verified.
+ * A retired key still counts: the issuer replaced it, and printed codes stay valid.
  */
 export async function verifySignedToken(payload: string): Promise<SignedToken> {
   const jws = payload.trim().slice(SIGNED_QR_PREFIX.length);
@@ -128,7 +133,7 @@ export async function verifySignedToken(payload: string): Promise<SignedToken> {
   const k = rows[0];
   if (!k || k.verification_status !== 'verified') return { status: 'unknown_key', kid, alg };
   const base = { kid, alg, orgId: String(k.org_id), organizationName: String(k.org_name) };
-  if (k.status !== 'active') return { status: 'revoked_key', ...base };
+  if (k.status === 'revoked') return { status: 'revoked_key', ...base };
   if (k.alg !== alg) return { status: 'invalid', ...base };
 
   try {
@@ -161,6 +166,17 @@ async function documentRevoked(orgId: string, claims: Record<string, string>): P
   return about.length > 0 && about.every((r) => r.status === 'revoked');
 }
 
+/** The profile a signed code names, or else the organisation's first one. */
+export function profileForToken(profiles: ActiveProfile[], token: SignedToken): ActiveProfile | null {
+  const typ = token.claims?.typ ? norm(token.claims.typ) : '';
+  return (
+    profiles.find((p) => p.id === token.claims?.prf) ??
+    profiles.find((p) => typ && (norm(p.documentCategory) === typ || norm(p.name) === typ)) ??
+    profiles[0] ??
+    null
+  );
+}
+
 /* ----------------------------------------------------- context resolution */
 
 /** Runs before AI analysis so the extractor can be told which fields to read. */
@@ -183,11 +199,7 @@ export async function resolveIssuerContext(input: {
   // A token from a registered key identifies the organisation even when the signature fails.
   if (token.orgId) {
     const profiles = await loadApprovedProfiles(token.orgId);
-    const typ = token.claims?.typ ? norm(token.claims.typ) : '';
-    const profile =
-      profiles.find((p) => typ && (norm(p.documentCategory) === typ || norm(p.name) === typ || p.id === token.claims?.prf)) ??
-      profiles[0] ??
-      null;
+    const profile = profileForToken(profiles, token);
     return { token, profile, matchedBy: 'signed_qr', claimedIssuer: token.organizationName, tokenPayloads };
   }
 
@@ -271,17 +283,24 @@ export function evaluateIssuer(input: {
   const verified: string[] = [];
   const notVerified: string[] = [];
 
-  if (!profile && token.status === 'revoked_document') {
+  // The issuer's key is known, but it has no approved profile to compare the page with.
+  if (!profile && token.orgId) {
+    const genuine = token.status === 'valid';
+    const result: IssuerResult = genuine ? 'inconclusive' : token.status === 'invalid' ? 'tampering_detected' : 'issuer_verification_failed';
     return {
-      result: 'issuer_verification_failed',
-      headline: ISSUER_RESULT_LABEL.issuer_verification_failed,
-      explanation: signatureDetail(token),
-      matchedBy: 'none',
+      result,
+      headline: ISSUER_RESULT_LABEL[result],
+      explanation: genuine
+        ? `The code on this document was signed by ${token.organizationName}, but the printed details could not be compared with it. Compare them yourself with the signed details.`
+        : signatureDetail(token),
+      matchedBy: 'signed_qr',
       claimedIssuer: ctx.claimedIssuer,
+      orgId: token.orgId,
+      organizationName: token.organizationName,
       signature,
-      checks: [{ id: 'sig', label: 'Issuer signature', layer: 'cryptographic', outcome: 'fail', severity: 'critical', detail: signatureDetail(token) }],
-      verified: [],
-      notVerified: ['That the document is still valid.'],
+      checks: [{ id: 'sig', label: 'Issuer signature', layer: 'cryptographic', outcome: genuine ? 'pass' : 'fail', severity: genuine ? 'info' : 'critical', detail: signatureDetail(token) }],
+      verified: genuine ? [`The verification code was signed with ${token.organizationName}'s registered key (${token.kid}).`] : [],
+      notVerified: [genuine ? 'That the printed details match the signed ones.' : 'That the document is still valid.'],
     };
   }
   if (!profile) {
@@ -523,11 +542,23 @@ function signatureDetail(t: SignedToken): string {
 }
 
 /** Records the outcome for the issuer's analytics. No document content is stored. */
-export async function recordIssuerEvent(ev: IssuerEvaluation | null | undefined, channel: 'app' | 'api' | 'test'): Promise<void> {
+export async function recordIssuerEvent(
+  ev: Pick<IssuerEvaluation, 'orgId' | 'profileId' | 'result'> | null | undefined,
+  channel: 'app' | 'api' | 'test' | 'qr' | 'public',
+): Promise<void> {
   if (!ev?.orgId || !isDbConfigured()) return;
   try {
     await db()`INSERT INTO issuer_verification_events (org_id, profile_id, result, channel) VALUES (${ev.orgId}, ${ev.profileId ?? null}, ${ev.result}, ${channel})`;
   } catch (err) {
     console.error('[issuer] event insert failed:', err);
   }
+}
+
+/**
+ * Records a document check. A file found in an issuer's register belongs to that
+ * issuer even when no profile or signed code took part.
+ */
+export async function recordDocumentCheck(ev: IssuerEvaluation | null | undefined, match: AuthoritativeMatchInfo, channel: 'app' | 'api' | 'test'): Promise<void> {
+  if (ev?.orgId || !match.matched) return recordIssuerEvent(ev, channel);
+  return recordIssuerEvent({ orgId: match.orgId, result: match.status === 'active' ? 'issuer_confirmed' : 'issuer_verification_failed' }, channel);
 }

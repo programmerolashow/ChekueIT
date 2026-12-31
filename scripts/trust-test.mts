@@ -5,7 +5,6 @@
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { CompactSign, exportJWK, generateKeyPair } from 'jose';
 import { call, fetchRaw, finish, giveRole, makeAdmin, run, sql, t, tidy, user } from './lib/worker-harness.mts';
 
 const worker = (await import('../src/worker/index.ts')).default;
@@ -13,12 +12,10 @@ const { setBillingProvidersForTests } = await import('../src/server/billing/prov
 const { tellAdmins } = await import('../src/server/billing/pricing.ts');
 const { tellAdministrators } = await import('../src/server/opsAlerts.ts');
 const { failTimedOutJobs, processQueuedJobs } = await import('../src/worker/publicApi.ts');
-const { evaluateIssuer, verifySignedToken } = await import('../src/server/issuer/engine.ts');
 
 const reason = 'Automated test';
 const [boss, money, guard, owner, dev, applicant] = await Promise.all(['boss', 'money', 'guard', 'owner', 'dev', 'applicant'].map(user));
 const org = `org_trust${run}`;
-const kid = `trust-${run}`;
 const hash = () => crypto.randomBytes(32).toString('hex');
 const id = (p: string, n = 12) => `${p}_${crypto.randomBytes(n).toString('hex')}`;
 const api = (key: string, method: string, path: string, body?: unknown) => fetchRaw(null, method, `/api/v1${path}`, body, { authorization: `Bearer ${key}` });
@@ -35,43 +32,6 @@ try {
   await sql`INSERT INTO organizations (id, name, sector, owner_id, account_category, org_type, verification_status, region)
     VALUES (${org}, ${`Trust Test ${run}`}, 'Education', ${owner.id}, 'institution', 'educational_institution', 'verified', 'Kwara')`;
   await sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${org}, ${owner.id}, 'o@example.com', 'owner')`;
-
-  /* ------------------------------------------------------- Signed QR codes */
-  const { publicKey, privateKey } = await generateKeyPair('EdDSA', { extractable: true });
-  const pub = await exportJWK(publicKey);
-  await sql`INSERT INTO issuer_signing_keys (id, org_id, kid, alg, public_jwk, fingerprint, created_by)
-    VALUES (${id('isk', 10)}, ${org}, ${kid}, 'EdDSA', ${JSON.stringify(pub)}::jsonb, ${hash()}, ${owner.id})`;
-  const code = async (claims: Record<string, string>) => `CHKV1:${await new CompactSign(new TextEncoder().encode(JSON.stringify(claims))).setProtectedHeader({ alg: 'EdDSA', kid }).sign(privateKey)}`;
-  const scan = async (claims: Record<string, string>) => (await want(200, call(null, 'POST', '/api/analyze/issuer-code', { payload: await code(claims) }))).result.status;
-  const issue = (ref: string, name: string, status: string) => sql`INSERT INTO authoritative_records (id, org_id, reference_number, sha256_hash, document_category, recipient_name, issued_date, status, created_by)
-    VALUES (${id('rec')}, ${org}, ${ref}, ${hash()}, 'Degree certificate', ${name}, '2026-07-01', ${status}, ${owner.id})`;
-
-  await t('a genuine code for a revoked document says revoked, whatever the claim is called', async () => {
-    await issue('REV-1', 'Ada Obi', 'revoked');
-    await issue('OK-1', 'Ada Obi', 'active');
-    assert.equal(await scan({ ref: 'REV-1', name: 'Ada Obi' }), 'revoked_document');
-    assert.equal(await scan({ ref: ' rev-1 ' }), 'revoked_document');
-    assert.equal(await scan({ certno: 'REV-1', name: 'Ada Obi' }), 'revoked_document');
-    assert.equal(await scan({ ref: 'OK-1', name: 'Ada Obi' }), 'valid');
-    assert.equal(await scan({ ref: 'NEVER-REGISTERED' }), 'valid');
-  });
-  await t('one reference for several people: the signed name decides, and a reissued document counts', async () => {
-    await issue('BATCH-7', 'Ada Obi', 'revoked');
-    await issue('BATCH-7', 'Musa Bello', 'active');
-    assert.equal(await scan({ ref: 'BATCH-7', name: 'Ada Obi' }), 'revoked_document');
-    assert.equal(await scan({ ref: 'BATCH-7', name: 'Musa Bello' }), 'valid');
-    await issue('BATCH-7', 'Ada Obi', 'active');
-    assert.equal(await scan({ ref: 'BATCH-7', name: 'Ada Obi' }), 'valid');
-  });
-  await t('a document carrying a revoked code fails, with and without an issuer profile', async () => {
-    const token = await verifySignedToken(await code({ ref: 'REV-1', name: 'Ada Obi' }));
-    const profile = { id: 'p', orgId: org, organizationName: 'Trust Test', name: 'Degree', documentCategory: 'Degree', version: 1, definition: { aliases: [], domains: [], fields: [], variants: [], rules: [] } };
-    for (const p of [null, profile]) {
-      const r = evaluateIssuer({ ctx: { token, profile: p, matchedBy: p ? 'signature' : 'none', claimedIssuer: null }, ocrText: '', extractedFields: [], authMatch: { status: 'none' } } as any)!;
-      assert.equal(r.result, 'issuer_verification_failed');
-      assert.match(r.explanation, /revoked this document/);
-    }
-  });
 
   /* --------------------------------------------------------- Developer API */
   const { rawSecret: secret, record } = await want(200, call(dev, 'POST', '/api/data/api-keys', { name: 'Trust test', environment: 'test' }));

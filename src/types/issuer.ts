@@ -53,6 +53,9 @@ export interface IssuerProfileRow {
   definition: IssuerDefinition;
   status: IssuerProfileStatus;
   approvedDefinition: IssuerDefinition | null;
+  approvedDocumentCategory: string | null;
+  /** The approved copy is in use, also while a newer draft is edited or reviewed. */
+  isLive: boolean;
   approvedVersion: number;
   approvedAtIso: string | null;
   reviewReason: string | null;
@@ -68,7 +71,9 @@ export interface IssuerSigningKeyRow {
   alg: 'EdDSA' | 'ES256';
   fingerprint: string;
   label: string | null;
-  status: 'active' | 'revoked';
+  /** Retired: signs nothing new, printed codes stay valid. Revoked: every code fails. */
+  status: 'active' | 'retired' | 'revoked';
+  revokeReason: string | null;
   createdAtIso: string;
   publicJwk: Record<string, string>;
 }

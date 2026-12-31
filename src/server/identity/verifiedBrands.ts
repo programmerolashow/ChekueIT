@@ -22,7 +22,7 @@ export async function loadVerifiedBrands(): Promise<KnownBrand[]> {
     const rows = (await db()`
       SELECT COALESCE(o.display_name, o.name) AS name, o.official_domain, o.reviewed_at,
              COALESCE((SELECT jsonb_agg(d) FROM issuer_profiles p, jsonb_array_elements_text(p.approved_definition->'domains') d
-                       WHERE p.org_id = o.id AND p.status = 'approved'), '[]'::jsonb) AS profile_domains
+                       WHERE p.org_id = o.id AND p.status <> 'suspended' AND p.approved_definition IS NOT NULL), '[]'::jsonb) AS profile_domains
       FROM organizations o
       WHERE o.verification_status = 'verified'
       LIMIT 1000`) as Array<{ name: string; official_domain: string | null; reviewed_at: string | Date | null; profile_domains: unknown[] }>;

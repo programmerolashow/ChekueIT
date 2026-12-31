@@ -105,7 +105,8 @@ Sentry is a conversational assistant that lives on every page. It is drawn as a 
 
 Organisations teach ChekueIT how to recognise their own documents, such as receipts, certificates and letters.
 
-- **Issuer profiles** (`#/organization` → Issuer Verification Network): fields, layout variants, typed rules (required fields, formats, value lists, a signed-QR requirement, severity) and public signing keys (EdDSA or ES256). Profiles can be tested against a sample document before they are submitted for review. Owners and analysts can edit; viewers have read-only access.
+- **Issuer profiles** (`#/organization` → Issuer Verification Network): fields, layout variants, typed rules (required fields, formats, value lists, a signed-QR requirement, severity) and public signing keys (EdDSA or ES256). Profiles can be tested against a sample document before they are submitted for review. Owners and analysts can edit; viewers have read-only access. The approved version stays in use while a newer draft is edited or reviewed.
+- **Signing keys:** *retire* a key when replacing it (printed codes stay valid); *revoke* it, with a reason, only if someone else may have the private key (every code it signed fails).
 - **Review:** Super Admins approve profiles, request changes, suspend them or revoke an issuer. Every decision is audit-logged.
 - **Engine** (`src/server/issuer/`): matches the claimed issuer from the OCR text and applies only **admin-approved** profiles from **verified** organisations. No scripts are executed.
 - **Signed QR codes** (`CHKV1:<compact JWS>`) are verified with WebCrypto against the issuer's registered key, and the signed values are compared with the printed ones, so an edited amount is caught.
