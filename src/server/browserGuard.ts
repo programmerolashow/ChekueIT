@@ -1,7 +1,8 @@
 /**
- * ChekueIT Browser Guard: who may use it, and the automatic website check.
+ * ChekueIT Browser Guard: who has full protection, and the automatic website check.
+ * Every account can use the basics (src/worker/extensionRoutes.ts lists them).
  *
- * Access follows the plan in force (effective_plan_id: paid, past due inside
+ * Full protection follows the plan in force (effective_plan_id: paid, past due inside
  * the grace period, or given by an administrator), or the paid plan of the
  * organisation the person works in. api_plans.browser_guard says which plans
  * include it; the database refuses it on a free plan. Every administrator has it
@@ -142,6 +143,7 @@ export function judgeSite(e: SiteEvidence): Omit<SiteScan, 'checkedAtIso'> {
     domainAgeDays: age, registrar: e.registrar,
     lookalike: lookalike ? { brand: lookalike.brand, officialDomains: lookalike.officialDomains, evidence: lookalike.evidence } : null,
     googleAdvisory: listed.some((r) => r.provider === 'Google Safe Browsing'),
+    ...(e.confirmed ? { confirmed: true as const } : {}),
   };
 }
 
@@ -165,7 +167,8 @@ export async function scanSite(rawHost: string): Promise<SiteScan | null> {
   ]);
   const confirmed = community.some((h) => h.status === 'confirmed');
   // A new moderator decision counts at once, whatever was remembered.
-  if (cached && !confirmed) return cached.result as SiteScan;
+  // And one that was taken back must not stay blocked.
+  if (cached && !confirmed && !(cached.result as SiteScan).confirmed) return cached.result as SiteScan;
 
   const now = () => new Date().toISOString();
   if (!confirmed && [...verified, ...KNOWN_BRANDS].some((b) => b.domains.some((d) => host === d || host.endsWith(`.${d}`)))) {

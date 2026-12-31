@@ -1,6 +1,8 @@
 /** Stand-ins for the threat sources, domain records and AI. A website's NAME decides the answer. Nothing leaves this computer except database calls. */
 export const asked: string[] = [];
 export const feeds = { down: false, /** What the AI answers about a document; null = the AI does not work. */ document: null as object | null };
+import './steady-net.mts';
+
 const real = globalThis.fetch;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);

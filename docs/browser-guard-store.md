@@ -1,5 +1,7 @@
 # Browser Guard: building, loading and the Chrome Web Store
 
+What the extension does, who gets what, and its API: [browser-guard.md](browser-guard.md).
+
 Browser Guard has not been submitted to or approved by the Chrome Web Store. This page holds everything needed to submit it.
 
 ## Build and load it
@@ -13,7 +15,7 @@ npm run build:extension -- --dev               # extensions/browser-guard/dist-d
 2. Choose Load unpacked and select `extensions/browser-guard/dist`.
 3. Pin ChekueIT to the toolbar, click it, then Connect ChekueIT Account.
 
-The account needs a paid plan or an administrator role. The development build follows the same rule: there is no way around it in the extension or the server. To test, give a test account a plan in Administration on the development database.
+Any ChekueIT account can connect. Full protection needs a paid plan or an administrator role, and the development build follows the same rule. To test it, give a test account a plan in Administration on the development database.
 
 The server needs migration `0042_browser_guard_premium.sql` before this version is deployed.
 
@@ -21,7 +23,12 @@ The server needs migration `0042_browser_guard_premium.sql` before this version 
 
 ```bash
 npm run test:guard                             # who has access, connecting, website checks (development database)
-npm run build && npm run test:extension-chrome # the extension in a real Chrome (development database)
+npm run build                                  # the website, needed by the next two
+npm run test:extension-chrome -- guard         # a paid plan in a real Chrome (development database)
+npm run test:extension-chrome -- page          # reading pages
+npm run test:extension-chrome -- protect       # link warnings, look-alikes and blocking
+npm run test:extension-chrome -- assist        # downloads, Sentry with a page, the dashboard
+npm run test:extension-chrome -- links         # a free account and link checks. Run it after the other, not beside it
 npm run test:extension && npm run lint:extension
 ```
 
@@ -52,13 +59,15 @@ npm run test:extension && npm run lint:extension
 
 > Browser Guard brings ChekueIT to Chrome. It warns you about scam websites and helps you check something before you trust it.
 >
-> A paid ChekueIT plan is needed. Without one, Browser Guard cannot be connected or used.
+> With any ChekueIT account, within your plan's limits:
 >
-> • Stops websites that ChekueIT moderators confirmed as scams
-> • Warns you about names that imitate well-known brands, and about links that send you somewhere unexpected
-> • Checks the website you are on, a link, a QR code, a receipt or a document
-> • Puts Sentry, ChekueIT's assistant, beside the page
-> • Right-click a link to verify it, or selected text to ask Sentry
+> • Type chekueit in the address bar, press Space and paste a link to check it before you open it
+> • Right-click a link or selected text, use the toolbar button, or press a keyboard shortcut
+> • See warning signs in a link at once, such as a name that imitates a well-known brand
+> • Be stopped before websites that ChekueIT moderators confirmed as scams
+> • Ask Sentry, ChekueIT's assistant, beside the page
+>
+> Paid plans add warnings beside links before you open them, page checks for fake forms, misleading links and QR codes, a second look at risky downloads (by name and origin, not a virus scan), a dashboard, automatic website checks, receipts and documents, and more checks each month.
 >
 > You choose what is sent. Automatic website checks are off until you turn them on. They send only the website's name, never the page or what you type, and never in incognito windows.
 >
@@ -77,9 +86,13 @@ npm run test:extension && npm run lint:extension
 | `storage` | Keeps the connection to the person's account, their settings, recent warnings and the list of confirmed scams. |
 | `webNavigation` | Reads the address a tab is opening, including redirects, to compare it with the list of confirmed scams on the device and show a warning. |
 | `contextMenus` | Adds "Verify with ChekueIT" and "Analyse with ChekueIT Sentry" to the right-click menu. |
+| `scripting` | Reads the open page for warning signs when the person asks, or on every page if they allowed it. Runs only code inside the extension. |
+| All websites (optional) | Asked for only when the person turns on "Read pages for warning signs" or "Link warnings". Reading happens on the device, never values that are typed, never mail or chat websites. Turning both off gives the permission back. |
+| Address bar keyword and shortcuts | Not permissions. What is typed after "chekueit" is read on the device, and sent only when the person presses Enter. |
 | `alarms` | Refreshes the list of confirmed scams and the plan status regularly. |
-| `activeTab` | After the person clicks the extension, reads the address of that tab and, when they choose Scan QR codes, takes a picture of the visible part to read QR codes on the device. |
+| `activeTab` | After the person clicks the extension or presses its shortcut, reads the address of that tab and, when they choose Scan QR codes, takes a picture of the visible part to read QR codes on the device. |
 | `sidePanel` | Shows results and Sentry beside the page. |
+| `downloads` (optional) | Asked for only when the person turns on download checks. Reads the name and origin of a new download on the device, holds or deletes it when the person says so. Never reads files. |
 | `notifications` (optional) | Asked for only when the person turns on notifications about websites with warning signs. |
 | `https://chekueit.digital/*` | The only server the extension talks to. |
 
@@ -90,7 +103,7 @@ npm run test:extension && npm run lint:extension
 - Personally identifiable information: the account's name and email address are shown in the extension.
 - Authentication information: a key that connects this browser to the account. Never a password.
 - Web history: website names, only when automatic checks are on.
-- Website content: links, selected text, pictures and files the person chooses to check.
+- Website content: links, selected text, pictures and files the person chooses to check. Pages read for warning signs stay on the device.
 
 A document the person chooses may contain other kinds of data, such as the financial details on a receipt. Read the dashboard's definitions and tick those kinds as well where they apply.
 
@@ -98,9 +111,10 @@ The three statements (no selling, no unrelated use, no use for credit decisions)
 
 ## Test instructions for the reviewer
 
-The reviewer needs an account with a paid plan. Create one for the review, give it a plan in Administration, and enter its sign-in only in the dashboard's test instructions, never in this repository. Then write:
+The reviewer needs an account with a paid plan to see everything. Create one for the review, give it a plan in Administration, and enter its sign-in only in the dashboard's test instructions, never in this repository. Then write:
 
 > 1. Click the ChekueIT icon and choose Connect ChekueIT Account.
 > 2. Sign in with the account below and choose Connect this browser.
 > 3. Choose Turn on automatic website checks, open any website and click the icon again to see the result.
 > 4. Choose Verify This Website, or right-click a link and choose Verify with ChekueIT.
+> 5. Type chekueit in the address bar, press Space, enter example.com and press Enter.

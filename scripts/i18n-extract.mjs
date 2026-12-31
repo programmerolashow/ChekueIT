@@ -20,7 +20,7 @@ const AREAS = [
   [/server\/|worker\/|shared\/(destination|network|securityC)/, 'results'],
   [/./, 'app'],
 ];
-const SKIP = /src\/(i18n|types\/worker)|languages\.ts|worker-configuration|migrat|server\/intel\/ai\.ts/;
+const SKIP = /src\/(i18n|types\/worker)|languages\.ts|worker-configuration|migrat|server\/intel\/ai\.ts|server\/(link|page)Signals\.ts/; // link and page signs: shown only in Browser Guard, which is in English
 const TEXT_ATTRS = /^(title|placeholder|alt|label|description|aria-(label|description|roledescription|valuetext)|hint|help|error|text|note|message|caption|subtitle|heading|confirmLabel|cancelLabel|emptyText|lead|body|summary)$/;
 const RAW_TAGS = /^(code|pre|kbd|samp|style|script|C|Code|CodeBlock)$/;
 const QUIET_CALLS = /^(console|Error\.captureStackTrace|document\.(querySelector|getElementById|createElement)|localStorage|sessionStorage|new URL|RegExp)/;

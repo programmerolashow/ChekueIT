@@ -1,15 +1,18 @@
 /** Overview: this website, checks on demand, and what is left this month. */
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { publicHost } from '../../../../src/shared/browserGuard.ts';
-import { Button, Card, Input, Notice } from '../../../../src/components/ui/primitives';
+import { Button, Card, Notice } from '../../../../src/components/ui/primitives';
 import { AlertCircle, ArrowUpRight, FileSearch, FileUp, QrCode } from '../../../../src/components/ui/icons';
 import { checkDocument, checkLink, checkQr, qrCodesIn, qrCodesOnScreen, withoutSecrets, type Outcome } from '../checks.ts';
 import { page } from '../config.ts';
-import type { Task } from '../state.ts';
+import { patchSettings, type Task } from '../state.ts';
 import { Loading, openTab, useAction, type GuardState } from './common.tsx';
 import { Report } from './Report.tsx';
+import { allowEveryPage, PageCard } from './page.tsx';
 import { SiteCard, useCurrentTab } from './site.tsx';
 import { Allowance } from './Account.tsx';
+import { FullProtection } from './Gate.tsx';
+import { LinkForm } from './links.tsx';
 
 const MAX_FILE = 10 * 1024 * 1024;
 
@@ -18,7 +21,7 @@ export function Overview({ guard, task, take }: { guard: GuardState; task: Task 
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [doing, setDoing] = useState('');
   const [codes, setCodes] = useState<string[]>([]);
-  const [link, setLink] = useState('');
+  const full = guard.access === 'active';
   const [elsewhere, setElsewhere] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const file = useRef<HTMLInputElement>(null);
@@ -46,13 +49,9 @@ export function Overview({ guard, task, take }: { guard: GuardState; task: Task 
   useEffect(() => {
     if (!task || !tab || (task.kind !== 'verify' && task.kind !== 'qr') || !take(task.id)) return;
     if (task.kind === 'verify') verify(task.url);
-    else scan();
+    else if (full) scan();
   }, [task, tab]);
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (link.trim()) verify(link.trim());
-  };
   const pick = (f: File | undefined) => {
     if (file.current) file.current.value = '';
     if (!f) return;
@@ -83,22 +82,31 @@ export function Overview({ guard, task, take }: { guard: GuardState; task: Task 
         </Card>
       )}
       {outcome && !busy && <Report outcome={outcome} onClose={() => setOutcome(null)} />}
+      {full && tab && web && state?.view.level !== 'danger' && <PageCard key={url} tab={tab} url={url} busy={busy} onLink={verify} onQr={(q) => start('Checking the QR code…', () => checkQr(q))} />}
 
       <Card padded={false} className="space-y-3 p-4">
         <h2 className="text-[15px] font-semibold text-ink">Check something else</h2>
-        <form onSubmit={submit} className="flex gap-2">
-          <div className="min-w-0 flex-1"><Input value={link} onChange={(e) => setLink(e.target.value)} placeholder="Paste a link" aria-label="Link to check" maxLength={2048} spellCheck={false} /></div>
-          <Button type="submit" disabled={busy || !link.trim()}>Check</Button>
-        </form>
-        <div className="flex flex-wrap gap-2">
+        <LinkForm busy={busy} onCheck={verify} />
+        {full && <div className="flex flex-wrap gap-2">
           <Button size="sm" icon={QrCode} disabled={busy || !web} onClick={scan}>QR codes on this page</Button>
           <Button size="sm" icon={QrCode} disabled={busy} onClick={() => { asCode.current = true; file.current?.click(); }}>Picture of a QR code</Button>
           <Button size="sm" icon={FileUp} disabled={busy} onClick={() => { asCode.current = false; file.current?.click(); }}>Document or receipt</Button>
-        </div>
+        </div>}
         <input ref={file} type="file" className="hidden" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(e) => pick(e.target.files?.[0])} />
-        <p className="text-xs leading-5 text-ink-faint">Each check uses one of your plan's checks and is saved to your history. A file is sent only when you choose it.</p>
+        <p className="text-xs leading-5 text-ink-faint">Each check uses one of your plan's checks and is saved to your history.{full ? ' A file is sent only when you choose it.' : ''}</p>
       </Card>
-      <Allowance usage={guard.snapshot?.data.usage ?? null} />
+      {!full && <FullProtection guard={guard} />}
+      {full && !guard.settings.siteChecks && (
+        <Notice tone="neutral" action={<Button size="sm" onClick={() => void patchSettings({ siteChecks: true })}>Turn on</Button>}>
+          Automatic website checks are off. They send only the name of each website you visit, such as example.com, never the page or what you type.
+        </Notice>
+      )}
+      {full && !guard.settings.pageChecks && (
+        <Notice tone="neutral" action={<Button size="sm" onClick={() => void allowEveryPage()}>Turn on</Button>}>
+          Browser Guard can read every page you open for warning signs. Chrome will ask for your permission. Pages stay on this device, and mail and chat websites are skipped.
+        </Notice>
+      )}
+      <Allowance usage={guard.snapshot?.data.usage ?? null} automatic={full} />
     </div>
   );
 }

@@ -555,7 +555,7 @@ function Situations() {
             delay={0}
             tag="You came across a scam"
             title="Warn the next person"
-            body="Report it to the community. Once a moderator confirms it, ChekueIT warns people who check it, and Browser Guard, on paid plans, stops it in Chrome."
+            body="Report it to the community. Once a moderator confirms it, ChekueIT warns people who check it, and Browser Guard stops it in Chrome."
             art={
               <div className="w-full max-w-[300px] rounded-2xl bg-surface border border-line p-4 transition-transform duration-500 group-hover:-translate-y-1">
                 <div className="font-mono text-[12px] text-ink truncate">free-data-bonus.example</div>
@@ -1203,7 +1203,7 @@ const CAPABILITIES: Array<{ Icon: IconComponent; title: string; body: string; is
   { Icon: ShieldAlert, title: 'Identity and impersonation', body: 'Is that email, website or “bank officer” really who they say? ChekueIT compares them with official domains and spots look-alikes.', isNew: true },
   { Icon: Wifi, title: 'Wi-Fi and device safety', body: 'Answer a few questions about a Wi-Fi network, your device, DNS, app privacy or Bluetooth. See the warning signs, a clear risk level and what to change.', isNew: true },
   { Icon: Users, title: 'Community scam reports', body: 'Report a scam you came across and see what others are reporting. A moderator confirms each one before it is used to warn people.', isNew: true },
-  { Icon: ShieldCheck, title: 'Browser Guard for Chrome', body: 'A Chrome extension on paid plans. It stops confirmed scam sites, checks links with a right-click and puts Sentry beside the page.', isNew: true },
+  { Icon: ShieldCheck, title: 'Browser Guard for Chrome', body: 'A Chrome extension for every account. It stops confirmed scam sites, checks links from the address bar or a right-click, and puts Sentry beside the page.', isNew: true },
   { Icon: Agreement, title: 'Agreements in plain English', body: 'Terms of service, privacy policies and contracts explained simply, with the clauses worth a second look.', isNew: true },
   { Icon: Download, title: 'Install it on your phone', body: 'Add ChekueIT to your home screen. On Android, share a link straight from WhatsApp, SMS or email to check it.', isNew: true },
   { Icon: Share2, title: 'Shareable reports', body: 'Send a result to family, friends or colleagues. Shared reports are signed by ChekueIT, so they can’t be faked.' },
@@ -1405,12 +1405,10 @@ function Pricing({ signIn }: { signIn: SignIn }) {
                         {`${fmt(p.sentryMonthlyMessages)} Sentry messages a month`}
                       </li>
                     )}
-                    {p.browserGuard && (
-                      <li className="flex gap-2">
-                        <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
-                        Browser Guard for Chrome
-                      </li>
-                    )}
+                    <li className="flex gap-2">
+                      <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />
+                      {p.browserGuard ? 'Browser Guard: full protection' : 'Browser Guard: basic protection'}
+                    </li>
                     {p.maxMembers != null && (
                       <li className="flex gap-2">
                         <Check className="size-4 text-brand shrink-0 mt-0.5" weight="bold" />

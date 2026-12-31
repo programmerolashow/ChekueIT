@@ -4,6 +4,7 @@
  * server on localhost, so no real account is used. Call finish() at the end.
  */
 import 'dotenv/config';
+import './steady-net.mts';
 import './no-live-payments.mts';
 import crypto from 'node:crypto';
 import { createServer } from 'node:http';
@@ -101,12 +102,26 @@ export async function t(name: string, fn: () => Promise<void>) {
   }
 }
 
+/** Cleaning up again is harmless, so a dropped connection gets more tries. Checks themselves are never repeated. */
+export async function tidy(fn: () => Promise<unknown>): Promise<void> {
+  for (let n = 1; ; n++) {
+    try {
+      return void (await fn());
+    } catch (e) {
+      if (n === 4) return console.error(`Could not clean up: ${(e as Error).message}`);
+      await new Promise((r) => setTimeout(r, n * 2000));
+    }
+  }
+}
+
 /** Deletes the test accounts and exits. The admin audit log is append-only and keeps its entries. */
 export async function finish(): Promise<never> {
+  await tidy(async () => {
   await sql`DELETE FROM admin_roles WHERE user_id = ANY(${users})`; // first: roles also point at whoever gave them
   await sql`DELETE FROM app_users WHERE id = ANY(${users})`;
   await sql`DELETE FROM neon_auth.account WHERE "userId"::text = ANY(${users})`;
   await sql`DELETE FROM neon_auth."user" WHERE id::text = ANY(${users})`;
+  });
   keys.close();
   if (!ran) {
     failed++; // an error before the first check must not look like a pass

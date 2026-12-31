@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { cx } from '../../../../src/components/ui/primitives';
 import { ClipboardList, MessageSquarePlus, Settings as Cog, ShieldCheck, UserCheck, type IconComponent } from '../../../../src/components/ui/icons';
 import { loadAccount } from '../api.ts';
-import type { Task } from '../state.ts';
+import { isOn, type Task } from '../state.ts';
 import { Account } from './Account.tsx';
 import { Activity } from './Activity.tsx';
 import { mount, useGuard, useStored } from './common.tsx';
@@ -42,7 +42,7 @@ function Panel() {
   const task = waiting && waiting.id !== handled ? waiting : null;
   const done = () => void chrome.storage.session.remove('task');
   useEffect(() => {
-    if (!task || guard.access !== 'active') return;
+    if (!task || !isOn(guard.access)) return;
     setTab(task.kind === 'open' ? task.tab : task.kind === 'sentry' ? 'sentry' : 'overview');
     if (task.kind === 'open') done();
   }, [task?.id, guard.access]);

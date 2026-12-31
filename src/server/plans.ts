@@ -42,7 +42,7 @@ export interface PlanInput {
   maxKeys: number;
   maxWebhooks: number;
   active: boolean;
-  /** Includes ChekueIT Browser Guard. Paid plans only. */
+  /** Includes full Browser Guard protection. Paid plans only; every plan has the basics. */
   browserGuard: boolean;
   /** Prices in kobo, VAT-exclusive. 0 and 0 = free plan. */
   priceMonthlyKobo: number;
@@ -128,7 +128,7 @@ export function validatePlan(raw: unknown): { ok: true; value: PlanInput } | { o
   }
   // Older callers do not send it; the route then keeps what the plan has.
   const browserGuard = b.browserGuard === true;
-  if (browserGuard && priceMonthlyKobo === 0) return { ok: false, field: 'browserGuard', error: 'Browser Guard is for paid plans only.' };
+  if (browserGuard && priceMonthlyKobo === 0) return { ok: false, field: 'browserGuard', error: 'Full Browser Guard protection is for paid plans only.' };
   const sortOrder = b.sortOrder === undefined || b.sortOrder === '' ? 0 : Number(b.sortOrder);
   if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 100) return { ok: false, field: 'sortOrder', error: 'Order must be a whole number from 0 to 100.' };
 

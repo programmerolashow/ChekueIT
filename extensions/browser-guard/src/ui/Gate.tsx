@@ -10,11 +10,11 @@ import { ask, Loading, openTab, useAction, useStored, type GuardState } from './
 
 const WHY: Record<GuardReason, string> = {
   active: '',
-  no_subscription: 'This account is on a free plan. Browser Guard is part of the paid plans.',
-  plan_not_included: 'Your current plan does not include Browser Guard.',
-  expired: 'Your subscription has ended, so protection stopped.',
-  payment_failed: 'Your last payment did not go through, so protection stopped. Pay to turn it back on.',
-  suspended: 'Your subscription is suspended, so protection stopped.',
+  no_subscription: 'You are on the free plan.',
+  plan_not_included: 'Your current plan does not include full protection.',
+  expired: 'Your subscription has ended, so full protection stopped.',
+  payment_failed: 'Your last payment did not go through, so full protection stopped. Pay to turn it back on.',
+  suspended: 'Your subscription is suspended, so full protection stopped.',
 };
 
 function Frame({ children }: { children: ReactNode }) {
@@ -26,11 +26,11 @@ function Pitch() {
       <img src="icons/icon-128.png" alt="" className="size-12" />
       <h1 className="text-lg font-semibold text-ink">ChekueIT Browser Protection</h1>
       <p className="text-[15px] text-ink">Your browser deserves better protection.</p>
-      <p className="text-[13px] leading-5 text-ink-muted">Access AI-powered website verification, phishing detection and Sentry directly from your browser with an eligible ChekueIT subscription.</p>
+      <p className="text-[13px] leading-5 text-ink-muted">Check a link before you open it, get warned about confirmed scam websites and ask Sentry, with any ChekueIT account. Paid plans add automatic website checks, QR codes, documents and more checks each month.</p>
     </div>
   );
 }
-const Plans = ({ primary }: { primary?: boolean }) => <Button block variant={primary ? 'primary' : 'secondary'} onClick={() => openTab(page('billing'))}>View Subscription Plans</Button>;
+const Plans = () => <Button block onClick={() => openTab(page('billing'))}>View Subscription Plans</Button>;
 const Learn = () => <Button block variant="ghost" iconRight={ArrowUpRight} onClick={() => openTab(page('extension'))}>Learn About Browser Protection</Button>;
 
 function Connect() {
@@ -64,21 +64,46 @@ function Connect() {
   );
 }
 
-function Locked({ guard }: { guard: GuardState }) {
+/** What a paid plan adds. The basics keep working beside it. */
+export function FullProtection({ guard, short }: { guard: GuardState; short?: boolean }) {
+  const { busy, error, run } = useAction();
+  const reason = guard.snapshot?.data.access.reason ?? 'no_subscription';
+  return (
+    <section className="space-y-3 rounded-2xl border border-line bg-surface p-4" aria-label="Full protection">
+      <div className="space-y-1">
+        <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><Lock className="size-4.5 text-ink-muted" /> Full protection</h2>
+        <p className="text-[13px] leading-5 text-ink-muted">{`${WHY[reason]} Link checks, Sentry and confirmed-scam warnings work within your plan's limits.${short ? ' Paid plans add automatic website checks, QR codes and documents.' : ' Paid plans add:'}`}</p>
+      </div>
+      {!short && (
+        <ul className="list-disc space-y-1 ps-4 text-[13px] leading-5 text-ink">
+          <li>Automatic checks of the websites you visit</li>
+          <li>Reading pages for fake forms, misleading links and QR codes</li>
+          <li>Warnings beside links, and checks of risky downloads</li>
+          <li>QR codes on pages and in pictures</li>
+          <li>Documents and receipts</li>
+          <li>More checks and Sentry messages each month</li>
+        </ul>
+      )}
+      {error && <Notice tone="critical" icon={AlertCircle}>{error}</Notice>}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="primary" onClick={() => openTab(page('billing'))}>View Subscription Plans</Button>
+        {!short && <Button size="sm" icon={RefreshCw} loading={busy} onClick={() => void run(loadAccount)}>I have a plan now: check again</Button>}
+      </div>
+    </section>
+  );
+}
+
+/** The server has not confirmed this account for a day. */
+function Unconfirmed({ guard }: { guard: GuardState }) {
   const { busy, error, run } = useAction();
   const account = guard.snapshot?.data;
-  const unconfirmed = guard.access === 'unconfirmed';
   return (
     <Frame>
       <Pitch />
-      <Notice tone={unconfirmed ? 'neutral' : 'elevated'} icon={Lock}>
-        {unconfirmed ? 'ChekueIT could not be reached to confirm your plan, so protection is off for now.' : WHY[account?.access.reason ?? 'no_subscription']}
-      </Notice>
+      <Notice tone="neutral" icon={Lock}>ChekueIT could not be reached to confirm your account, so protection is off for now.</Notice>
       {error && <Notice tone="critical" icon={AlertCircle}>{error}</Notice>}
       <div className="space-y-2">
-        {!unconfirmed && <Plans primary />}
-        <Button block variant={unconfirmed ? 'primary' : 'secondary'} icon={RefreshCw} loading={busy} onClick={() => void run(loadAccount)}>{unconfirmed ? 'Try again' : 'I have a plan now: check again'}</Button>
-        {!unconfirmed && <Button block onClick={() => openTab(page('dashboard'))}>Sign In to ChekueIT</Button>}
+        <Button block variant="primary" icon={RefreshCw} loading={busy} onClick={() => void run(loadAccount)}>Try again</Button>
         <Learn />
       </div>
       <p className="text-center text-xs text-ink-faint">
@@ -90,7 +115,7 @@ function Locked({ guard }: { guard: GuardState }) {
 }
 
 /** Shown once, before anything about browsing can be sent. */
-function Consent() {
+function Consent({ full }: { full: boolean }) {
   const [busy, setBusy] = useState(false);
   const choose = async (siteChecks: boolean) => {
     setBusy(true);
@@ -114,13 +139,13 @@ function Consent() {
       </div>
       <ul className="space-y-4">
         <Row icon={Shield} title="On this device">Every page address is compared with ChekueIT's list of confirmed scams and with well-known names. Nothing is sent.</Row>
-        <Row icon={Globe} title="Sent only if you turn it on">The name of each website you visit, such as example.com, goes to ChekueIT for a quick check. Not the page, its text or what you type. ChekueIT keeps the result for the website, not that you visited it.</Row>
-        <Row icon={Link2} title="Sent only when you ask">A link, website, selected text, file or QR code you choose to verify, and the page address if you share it with Sentry.</Row>
+        {full && <Row icon={Globe} title="Sent only if you turn it on">The name of each website you visit, such as example.com, goes to ChekueIT for a quick check. Not the page, its text or what you type. ChekueIT keeps the result for the website, not that you visited it.</Row>}
+        <Row icon={Link2} title="Sent only when you ask">{full ? 'A link, website, selected text, file or QR code' : 'A link, website or selected text'} you choose to verify, and the page address if you share it with Sentry.</Row>
       </ul>
-      <p className="text-[13px] leading-5 text-ink-muted">Browser Guard never reads passwords, card details or messages. You can change this in Settings. <a className="underline underline-offset-2" href={`${SERVER}/privacy`} target="_blank" rel="noreferrer">Privacy policy</a></p>
+      <p className="text-[13px] leading-5 text-ink-muted">Browser Guard never reads what you type or your messages. You can change this in Settings. <a className="underline underline-offset-2" href={`${SERVER}/privacy`} target="_blank" rel="noreferrer">Privacy policy</a></p>
       <div className="space-y-2">
-        <Button block variant="primary" disabled={busy} onClick={() => void choose(true)}>Turn on automatic website checks</Button>
-        <Button block disabled={busy} onClick={() => void choose(false)}>Only check when I ask</Button>
+        {full && <Button block variant="primary" disabled={busy} onClick={() => void choose(true)}>Turn on automatic website checks</Button>}
+        <Button block variant={full ? 'secondary' : 'primary'} disabled={busy} onClick={() => void choose(false)}>{full ? 'Only check when I ask' : 'Continue'}</Button>
       </div>
     </Frame>
   );
@@ -129,7 +154,7 @@ function Consent() {
 export function Gate({ guard, children }: { guard: GuardState; children: ReactNode }) {
   if (!guard.ready) return null;
   if (guard.access === 'disconnected') return <Connect />;
-  if (guard.access !== 'active') return <Locked guard={guard} />;
-  if (!guard.consentAt) return <Consent />;
+  if (guard.access === 'unconfirmed') return <Unconfirmed guard={guard} />;
+  if (!guard.consentAt) return <Consent full={guard.access === 'active'} />;
   return <>{children}</>;
 }

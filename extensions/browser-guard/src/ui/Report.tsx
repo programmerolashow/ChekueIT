@@ -35,7 +35,7 @@ function Head({ status, score, classification, summary }: { status: Verification
 }
 const factors = (f: ScoreFactor[]) => [...(f ?? [])].filter((x) => x.impact > 0).sort((a, b) => b.impact - a.impact).slice(0, 5).map((x) => `${x.factor}: ${x.evidence}`);
 
-function UrlReport({ r }: { r: UrlAnalysisReport }) {
+function UrlReport({ r, officialShown }: { r: UrlAnalysisReport; officialShown?: boolean }) {
   const link = r.payloadType === 'url';
   const why = factors(r.scoreFactors);
   const hops = r.redirectChain?.length ? r.redirectChain.map((h) => h.host).filter((h, i, a) => h !== a[i - 1]) : [];
@@ -49,7 +49,7 @@ function UrlReport({ r }: { r: UrlAnalysisReport }) {
         </Part>
       )}
       {why.length > 0 && <Part title="What was found"><List items={why} /></Part>}
-      {r.destination && <LegitimateWebsite destination={r.destination} />}
+      {r.destination && !(officialShown && !r.destination.official) && <LegitimateWebsite destination={r.destination} />}
       {link && (
         <Part title="About the website">
           <dl className="space-y-1 text-[13px] text-ink-muted">
@@ -61,6 +61,7 @@ function UrlReport({ r }: { r: UrlAnalysisReport }) {
           </dl>
         </Part>
       )}
+      {!!r.destination?.redirectFlags.length && <Part title="How the link gets there"><List items={r.destination.redirectFlags.map((f) => f.text)} /></Part>}
       {link && r.threatIntel?.length > 0 && (
         <Part title="Threat sources">
           <dl className="space-y-1 text-[13px] text-ink-muted">{r.threatIntel.filter((t) => t.status !== 'unconfigured').map((t) => <Row key={t.provider} k={t.provider} v={SOURCE_TEXT[t.status] ?? t.status} />)}</dl>
@@ -95,12 +96,13 @@ const ISSUER: Record<IssuerResult['status'], { tone: 'low' | 'critical' | 'eleva
   unknown_key: { tone: 'elevated', text: () => 'This looks like a ChekueIT code, but no verified issuer registered the key that signed it. Treat it as unproven.' },
 };
 
-export function Report({ outcome: o, onClose }: { outcome: Outcome; onClose: () => void }) {
+/** officialShown: the page already names the official website, so "none found" would contradict it. */
+export function Report({ outcome: o, onClose, officialShown }: { outcome: Outcome; onClose?: () => void; officialShown?: boolean }) {
   return (
     <Card padded={false} className="space-y-3 p-4">
       <div className="flex items-start justify-between gap-2">
         <h2 className="min-w-0 break-all text-[15px] font-semibold text-ink">{o.kind === 'issuer' ? 'Issuer verification code' : o.subject}</h2>
-        <button type="button" aria-label="Close result" onClick={onClose} className="shrink-0 rounded-full p-1 text-ink-muted hover:bg-sunken"><X className="size-5" /></button>
+        {onClose && <button type="button" aria-label="Close result" onClick={onClose} className="shrink-0 rounded-full p-1 text-ink-muted hover:bg-sunken"><X className="size-5" /></button>}
       </div>
       {o.kind === 'issuer' ? (
         <>
@@ -109,7 +111,7 @@ export function Report({ outcome: o, onClose }: { outcome: Outcome; onClose: () 
         </>
       ) : (
         <>
-          {o.kind === 'document' ? <DocumentReport r={o.report} /> : <UrlReport r={o.report} />}
+          {o.kind === 'document' ? <DocumentReport r={o.report} /> : <UrlReport r={o.report} officialShown={officialShown} />}
           <div className="flex items-center justify-between gap-2 border-t border-line pt-3 text-xs text-ink-faint">
             <span>{`${o.report.referenceId} · ${o.saved ? 'Saved to your history' : 'Could not be saved to your history'}`}</span>
             <Button size="sm" variant="ghost" iconRight={ArrowUpRight} onClick={() => openTab(page('history'))}>History</Button>

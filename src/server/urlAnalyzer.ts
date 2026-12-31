@@ -1,6 +1,5 @@
 import { geminiKeys } from './geminiClient.ts';
 import crypto from 'node:crypto';
-import { domainToUnicode } from 'node:url';
 import { isIP } from './ip.ts';
 import { Type } from '@google/genai';
 import type {
@@ -20,6 +19,7 @@ import { generateJson, ThinkingLevel } from './intel/ai.ts';
 import { validateUrlForSsrf } from './ssrf.ts';
 import { extractRegistrableDomain, lookupRdapDomainAge, runThreatIntelligence, type RdapInfo } from './threatIntel.ts';
 import { findLookalike } from './identity/lookalike.ts';
+import { countSubdomainLevels, hasMixedUnicodeScripts, SENSITIVE_QUERY_KEYS, SUSPICIOUS_TLDS, URL_SHORTENERS } from './linkSignals.ts';
 import { hideSecrets, parseQrPayload, PAYMENT_URI, qrVerdict } from './qrPayload.ts';
 import { findAddresses } from './intel/webAddress.ts';
 import { communityIntel } from './community/intel.ts';
@@ -28,44 +28,6 @@ import { loadVerifiedBrands } from './identity/verifiedBrands.ts';
 import { brandInPath, findOfficialDestination, ownerOf } from './destination/official.ts';
 import { buildDestination, MAX_REDIRECTS, type DomainRecord } from '../shared/destination.ts';
 import { inspectHead } from './destination/pageHead.ts';
-
-const URL_SHORTENERS = new Set([
-  'bit.ly',
-  'tinyurl.com',
-  't.co',
-  'ow.ly',
-  'is.gd',
-  'rb.gy',
-  'cutt.ly',
-  'shorturl.at',
-  'goo.gl',
-  'tiny.cc',
-  'buff.ly',
-  'rebrand.ly',
-  'lnkd.in',
-  's.id',
-]);
-
-const SUSPICIOUS_TLDS = new Set([
-  'zip',
-  'mov',
-  'top',
-  'xyz',
-  'tk',
-  'ml',
-  'ga',
-  'cf',
-  'gq',
-  'click',
-  'loan',
-  'work',
-  'support',
-  'cam',
-  'buzz',
-  'rest',
-]);
-
-const SENSITIVE_QUERY_KEYS = ['token', 'session', 'redirect', 'next', 'returnurl', 'wallet', 'seed', 'auth', 'pass', 'otp'];
 
 export function generateReferenceId(): string {
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -105,42 +67,6 @@ function detectPayloadType(raw: string): UrlAnalysisReport['payloadType'] {
 function extractRawHostname(input: string): string {
   const match = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]+\]|[^/?#:]+)/i.exec(input);
   return match ? match[1] : '';
-}
-
-const CONFUSABLE_SCRIPTS = [/\p{Script=Latin}/u, /\p{Script=Cyrillic}/u, /\p{Script=Greek}/u, /\p{Script=Armenian}/u];
-
-/**
- * True when any single hostname label mixes Latin with Cyrillic/Greek/Armenian
- * letters (classic homograph spoofing, e.g. "pаypal" with a Cyrillic "а"), or
- * when a label is written entirely in a non-Latin confusable script.
- * Operates on the Unicode form, so punycode input is decoded first.
- */
-function hasMixedUnicodeScripts(host: string): boolean {
-  const unicodeHost = host.includes('xn--') ? domainToUnicode(host) || host : host;
-  if (!/[^\x00-\x7F]/.test(unicodeHost)) return false;
-  return unicodeHost.split('.').some((label) => {
-    const scripts = CONFUSABLE_SCRIPTS.filter((re) => re.test(label)).length;
-    const latin = CONFUSABLE_SCRIPTS[0].test(label);
-    return scripts > 1 || (scripts === 1 && !latin);
-  });
-}
-
-const SECOND_LEVEL_SUFFIX_LABELS = new Set([
-  'co', 'com', 'gov', 'edu', 'org', 'net', 'ac', 'sch', 'mil', 'ltd', 'plc', 'nom', 'name', 'mobi', 'info', 'or', 'ne', 'go',
-]);
-
-/**
- * Number of labels left of the registrable domain. Accounts for two-part
- * country suffixes (gov.ng, com.ng, co.uk, com.au ...) so "portal.nimc.gov.ng"
- * counts as one subdomain, not two. Not a full Public Suffix List, but covers
- * the ccTLD second-level pattern that caused false positives.
- */
-function countSubdomainLevels(labels: string[]): number {
-  if (labels.length < 2) return 0;
-  const tld = labels[labels.length - 1];
-  const sld = labels[labels.length - 2];
-  const suffixLength = tld.length === 2 && SECOND_LEVEL_SUFFIX_LABELS.has(sld) ? 2 : 1;
-  return Math.max(0, labels.length - suffixLength - 1);
 }
 
 /**

@@ -3,6 +3,7 @@
 export type GuardReason = 'active' | 'no_subscription' | 'plan_not_included' | 'expired' | 'payment_failed' | 'suspended';
 
 export interface GuardAccess {
+  /** Full protection. Without it an account still has link checks, Sentry and the list of confirmed scams. */
   allowed: boolean;
   reason: GuardReason;
   /** The plan that gives access, or the plan the person is on now. */
@@ -26,7 +27,19 @@ export interface GuardAccount {
   account: { email: string; name: string };
   deviceId: string;
   access: GuardAccess;
+  /** null only until the server has answered. */
   usage: GuardUsage | null;
+}
+
+/** The account's own checks, counted for the extension's dashboard. */
+export interface GuardSummary {
+  days: number;
+  total: number;
+  /** High or critical risk. */
+  risky: number;
+  /** Checks that could not tell. */
+  unsure: number;
+  byType: Record<string, number>;
 }
 
 /**
@@ -50,6 +63,8 @@ export interface SiteScan {
   lookalike: { brand: string; officialDomains: string[]; evidence: string } | null;
   /** Google asks for its name to be shown when its list is the reason. */
   googleAdvisory: boolean;
+  /** ChekueIT moderators confirmed it as a scam. These stay blocked. */
+  confirmed?: true;
   checkedAtIso: string;
 }
 

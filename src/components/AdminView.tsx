@@ -2088,7 +2088,7 @@ function PlanEditor({ plan, onClose, ask, onSaved }: { plan: AdminPlan | 'new'; 
         </div>
         {!(plan !== 'new' && plan.isDefault) && (
           <>
-            <Toggle checked={d.browserGuard} onChange={(v) => set('browserGuard', v)} label="Includes Browser Guard (the Chrome extension)" />
+            <Toggle checked={d.browserGuard} onChange={(v) => set('browserGuard', v)} label="Includes full Browser Guard protection" />
             <Toggle checked={d.active} onChange={(v) => set('active', v)} label="Available (switched-off plans can't be given to new accounts)" />
           </>
         )}
@@ -2128,7 +2128,7 @@ function PlanRow({ p, canEdit, onEdit }: { p: AdminPlan; canEdit: boolean; onEdi
           <div>App checks/hour: <span className="text-ink">{n(p.checksPerHour)}</span></div>
           <div>Sentry messages/month: <span className="text-ink">{n(p.sentryMonthlyMessages)}</span></div>
           <div>History shown (days): <span className="text-ink">{p.historyDays ?? 'All'}</span></div>
-          <div>Browser Guard: <span className="text-ink">{p.browserGuard ? 'Included' : 'No'}</span></div>
+          <div>Browser Guard: <span className="text-ink">{p.browserGuard ? 'Full' : 'Basic'}</span></div>
           {p.audience === 'organization' && (
             <>
               <div>Team members: <span className="text-ink">{p.maxMembers ?? 50}</span></div>

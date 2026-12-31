@@ -8,20 +8,30 @@
  * The confirm secret reaches the extension through the address of the approving tab, so only
  * the browser where the person approved can collect the token.
  *
- * Extension token (chkx_…): works under /api/extension only. Everything except /me and /session
- * also needs a plan that includes Browser Guard, or any administrator role, looked up on
- * every request (requireGuard).
+ * Any active account can connect a browser. There are two levels, decided here on every request:
+ *   basic  every account: link checks, Sentry, history and the list of confirmed scams,
+ *          within the plan's own monthly, hourly and per-minute limits
+ *   full   a plan that includes Browser Guard, or any administrator role (requireGuard):
+ *          automatic website checks, QR codes and documents
+ *
+ * Extension token (chkx_…): works under /api/extension only. "Full" marks what needs requireGuard.
  *   GET    /api/extension/me              account, plan access and what is left this month
  *   DELETE /api/extension/session         disconnects this browser
  *   GET    /api/extension/blocklist       hashes of moderator-confirmed scams plus the brand list
- *   POST   /api/extension/scan            automatic check of one website name (no AI, not metered, daily cap)
+ *   GET    /api/extension/page-rules      full: how pages and downloads are judged, in the browser
+ *   GET    /api/extension/summary         full: the account's checks in the last 30 days, for the dashboard
+ *   POST   /api/extension/scan            full: automatic check of one website name (no AI, not metered, daily cap)
  *   GET    /api/extension/history         the account's latest checks
  *   POST   /api/extension/history         saves a server-signed report, as the website does
  *   *      /api/extension/sentry/conversations[/:id]
- *   POST   /api/extension/check, /document, /issuer-code, /sentry/message   the website's own handlers (index.ts)
+ *   POST   /api/extension/check           the website's own link check (index.ts). Full for source "qr"
+ *   POST   /api/extension/sentry/message  the website's own handler
+ *   POST   /api/extension/document, /issuer-code   full: the website's own handlers
  *
  * Website side: GET /api/data/extension/access, GET/DELETE /api/data/extension/devices[/:id]
  */
+import { DOWNLOAD_RULES } from '../server/downloadSignals.ts';
+import { PAGE_RULES } from '../server/pageSignals.ts';
 import crypto from 'node:crypto';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
@@ -30,7 +40,7 @@ import { historyDaysFor } from '../server/usage.ts';
 import { loadVerifiedBrands } from '../server/identity/verifiedBrands.ts';
 import { guardAccess, guardUsage, scanSite, takeSiteCheck } from '../server/browserGuard.ts';
 import { getSettings } from '../server/settings.ts';
-import { IDLE_DAYS, MAX_BROWSERS, publicHost, type GuardAccess, type GuardAccount } from '../shared/browserGuard.ts';
+import { IDLE_DAYS, MAX_BROWSERS, publicHost, type GuardAccess, type GuardAccount, type GuardSummary } from '../shared/browserGuard.ts';
 import { assistantData } from './assistantRoutes.ts';
 import { isAdminUser, optionalAuth, requireUser, saveVerification, type DataEnv } from './dataRoutes.ts';
 
@@ -86,21 +96,19 @@ export const extensionAuth: MiddlewareHandler<ExtensionEnv> = async (c, next) =>
   await next();
 };
 
-const REFUSED: Record<GuardAccess['reason'], string> = {
-  active: '',
-  no_subscription: 'Browser Guard is part of ChekueIT paid plans.',
-  plan_not_included: 'Your current plan does not include Browser Guard.',
-  expired: 'Your subscription has ended, so Browser Guard is paused.',
-  payment_failed: 'Your last payment did not go through, so Browser Guard is paused.',
-  suspended: 'Your subscription is suspended, so Browser Guard is paused.',
-};
-export const refusal = (access: GuardAccess) => ({ error: REFUSED[access.reason], code: 'subscription_required', access });
+/** The extension explains why from access.reason. */
+const refusal = (access: GuardAccess) => ({ error: 'This needs full Browser Guard protection, which is part of the paid plans.', code: 'subscription_required', access });
 
-/** After extensionAuth: the account must have Browser Guard in its plan now. The request itself is never believed. */
+/** After extensionAuth: the account must have full protection in its plan now. The request itself is never believed. */
 export const requireGuard: MiddlewareHandler<ExtensionEnv> = async (c, next) => {
   const access = await guardAccess(c.get('authUser')!.uid);
   if (!access.allowed) return c.json(refusal(access), 403);
   await next();
+};
+/** Link checks are for every account; reading QR codes is part of full protection. */
+export const requireGuardForQr: MiddlewareHandler<ExtensionEnv> = async (c, next) => {
+  const body = (await c.req.json().catch(() => null)) as { source?: unknown } | null;
+  return body?.source === 'qr' ? requireGuard(c, next) : next();
 };
 
 // ─── Public extension API (/api/extension) ───────────────────────────────────
@@ -138,8 +146,6 @@ extensionPublic.post('/link/poll', async (c) => {
   if (!row.approved_at) return c.json({ status: 'pending' });
   // Approved, but this browser has not shown it is the one where that happened.
   if (!confirm || sha256(confirm) !== row.confirm_hash) return c.json({ status: 'pending' });
-  const access = await guardAccess(String(row.user_id));
-  if (!access.allowed) return c.json(refusal(access), 403);
   // Claim exactly once (concurrent polls cannot both get a token).
   const claimed = await sql`UPDATE extension_link_codes SET claimed_at = now() WHERE id = ${row.id} AND claimed_at IS NULL RETURNING id`;
   if (!claimed.length) return c.json({ status: 'expired' });
@@ -153,7 +159,7 @@ extensionPublic.post('/link/poll', async (c) => {
 extensionPublic.get('/me', extensionAuth, async (c) => {
   const u = c.get('authUser')!;
   const access = await guardAccess(u.uid);
-  const usage = access.allowed ? await guardUsage(u.uid, await isAdminUser(u.uid)) : null;
+  const usage = await guardUsage(u.uid, await isAdminUser(u.uid));
   return c.json({ account: { email: u.email, name: u.name ?? u.email }, deviceId: c.get('extDevice')!.id, access, usage } satisfies GuardAccount);
 });
 
@@ -183,7 +189,7 @@ extensionPublic.post('/scan', extensionAuth, requireGuard, async (c) => {
   }
 });
 
-extensionPublic.get('/history', extensionAuth, requireGuard, async (c) => {
+extensionPublic.get('/history', extensionAuth, async (c) => {
   const uid = c.get('authUser')!.uid;
   const days = await historyDaysFor(uid);
   const rows = await db()`
@@ -197,14 +203,32 @@ extensionPublic.get('/history', extensionAuth, requireGuard, async (c) => {
     })),
   });
 });
-extensionPublic.post('/history', extensionAuth, requireGuard, requireUser, saveVerification);
+extensionPublic.post('/history', extensionAuth, requireUser, saveVerification);
 
-extensionPublic.use('/sentry/conversations', extensionAuth, requireGuard);
-extensionPublic.use('/sentry/conversations/*', extensionAuth, requireGuard);
+extensionPublic.use('/sentry/conversations', extensionAuth);
+extensionPublic.use('/sentry/conversations/*', extensionAuth);
 extensionPublic.route('/sentry', assistantData);
 
 let blocklistCache: { at: number; body: unknown } | null = null;
-extensionPublic.get('/blocklist', extensionAuth, requireGuard, async (c) => {
+/** How to read a page for warning signs. The reading happens in the browser, so this is where the plan is checked. */
+extensionPublic.get('/page-rules', extensionAuth, requireGuard, (c) => c.json({ rules: PAGE_RULES, downloads: DOWNLOAD_RULES }));
+
+/** Counts for the dashboard. Titles and results stay in the history. */
+extensionPublic.get('/summary', extensionAuth, requireGuard, async (c) => {
+  const uid = c.get('authUser')!.uid;
+  const days = Math.min(30, (await historyDaysFor(uid)) ?? 30);
+  const rows = await db()`
+    SELECT type, risk_classification AS risk, verification_status IN ('UNVERIFIED', 'ANALYSIS FAILED') AS unsure, count(*)::int AS n
+    FROM verifications WHERE owner_id = ${uid} AND created_at > now() - make_interval(days => ${days}::int) GROUP BY 1, 2, 3`;
+  const sum = (f: (r: (typeof rows)[number]) => boolean) => rows.filter(f).reduce((t, r) => t + Number(r.n), 0);
+  return c.json({ summary: {
+    days, total: sum(() => true), unsure: sum((r) => r.unsure === true),
+    risky: sum((r) => !r.unsure && /^(High|Critical) Risk$/.test(String(r.risk))),
+    byType: Object.fromEntries(['url', 'qr', 'document'].map((x) => [x, sum((r) => r.type === x)])),
+  } satisfies GuardSummary });
+});
+
+extensionPublic.get('/blocklist', extensionAuth, async (c) => {
   if (!blocklistCache || Date.now() - blocklistCache.at > 5 * 60_000) {
     const rows = await db()`
       SELECT kind, value_hash FROM community_indicators
@@ -235,8 +259,6 @@ extensionData.post('/link/approve', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { userCode?: unknown };
   const code = typeof body.userCode === 'string' ? canonicalUserCode(body.userCode) : null;
   if (!code) return c.json({ error: 'Enter the 8-character code shown in the extension.' }, 400);
-  const access = await guardAccess(me.uid);
-  if (!access.allowed) return c.json(refusal(access), 403);
   const sql = db();
   const [{ n }] = await sql`SELECT count(*)::int AS n FROM extension_devices WHERE user_id = ${me.uid} AND revoked_at IS NULL
     AND COALESCE(last_used_at, created_at) > now() - make_interval(days => ${IDLE_DAYS}::int)`;

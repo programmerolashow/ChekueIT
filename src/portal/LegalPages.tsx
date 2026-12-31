@@ -151,6 +151,8 @@ export function PrivacyPage() {
       <H2>Browser Guard, our Chrome extension</H2>
       <UL>
         <li><strong>On your device:</strong> it compares the address of each page you open with a list of confirmed scams and with well-known names. Nothing is sent for this.</li>
+        <li><strong>Read on your device:</strong> on paid plans, if you allow it, Browser Guard looks at the pages you open for fake forms, misleading links and QR codes. The page and what you type are not sent. It skips mail, chat and incognito windows.</li>
+        <li><strong>Links and downloads:</strong> on paid plans, if you allow it, it warns you beside risky links before you open them, and holds downloads that look risky. Links, files and their names are not sent for this. If you share a page with Sentry, the kinds of warning signs found on it are sent too.</li>
         <li><strong>Only if you turn on automatic checks:</strong> it sends us the name of each website you visit, such as example.com, but not the full address, the page or what you type. We compare the name with threat lists, including those of the providers below. We keep the result for the website and a daily count for your account, not a list of the websites you visited. It never does this in incognito windows.</li>
         <li><strong>Only when you ask:</strong> it sends the link, text, file or QR code you choose to check. If you share a page with Sentry, it sends the page’s title and its address without the part after the question mark.</li>
         <li><strong>Never:</strong> it does not read your passwords, card details or messages, and we do not sell this information or use it for advertising.</li>

@@ -38,14 +38,6 @@ function codeFromHash(): string {
 
 const plainAddress = () => window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/extension`);
 
-const LOCKED: Record<Exclude<GuardAccess['reason'], 'active'>, string> = {
-  no_subscription: 'Browser Guard is part of the paid plans. Choose one to connect this browser.',
-  plan_not_included: 'Your current plan does not include Browser Guard.',
-  expired: 'Your subscription has ended. Renew it to use Browser Guard again.',
-  payment_failed: 'Your last payment did not go through. Pay to use Browser Guard again.',
-  suspended: 'Your subscription is suspended, so Browser Guard is off.',
-};
-
 export function ExtensionView({ signedIn, onSignIn, onPlans }: { signedIn: boolean; onSignIn: () => void; onPlans: () => void }) {
   const [access, setAccess] = useState<GuardAccess | null>(null);
   const [code, setCode] = useState(codeFromHash);
@@ -64,7 +56,7 @@ export function ExtensionView({ signedIn, onSignIn, onPlans }: { signedIn: boole
     void load();
     call<{ access: GuardAccess }>('/api/data/extension/access')
       .then((r) => setAccess(r.access))
-      .catch(() => undefined); // approving still checks the plan on the server
+      .catch(() => undefined); // only decides whether the plans are offered
   }, [signedIn]);
   // Never leave the secret in the address when moving on.
   useEffect(() => () => {
@@ -101,13 +93,13 @@ export function ExtensionView({ signedIn, onSignIn, onPlans }: { signedIn: boole
     }
   };
 
-  const locked = signedIn && access && !access.allowed ? LOCKED[access.reason as keyof typeof LOCKED] : null;
+  const basic = signedIn && access !== null && !access.allowed;
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="Protect"
         title="Browser Guard"
-        description="A Chrome extension for paid plans. It warns you about scam websites, checks links, QR codes and documents, and puts Sentry beside the page."
+        description="A Chrome extension for every account. Check links from the address bar or with a right-click, get warned about confirmed scam websites, and ask Sentry beside the page."
       />
 
       <Notice tone="neutral" icon={Monitor} className="lg:hidden">
@@ -121,16 +113,9 @@ export function ExtensionView({ signedIn, onSignIn, onPlans }: { signedIn: boole
           </h2>
           {!signedIn ? (
             <div className="mt-3 space-y-3">
-              <p className="text-sm text-ink-muted">Sign in with the account that has your ChekueIT plan.</p>
+              <p className="text-sm text-ink-muted">Sign in with your ChekueIT account.</p>
               <Button variant="primary" onClick={onSignIn}>
                 Sign in
-              </Button>
-            </div>
-          ) : locked ? (
-            <div className="mt-3 space-y-3">
-              <Notice tone="elevated" icon={Lock}>{locked}</Notice>
-              <Button variant="primary" onClick={onPlans}>
-                View subscription plans
               </Button>
             </div>
           ) : linked ? (
@@ -158,6 +143,14 @@ export function ExtensionView({ signedIn, onSignIn, onPlans }: { signedIn: boole
               <p className="flex gap-2 text-xs text-ink-faint"><AlertTriangle className="size-4 shrink-0" /> <span>Did someone send you this code or link? Do not approve it.</span></p>
             </form>
           )}
+          {basic && (
+            <div className="mt-4 space-y-3 border-t border-line pt-4">
+              <p className="flex gap-2 text-sm text-ink-muted">
+                <Lock className="size-5 shrink-0" /> <span>Your account gets link checks, Sentry and warnings about confirmed scams, within your plan's limits. Paid plans add automatic website checks, QR codes and documents.</span>
+              </p>
+              <Button onClick={onPlans}>View subscription plans</Button>
+            </div>
+          )}
         </Card>
 
         <Card>
@@ -166,6 +159,8 @@ export function ExtensionView({ signedIn, onSignIn, onPlans }: { signedIn: boole
             <li>
               <strong className="text-ink">On your device:</strong> every page address is compared with ChekueIT's list of confirmed scams and with well-known names. Nothing is sent.
             </li>
+            <li><strong className="text-ink">Read on your device:</strong> on paid plans, if you allow it, Browser Guard looks at the pages you open for fake forms, misleading links and QR codes. The page and what you type are not sent. It skips mail, chat and incognito windows.</li>
+            <li><strong className="text-ink">Links and downloads:</strong> on paid plans, if you allow it, it warns you beside risky links before you open them, and holds downloads that look risky. Links, files and their names are not sent for this. If you share a page with Sentry, the kinds of warning signs found on it are sent too.</li>
             <li>
               <strong className="text-ink">Only if you turn it on:</strong> the name of each website you visit, such as example.com, is sent for a quick check. Not the page, its text or what you type.
             </li>
@@ -178,7 +173,7 @@ export function ExtensionView({ signedIn, onSignIn, onPlans }: { signedIn: boole
         </Card>
       </div>
 
-      {signedIn && (devices === null || devices.length > 0 || !locked) && (
+      {signedIn && (
         <Card>
           <h2 className="text-base font-semibold text-ink">Connected browsers</h2>
           {error && linked === null && devices !== null && <p className="mt-2 text-sm text-risk-high-ink">{error}</p>}
