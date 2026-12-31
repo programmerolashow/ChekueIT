@@ -2,6 +2,7 @@
  * Community intelligence as a threat-intel provider result.
  *   confirmed (moderator-confirmed)  → "malicious"
  *   corroborated (several reporters) → "unknown" with an explanation: shown, never scored
+ *   lookup failed                    → "unavailable"
  *   nothing found                    → no row at all, so absence never counts toward "safe"
  */
 import { db, isDbConfigured } from '../db.ts';
@@ -17,7 +18,7 @@ export async function communityIntel(candidates: Array<{ kind: IndicatorKind; va
     hits = await lookupCommunity(db() as never, candidates);
   } catch (e) {
     console.error('[community] lookup failed:', e);
-    return null;
+    return { provider: COMMUNITY_PROVIDER, configured: true, status: 'unavailable', details: 'Community reports could not be read this time, so they were not checked.', checkedAt: new Date().toISOString() };
   }
   if (!hits.length) return null;
   const checkedAt = new Date().toISOString();

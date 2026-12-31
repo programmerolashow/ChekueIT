@@ -2,7 +2,7 @@
 import { getAuthToken } from './auth';
 import type { RiskClassification, UnifiedVerificationRecord, VerificationStatus, VerificationType } from '../types/security';
 
-export type OrgRole = 'owner' | 'analyst' | 'viewer' | 'admin';
+export type OrgRole = 'owner' | 'analyst' | 'viewer';
 export type OrgStatus = 'pending' | 'under_review' | 'info_requested' | 'verified' | 'rejected' | 'suspended' | 'revoked';
 
 export interface Org {

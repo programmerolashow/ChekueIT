@@ -172,7 +172,7 @@ export function PrivacyPage() {
       <P>These providers may process data outside the country you live in, including in the European Union and the United States.</P>
       <H2>How long we keep it</H2>
       <UL>
-        <li>Saved reports, agreement analyses and security checks are kept for the period you choose in Settings (90 days unless you change it), then deleted. We tell you in the app a week before. You can delete them sooner.</li>
+        <li>Saved reports, agreement analyses and security checks are kept for as long as your plan shows them, and for at least 90 days. You can choose a period yourself in Settings. When a paid plan ends, everything stays for 90 more days. We tell you in the app a week before anything is deleted. You can delete them sooner.</li>
         <li>Account, billing and security records are kept while your account is open and for as long as the law requires.</li>
       </UL>
       <H2>When you delete your account</H2>

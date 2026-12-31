@@ -147,7 +147,14 @@ export function accessOf(auth: { token: string } | undefined, snapshot: Snapshot
   return snapshot.data.access.allowed ? 'active' : 'basic';
 }
 
-export async function addEvent(e: GuardEvent): Promise<void> {
+/** One at a time: two warnings in the same moment must not overwrite each other. */
+let adding: Promise<void> = Promise.resolve();
+export function addEvent(e: GuardEvent): Promise<void> {
+  const mine = adding.then(() => store(e));
+  adding = mine.catch(() => undefined);
+  return mine;
+}
+async function store(e: GuardEvent): Promise<void> {
   const { events = [] } = await local('events');
   const last = events[0];
   if (last && last.host === e.host && last.kind === e.kind && e.at - last.at < 60_000) return;

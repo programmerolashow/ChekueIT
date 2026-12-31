@@ -5,6 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { db } from './db.ts';
+import { CLOSED_STATUSES, KEY_ROLES } from './org.ts';
 
 export type ApiEnvironment = 'test' | 'live';
 
@@ -62,6 +63,8 @@ export interface ResolvedKey {
   environment: ApiEnvironment;
   scopes: ApiScope[];
   name: string;
+  /** The organisation it belongs to is suspended: reading works, new checks do not. */
+  orgClosed?: boolean;
 }
 
 export type KeyProblem = 'INVALID_API_KEY' | 'API_KEY_REVOKED' | 'API_KEY_EXPIRED' | 'ACCOUNT_SUSPENDED' | 'API_ACCESS_SUSPENDED';
@@ -70,6 +73,9 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
   const sql = db();
   const [r] = await sql`
     SELECT k.id, k.owner_id, k.org_id, k.environment, k.scopes, k.name, k.status, k.expires_at,
+           (k.org_id IS NULL OR EXISTS (SELECT 1 FROM organization_members m
+              WHERE m.org_id = k.org_id AND m.user_id = k.owner_id AND m.member_role = ANY(${KEY_ROLES}))) AS org_ok,
+           EXISTS (SELECT 1 FROM organizations o WHERE o.id = k.org_id AND o.verification_status = ANY(${CLOSED_STATUSES})) AS org_closed,
            u.status AS user_status, a.access AS api_access,
            (u.developer_enabled OR EXISTS (SELECT 1 FROM admin_roles ar WHERE ar.user_id = k.owner_id AND ar.role IN ('SUPER_ADMIN', 'ADMIN'))) AS developer_ok
     FROM api_keys k
@@ -77,7 +83,8 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
     LEFT JOIN api_accounts a ON a.user_id = k.owner_id
     WHERE k.key_hash = ${hashApiKey(secret)}`;
   if (!r) return { problem: 'INVALID_API_KEY' };
-  if (r.status !== 'active') return { problem: 'API_KEY_REVOKED' };
+  // Someone who left the organisation, or may now only view it, must not keep reading its checks.
+  if (r.status !== 'active' || r.org_ok !== true) return { problem: 'API_KEY_REVOKED' };
   if (r.expires_at && new Date(String(r.expires_at)) <= new Date()) return { problem: 'API_KEY_EXPIRED' };
   if (r.user_status === 'suspended') return { problem: 'ACCOUNT_SUSPENDED' };
   // Developer tools turned off (by the user or an admin): keys are kept but refused.
@@ -93,6 +100,7 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
       environment: env,
       scopes: ((r.scopes as string[]) ?? []).filter(isApiScope),
       name: String(r.name),
+      orgClosed: r.org_closed === true,
     },
   };
 }
@@ -150,11 +158,42 @@ export async function usedThisPeriod(ownerId: string, env: ApiEnvironment): Prom
   return Number(r.n);
 }
 
-/** Requests by this key in the trailing 60 s (all endpoints). */
-export async function requestsLastMinute(keyId: string): Promise<number> {
+/**
+ * Logs a request as soon as it arrives and counts it against the key's limit per
+ * minute. Counting and adding happen under one lock, so requests sent at the
+ * same moment cannot all slip under the limit.
+ */
+/* 102 means the request is still being answered. */
+export async function claimRate(
+  r: { id: string; keyId: string; ownerId: string; orgId: string | null; environment: ApiEnvironment; method: string; endpoint: string },
+  perMinute: number
+): Promise<{ allowed: boolean; before: number }> {
   const sql = db();
-  const [r] = await sql`SELECT count(*)::int AS n FROM api_requests WHERE key_id = ${keyId} AND created_at > now() - interval '60 seconds'`;
-  return Number(r.n);
+  const [, before, added] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`api-rate:${r.keyId}`}, 0))`,
+    sql`SELECT count(*)::int AS n FROM api_requests WHERE key_id = ${r.keyId} AND created_at > now() - interval '60 seconds'`,
+    sql`INSERT INTO api_requests (id, key_id, owner_id, org_id, environment, method, endpoint, status_code, duration_ms)
+        SELECT ${r.id}, ${r.keyId}, ${r.ownerId}, ${r.orgId}, ${r.environment}, ${r.method}, ${r.endpoint}, 102, 0
+        WHERE (SELECT count(*) FROM api_requests WHERE key_id = ${r.keyId} AND created_at > now() - interval '60 seconds') < ${perMinute}
+        RETURNING id`,
+  ]);
+  return { allowed: added.length > 0, before: Number(before[0].n) };
+}
+
+/** Takes one unit of the monthly quota before the work starts. The final log line gives it back if nothing was accepted. */
+export async function claimQuota(requestId: string, ownerId: string, env: ApiEnvironment, quota: number): Promise<{ allowed: boolean; used: number }> {
+  const sql = db();
+  const [, taken, used] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`api-quota:${ownerId}:${env}`}, 0))`,
+    sql`UPDATE api_requests SET billable = true
+        WHERE id = ${requestId} AND (
+          SELECT count(*) FROM api_requests
+          WHERE owner_id = ${ownerId} AND environment = ${env} AND billable AND created_at >= (SELECT starts_at FROM usage_window(${ownerId}))) < ${quota}
+        RETURNING id`,
+    sql`SELECT count(*)::int AS n FROM api_requests
+        WHERE owner_id = ${ownerId} AND environment = ${env} AND billable AND created_at >= (SELECT starts_at FROM usage_window(${ownerId}))`,
+  ]);
+  return { allowed: taken.length > 0, used: Number(used[0].n) };
 }
 
 /* --------------------------------------------------------------- Envelope */

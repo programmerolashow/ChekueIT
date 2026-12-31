@@ -3,7 +3,7 @@
  * (npm run test:org). Uses the database in .env; removes what it creates.
  */
 import assert from 'node:assert/strict';
-import { call, finish, run, sql, t, user, users, type User } from './lib/worker-harness.mts';
+import { call, fetchRaw, finish, run, sql, t, user, users, type User } from './lib/worker-harness.mts';
 import { csvCell, parseCsv, toCsv } from '../src/shared/csv.ts';
 import { certificateLink, loadSigner } from '../src/lib/issuerCodes.ts';
 import { isRealDate, nameMatches, orgCan, validateRecord } from '../src/server/org.ts';
@@ -27,7 +27,7 @@ await t('rules: dates, records, roles, names', async () => {
   eq(validateRecord(rec(1, { issuedDate: '01/07/2026' })).ok, false);
   eq(orgCan('viewer', 'register'), false);
   eq(orgCan('analyst', 'revoke'), false);
-  eq(orgCan('admin', 'revoke'), false);
+  eq(orgCan(null, 'read'), false);
   eq(nameMatches('obi ada', 'Ada Ngozi Obi'), true);
   eq(nameMatches('Obi', 'Ada Ngozi Obi'), false);
   eq(nameMatches('Ada Bello', 'Ada Ngozi Obi'), false);
@@ -241,6 +241,43 @@ try {
     const [h, , sig] = code.split('.');
     eq((await check(`${h}.${Buffer.from('{"ref":"C-2"}').toString('base64url')}.${sig}`)).status, 'invalid');
     eq(certificateLink('https://x.test', 'org_1', 'A/1 #2'), 'https://x.test/issuers/org_1#ref=A%2F1%20%232');
+  });
+
+  await t('suspended: view and export still work, everything else is refused', async () => {
+    const issuer = `/api/data/issuer/orgs/${org}`;
+    await sql`UPDATE app_users SET developer_enabled = true WHERE id = ${owner.id}`;
+    const p = await status(200, call(owner, 'POST', `/api/data/api-keys`, { name: 'Org key', environment: 'test', orgId: org }));
+    const hers = await user('eve');
+    await sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${org}, ${hers.id}, 'e@example.com', 'analyst')`;
+    await status(201, as(owner, 'POST', '/invites', { email: `test-out-${run}@example.com`, role: 'viewer' }));
+    const [invite] = await sql`SELECT id FROM organization_invites WHERE org_id = ${org} AND email = ${`test-out-${run}@example.com`}`;
+    await sql`UPDATE organizations SET verification_status = 'suspended' WHERE id = ${org}`;
+    await Promise.all(['/home', '/records', '/team', '/settings', '/activity', '/checks', '/batches'].map((path) => status(200, as(owner, 'GET', path))));
+    eq((await status(200, as(owner, 'GET', '/records'))).role, 'viewer', 'the page then offers no buttons');
+    const csv = await fetchRaw(owner, 'GET', `${base}/records.csv`);
+    eq(csv.status, 200);
+    assert.match(await csv.text(), /Ada Obi 2/);
+    eq((await status(200, call(owner, 'GET', issuer))).organization.role, 'viewer');
+    const refused: Array<[string, string, unknown]> = [
+      ['POST', '/records', rec(9)], ['POST', '/records/import', { rows: [rec(9)] }], ['PATCH', `/records/${first}`, { status: 'active' }], ['POST', '/batches', { urls: ['https://example.com'] }],
+      ['POST', '/invites', { email: 'new@example.com', role: 'viewer' }], ['PATCH', `/members/${ana.id}`, { role: 'viewer' }], ['DELETE', `/members/${ana.id}`, undefined],
+      ['PUT', '/public-check', { enabled: false }], ['PATCH', '/settings', { sector: 'Other' }], ['PUT', '/sharing', { enabled: true }],
+    ];
+    await Promise.all(refused.map(async ([m, path, b]) => eq((await status(403, as(owner, m, path, b))).code, 'org_suspended', `${m} ${path}`)));
+    await Promise.all([['POST', '/profiles'], ['POST', '/keys'], ['PATCH', '/keys/x'], ['DELETE', '/profiles/x']].map(async ([m, path]) =>
+      eq((await status(403, call(owner, m, `${issuer}${path}`, m === 'DELETE' ? undefined : {}))).code, 'org_suspended', `${m} issuer${path}`)));
+    assert.notEqual((await call(out, 'POST', `${issuer}/keys`, {})).json.code, 'org_suspended', 'outsiders learn nothing');
+    eq((await call(out, 'POST', `/api/data/org/invites/${invite.id}/accept`)).json.code, 'org_suspended');
+    eq((await call(owner, 'POST', '/api/data/api-keys', { name: 'Org key 2', environment: 'test', orgId: org })).status, 403);
+    const v1 = (m: string, path: string, b?: unknown) => fetchRaw(null, m, `/api/v1${path}`, b, { authorization: `Bearer ${p.rawSecret}` });
+    eq((await v1('GET', '/verifications')).status, 200);
+    const blocked = await v1('POST', '/verify/url', { url: 'https://example.com' });
+    assert.deepEqual([blocked.status, ((await blocked.json()) as any).error.code], [403, 'ACCOUNT_SUSPENDED']);
+    // About the person, not the organisation: stop sharing, and leave.
+    await status(200, as(hers, 'PUT', '/sharing', { enabled: false }));
+    await status(200, as(hers, 'DELETE', `/members/${hers.id}`));
+    await sql`DELETE FROM organization_invites WHERE org_id = ${org} AND email = ${`test-out-${run}@example.com`}`;
+    await sql`UPDATE organizations SET verification_status = 'verified' WHERE id = ${org}`;
   });
 
   await t('team: role change, removal, leaving, owner protected', async () => {

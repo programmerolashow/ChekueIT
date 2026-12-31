@@ -8,6 +8,7 @@
  */
 import crypto from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { bodyLimit as limitBody } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { assertRequiredConfig, config } from '../server/config.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
@@ -19,6 +20,7 @@ import { AiUnavailableError } from '../server/intel/ai.ts';
 import { agreementsData, analyzeAndSave, inputFromUrl, parseAgreementRequest, type AgreementRequestBody } from './agreementRoutes.ts';
 import { admin } from './adminRoutes.ts';
 import { issuerData, orgRole } from './issuerRoutes.ts';
+import { ERROR_STATUS, newRequestId } from '../server/apiPlatform.ts';
 import { isSignedQrPayload, loadApprovedProfiles, loadProfileForTest, recordIssuerEvent, verifySignedToken, type ActiveProfile } from '../server/issuer/engine.ts';
 import { checkIdentity } from '../server/identity/checker.ts';
 import { communityData, communityPublic } from './communityRoutes.ts';
@@ -56,7 +58,8 @@ import { marketFor } from '../server/billing/pricing.ts';
 import { getSettings } from '../server/settings.ts';
 import { analyzeUrl } from '../server/urlAnalyzer.ts';
 import { meterCheck, meterSentry, refundCheck, sentryUsageFor, settleCheck, type CheckKind, type Reservation } from '../server/usage.ts';
-import { lookupAuthoritativeHash, sniffDocumentType } from '../server/documentPipeline.ts';
+import { canReadExactPdf, lookupAuthoritativeHash, sniffDocumentType } from '../server/documentPipeline.ts';
+import { decodeQrImage } from '../server/qrDecode.ts';
 import type {
   AuthoritativeMatchInfo,
   DocumentAnalysisReport,
@@ -113,6 +116,7 @@ app.use('*', async (c, next) => {
 });
 app.use('*', async (c, next) => {
   if (configError && c.req.path !== '/api/health') {
+    if (c.req.path.startsWith('/api/v1')) return apiRefusal(c, 'SERVICE_MAINTENANCE', 'The service is not available right now. Try again later.');
     return c.json({ error: 'Service is not fully configured yet. Please try again later.' }, 503);
   }
   await next();
@@ -123,11 +127,22 @@ function clientIp(c: Context<AppEnv>): string {
   return c.req.header('cf-connecting-ip') ?? 'unknown';
 }
 
-function limit(binding: 'ANALYSIS_LIMITER' | 'API_LIMITER', message?: string): MiddlewareHandler<AppEnv> {
+/** Refusals before the developer API is reached, in the same shape as its own errors. */
+function apiRefusal(c: Context<AppEnv>, code: 'RATE_LIMIT_EXCEEDED' | 'FILE_TOO_LARGE' | 'SERVICE_MAINTENANCE', message: string) {
+  const id = newRequestId();
+  c.header('X-Request-Id', id);
+  return c.json({ success: false, error: { code, message }, meta: { request_id: id, timestamp: new Date().toISOString(), environment: null } }, ERROR_STATUS[code]);
+}
+
+function limit(binding: 'ANALYSIS_LIMITER' | 'API_LIMITER', message?: string, refuse?: typeof apiRefusal): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const limiter = c.env[binding];
     if (limiter) {
       const { success } = await limiter.limit({ key: clientIp(c) });
+      if (!success && refuse) {
+        c.header('Retry-After', '60');
+        return refuse(c, 'RATE_LIMIT_EXCEEDED', 'Too many requests from this address. Wait a minute and try again.');
+      }
       if (!success) {
         return c.json(
           { error: message ?? 'Too many requests, please try again later.' },
@@ -146,11 +161,11 @@ const analysisLimit = limit(
 );
 const apiLimit = limit('API_LIMITER');
 
-const bodyLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const len = Number(c.req.header('content-length') ?? 0);
-  if (len > MAX_JSON_BYTES) return c.json({ error: 'Request body too large (max 16 MB).' }, 413);
-  await next();
-};
+// Also counts bodies sent without a content-length.
+const bodyLimit: MiddlewareHandler<AppEnv> = limitBody({
+  maxSize: MAX_JSON_BYTES,
+  onError: (c) => c.json({ error: 'Request body too large (max 20 MB).' }, 413),
+});
 
 async function readJson<T>(c: Context<AppEnv>): Promise<T | null> {
   try {
@@ -193,6 +208,12 @@ async function checkDuplicateDocumentHash(
 
 /** Maintenance mode (DB setting): analysis is paused for everyone but admins. */
 const maintenanceGate: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const signedIn = c.get('authUser');
+  if (signedIn && isDbConfigured()) {
+    // A sign-in token outlives a suspension by up to 15 minutes, so the account is asked too.
+    const [account] = await db()`SELECT status FROM app_users WHERE id = ${signedIn.uid}`.catch(() => []);
+    if (account?.status === 'suspended') return c.json({ error: 'This account is suspended. Contact support if you believe this is a mistake.', code: 'account_suspended' }, 403);
+  }
   const settings = await getSettings();
   if (settings.maintenance_mode.enabled) {
     const u = c.get('authUser');
@@ -332,6 +353,7 @@ async function meter(c: Context<AppEnv>, kind: CheckKind): Promise<{ blocked: Re
   } catch (err) {
     // Metering must not take analysis down with it: log and let the check run.
     console.error('[usage] metering failed, allowing check:', err);
+    void recordAppError(); // administrators hear about it when it keeps happening
     return { blocked: null, reservation: null };
   }
 }
@@ -530,8 +552,8 @@ const issuerCodeRoute = async (c: Context<AppEnv>) => {
     result: {
       status: token.status,
       kid: token.kid ?? null,
-      organizationName: token.status === 'valid' || token.status === 'invalid' || token.status === 'revoked_key' ? token.organizationName ?? null : null,
-      claims: token.status === 'valid' ? token.claims ?? {} : null,
+      organizationName: ['valid', 'invalid', 'revoked_key', 'revoked_document'].includes(token.status) ? token.organizationName ?? null : null,
+      claims: token.status === 'valid' || token.status === 'revoked_document' ? token.claims ?? {} : null,
       profileName,
       checkedMs: Date.now() - t0,
     },
@@ -588,17 +610,30 @@ const analyzeDocumentRoute = async (c: Context<AppEnv>) => {
     }
     const sha256Hash = crypto.createHash('sha256').update(fileBytes).digest('hex');
 
-    // Images: analyse the hashed file itself, so the verdict is bound to the
-    // fingerprint. PDFs cannot be rendered on Workers; their page images are
-    // client-rendered and the report says so.
+    // Analyse the hashed file itself, so the verdict is bound to the fingerprint.
+    // Only a PDF the AI cannot open is read from the pages the browser drew, and
+    // the report says so.
     const isImage = sniffed !== 'application/pdf';
-    const pageImages = isImage
-      ? [{ mimeType: sniffed, data: body.rawBase64 }]
+    const exact = isImage || canReadExactPdf(fileBytes);
+    const drawnPages = isImage
+      ? []
       : body.pageImagesBase64
           .slice(0, 3)
           .filter((p) => p && typeof p.data === 'string')
           .map((p) => ({ mimeType: p.mimeType === 'image/png' ? 'image/png' : 'image/jpeg', data: p.data }));
+    const pageImages = exact ? [{ mimeType: sniffed, data: body.rawBase64 }] : drawnPages;
     if (!pageImages.length) return c.json({ error: 'No document pages were provided for analysis.' }, 400);
+
+    // Read again here, so leaving a harmful QR code out of the request does not hide it.
+    const qrInFile: string[] = [];
+    if (sniffed !== 'application/pdf') {
+      try {
+        const payload = decodeQrImage(fileBytes, sniffed);
+        if (payload) qrInFile.push(payload.slice(0, 4096));
+      } catch {
+        // Too large to decode here: the codes the browser found are still checked.
+      }
+    }
 
     const metered = await meter(c, 'document');
     if (metered.blocked) return metered.blocked;
@@ -615,14 +650,13 @@ const analyzeDocumentRoute = async (c: Context<AppEnv>) => {
       fileSizeBytes: fileBytes.length,
       rawBase64: body.rawBase64,
       pageImagesBase64: pageImages,
-      inputBinding: isImage ? 'exact_file' : 'client_rendered_pdf',
+      fallbackPageImages: exact ? drawnPages : undefined,
+      inputBinding: exact ? 'exact_file' : 'client_rendered_pdf',
       minProvidersForSafe: settings.intel_min_providers_for_safe,
       disabledProviders: settings.providers_disabled,
       extractedPdfText: typeof body.extractedPdfText === 'string' ? body.extractedPdfText : undefined,
       pageCount: Math.max(1, Number(body.pageCount) || 1),
-      embeddedQrPayloads: Array.isArray(body.embeddedQrPayloads)
-        ? body.embeddedQrPayloads.filter((p): p is string => typeof p === 'string').map((p) => p.slice(0, 4096))
-        : [],
+      embeddedQrPayloads: [...qrInFile, ...(Array.isArray(body.embeddedQrPayloads) ? body.embeddedQrPayloads.filter((p): p is string => typeof p === 'string').map((p) => p.slice(0, 4096)) : [])],
       claimedCategory: typeof body.claimedCategory === 'string' ? body.claimedCategory.slice(0, 100) : undefined,
       expectedIssuer: typeof body.expectedIssuer === 'string' ? body.expectedIssuer.slice(0, 140) : undefined,
       expectedDomain: typeof body.expectedDomain === 'string' ? body.expectedDomain.slice(0, 200) : undefined,
@@ -727,11 +761,9 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
     }
 
     const shareId = `shr_${crypto.randomBytes(16).toString('hex')}`;
-    const fallbackTitle = isDocument
-      ? (report as DocumentAnalysisReport).fileName
-      : (report as UrlAnalysisReport).destinationDomain || 'Verification Report';
+    // From the signed report, so nobody can put their own words on a ChekueIT page.
     const subjectTitle = redactText(
-      typeof body.subjectTitle === 'string' && body.subjectTitle.trim() ? body.subjectTitle.trim() : fallbackTitle
+      (isDocument ? (report as DocumentAnalysisReport).fileName : (report as UrlAnalysisReport).destinationDomain) || 'Verification Report'
     ).slice(0, 240);
 
     const sql = db();
@@ -751,7 +783,7 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
 
 // Public developer API v1 (API-key auth, usage logging, quotas). Per-IP
 // ceiling blunts key guessing; per-key limits come from the plan.
-app.use('/v1/*', apiLimit, bodyLimit);
+app.use('/v1/*', limit('API_LIMITER', undefined, apiRefusal), limitBody({ maxSize: MAX_JSON_BYTES, onError: (c) => apiRefusal(c as Context<AppEnv>, 'FILE_TOO_LARGE', 'The request body is larger than 20 MB.') }));
 app.route('/v1', v1);
 
 app.notFound((c) => c.json({ error: 'Not found' }, 404));

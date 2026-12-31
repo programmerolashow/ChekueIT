@@ -51,10 +51,14 @@ the website. Its automatic website checks have their own daily limit (`guard_dai
 - **Checks:** one per check, given back when the check fails on our side.
 - **Sentry:** one per message sent, given back when the AI could not answer. New chats share the same count.
 - **Teams:** the organisation's allowance is used first, then the member's own.
-- **API:** every accepted request counts, reads included. Refused requests (key, validation, rate limit) do not. When
+- **API:** every accepted request counts, reads included. Refused requests (key, validation, rate limit)
+  and checks that end as failed do not. When
   the quota is used up, new verifications stop and reads keep working. API requests and checks in the app are separate.
 - **Notices** at 50%, 80% and 100%, once each per month.
-- **Hidden, never deleted:** history and activity older than the plan shows come back on a larger plan.
+- **Kept as long as the plan shows it:** saved reports older than that are deleted, never before 90 days and always
+  after a week's notice in the app. When a paid plan ends, everything stays for 90 more days. A shorter or longer period
+  chosen in Settings goes first. `report_keep_days()` in the database decides.
+- **Hidden, not deleted:** team activity older than the plan shows comes back on a larger plan.
 - **Renewal:** a notice goes out three days before. A failed payment is tried again daily for three days.
 
 ## Prices in other currencies

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ChekueIT Browser Guard",
   "short_name": "ChekueIT",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Check links and pages for warning signs, get warned about confirmed scam websites, and ask Sentry before you trust a page.",
   "omnibox": { "keyword": "chekueit" },
   "commands": {

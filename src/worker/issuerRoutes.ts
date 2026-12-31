@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { importJWK } from 'jose';
 import { db } from '../server/db.ts';
+import { CLOSED_STATUSES, CLOSED_TEXT } from '../server/org.ts';
 import { ProfileValidationError, emptyDefinition, validateDefinition } from '../server/issuer/profile.ts';
 import type { IssuerDefinition, IssuerProfileRow, IssuerSigningKeyRow } from '../types/issuer.ts';
 import { optionalAuth, requireFeature, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
@@ -28,9 +29,9 @@ issuerData.use('*', optionalAuth, requireUser, requireFeature('organization'));
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 
-export type OrgRole = 'owner' | 'analyst' | 'viewer' | 'admin';
+export type OrgRole = 'owner' | 'analyst' | 'viewer';
 
-/** The caller's role in the organisation; platform admins read only. */
+/** The caller's role in the organisation. Platform admins have none unless they belong to it. */
 export async function orgRole(orgId: string, me: Caller): Promise<{ role: OrgRole | null; status: string | null; name: string | null }> {
   if (!ID.test(orgId)) return { role: null, status: null, name: null };
   const sql = db();
@@ -41,7 +42,7 @@ export async function orgRole(orgId: string, me: Caller): Promise<{ role: OrgRol
   const r = rows[0];
   if (!r) return { role: null, status: null, name: null };
   const role: OrgRole | null =
-    r.owner_id === me.uid ? 'owner' : r.member_role ? (r.member_role as OrgRole) : me.isAdmin ? 'admin' : null;
+    r.owner_id === me.uid ? 'owner' : ((r.member_role as OrgRole | null) ?? null);
   return { role, status: String(r.verification_status), name: String(r.name) };
 }
 
@@ -95,6 +96,14 @@ function readProfileBody(b: Record<string, unknown>): { name: string; documentCa
   return { name, documentCategory, definition: validateDefinition(b.definition) };
 }
 
+// A suspended organisation can be looked at, not changed.
+issuerData.use('/orgs/:orgId/*', async (c, next) => {
+  if (c.req.method === 'GET') return next();
+  const a = await orgRole(c.req.param('orgId') ?? '', c.get('caller')!);
+  if (a.role && CLOSED_STATUSES.includes(a.status!)) return c.json({ error: CLOSED_TEXT, code: 'org_suspended' }, 403);
+  return next();
+});
+
 issuerData.get('/orgs/:orgId', async (c) => {
   const me = c.get('caller')!;
   const orgId = c.req.param('orgId');
@@ -112,7 +121,7 @@ issuerData.get('/orgs/:orgId', async (c) => {
         WHERE org_id = ${orgId} AND channel <> 'test' AND created_at > now() - interval '14 days' GROUP BY 1 ORDER BY 1`,
   ]);
   return c.json({
-    organization: { id: orgId, name: access.name, verificationStatus: access.status, role: access.role },
+    organization: { id: orgId, name: access.name, verificationStatus: access.status, role: CLOSED_STATUSES.includes(access.status!) ? 'viewer' : access.role },
     profiles: profiles.map(profileOut),
     keys: keys.map(keyOut),
     activity: {

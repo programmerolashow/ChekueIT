@@ -45,3 +45,4 @@ for (const hidden of ['integrations', 'organization', 'audit', 'admin']) {
 console.log(`personal nav: ${visible.join(', ')}`);
 if (failed) process.exit(1);
 console.log('All entitlement checks passed.');
+process.exit(0); // the menu module keeps timers open

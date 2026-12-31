@@ -298,7 +298,7 @@ function QuoteSheet({
           </p>
         ) : quote.kind === 'cancel' ? (
           <p className="text-ink-muted leading-6">
-            Your paid plan stays active until {longDate(quote.effectiveIso)}, then your account moves to the free plan. You won't be charged again. Your history and data are kept.
+            Your paid plan stays active until {longDate(quote.effectiveIso)}, then your account moves to the free plan. You won't be charged again. Your history stays for 90 more days. After that, it is kept for as long as your plan allows.
           </p>
         ) : null}
       </div>
@@ -463,7 +463,7 @@ export function BillingView({ uid }: { uid: string | null }) {
         actions={<Button size="sm" icon={RefreshCw} onClick={() => void load()}>Refresh</Button>}
       />
 
-      {flag === 'success' && (
+      {flag === 'success' && active && (
         <Notice tone="low" icon={CheckCircle2} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
           Payment confirmed. Your plan is active and a receipt is on its way to your email.
         </Notice>
@@ -473,7 +473,12 @@ export function BillingView({ uid }: { uid: string | null }) {
           The payment did not go through and you have not been charged. Your plan has not changed. You can try again.
         </Notice>
       )}
-      {(flag === 'pending' || flag === 'unknown') && (
+      {flag === 'review' && (
+        <Notice tone="critical" icon={AlertCircle} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
+          A payment arrived, but it does not match your plan or your order, so your plan has not changed. Do not pay again. Our team has been told. Contact support if you need help.
+        </Notice>
+      )}
+      {(flag === 'pending' || flag === 'unknown' || (flag === 'success' && data && !active)) && (
         <Notice tone="neutral" icon={AlertTriangle} action={<Button size="sm" variant="ghost" onClick={() => setFlag(null)}>Dismiss</Button>}>
           We haven't had confirmation of your payment yet. If you completed the payment, your plan updates within a few minutes. Refresh to check.
         </Notice>
@@ -726,7 +731,7 @@ export function BillingView({ uid }: { uid: string | null }) {
       <ConfirmDialog
         open={confirm === 'cancel'}
         title="Cancel your plan?"
-        description={active ? `You keep ${current?.name ?? 'your plan'} until ${longDate(active.currentPeriodEndIso)}, then move to the free plan. You won't be charged again, and your history is kept.` : undefined}
+        description={active ? `You keep ${current?.name ?? 'your plan'} until ${longDate(active.currentPeriodEndIso)}, then move to the free plan. You won't be charged again. Your history stays for 90 more days. After that, it is kept for as long as your plan allows.` : undefined}
         confirmLabel="Cancel plan"
         busy={busy === 'cancel'}
         onConfirm={() => void run('cancel', billingApi.cancel, 'Your plan will end at the close of this billing period.')}

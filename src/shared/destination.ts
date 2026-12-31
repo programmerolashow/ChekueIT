@@ -216,6 +216,8 @@ export function openPolicyFor(r: Pick<UrlAnalysisReport, 'payloadType' | 'verifi
 export interface DestinationContext {
   official?: OfficialDestination | null;
   belongsTo?: Destination['belongsTo'];
+  /** Why the page itself could not be read, when it could not. */
+  notRead?: string | null;
   domainRecord?: DomainRecord | null;
   preview?: PagePreview | null;
   pageRedirect?: string | null;
@@ -229,6 +231,7 @@ export function buildDestination(r: UrlAnalysisReport, ctx: DestinationContext =
   const risky = isLink && (r.verificationStatus === 'SUSPICIOUS' || r.verificationStatus === 'HIGH RISK');
   const official = isLink ? (ctx.official ?? null) : null;
   const limitations: string[] = [];
+  if (isLink && ctx.notRead) limitations.push(ctx.notRead);
   if (isLink && resolution === 'resolved') {
     limitations.push('Pages can redirect again using scripts, or show different content to different visitors. ChekueIT does not run page scripts.');
     if (r.tls?.valid) limitations.push('A secure (HTTPS) connection protects your data in transit. It does not prove who runs the website.');

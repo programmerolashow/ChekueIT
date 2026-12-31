@@ -104,6 +104,7 @@ export interface AdminOrg {
   memberCount: number;
   recordCount: number;
   createdAtIso: string;
+  updatedAtIso?: string;
 }
 
 export interface AdminVerification {

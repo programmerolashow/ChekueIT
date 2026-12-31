@@ -131,14 +131,26 @@ export class ChekueIT {
     const json = (await res.json().catch(() => null)) as
       | { success: true; data: T; meta: Meta }
       | { success: false; error: { code: string; message: string; details?: Record<string, unknown> }; meta: Meta }
+      | { error: string }
       | null;
-    if (!json) throw new ChekueITError('INVALID_RESPONSE', `Unexpected response (HTTP ${res.status}).`, res.status, res.headers.get('x-request-id'));
+    // Refusals from in front of the API (for example by a proxy) may be plain text.
+    if (json && typeof (json as { error?: unknown }).error === 'string') {
+      const code = res.status === 429 ? 'RATE_LIMIT_EXCEEDED' : res.status === 413 ? 'FILE_TOO_LARGE' : res.status === 503 ? 'SERVICE_MAINTENANCE' : 'UNKNOWN';
+      throw new ChekueITError(code, (json as { error: string }).error, res.status, res.headers.get('x-request-id'));
+    }
+    if (!json || !('success' in json)) throw new ChekueITError('INVALID_RESPONSE', `Unexpected response (HTTP ${res.status}).`, res.status, res.headers.get('x-request-id'));
     if (!json.success) throw new ChekueITError(json.error.code, json.error.message, res.status, json.meta?.request_id ?? null, json.error.details);
     return { data: json.data, meta: json.meta };
   }
 
   private idem(o?: CommonOptions): Record<string, string> {
     return o?.idempotencyKey ? { 'Idempotency-Key': o.idempotencyKey } : {};
+  }
+
+  /** Options every upload accepts. The API reads metadata in a form as JSON text. */
+  private static common(form: FormData, o: CommonOptions): void {
+    if (o.async) form.append('async', 'true');
+    if (o.metadata) form.append('metadata', JSON.stringify(o.metadata));
   }
 
   private static toBlob(file: FileInput): Blob {
@@ -163,7 +175,7 @@ export class ChekueIT {
     }
     const form = new FormData();
     form.append('file', ChekueIT.toBlob(input.image), input.fileName ?? 'qr.png');
-    if (o.async) form.append('async', 'true');
+    ChekueIT.common(form, o);
     if (o.intendedPurpose) form.append('intended_purpose', o.intendedPurpose);
     if (o.expectedDomain) form.append('expected_domain', o.expectedDomain);
     return (await this.request<Verification>('POST', '/verify/qr', form, this.idem(o))).data;
@@ -176,7 +188,7 @@ export class ChekueIT {
   ): Promise<Verification> {
     const form = new FormData();
     form.append('file', ChekueIT.toBlob(file), o.fileName ?? 'document');
-    if (o.async) form.append('async', 'true');
+    ChekueIT.common(form, o);
     if (o.claimedCategory) form.append('claimed_category', o.claimedCategory);
     if (o.expectedIssuer) form.append('expected_issuer', o.expectedIssuer);
     if (o.expectedDomain) form.append('expected_domain', o.expectedDomain);
@@ -190,6 +202,7 @@ export class ChekueIT {
     }
     const form = new FormData();
     form.append('file', ChekueIT.toBlob(input.file), input.fileName ?? 'document');
+    ChekueIT.common(form, o);
     return (await this.request<Verification>('POST', '/issuers/verify-document', form, this.idem(o))).data;
   }
 

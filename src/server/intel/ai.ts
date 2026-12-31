@@ -134,7 +134,7 @@ export async function generateJson<T>(prompt: string, o: GenerateJsonOptions): P
   if (isQuotaError(error)) {
     throw new AiUnavailableError('AI analysis is temporarily unavailable because the service is at capacity. Please try again later.');
   }
-  throw new AiUnavailableError(o.failureMessage ?? 'The analysis could not be completed right now. Please try again in a moment.');
+  throw new AiUnavailableError(o.failureMessage ?? 'The analysis could not be completed right now. Please try again in a moment.', { cause: error });
 }
 
 function isQuotaError(err: unknown): boolean {

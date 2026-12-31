@@ -537,7 +537,8 @@ await check('a program named like a PDF is held, and deleted when the person say
   await q.shot('d1-download', 1100, 760);
   await q.click('Delete the file');
   await q.has('The file was deleted');
-  assert.ok(!fs.readdirSync(saved).some((f) => f.includes('receipt')), String(fs.readdirSync(saved)));
+  // Edge clears its empty placeholder just after it reports the download as cancelled.
+  await until('the file to be gone', async () => !fs.readdirSync(saved).some((f) => f.includes('receipt')), 5000);
   await q.close();
   assert.ok(!sent.some((x) => /receipt|file-text/.test(x.body)), 'nothing about the file was sent');
 });
@@ -789,8 +790,7 @@ await check('turned on: every page is read, and the mark follows it', async () =
   await tab.go(`${site('fake')}/bank`);
   assert.equal((await pageOf(site('fake'))).result.level, 'caution');
   await until('the mark', async () => (await badge()).includes('?'));
-  const events = await stored('local', 'events');
-  assert.equal(events[0].host, `fake-${run}.com`);
+  await until('the warning in the list', async () => (await stored('local', 'events'))[0].host === `fake-${run}.com`); // written just after the mark
   nothingSent();
 });
 await check('misleading and confirmed scam links are listed', async () => {

@@ -13,16 +13,16 @@ import {
   API_SCOPES,
   ApiError,
   claimIdempotency,
+  claimQuota,
+  claimRate,
   newRequestId,
   newVerificationId,
   parseApiKey,
   planFor,
   releaseIdempotency,
-  requestsLastMinute,
   resolveApiKey,
   sha256Hex,
   storeIdempotency,
-  usedThisPeriod,
   type ApiEnvironment,
   type ApiErrorCode,
   type ApiScope,
@@ -32,7 +32,7 @@ import { documentResult, urlResult, type PublicResult } from '../server/apiResul
 import { db } from '../server/db.ts';
 import { alertQuota } from '../server/developerAlerts.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
-import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime } from '../server/documentPipeline.ts';
+import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime, pdfPageCount } from '../server/documentPipeline.ts';
 import { QrDecodeError, decodeQrImage } from '../server/qrDecode.ts';
 import { signReport } from '../server/reportIntegrity.ts';
 import { API_VERSION_DATE, openApiSpec } from '../shared/openapi.ts';
@@ -106,6 +106,8 @@ function background(c: Context, p: Promise<unknown>) {
 
 /* ------------------------------------------------------ Request lifecycle */
 
+const endpointOf = (c: Context<V1Env>) => (c.req.routePath && c.req.routePath !== '/*' ? c.req.routePath : c.req.path).replace(/^\/api/, '').slice(0, 120);
+
 v1.use('*', async (c, next) => {
   c.set('requestId', newRequestId());
   c.set('startedAt', Date.now());
@@ -115,13 +117,17 @@ v1.use('*', async (c, next) => {
   const key = c.get('apiKey');
   // Requests without a resolvable key are not attributed to anyone.
   const sql = db();
-  const path = c.req.routePath && c.req.routePath !== '/*' ? c.req.routePath : c.req.path;
+  const path = endpointOf(c);
   background(
     c,
     sql`INSERT INTO api_requests (id, key_id, owner_id, org_id, environment, method, endpoint, status_code, error_code, duration_ms, billable, verification_id, ip)
         VALUES (${c.get('requestId')}, ${key?.id ?? null}, ${key?.ownerId ?? null}, ${key?.orgId ?? null}, ${key?.environment ?? null},
-                ${c.req.method}, ${path.replace(/^\/api/, '').slice(0, 120)}, ${c.res.status}, ${c.get('errorCode') ?? null},
-                ${Date.now() - c.get('startedAt')}, ${c.get('billable') === true && c.res.status < 300}, ${c.get('verificationId') ?? null}, ${clientIp(c)})`
+                ${c.req.method}, ${path}, ${c.res.status}, ${c.get('errorCode') ?? null},
+                ${Date.now() - c.get('startedAt')}, ${c.get('billable') === true && c.res.status < 300}
+                  AND NOT EXISTS (SELECT 1 FROM api_verifications WHERE id = ${c.get('verificationId') ?? null} AND status = 'failed'),
+                ${c.get('verificationId') ?? null}, ${clientIp(c)})
+        ON CONFLICT (id) DO UPDATE SET endpoint = EXCLUDED.endpoint, status_code = EXCLUDED.status_code, error_code = EXCLUDED.error_code,
+          duration_ms = EXCLUDED.duration_ms, billable = EXCLUDED.billable, verification_id = EXCLUDED.verification_id, ip = EXCLUDED.ip`
   );
   if (key) {
     background(c, sql`UPDATE api_keys SET usage_count = usage_count + 1, last_used_at = now() WHERE id = ${key.id}`);
@@ -158,6 +164,7 @@ v1.get('/openapi.json', (c) => {
 /* ------------------------------------------------------------------ Auth */
 
 const authenticate: MiddlewareHandler<V1Env> = async (c, next) => {
+  if (c.get('apiKey')) return next(); // some paths match two patterns: check and count once
   const authz = c.req.header('authorization') ?? '';
   const raw = authz.startsWith('Bearer ') ? authz.slice(7) : c.req.header('x-api-key');
   const secret = parseApiKey(raw);
@@ -180,12 +187,13 @@ const authenticate: MiddlewareHandler<V1Env> = async (c, next) => {
 
   // Per-key rate limit from the plan (counts every request in the last 60 s).
   const plan = await planFor(resolved.key.ownerId);
-  const recent = await requestsLastMinute(resolved.key.id);
+  const { id: keyId, ownerId, orgId, environment } = resolved.key;
+  const { allowed, before: recent } = await claimRate({ id: c.get('requestId'), keyId, ownerId, orgId, environment, method: c.req.method, endpoint: endpointOf(c) }, plan.ratePerMinute);
   const resetAt = Math.ceil(Date.now() / 1000) + 60;
   c.header('X-RateLimit-Limit', String(plan.ratePerMinute));
   c.header('X-RateLimit-Remaining', String(Math.max(0, plan.ratePerMinute - recent - 1)));
   c.header('X-RateLimit-Reset', String(resetAt));
-  if (recent >= plan.ratePerMinute) {
+  if (!allowed) {
     c.header('Retry-After', '60');
     throw new ApiError('RATE_LIMIT_EXCEEDED', `Rate limit of ${plan.ratePerMinute} requests per minute exceeded for this key.`, { limit: plan.ratePerMinute, reset: resetAt });
   }
@@ -206,12 +214,14 @@ const acceptVerification: MiddlewareHandler<V1Env> = async (c, next) => {
   const settings = await getSettings();
   if (settings.maintenance_mode.enabled) throw new ApiError('SERVICE_MAINTENANCE', settings.maintenance_mode.message);
   const key = c.get('apiKey')!;
+  if (key.orgClosed) throw new ApiError('ACCOUNT_SUSPENDED', 'The organisation this key belongs to is suspended. Earlier results can still be read.');
   const plan = await planFor(key.ownerId);
   const quota = key.environment === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota;
-  const [used, period] = await Promise.all([usedThisPeriod(key.ownerId, key.environment), usageWindow(key.ownerId)]);
+  const [claim, period] = await Promise.all([claimQuota(c.get('requestId'), key.ownerId, key.environment, quota), usageWindow(key.ownerId)]);
+  const used = claim.allowed ? claim.used - 1 : claim.used; // before this request
   c.header('X-Quota-Limit', String(quota));
   c.header('X-Quota-Remaining', String(Math.max(0, quota - used)));
-  if (used >= quota) {
+  if (!claim.allowed) {
     throw new ApiError('QUOTA_EXCEEDED', `Monthly ${key.environment} quota of ${quota} requests is used up. It resets on ${lagosDay(period.end)}.`, {
       quota,
       used,
@@ -220,6 +230,7 @@ const acceptVerification: MiddlewareHandler<V1Env> = async (c, next) => {
   }
   await next();
   // Idempotent replays set no billable flag, so they never count here.
+  if (c.get('billable') === true && c.res.status < 300) c.header('X-Quota-Remaining', String(Math.max(0, quota - used - 1)));
   if (c.get('billable') === true && c.res.status < 300) background(c, alertQuota(key.ownerId, key.environment, used + 1, quota, period.end));
 };
 
@@ -288,8 +299,16 @@ function optString(v: unknown, field: string, max: number): string | undefined {
 }
 
 function metadataOf(v: unknown): Record<string, string> {
-  if (v === undefined || v === null) return {};
-  if (typeof v !== 'object' || Array.isArray(v)) throw new ApiError('INVALID_REQUEST', 'metadata must be an object of string values.');
+  if (v === undefined || v === null || v === '') return {};
+  if (typeof v === 'string') {
+    // Form uploads carry it as JSON text.
+    try {
+      v = JSON.parse(v);
+    } catch {
+      throw new ApiError('INVALID_REQUEST', 'metadata must be an object of string values. In a form upload, send it as JSON text.');
+    }
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new ApiError('INVALID_REQUEST', 'metadata must be an object of string values.');
   const entries = Object.entries(v as Record<string, unknown>);
   if (entries.length > 20) throw new ApiError('INVALID_REQUEST', 'metadata may hold at most 20 keys.');
   const out: Record<string, string> = {};
@@ -344,11 +363,16 @@ function eventsFor(type: JobType, result: PublicResult): WebhookEvent[] {
   return ev;
 }
 
-async function emit(key: ResolvedKey, events: WebhookEvent[], data: Record<string, unknown>) {
+async function emit(key: Pick<ResolvedKey, 'ownerId' | 'environment'>, events: WebhookEvent[], data: Record<string, unknown>) {
   const ids: string[] = [];
   for (const e of events) ids.push(...(await enqueueEvent(key.ownerId, key.environment, e, data)));
   // First attempt right away; failures are retried by the cron trigger.
   await Promise.all(ids.map((id) => deliver(id).catch(() => undefined)));
+}
+
+/** A check that produced no result does not count towards the monthly quota. */
+async function giveBack(ids: string[]): Promise<void> {
+  if (ids.length) await db()`UPDATE api_requests SET billable = false WHERE verification_id = ANY(${ids}::text[]) AND method = 'POST' AND billable`;
 }
 
 async function executeJob(key: ResolvedKey, id: string, spec: JobSpec): Promise<void> {
@@ -371,8 +395,30 @@ async function executeJob(key: ResolvedKey, id: string, spec: JobSpec): Promise<
     const [row] = await sql`
       UPDATE api_verifications SET status = 'failed', error_code = ${code}, error_message = ${message}, completed_at = now()
       WHERE id = ${id} AND status = 'processing' RETURNING *`;
+    if (row) await giveBack([id]);
     if (row) await emit(key, ['verification.failed'], { verification: verificationOut(row) });
   }
+}
+
+/**
+ * Ends jobs that never finished: the uploaded file goes, and the developer is
+ * told. Waiting documents are timed from their arrival, running ones from
+ * their start. `id` narrows it to one job (someone is reading it).
+ */
+export async function failTimedOutJobs(id: string | null = null): Promise<number> {
+  const sql = db();
+  const rows = await sql`
+    WITH ended AS (
+      UPDATE api_verifications SET status = 'failed', error_code = 'VERIFICATION_TIMEOUT',
+        error_message = 'The verification did not finish in time. Retry the request.', completed_at = now()
+      WHERE status IN ('queued', 'processing') AND (${id}::text IS NULL OR id = ${id})
+        AND COALESCE(started_at, created_at) < now() - make_interval(mins => CASE WHEN type = 'document' THEN ${QUEUED_TIMEOUT_MINUTES}::int ELSE ${JOB_TIMEOUT_MINUTES}::int END)
+      RETURNING *),
+    gone AS (DELETE FROM api_job_inputs WHERE verification_id IN (SELECT id FROM ended))
+    SELECT * FROM ended`;
+  await giveBack(rows.map((r) => String(r.id)));
+  await Promise.all(rows.map((r) => emit({ ownerId: String(r.owner_id), environment: r.environment as ApiEnvironment }, ['verification.failed'], { verification: verificationOut(r) }).catch((err) => console.error('[v1] timeout notice failed:', err))));
+  return rows.length;
 }
 
 /**
@@ -426,6 +472,7 @@ async function submit(c: Context<V1Env>, input: ParsedInput, build: () => Promis
     } else {
       await executeJob(key, id, spec);
       const [done] = await sql`SELECT * FROM api_verifications WHERE id = ${id}`;
+      if (done.status === 'failed') c.set('billable', false);
       status = 200;
       body = { success: true, data: verificationOut(done), meta: meta(c) };
     }
@@ -509,11 +556,6 @@ v1.post('/verify/qr', scope('qr:verify'), acceptVerification, async (c) => {
 });
 
 /* --------------------------------------------------------------- Documents */
-
-function pdfPageCount(bytes: Buffer): number {
-  const n = (bytes.toString('latin1').match(/\/Type\s*\/Page(?!s)/g) ?? []).length;
-  return Math.max(1, Math.min(n, 500));
-}
 
 async function readDocument(c: Context<V1Env>, input: ParsedInput): Promise<{ bytes: Buffer; mime: DocumentMime; fileName: string; sha256: string }> {
   if (!input.file) throw new ApiError('INVALID_REQUEST', 'Attach the document as multipart field "file" or JSON field "file_base64".');
@@ -716,13 +758,9 @@ async function readOwned(c: Context<V1Env>, id: string, type?: JobType) {
       AND (owner_id = ${key.ownerId} OR (${key.orgId}::text IS NOT NULL AND org_id = ${key.orgId}))`;
   if (!row || (type && row.type !== type)) throw new ApiError('VERIFICATION_NOT_FOUND', 'No verification with this id.');
   // A job stuck past the timeout is reported as failed rather than "processing" forever.
-  const limitMin = row.type === 'document' ? QUEUED_TIMEOUT_MINUTES : JOB_TIMEOUT_MINUTES;
-  if ((row.status === 'queued' || row.status === 'processing') && Date.now() - new Date(String(row.created_at)).getTime() > limitMin * 60_000) {
-    const [upd] = await sql`
-      UPDATE api_verifications SET status = 'failed', error_code = 'VERIFICATION_TIMEOUT',
-        error_message = 'The verification did not finish in time. Retry the request.', completed_at = now()
-      WHERE id = ${id} AND status IN ('queued', 'processing') RETURNING *`;
-    return verificationOut(upd ?? row);
+  if ((row.status === 'queued' || row.status === 'processing') && (await failTimedOutJobs(id))) {
+    const [now] = await sql`SELECT * FROM api_verifications WHERE id = ${id}`;
+    return verificationOut(now ?? row);
   }
   return verificationOut(row);
 }
@@ -787,10 +825,10 @@ v1.get('/usage', scope('usage:read'), async (c) => {
            count(*) FILTER (WHERE status_code >= 400)::int AS failed,
            count(*) FILTER (WHERE billable)::int AS billable,
            COALESCE(round(avg(duration_ms)), 0)::int AS avg_ms
-    FROM api_requests WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start}`;
+    FROM api_requests WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start} AND status_code <> 102`;
   const byEndpoint = await sql`
     SELECT endpoint, count(*)::int AS requests FROM api_requests
-    WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start}
+    WHERE owner_id = ${key.ownerId} AND environment = ${key.environment} AND created_at >= ${start} AND status_code <> 102
     GROUP BY endpoint ORDER BY requests DESC LIMIT 20`;
   const quota = key.environment === 'live' ? plan.liveMonthlyQuota : plan.testMonthlyQuota;
   return ok(c, {
@@ -800,7 +838,7 @@ v1.get('/usage', scope('usage:read'), async (c) => {
     quota: { limit: quota, used: totals.billable, remaining: Math.max(0, quota - totals.billable) },
     requests: { total: totals.requests, succeeded: totals.succeeded, failed: totals.failed, average_duration_ms: totals.avg_ms },
     by_endpoint: byEndpoint,
-    billing_note: 'Every accepted request counts toward the quota, reads included. Rejected requests (auth, validation, rate limit) are free. Reads keep working after the quota is used up.',
+    billing_note: 'Every accepted request counts toward the quota, reads included. Rejected requests (auth, validation, rate limit) and checks that failed are free. Reads keep working after the quota is used up.',
   });
 });
 

@@ -39,14 +39,20 @@ export function complaintAdminRoutes({ can, readBody, adminAudit }: AdminTools) 
   app.get('/:id/files/:file', can('complaints.read'), async (c) => {
     await requireInScope(who(c), c.req.param('id'));
     const f = FILE_ID.test(c.req.param('file')) ? await fileForStaff(c.req.param('id'), c.req.param('file')) : null;
-    return (f && (await readPrivateFile(String(f.storage_key), String(f.name)))) || c.json({ error: 'Not found.' }, 404);
+    const file = f && (await readPrivateFile(String(f.storage_key), String(f.name)));
+    if (!file) return c.json({ error: 'Not found.' }, 404);
+    await adminAudit(c, 'COMPLAINT_FILE_VIEW', 'complaint', c.req.param('id'), { metadata: { file: c.req.param('file') } });
+    return file;
   });
   // visibleToCustomer must be said out loud: a file is internal unless asked otherwise.
   app.post('/:id/files', can('complaints.manage'), async (c) => {
     const id = c.req.param('id');
     await requireInScope(who(c), id);
     const b = await readBody(c);
-    return (await storeComplaintFile(c, id, { ...who(c), customerCanSee: b.visibleToCustomer === true }, b)) ?? shown(c, id, 201);
+    const refused = await storeComplaintFile(c, id, { ...who(c), customerCanSee: b.visibleToCustomer === true }, b);
+    if (refused) return refused;
+    await adminAudit(c, 'COMPLAINT_FILE_ADD', 'complaint', id, { metadata: { visibleToCustomer: b.visibleToCustomer === true } });
+    return shown(c, id, 201);
   });
 
   app.post('/:id/messages', can('complaints.manage'), async (c) => {
@@ -54,6 +60,7 @@ export function complaintAdminRoutes({ can, readBody, adminAudit }: AdminTools) 
     const b = await readBody(c);
     await requireInScope(who(c), id);
     await supportMessage(who(c), id, b.message, b.ask === true, laterOf(c));
+    await adminAudit(c, 'COMPLAINT_MESSAGE', 'complaint', id, { metadata: { asked: b.ask === true } });
     return shown(c, id, 201);
   });
   app.post('/:id/action', can('complaints.manage'), async (c) => {
@@ -81,6 +88,7 @@ export function complaintAdminRoutes({ can, readBody, adminAudit }: AdminTools) 
     const b = await readBody(c);
     if (b.kind !== 'support' && b.kind !== 'developer') return c.json({ error: 'Choose who the note is for.' }, 400);
     await addNote(who(c), c.req.param('id'), b.kind, b.note, laterOf(c));
+    await adminAudit(c, 'COMPLAINT_NOTE', 'complaint', c.req.param('id'), { metadata: { kind: b.kind } });
     return shown(c, c.req.param('id'), 201);
   });
   app.post('/:id/escalate', can('complaints.manage'), async (c) => {
@@ -108,6 +116,7 @@ export function developerQueueRoutes({ can, readBody, adminAudit }: AdminTools) 
   app.get('/:id', async (c) => shown(c, c.req.param('id')));
   app.post('/:id/accept', async (c) => {
     await acceptDevTicket(who(c), c.req.param('id'));
+    await adminAudit(c, 'COMPLAINT_DEV_ACCEPT', 'complaintEscalation', c.req.param('id'), {});
     return shown(c, c.req.param('id'));
   });
   app.post('/:id/progress', async (c) => {
@@ -119,6 +128,7 @@ export function developerQueueRoutes({ can, readBody, adminAudit }: AdminTools) 
   app.post('/:id/notes', async (c) => {
     const b = await readBody(c);
     await devNote(who(c), c.req.param('id'), b.note, b.ask === true, laterOf(c));
+    await adminAudit(c, 'COMPLAINT_DEV_NOTE', 'complaintEscalation', c.req.param('id'), { metadata: { asked: b.ask === true } });
     return shown(c, c.req.param('id'));
   });
   app.post('/:id/return', async (c) => {

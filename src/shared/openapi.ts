@@ -34,7 +34,7 @@ export const ERROR_CODES: Array<{ code: string; status: number; description: str
   { code: 'INVALID_API_KEY', status: 401, description: 'The key is missing, malformed or unknown.', retry: 'No. Check the Authorization header.' },
   { code: 'API_KEY_REVOKED', status: 401, description: 'The key was revoked or rotated.', retry: 'No. Use a current key.' },
   { code: 'API_KEY_EXPIRED', status: 401, description: 'The key passed its expiry date.', retry: 'No. Create or rotate a key.' },
-  { code: 'ACCOUNT_SUSPENDED', status: 403, description: 'The account that owns the key is suspended.', retry: 'No. Contact support.' },
+  { code: 'ACCOUNT_SUSPENDED', status: 403, description: 'The account or organisation that owns the key is suspended.', retry: 'No. Contact support.' },
   { code: 'API_ACCESS_SUSPENDED', status: 403, description: 'API access is off for this account: developer tools are turned off, or an administrator suspended access.', retry: 'No. Turn developer tools back on in Settings, or contact support.' },
   { code: 'INSUFFICIENT_PERMISSIONS', status: 403, description: 'The key lacks the scope this endpoint needs (details.required_scope).', retry: 'No. Use a key with the scope.' },
   { code: 'RATE_LIMIT_EXCEEDED', status: 429, description: 'Too many requests for this key in the last minute.', retry: 'Yes, after Retry-After seconds.' },
@@ -136,7 +136,7 @@ const idempotency = { $ref: '#/components/parameters/IdempotencyKey' };
 const asyncField = bool('Return 202 immediately and finish in the background. Documents are queued and start within about a minute.');
 const metadataField: Schema = {
   type: 'object',
-  description: 'Up to 20 string values (keys ≤ 40 chars, values ≤ 500 chars) echoed back on the verification and in webhooks.',
+  description: 'Up to 20 string values (keys ≤ 40 chars, values ≤ 500 chars) echoed back on the verification and in webhooks. In a form upload, send it as JSON text.',
   additionalProperties: { type: 'string' },
 };
 
@@ -199,7 +199,7 @@ export const openApiSpec = {
         summary: 'Verify a URL',
         description:
           'Follows redirects safely (private networks are never fetched), checks TLS, domain age and lexical signals, and queries the configured threat-intelligence providers. ' +
-          'Typical duration 3–15 s. Counts toward the monthly quota when accepted.',
+          'Typical duration 3–15 s. Counts toward the monthly quota when accepted. A check that ends as failed does not count.',
         'x-required-scope': 'urls:verify',
         'x-billable': true,
         parameters: [idempotency],
@@ -408,7 +408,7 @@ export const openApiSpec = {
         tags: ['Account'],
         operationId: 'getUsage',
         summary: 'Usage this month',
-        description: 'The current month of the plan (see period). Every accepted request counts toward the quota, reads included.',
+        description: 'The current month of the plan (see period). Every accepted request counts toward the quota, reads included. Checks that failed do not count.',
         'x-required-scope': 'usage:read',
         responses: { '200': { description: 'Usage', content: json(envelope(ref('Usage'))) }, ...errorResponses() },
       },

@@ -43,7 +43,7 @@ export function SettingsView({
 }) {
   const [section] = useSection('settings');
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
-  const [retentionDays, setRetentionDays] = useState(profile?.retentionDays || 90);
+  const [retentionDays, setRetentionDays] = useState<number | null>(profile?.retentionDays ?? null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   /** Reports a shorter period would delete, waiting for the user's yes. */
@@ -69,7 +69,7 @@ export function SettingsView({
     setSavedNotice(null);
     setSaveError(null);
     try {
-      if (!confirmed && retentionDays < profile.retentionDays) {
+      if (!confirmed && retentionDays !== null && (profile.retentionDays === null || retentionDays < profile.retentionDays)) {
         const n = await countReportsOlderThan(retentionDays);
         if (n > 0) {
           setToDelete(n);
@@ -247,18 +247,19 @@ export function SettingsView({
             <label htmlFor="retention" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Keep saved reports for</label>
             <Select
               id="retention"
-              value={retentionDays}
-              onChange={(e) => setRetentionDays(Number(e.target.value))}
+              value={retentionDays ?? ''}
+              onChange={(e) => setRetentionDays(e.target.value ? Number(e.target.value) : null)}
               disabled={!profile}
               className="w-full"
             >
+              <option value="">As long as my plan shows them (Default)</option>
               <option value={30}>30 Days</option>
-              <option value={90}>90 Days (Default)</option>
+              <option value={90}>90 Days</option>
               <option value={180}>180 Days</option>
               <option value={365}>365 Days</option>
             </Select>
             <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400">
-              Older reports and agreement analyses are deleted for good. We tell you in the app a week before. Links you shared keep working. Press Save Account Settings to apply a change.
+              Your plan keeps them for at least 90 days. Older reports and agreement analyses are deleted for good. We tell you in the app a week before. Links you shared keep working. Press Save Account Settings to apply a change.
             </p>
           </div>
 

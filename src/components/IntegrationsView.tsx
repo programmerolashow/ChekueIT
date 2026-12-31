@@ -424,7 +424,7 @@ function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) 
             <dt className="text-ink-muted">Resets</dt>
             <dd className="text-end text-ink">{new Date(data.period.end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} (UTC)</dd>
           </dl>
-          <p className="text-xs text-ink-faint">Only accepted verification requests count toward the quota. Reads, errors and rejected requests do not.</p>
+          <p className="text-xs text-ink-faint">Every accepted request counts toward the quota, including reads. Errors, rejected requests and checks that failed do not.</p>
         </Card>
         <div className="lg:col-span-2">
           <DailyChart data={data.daily} />
@@ -615,7 +615,7 @@ function KeysTab({ uid, env, onUseInPlayground }: { uid: string; env: ApiEnviron
         title={confirm?.kind === 'rotate' ? `Rotate "${confirm?.key.name}"?` : `Revoke "${confirm?.key.name}"?`}
         description={
           confirm?.kind === 'rotate'
-            ? 'A new key with the same name, scopes and expiry is issued, and this key stops working immediately. Update your servers with the new key.'
+            ? 'A new key with the same name and scopes is issued, and this key stops working immediately. The end date stays the same, or is set again for the same length of time if this key has expired. Update your servers with the new key.'
             : 'Requests using this key will be rejected immediately. This cannot be undone.'
         }
         confirmLabel={confirm?.kind === 'rotate' ? 'Rotate key' : 'Revoke key'}

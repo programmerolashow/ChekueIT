@@ -258,11 +258,12 @@ export async function loadSubscription(uid: string): Promise<SubRow | null> {
 /** What was paid (ex-VAT, before credit) for the subscription's current period. */
 async function paidForCurrentPeriod(sub: SubRow, plan: PlanRow): Promise<number> {
   const sql = db();
+  // Money that went back is no longer credit.
   const [r] = await sql`
-    SELECT price_kobo FROM payments
-    WHERE user_id = ${sub.userId} AND currency = ${sub.currency} AND status IN ('success', 'partially_refunded') AND period_end = ${sub.periodEnd.toISOString()}
+    SELECT GREATEST(0, price_kobo - round(refunded_kobo::numeric * subtotal_kobo / total_kobo)) AS kept FROM payments
+    WHERE user_id = ${sub.userId} AND currency = ${sub.currency} AND status IN ('success', 'partially_refunded', 'refunded') AND period_end = ${sub.periodEnd.toISOString()}
     ORDER BY paid_at DESC LIMIT 1`;
-  return r ? Number(r.price_kobo) : (sub.priceMinor ?? (sub.currency === 'NGN' ? priceFor(plan, sub.interval) : 0));
+  return r ? Number(r.kept) : (sub.priceMinor ?? (sub.currency === 'NGN' ? priceFor(plan, sub.interval) : 0));
 }
 
 /** Today's price of a plan in a currency. null = it has none there. */
@@ -404,7 +405,7 @@ async function createPaymentAndRedirect(
   const provider = providerId ? offered.find((x) => x.id === providerId) : offered[0];
   if (!provider) throw new BillingError('That way to pay is not available right now. Choose another one.', 409, 'provider_unavailable');
   // It adds the buyer's own tax, known only once they give an address, and starts a new period of its own.
-  if (provider.recurring) p = { ...p, vatRate: 0, vatKobo: 0, totalKobo: p.subtotalKobo, periodStart: undefined, periodEnd: undefined };
+  if (provider.recurring) p = { ...p, vatRate: 0, vatKobo: 0, totalKobo: p.subtotalKobo, periodStart: p.purpose === 'upgrade' ? p.periodStart : undefined, periodEnd: undefined };
   const sql = db();
   const id = newId('pay');
   const reference = newReference();
@@ -455,6 +456,7 @@ async function tellProvider(sub: SubRow | null, want: { planId?: string; priceMi
 }
 
 export async function startCheckout(uid: string, planId: string, interval: Interval, origin: string, providerId?: string, shown?: { totalKobo: number; currency: string }): Promise<CheckoutResult> {
+  const before = await loadSubscription(uid);
   const q = await quote(uid, planId, interval, providerId);
   if (shown && (q.kind === 'new' || q.kind === 'upgrade') && (q.totalKobo !== shown.totalKobo || q.currency !== shown.currency)) {
     throw new BillingError('The price has just changed. Close this and choose the plan again to see the new total.', 409, 'price_changed');
@@ -470,13 +472,27 @@ export async function startCheckout(uid: string, planId: string, interval: Inter
     return { action: 'scheduled', planId: q.plan.id, interval: q.interval, effectiveIso: q.effectiveIso };
   }
   const account = await loadAccount(uid);
-  return createPaymentAndRedirect(uid, account.email, origin, providerId, { purpose: q.kind, ...q });
+  return createPaymentAndRedirect(uid, account.email, origin, providerId, {
+    purpose: q.kind,
+    ...q,
+    // Which period the credit comes from: once that changes, this checkout no longer counts.
+    periodStart: q.kind === 'upgrade' ? before?.periodStart : undefined,
+  });
 }
 
 /** Pays an overdue renewal by hand (new card, bank transfer, USSD...). */
 export async function payOverdue(uid: string, origin: string, providerId?: string): Promise<CheckoutResult> {
   const sub = await loadSubscription(uid);
   if (!sub || sub.status !== 'past_due' || !inForce(sub)) throw new BillingError('There is no overdue payment on your account.', 409, 'no_overdue');
+  // Our own charge for this period may still be on its way: do not take the money twice.
+  const [open] = await db()`
+    SELECT reference FROM payments WHERE user_id = ${uid} AND status = 'pending' AND initiated_by = 'system' AND purpose = 'renewal'
+      AND period_start = ${sub.periodEnd.toISOString()} AND created_at > now() - interval '1 day' ORDER BY created_at DESC LIMIT 1`;
+  if (open) {
+    const outcome = await settleByReference(String(open.reference), undefined, origin);
+    if (outcome === 'settled' || outcome === 'already_settled') throw new BillingError('This renewal has just been paid. Reload the page.', 409, 'no_overdue');
+    if (outcome === 'pending') throw new BillingError('We are still waiting for the answer about your last payment. Please try again tomorrow.', 409, 'charge_pending');
+  }
   const plan = await loadPlan(sub.pendingPlanId ?? sub.planId);
   if (!plan) throw new BillingError('Your plan could not be loaded.', 409);
   const interval = sub.pendingInterval ?? sub.interval;
@@ -536,18 +552,26 @@ export async function undoScheduledChange(uid: string): Promise<SubRow> {
 
 /* ────────────────────────────── Settlement ──────────────────────────────── */
 
-export type SettleOutcome = 'settled' | 'already_settled' | 'failed' | 'pending' | 'unknown_reference' | 'mismatch';
+export type SettleOutcome = 'settled' | 'already_settled' | 'failed' | 'pending' | 'unknown_reference' | 'mismatch' | 'held';
+
+/** How long after it was opened a checkout may still be paid. After that its price and credit are out of date. */
+const CHECKOUT_HOURS = 24;
 
 /**
  * Confirms a payment with the company that took it and, the first time it succeeds, applies it
  * (subscription + invoice) in one transaction. Safe to call any number of
  * times, from the callback, the webhook or the renewal job.
+ *
+ * 'held': the money arrived, but the plan it was for has changed since (already
+ * renewed, cancelled, suspended...). The payment is kept and nothing is given
+ * for it, so staff can refund it. Decided under a lock, one payment of a
+ * person at a time, so two payments for one period cannot both count.
  */
 export async function settleByReference(reference: string, known?: ProviderTransaction, origin?: string, transactionId?: string): Promise<SettleOutcome> {
   const sql = db();
   const [pay] = await sql`SELECT * FROM payments WHERE reference = ${reference}`;
   if (!pay) return 'unknown_reference';
-  if (pay.status === 'success' || pay.status === 'refunded' || pay.status === 'partially_refunded') return 'already_settled';
+  if (pay.status === 'success' || pay.status === 'refunded' || pay.status === 'partially_refunded') return pay.failure_reason ? 'held' : 'already_settled';
 
   // Always confirm with the provider: a webhook body or redirect alone is never proof.
   const tx = known && known.status !== 'success' ? known : await billingProvider(pay.provider).verify(reference, (pay.provider_ref as string | null) ?? transactionId);
@@ -574,6 +598,8 @@ export async function settleByReference(reference: string, known?: ProviderTrans
     await sql`
       UPDATE payments SET status = 'failed', failure_reason = ${`Amount mismatch: received ${tx.amountKobo} ${tx.currency}. Flagged for review.`}, updated_at = now()
       WHERE id = ${pay.id} AND status IN ('pending', 'abandoned', 'failed')`;
+    // Money arrived and nothing was given for it: someone has to look.
+    await tellAdmins(`payment_mismatch:${reference}`, 'A payment arrived with the wrong amount', `${reference}: we expected ${money(Number(pay.total_kobo), String(pay.currency), true)} and received ${money(tx.amountKobo, tx.currency, true)}. No plan was activated. Check it in the payment company's dashboard and refund it if needed.`);
     return 'mismatch';
   }
 
@@ -591,8 +617,13 @@ export async function settleByReference(reference: string, known?: ProviderTrans
     periodStart = new Date(tx.period.startIso);
     periodEnd = new Date(tx.period.endIso);
   }
+  // Flutterwave only tells us when the payment was started, not when it was approved.
+  const paidOn = pay.provider === 'flutterwave' || !tx.paidAtIso ? now.getTime() : Date.parse(tx.paidAtIso);
+  const late = pay.purpose !== 'renewal' && paidOn > new Date(pay.created_at as string).getTime() + CHECKOUT_HOURS * 3_600_000;
   const auth = tx.authorization?.reusable ? tx.authorization : null;
   const authEnc = auth ? encryptSecret(auth.code) : null;
+  // Someone who paid without leaving a card is not charged on an older one: the receipt says the plan does not renew.
+  const keepCard = !auth && pay.initiated_by === 'system';
   const plan = await loadPlan(String(pay.plan_id));
   const description = plan ? `ChekueIT ${planLabel(plan, interval)}` : `ChekueIT plan ${pay.plan_id} (${interval})`;
   // Unique per call: only the call whose stamp landed applies the effects.
@@ -600,29 +631,46 @@ export async function settleByReference(reference: string, known?: ProviderTrans
   const paidAt = tx.paidAtIso ?? now.toISOString();
 
   const results = await sql.transaction([
-    sql`UPDATE payments SET status = 'success', paid_at = ${paidAt}, channel = ${tx.channel}, gateway_response = ${tx.gatewayResponse},
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`billing:${pay.user_id}`}, 0))`,
+    sql`WITH held AS (
+          SELECT CASE
+            WHEN u.status = 'suspended' THEN 'the account is suspended or deleted'
+            WHEN s.status = 'suspended' THEN 'the subscription is suspended'
+            WHEN ${late}::boolean THEN 'it was paid more than a day after the checkout was opened'
+            WHEN p.purpose = 'renewal' AND (s.id IS NULL OR s.status = 'cancelled') THEN 'the plan had been cancelled'
+            WHEN p.purpose = 'renewal' AND s.status = 'active' AND s.current_period_end > COALESCE(p.period_start, p.created_at) + interval '1 hour' THEN 'this renewal was already paid'
+            WHEN p.purpose = 'new' AND ((s.status = 'active' AND s.current_period_end > now()) OR (s.status = 'past_due' AND s.grace_until > now())) THEN 'a plan was already running'
+            WHEN p.purpose = 'upgrade' AND (s.id IS NULL OR s.status NOT IN ('active', 'past_due')
+              OR date_trunc('milliseconds', s.current_period_start) <> date_trunc('milliseconds', p.period_start)) THEN 'the plan it was changing had already changed'
+          END AS reason
+          FROM payments p JOIN app_users u ON u.id = p.user_id LEFT JOIN subscriptions s ON s.user_id = p.user_id WHERE p.id = ${pay.id})
+        UPDATE payments SET status = 'success', paid_at = ${paidAt}, channel = ${tx.channel}, gateway_response = ${tx.gatewayResponse},
           vat_kobo = ${Number(pay.vat_kobo)}, vat_rate = ${Number(pay.vat_rate)}, total_kobo = ${Number(pay.total_kobo)},
-          failure_reason = NULL, period_start = ${periodStart.toISOString()}, period_end = ${periodEnd.toISOString()}, updated_at = ${stamp}
+          failure_reason = 'Not applied: ' || held.reason,
+          period_start = CASE WHEN held.reason IS NULL THEN ${periodStart.toISOString()}::timestamptz END,
+          period_end = CASE WHEN held.reason IS NULL THEN ${periodEnd.toISOString()}::timestamptz END, updated_at = ${stamp}
+        FROM held
         WHERE id = ${pay.id} AND status IN ('pending', 'abandoned', 'failed')`,
     sql`INSERT INTO subscriptions (id, user_id, plan_id, billing_interval, status, current_period_start, current_period_end,
           provider, authorization_enc, card_brand, card_last4, card_exp, customer_code, currency, price_minor, price_version_id, provider_subscription_id)
         SELECT ${newId('sub')}, p.user_id, p.plan_id, p.billing_interval, 'active', ${periodStart.toISOString()}, ${periodEnd.toISOString()},
           p.provider, ${authEnc}, ${auth?.brand ?? null}, ${auth?.last4 ?? null}, ${auth?.exp ?? null}, ${tx.customerCode}, p.currency, p.price_kobo, p.price_version_id, ${tx.subscriptionId ?? null}
-        FROM payments p WHERE p.id = ${pay.id} AND p.updated_at = ${stamp}
+        FROM payments p WHERE p.id = ${pay.id} AND p.updated_at = ${stamp} AND p.failure_reason IS NULL
         ON CONFLICT (user_id) DO UPDATE SET
           plan_id = EXCLUDED.plan_id, billing_interval = EXCLUDED.billing_interval, status = 'active',
           current_period_start = EXCLUDED.current_period_start, current_period_end = EXCLUDED.current_period_end,
-          cancel_at_period_end = false, pending_plan_id = NULL, pending_interval = NULL, pending_price_minor = NULL, grace_until = NULL,
+          -- Cancelled while the renewal was on its way: this period is paid, the next one is not charged.
+          cancel_at_period_end = (${pay.purpose === 'renewal'}::boolean AND subscriptions.cancel_at_period_end), pending_plan_id = NULL, pending_interval = NULL, pending_price_minor = NULL, grace_until = NULL,
           currency = EXCLUDED.currency, price_minor = EXCLUDED.price_minor,
           price_version_id = COALESCE(EXCLUDED.price_version_id, subscriptions.price_version_id),
           renewal_attempts = 0, renewal_attempt_at = NULL, ended_at = NULL, suspended_reason = NULL,
-          -- The provider goes with the saved card: an older card kept here stays with its own.
-          -- A card at a company that renews by itself is never kept: that subscription is cancelled.
-          provider = CASE WHEN EXCLUDED.authorization_enc IS NULL AND subscriptions.authorization_enc IS NOT NULL AND subscriptions.provider_subscription_id IS NULL THEN subscriptions.provider ELSE EXCLUDED.provider END,
-          authorization_enc = CASE WHEN subscriptions.provider_subscription_id IS NULL THEN COALESCE(EXCLUDED.authorization_enc, subscriptions.authorization_enc) ELSE EXCLUDED.authorization_enc END,
-          card_brand = CASE WHEN EXCLUDED.authorization_enc IS NULL AND subscriptions.provider_subscription_id IS NULL THEN subscriptions.card_brand ELSE EXCLUDED.card_brand END,
-          card_last4 = CASE WHEN EXCLUDED.authorization_enc IS NULL AND subscriptions.provider_subscription_id IS NULL THEN subscriptions.card_last4 ELSE EXCLUDED.card_last4 END,
-          card_exp = CASE WHEN EXCLUDED.authorization_enc IS NULL AND subscriptions.provider_subscription_id IS NULL THEN subscriptions.card_exp ELSE EXCLUDED.card_exp END,
+          -- The provider goes with the saved card. Only our own renewal charge keeps an older one, and
+          -- never at a company that renews by itself: that subscription is cancelled.
+          provider = CASE WHEN ${keepCard}::boolean AND subscriptions.provider_subscription_id IS NULL THEN subscriptions.provider ELSE EXCLUDED.provider END,
+          authorization_enc = CASE WHEN ${keepCard}::boolean AND subscriptions.provider_subscription_id IS NULL THEN subscriptions.authorization_enc ELSE EXCLUDED.authorization_enc END,
+          card_brand = CASE WHEN ${keepCard}::boolean AND subscriptions.provider_subscription_id IS NULL THEN subscriptions.card_brand ELSE EXCLUDED.card_brand END,
+          card_last4 = CASE WHEN ${keepCard}::boolean AND subscriptions.provider_subscription_id IS NULL THEN subscriptions.card_last4 ELSE EXCLUDED.card_last4 END,
+          card_exp = CASE WHEN ${keepCard}::boolean AND subscriptions.provider_subscription_id IS NULL THEN subscriptions.card_exp ELSE EXCLUDED.card_exp END,
           provider_subscription_id = EXCLUDED.provider_subscription_id,
           customer_code = COALESCE(EXCLUDED.customer_code, subscriptions.customer_code),
           updated_at = now()`,
@@ -632,12 +680,24 @@ export async function settleByReference(reference: string, known?: ProviderTrans
           p.id, p.user_id, COALESCE(NULLIF(trim(concat_ws(' ', u.first_name, u.last_name)), ''), u.display_name), u.email, ${description},
           p.price_kobo, p.credit_kobo, p.subtotal_kobo, p.vat_rate, p.vat_kobo, p.total_kobo, p.period_start, p.period_end, p.currency
         FROM payments p JOIN app_users u ON u.id = p.user_id
-        WHERE p.id = ${pay.id} AND p.updated_at = ${stamp}
+        WHERE p.id = ${pay.id} AND p.updated_at = ${stamp} AND p.failure_reason IS NULL
         ON CONFLICT (payment_id) DO NOTHING`,
-    sql`SELECT i.number, (p.updated_at = ${stamp}) AS mine FROM payments p LEFT JOIN invoices i ON i.payment_id = p.id WHERE p.id = ${pay.id}`,
+    sql`SELECT i.number, (p.updated_at = ${stamp}) AS mine, p.failure_reason FROM payments p LEFT JOIN invoices i ON i.payment_id = p.id WHERE p.id = ${pay.id}`,
   ]);
-  const check = (results[3] as Array<Record<string, unknown>>)[0];
-  if (!check?.mine) return 'already_settled';
+  const check = (results[4] as Array<Record<string, unknown>>)[0];
+  if (!check?.mine) return check?.failure_reason ? 'held' : 'already_settled';
+  if (check.failure_reason) {
+    const paid = money(Number(pay.total_kobo), String(pay.currency), true);
+    await tellAdmins(`payment_held:${pay.id}`, 'A payment arrived that no plan needed', `${reference}: ${paid} was received. ${check.failure_reason}. Nothing was activated for it. Refund it under Billing, or contact the customer.`);
+    await notifyUser(String(pay.user_id), {
+      kind: 'billing',
+      title: 'We are checking your payment',
+      body: `We received ${paid}, but your plan had already changed, so nothing was added for it. Our team will check it and contact you.`,
+      page: 'billing',
+      dedupeKey: `payment_held:${pay.id}`,
+    });
+    return 'held';
+  }
 
   if (plan) {
     await notifyUser(String(pay.user_id), {
@@ -767,17 +827,44 @@ async function endUnusedSubscriptions(): Promise<number> {
   return ended;
 }
 
-/** Brings the refunded amount in line with the company's record: refunds and chargebacks. */
-export async function syncRefunds(providerRef: string, providerId: BillingProviderId): Promise<string> {
+/**
+ * Brings the refunded amount in line with the company's own record: several
+ * partial refunds add up, a chargeback counts, and a refund that failed is
+ * taken off again. `key` is our reference or the company's id.
+ */
+export async function syncRefunds(key: string, providerId: BillingProviderId): Promise<'refund_unmatched' | 'ignored' | 'refund_recorded' | 'refund_undone'> {
   const sql = db();
-  const [p] = await sql`SELECT id FROM payments WHERE provider = ${providerId} AND provider_ref = ${providerRef}`;
+  const provider = billingProvider(providerId);
+  const [p] = await sql`SELECT id, reference, provider_ref, refunded_kobo, paid_at, created_at FROM payments WHERE provider = ${providerId} AND (provider_ref = ${key} OR reference = ${key})`;
   if (!p) return 'refund_unmatched';
-  const back = await billingProvider(providerId).recurring!.refunded(providerRef);
+  if (!provider.refunded) return 'ignored';
+  const back = await provider.refunded({ reference: String(p.reference), providerRef: p.provider_ref as string | null, sinceIso: new Date((p.paid_at ?? p.created_at) as string).toISOString() });
   await sql`
     UPDATE payments SET refunded_kobo = LEAST(total_kobo, ${back}),
       status = CASE WHEN ${back} <= 0 THEN 'success' WHEN ${back} >= total_kobo THEN 'refunded' ELSE 'partially_refunded' END, updated_at = now()
     WHERE id = ${p.id} AND status IN ('success', 'partially_refunded', 'refunded')`;
-  return 'refund_recorded';
+  return back < Number(p.refunded_kobo) ? 'refund_undone' : 'refund_recorded';
+}
+
+/** Once a day: refunds no event told us about, and accepted ones that failed later. */
+async function checkRefunds(): Promise<number> {
+  const rows = await db()`
+    SELECT reference, provider FROM payments
+    WHERE provider <> 'paddle' AND status IN ('refunded', 'partially_refunded') AND paid_at > now() - interval '60 days' AND updated_at < now() - interval '20 hours'
+    ORDER BY updated_at LIMIT 20`;
+  const list = rows.map((r) => ({ reference: String(r.reference), provider: r.provider as BillingProviderId }));
+  const flutterwave = billingProvider('flutterwave');
+  if (flutterwave.configured() && flutterwave.recentlyRefunded) {
+    const since = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    for (const reference of await flutterwave.recentlyRefunded(since)) if (!list.some((x) => x.reference === reference)) list.push({ reference, provider: 'flutterwave' });
+  }
+  let undone = 0;
+  for (const x of list) {
+    if ((await syncRefunds(x.reference, x.provider)) !== 'refund_undone') continue;
+    undone++;
+    await tellAdmins(`refund_undone:${x.reference}:${new Date().toISOString().slice(0, 10)}`, 'A refund did not reach the customer', `${billingProvider(x.provider).name} no longer lists the full refund for ${x.reference}. Check it in the ${billingProvider(x.provider).name} dashboard.`);
+  }
+  return undone;
 }
 
 /* ─────────────────────────────── Renewals ───────────────────────────────── */
@@ -819,6 +906,12 @@ async function renewOne(sub: SubRow, graceDays: number, vatRate: number): Promis
     }
   };
 
+  // No answer for almost a day: the days of grace start, so this ends instead of being tried for ever.
+  const noAnswer = async (what: string) => {
+    if (sub.periodEnd.getTime() < Date.now() - 20 * 3_600_000) await markPastDue('no answer from the payment company', price + vat);
+    return what;
+  };
+
   const own = billingProvider(sub.provider);
   if (own.recurring && sub.providerSubscriptionId) {
     // Usually the webhook was here first. Otherwise: has the company charged it, or failed to?
@@ -850,9 +943,15 @@ async function renewOne(sub: SubRow, graceDays: number, vatRate: number): Promis
     ORDER BY created_at DESC LIMIT 1`;
   if (open) {
     if (open.initiated_by === 'user') return 'skipped_user_checkout';
-    const outcome = await settleByReference(String(open.reference));
+    let outcome: SettleOutcome;
+    try {
+      outcome = await settleByReference(String(open.reference));
+    } catch (err) {
+      console.error('[billing] earlier renewal charge could not be checked:', err instanceof Error ? err.message : err);
+      return noAnswer('charge_error');
+    }
     if (outcome === 'settled' || outcome === 'already_settled') return 'renewed';
-    if (outcome === 'pending') return 'charge_pending';
+    if (outcome === 'pending') return noAnswer('charge_pending');
   }
 
   const provider = billingProvider(sub.provider);
@@ -883,13 +982,13 @@ async function renewOne(sub: SubRow, graceDays: number, vatRate: number): Promis
     const msg = err instanceof ProviderError || err instanceof Error ? err.message : String(err);
     // Unknown outcome: leave the payment pending, the webhook or next run settles it.
     console.error('[billing] charge_authorization error:', msg);
-    return 'charge_error';
+    return noAnswer('charge_error');
   }
   if (tx.status === 'success') {
     const outcome = await settleByReference(reference);
     return outcome === 'settled' || outcome === 'already_settled' ? 'renewed' : `settle_${outcome}`;
   }
-  if (tx.status === 'pending') return 'charge_pending';
+  if (tx.status === 'pending') return noAnswer('charge_pending');
   await sql`
     UPDATE payments SET status = 'failed', failure_reason = ${tx.gatewayResponse}, gateway_response = ${tx.gatewayResponse}, updated_at = now()
     WHERE id = ${id} AND status = 'pending'`;
@@ -908,6 +1007,25 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
   const bump = (k: string) => (counts[k] = (counts[k] ?? 0) + 1);
 
+  // 0. Suspended accounts are never charged. Their plan ends with the period they paid for.
+  const suspended = await sql`
+    UPDATE subscriptions s SET status = 'expired', ended_at = now(), updated_at = now() FROM app_users u
+    WHERE u.id = s.user_id AND u.status = 'suspended' AND s.status IN ('active', 'past_due') AND s.current_period_end <= now() RETURNING s.id`;
+  if (suspended.length) counts.ended_suspended = suspended.length;
+  // Paddle charges by itself, so it has to be told before the period ends.
+  const stop = await sql`
+    SELECT s.* FROM subscriptions s JOIN app_users u ON u.id = s.user_id
+    WHERE u.status = 'suspended' AND s.status IN ('active', 'past_due') AND s.provider_subscription_id IS NOT NULL AND NOT s.cancel_at_period_end LIMIT 10`;
+  for (const r of stop) {
+    try {
+      await tellProvider(subRow(r), { cancel: true });
+      await sql`UPDATE subscriptions SET cancel_at_period_end = true, pending_plan_id = NULL, pending_interval = NULL, pending_price_minor = NULL, updated_at = now() WHERE id = ${r.id}`;
+      bump('stopped_suspended');
+    } catch {
+      await tellAdmins(`suspended_not_stopped:${r.id}`, 'A suspended account may still be charged', `Paddle could not be told to stop charging ${r.provider_subscription_id}. We keep trying. If this stays, cancel it in the Paddle dashboard.`);
+    }
+  }
+
   // 1. Cancellations that reached their period end.
   const ended = await sql`
     UPDATE subscriptions s SET status = 'cancelled', ended_at = now(), updated_at = now()
@@ -916,7 +1034,7 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
     RETURNING s.user_id, s.id, s.current_period_end, p.name, p.audience`;
   for (const r of ended) {
     bump('cancelled');
-    await notify(String(r.user_id), `sub_ended:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', { title: 'Your paid plan has ended', body: `${planLabel({ name: String(r.name), audience: r.audience as Audience })} ended as you asked. You're now on the free plan, and your history is kept.` }, (a) =>
+    await notify(String(r.user_id), `sub_ended:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', { title: 'Your paid plan has ended', body: `${planLabel({ name: String(r.name), audience: r.audience as Audience })} ended as you asked. You're now on the free plan. Your history stays for 90 more days. After that, it is kept for as long as your plan allows.` }, (a) =>
       subscriptionEndedEmail({ ...a, planLabel: planLabel({ name: String(r.name), audience: r.audience as Audience }), why: 'cancelled' })
     );
   }
@@ -929,7 +1047,7 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
     RETURNING s.user_id, s.id, s.current_period_end, p.name, p.audience`;
   for (const r of expired) {
     bump('expired');
-    await notify(String(r.user_id), `sub_expired:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', { title: 'Your paid plan has ended', body: `We couldn't collect the renewal for ${planLabel({ name: String(r.name), audience: r.audience as Audience })}. You're now on the free plan, and your history is kept.` }, (a) =>
+    await notify(String(r.user_id), `sub_expired:${r.id}:${new Date(String(r.current_period_end)).getTime()}`, 'billing_ended', { title: 'Your paid plan has ended', body: `We couldn't collect the renewal for ${planLabel({ name: String(r.name), audience: r.audience as Audience })}. You're now on the free plan. Your history stays for 90 more days. After that, it is kept for as long as your plan allows.` }, (a) =>
       subscriptionEndedEmail({ ...a, planLabel: planLabel({ name: String(r.name), audience: r.audience as Audience }), why: 'expired' })
     );
   }
@@ -940,6 +1058,7 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
     WHERE id IN (
       SELECT id FROM subscriptions
       WHERE status IN ('active', 'past_due') AND NOT cancel_at_period_end AND current_period_end <= now()
+        AND user_id NOT IN (SELECT id FROM app_users WHERE status = 'suspended')
         AND (renewal_attempt_at IS NULL OR renewal_attempt_at < now() - interval '23 hours')
       ORDER BY current_period_end LIMIT 20
       FOR UPDATE SKIP LOCKED)
@@ -960,6 +1079,7 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
   const soon = await sql`
     SELECT s.* FROM subscriptions s
     WHERE s.status = 'active' AND NOT s.cancel_at_period_end AND s.current_period_end > now() AND s.current_period_end <= now() + interval '3 days'
+      AND s.user_id NOT IN (SELECT id FROM app_users WHERE status = 'suspended')
       AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedupe_key = 'renewal_due:' || s.id || ':' || floor(extract(epoch FROM s.current_period_end))::bigint)
     ORDER BY s.current_period_end LIMIT 50`;
   for (const r of soon) {
@@ -984,29 +1104,43 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
     bump('renewal_notice');
   }
 
-  // 5. Checkouts nobody came back from. Ask the provider once more, in case the
-  // person paid, closed the page and the webhook never arrived.
+  // 5. Payments without an answer: people who paid and closed the page, and bank payments
+  // that take hours. Asked once an hour, for a day (our own charges: two weeks).
   const open = await sql`
-    SELECT reference FROM payments
-    WHERE status = 'pending' AND initiated_by = 'user' AND created_at BETWEEN now() - interval '24 hours' AND now() - interval '2 hours'
-    ORDER BY created_at LIMIT 10`;
-  const unreachable: string[] = [];
+    UPDATE payments SET updated_at = now() WHERE id IN (
+      SELECT id FROM payments
+      WHERE status = 'pending' AND updated_at < now() - interval '1 hour' AND created_at < now() - interval '2 hours'
+        AND created_at > now() - CASE WHEN initiated_by = 'user' THEN interval '25 hours' ELSE interval '14 days' END
+      ORDER BY updated_at LIMIT 10 FOR UPDATE SKIP LOCKED)
+    AND status = 'pending' RETURNING reference, initiated_by`;
+  const neverSeen: string[] = [];
   for (const r of open) {
     try {
       const outcome = await settleByReference(String(r.reference));
       if (outcome === 'settled') bump('settled_late');
+      if (outcome === 'unknown_reference' && r.initiated_by === 'user') neverSeen.push(String(r.reference));
     } catch (err) {
-      unreachable.push(String(r.reference)); // Still pending: the next run asks again.
       console.error('[billing] late check failed:', err instanceof Error ? err.message : err);
     }
   }
   // A late success still settles (abandoned is not final).
   const stale = await sql`
     UPDATE payments SET status = 'abandoned', updated_at = now()
-    WHERE status = 'pending' AND initiated_by = 'user' AND created_at < now() - interval '2 hours'
-      AND (created_at < now() - interval '24 hours' OR reference = ANY(${open.map((r) => String(r.reference)).filter((x) => !unreachable.includes(x))}::text[]))
+    WHERE status = 'pending' AND (reference = ANY(${neverSeen}::text[])
+      OR created_at < now() - CASE WHEN initiated_by = 'user' THEN interval '25 hours' ELSE interval '14 days' END)
     RETURNING id`;
   if (stale.length) counts.abandoned = stale.length;
+
+  // 6. Refunds, once a day.
+  const at = new Date();
+  if (at.getUTCHours() === 3 && at.getUTCMinutes() < 5) {
+    try {
+      const undone = await checkRefunds();
+      if (undone) counts.refunds_undone = undone;
+    } catch (err) {
+      console.error('[billing] refund check failed:', err instanceof Error ? err.message : err);
+    }
+  }
   return counts;
 }
 

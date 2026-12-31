@@ -228,10 +228,10 @@ try {
     const good = x.details;
     pay(x);
     x.details = { totals: totals(5) };
-    assert.equal(await comeBack(x), 'failed');
+    assert.equal(await comeBack(x), 'review');
     x.details = good;
     x.currency_code = 'JPY';
-    assert.equal(await comeBack(x), 'failed');
+    assert.equal(await comeBack(x), 'review');
     assert.equal(await loadSubscription(ada.id), null);
   });
 

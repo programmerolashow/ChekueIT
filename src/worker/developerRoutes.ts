@@ -43,7 +43,7 @@ developerData.get('/requests', async (c) => {
   // One more than a page tells us whether there is another; counting a large log on every view would be slow.
   const rows = await db()`
     SELECT r.*, k.key_prefix, k.name AS key_name FROM api_requests r LEFT JOIN api_keys k ON k.id = r.key_id
-    WHERE r.owner_id = ${uid} AND r.environment = ${env}
+    WHERE r.owner_id = ${uid} AND r.environment = ${env} AND r.status_code <> 102
       AND (${result}::text IS NULL OR (${result} = 'ok') = (r.status_code < 400))
       AND (${q} = '' OR r.id = ${q} OR r.verification_id = ${q} OR lower(r.error_code) = lower(${q}) OR r.status_code::text = ${q})
     ORDER BY r.created_at DESC, r.id LIMIT ${PAGE + 1} OFFSET ${page * PAGE}`;

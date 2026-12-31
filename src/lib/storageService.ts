@@ -40,7 +40,8 @@ export interface UserProfileDoc {
     heldOrgTypes?: Array<'business' | 'institution'>;
   };
   orgId?: string;
-  retentionDays: number;
+  /** null = as long as the plan. */
+  retentionDays: number | null;
   preferredLanguage?: string;
   /** False until the person has picked a language once. */
   languageChosen?: boolean;
@@ -167,7 +168,7 @@ export async function setDeveloperTools(enabled: boolean): Promise<UserProfileDo
 
 export async function updateUserProfileSettings(
   _uid: string,
-  updates: { displayName?: string; role?: 'user' | 'business'; retentionDays?: number; orgId?: string },
+  updates: { displayName?: string; role?: 'user' | 'business'; retentionDays?: number | null; orgId?: string },
   actorEmail?: string
 ): Promise<void> {
   await api('/me', { method: 'PATCH', body: { ...updates, audit: Boolean(actorEmail) } });
@@ -291,7 +292,11 @@ export async function fetchAuditLogs(
 ): Promise<AuditLogDoc[]> {
   const q = new URLSearchParams();
   if (limitCount) q.set('limit', String(limitCount));
-  if (opts.platform) q.set('scope', 'platform');
+  if (opts.platform) {
+    // Everyone's events are only for an unlocked admin session.
+    const { adminApi } = await import('./adminApi');
+    return (await adminApi<{ logs: AuditLogDoc[] }>(`/activity?${q}`)).logs;
+  }
   const qs = q.toString();
   const { logs } = await api<{ logs: AuditLogDoc[] }>(`/audit-logs${qs ? `?${qs}` : ''}`);
   return logs;

@@ -138,6 +138,11 @@ export async function deliver(deliveryId: string): Promise<{ status: 'succeeded'
     await sql`UPDATE webhook_deliveries SET status = 'failed', last_error = 'Endpoint is disabled.', next_attempt_at = NULL WHERE id = ${deliveryId}`;
     return { status: 'failed', statusCode: null };
   }
+  // Taken for two minutes, so the first attempt and the every-minute job never
+  // send the same event at the same moment. If this Worker dies, it is due again after that.
+  const taken = await sql`UPDATE webhook_deliveries SET next_attempt_at = now() + interval '2 minutes'
+    WHERE id = ${deliveryId} AND status = 'pending' AND next_attempt_at <= now() RETURNING id`;
+  if (!taken.length) return { status: 'pending', statusCode: null };
   const body = JSON.stringify(d.payload);
   const t = Math.floor(Date.now() / 1000);
   const started = Date.now();
@@ -162,6 +167,7 @@ export async function deliver(deliveryId: string): Promise<{ status: 'succeeded'
       body,
     });
     statusCode = res.status;
+    res.body?.cancel().catch(() => {}); // only the status matters
     if (res.status < 200 || res.status >= 300) error = `Endpoint answered HTTP ${res.status}.`;
   } catch (err) {
     error = err instanceof Error ? err.message.slice(0, 300) : 'Delivery failed.';
@@ -193,6 +199,9 @@ export async function deliver(deliveryId: string): Promise<{ status: 'succeeded'
 export async function processDueDeliveries(limit = 50): Promise<number> {
   const sql = db();
   const due = await sql`SELECT id FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= now() ORDER BY next_attempt_at LIMIT ${limit}`;
-  for (const row of due) await deliver(String(row.id)).catch((err) => console.error('[webhooks] deliver failed', err));
+  // Ten at a time: one slow endpoint must not hold up everyone else's events.
+  for (let i = 0; i < due.length; i += 10) {
+    await Promise.all(due.slice(i, i + 10).map((row) => deliver(String(row.id)).catch((err) => console.error('[webhooks] deliver failed', err))));
+  }
   return due.length;
 }

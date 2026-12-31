@@ -2,6 +2,8 @@
  * Reads the few facts a page states about itself from raw HTML text.
  * Pattern matching only: nothing is rendered, run or downloaded.
  */
+import { firstInner, openTags } from '../htmlScan.ts';
+
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
 const text = (s: string, max: number): string | undefined =>
@@ -32,10 +34,11 @@ export interface PageHead {
 
 export function inspectHead(html: string, pageUrl: string): PageHead {
   const out: PageHead = {};
-  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  if (title) out.title = text(title[1], 140);
+  const title = firstInner(html, 'title');
+  if (title !== null) out.title = text(title, 140);
   let ogDescription: string | undefined;
-  for (const [tag] of html.matchAll(/<meta\s[^>]{1,2000}>/gi)) {
+  for (const { tag } of openTags(html, ['meta'])) {
+    if (tag.length > 2000) continue;
     const key = (attr(tag, 'name') ?? attr(tag, 'property') ?? '').toLowerCase();
     const content = attr(tag, 'content');
     if (!content) continue;
