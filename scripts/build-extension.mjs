@@ -2,6 +2,8 @@
  * Builds ChekueIT Browser Guard.
  *   npm run build:extension           dist/      for chekueit.digital, plus the zip for the Chrome Web Store
  *   npm run build:extension -- --dev  dist-dev/  for a ChekueIT running on localhost:3000 (never publish this one)
+ *   Add --firefox to a development build for Firefox's manifest.
+ * The first one also writes the packages for Edge, Opera and Firefox. The code is the same in all of them.
  *
  * The address is fixed at build time. Both builds obey the same rule: the server
  * decides on every request whether the account's plan includes Browser Guard.
@@ -96,7 +98,30 @@ if (dev) {
   manifest.name += ' (development)';
   delete manifest.homepage_url;
 }
-writeFileSync(path.join(dist, 'manifest.json'), JSON.stringify(manifest, null, 2));
+/** Where browsers differ. Chrome, Edge and Brave take the manifest as it is. */
+function manifestFor(browser) {
+  const m = structuredClone(manifest);
+  if (browser === 'chrome' || browser === 'edge') return m;
+  const sidebar = { default_panel: 'panel.html', default_title: 'ChekueIT Browser Guard', default_icon: m.action.default_icon };
+  delete m.side_panel;
+  m.permissions = m.permissions.filter((p) => p !== 'sidePanel');
+  if (browser === 'opera') return { ...m, sidebar_action: sidebar };
+  delete m.minimum_chrome_version;
+  return {
+    ...m,
+    background: { scripts: ['background.js'] },
+    sidebar_action: { ...sidebar, open_at_install: false },
+    browser_specific_settings: {
+      gecko: {
+        id: 'browser-guard@chekueit.digital',
+        strict_min_version: '140.0',
+        // Firefox shows these before installing. What each one covers is in docs/browser-guard-store.md.
+        data_collection_permissions: { required: ['authenticationInfo', 'personallyIdentifyingInfo', 'browsingActivity', 'websiteContent'] },
+      },
+    },
+  };
+}
+writeFileSync(path.join(dist, 'manifest.json'), JSON.stringify(dev && process.argv.includes('--firefox') ? manifestFor('firefox') : manifest, null, 2));
 const icons = path.join(root, 'icons');
 if (!existsSync(path.join(icons, 'icon-128.png'))) {
   const sharp = (await import('sharp')).default;
@@ -111,8 +136,11 @@ if (!dev) {
   for (const f of files.filter((n) => /\.(js|html|json)$/.test(n))) {
     if (readFileSync(path.join(dist, f), 'utf8').includes('http://localhost:')) throw new Error(`${f} mentions a development server.`);
   }
-  const zip = path.join(root, `chekueit-browser-guard-${manifest.version}.zip`);
-  writeFileSync(zip, zipSync(Object.fromEntries(files.map((f) => [f.replace(/\\/g, '/'), new Uint8Array(readFileSync(path.join(dist, f)))])), { level: 9 }));
-  console.log(`For the store: ${zip} (${Math.round(statSync(zip).size / 1024)} KB)`);
+  const content = Object.fromEntries(files.map((f) => [f.replace(/\\/g, '/'), new Uint8Array(readFileSync(path.join(dist, f)))]));
+  for (const browser of ['chrome', 'edge', 'opera', 'firefox']) {
+    const zip = path.join(root, `chekueit-browser-guard-${manifest.version}${browser === 'chrome' ? '' : `-${browser}`}.zip`);
+    writeFileSync(zip, zipSync({ ...content, 'manifest.json': new TextEncoder().encode(JSON.stringify(manifestFor(browser), null, 2)) }, { level: 9 }));
+    console.log(`For ${browser}: ${zip} (${Math.round(statSync(zip).size / 1024)} KB)`);
+  }
 }
 console.log(`Built ${manifest.name} ${manifest.version} for ${server}: ${dist}`);

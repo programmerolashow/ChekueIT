@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, Card } from '../../../../src/components/ui/primitives';
 import { ArrowLeft, ArrowUpRight } from '../../../../src/components/ui/icons';
+import { openPanel } from '../browser.ts';
 import { page } from '../config.ts';
 import { saveSession, type TabState, type Task } from '../state.ts';
 import { ask, LEVEL, mount, openTab, SOURCE_TEXT, useStored } from './common.tsx';
@@ -59,7 +60,7 @@ function Warning() {
           <Button
             size="lg"
             onClick={() => {
-              void chrome.sidePanel.open({ windowId: tab.windowId });
+              openPanel(tab);
               void saveSession('task', { id: Date.now(), kind: 'verify', url: state!.url } satisfies Task);
             }}
           >
@@ -70,7 +71,7 @@ function Warning() {
       {v?.confirmed && <p className="text-[13px] leading-5 text-ink-muted">Moderators confirmed this scam, so it stays blocked.</p>}
       {danger && !v?.confirmed && (sure ? (
         <div className="space-y-3 rounded-2xl bg-risk-critical-soft p-4 text-sm text-risk-critical-ink">
-          <p>If you continue, do not type anything in or download anything. ChekueIT will not stop this website again until you restart Chrome.</p>
+          <p>If you continue, do not type anything in or download anything. ChekueIT will not stop this website again until you restart the browser.</p>
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => setSure(false)}>Stay here</Button>
             <Button variant="danger" onClick={() => void ask({ type: 'open-anyway', tabId: tab.id })}>Open it anyway</Button>

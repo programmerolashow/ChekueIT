@@ -143,11 +143,11 @@ A suspicious, high-risk or critical result (link, QR code, document, identity or
 
 Explains terms of service, privacy policies and contracts in plain English. Every quoted excerpt is matched against the source text, and the risk score is computed by the server, not the AI.
 
-### ChekueIT Browser Guard (Chrome extension)
+### ChekueIT Browser Guard (browser extension)
 
-Source in `extensions/browser-guard/`; linking page at `#/extension`.
+For Chrome, Edge, Brave, Opera and Firefox on computers. Tested automatically in Chrome, Edge and Firefox; not yet tried in Brave or Opera. Source in `extensions/browser-guard/`; linking page at `#/extension`.
 
-- **Two levels.** Every account gets link checks, Sentry and confirmed-scam warnings, within its plan's own limits. Full protection (automatic website checks, QR codes, documents) needs a paid plan (`api_plans.browser_guard`) or any administrator role. The server decides on every request, so an ended plan falls back to the basics at once. Details and API: [docs/browser-guard.md](docs/browser-guard.md).
+- **Two levels.** Every account gets link checks, Sentry and confirmed-scam warnings, within its plan's own limits. Full protection (automatic website checks, page reading, link and download warnings, QR codes, documents, the full dashboard) needs a paid plan (`api_plans.browser_guard`) or any administrator role. The server decides on every request, so an ended plan falls back to the basics at once. Details and API: [docs/browser-guard.md](docs/browser-guard.md).
 - **Link checks from anywhere:** type `chekueit`, Space and a link in the address bar, right-click, the toolbar button or Alt+Shift+V. Warning signs show on the device while typing; the full check opens on its own result page.
 - **On the device:** the extension downloads hashes of moderator-confirmed scams and compares every page locally. A confirmed scam is stopped with a warning page; a look-alike of a known brand gets a badge and an explanation.
 - **Automatic website checks (off until the person chooses):** only the website's name is sent, never in incognito. No AI is used, results are shared and cached (`site_scans`), and a daily limit applies (`guard_daily_site_checks`). No answer is shown as "Could not tell", never as safe.
@@ -155,8 +155,11 @@ Source in `extensions/browser-guard/`; linking page at `#/extension`.
 - **Same logic as the server:** normalisation and look-alike detection are bundled from ChekueIT's own server modules, and `npm run test:extension` proves they match exactly.
 - **Linking by device code:** the extension shows a code like `ABCD-EFGH`, the signed-in user approves it at `#/extension`, and the browser that approved it hands back a one-time secret, so a code approved elsewhere connects nothing. The extension receives a scoped token (stored only as a hash, usable only on `/api/extension/*`, revocable at any time; five browsers at most, 90 unused days end it). The extension never sees a password.
 - **Reading pages (off until the person allows it):** forms that ask for private details, imitation of known organisations, misleading links and QR codes are looked for on the device. Page text and typed values are never sent, and mail and chat websites are skipped.
-- **Permissions:** `storage`, `contextMenus`, `webNavigation`, `alarms`, `activeTab`, `sidePanel`, `scripting`, optional `notifications` and optional access to websites. Required host access is ChekueIT only. Reasons: [docs/browser-guard-store.md](docs/browser-guard-store.md).
-- **Install** (not yet in the Chrome Web Store): `npm run build:extension`, open `chrome://extensions`, turn on Developer mode, then Load unpacked → `extensions/browser-guard/dist`. For a local server: `npm run build:extension -- --dev` → `dist-dev`.
+- **Link warnings (off until the person allows it):** pointing at a link, or reaching it with the keyboard, shows a warning beside it when it leads to a confirmed scam or a look-alike. Decided on the device.
+- **Downloads (off until the person allows it):** risky files are held until the person decides, judged by name and origin. Files are not read or sent, and this is not a virus scan. Files from confirmed scams are never kept.
+- **Dashboard:** what was stopped and warned about, by day and website, with a spreadsheet to save.
+- **Permissions:** `storage`, `contextMenus`, `webNavigation`, `alarms`, `activeTab`, `sidePanel`, `scripting`, optional `notifications` and `downloads`, and optional access to websites. Required host access is ChekueIT only. Reasons: [docs/browser-guard-store.md](docs/browser-guard-store.md).
+- **Install** (not yet in any store): `npm run build:extension` makes a package for each browser. In Chrome, open `chrome://extensions`, turn on Developer mode, then Load unpacked → `extensions/browser-guard/dist`. For a local server: `npm run build:extension -- --dev` → `dist-dev`.
 
 ### Installable app (PWA) and share target
 
@@ -241,7 +244,7 @@ These rules hold across every check:
 ## Architecture
 
 ```
-Browser / PWA / Chrome extension
+Browser / PWA / browser extension
         │ HTTPS
         ▼
 Cloudflare Worker "chekueit"
@@ -281,7 +284,7 @@ Browser ──▶ Neon Auth (Better Auth, Google sign-in) ── JWT ──▶ /
 | `src/worker/` | Worker entry (`index.ts`) and route modules: data, admin, issuer, community, assistant, extension, billing, agreements |
 | `src/server/` | Analysis engines and services: URL, document, QR, identity, issuer, community, assistant, intel, billing, entitlements, report signing |
 | `src/shared/`, `src/types/` | Code and types shared by the app and the Worker, including the OpenAPI spec |
-| `extensions/browser-guard/` | Chrome MV3 extension |
+| `extensions/browser-guard/` | Browser extension (Chrome, Edge, Brave, Opera, Firefox) |
 | `migrations/` | SQL migrations, applied in order |
 | `scripts/` | Migrations, admin bootstrap, tests, demo seeding, extension build |
 | `sdks/` | JavaScript/TypeScript and Python API clients |
@@ -393,7 +396,8 @@ npm run test:community       # community reporting and indicators
 npm run test:sentry          # Sentry routing and safety
 npm run test:extension       # Browser Guard parity with the server
 npm run test:guard           # Browser Guard access, connecting and website checks (uses the database in .env)
-npm run test:extension-chrome -- guard   # Browser Guard in a real Chrome; also -- page and -- links (run npm run build first)
+npm run test:extension-chrome -- guard   # Browser Guard in a real Chrome; also -- page, -- links, -- protect and -- assist (run npm run build first)
+npm run test:extension-firefox           # Browser Guard in a real Firefox
 npm run test:agreements      # Agreement Intelligence
 npm run test:contract        # public API contract
 npm run test:entitlements    # account-type feature gating
@@ -462,7 +466,7 @@ Community demo data: `npx tsx scripts/community-demo.mts seed --confirm-host=<te
 
 - **Destination Intelligence:** let verified organisations list their own official pages (sign-in, payment), and follow script redirects in an isolated browser.
 - **Sentry on WhatsApp.** The assistant's orchestration (`src/server/assistant/sentry.ts`) is channel-independent and the `channel` column reserves `whatsapp`; the app shows it as "Coming soon". There is no WhatsApp integration yet.
-- **Browser Guard** in the Chrome Web Store, and a Firefox build.
+- **Browser Guard** in the Chrome, Edge, Firefox and Opera stores.
 - **A larger Issuer Verification Network:** an issuer registry that does not require a ChekueIT account (discovered → under review → verified identity → connected issuer → suspended, with a source for every claim), authorised connections to issuers' own verification APIs, and one evidence engine combining registry, API, signature and AI findings. Designed, not yet built.
 - Published SDK packages on npm and PyPI.
 

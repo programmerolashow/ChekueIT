@@ -103,7 +103,7 @@ export function Overview({ guard, task, take }: { guard: GuardState; task: Task 
       )}
       {full && !guard.settings.pageChecks && (
         <Notice tone="neutral" action={<Button size="sm" onClick={() => void allowEveryPage()}>Turn on</Button>}>
-          Browser Guard can read every page you open for warning signs. Chrome will ask for your permission. Pages stay on this device, and mail and chat websites are skipped.
+          Browser Guard can read every page you open for warning signs. Your browser will ask for your permission. Pages stay on this device, and mail and chat websites are skipped.
         </Notice>
       )}
       <Allowance usage={guard.snapshot?.data.usage ?? null} automatic={full} />

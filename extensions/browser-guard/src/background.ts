@@ -15,6 +15,7 @@
  */
 import { bareUrl, publicHost, type SiteScan } from '../../../src/shared/browserGuard.ts';
 import { api, ApiError, forget, loadAccount } from './api.ts';
+import { BROWSER, EMPTY_TAB, inFirefox, openPanel } from './browser.ts';
 import { SERVER } from './config.ts';
 import { decide, watchDownloads } from './downloads.ts';
 import { EVERY_WEBSITE, pageKey, pageRules, readPage } from './pages.ts';
@@ -227,10 +228,13 @@ async function mustStop(view: SiteView, s: Settings, full: boolean): Promise<boo
 
 /** Counts the navigations of each tab, so a slow answer about the last page never replaces what is known about this one. */
 const turns = new Map<number, number>();
+/** The same for pages that opened: the browser may say that the next page is starting before it says that the last one opened. */
+const landed = new Map<number, number>();
+const placeOf = (tabId: number) => `${turns.get(tabId)}/${landed.get(tabId)}`;
 
 async function look(tabId: number, url: string, redirectedFrom?: string): Promise<SiteView> {
-  const turn = turns.get(tabId);
-  const moved = () => turns.get(tabId) !== turn;
+  const place = placeOf(tabId);
+  const moved = () => placeOf(tabId) !== place;
   const before = await tabState(tabId);
   const host = publicHost(url) ?? '';
   const keep = async (view: SiteView) => {
@@ -326,15 +330,32 @@ chrome.webNavigation.onCompleted.addListener((d) => {
   if (d.frameId === 0 && /^https?:/i.test(d.url)) pageSoon(d.tabId, d.url);
 });
 
-/** Where each tab's current navigation began, to notice being sent somewhere else. */
-const began = new Map<number, string>();
+/** Where each tab's navigations began, oldest first, to notice being sent somewhere else. */
+const began = new Map<number, string[]>();
+/** The start that belongs to a page that opened. Null when it is not certain: naming the wrong website would mislead. */
+function startOf(tabId: number, url: string, redirected: boolean): string | null {
+  const starts = began.get(tabId) ?? [];
+  if (redirected) {
+    const first = starts.shift();
+    return first && !starts.length ? first : null;
+  }
+  starts.splice(0, starts.indexOf(url) + 1);
+  return null;
+}
+chrome.webNavigation.onErrorOccurred.addListener((d) => {
+  if (d.frameId !== 0) return;
+  const starts = began.get(d.tabId) ?? [];
+  const i = starts.indexOf(d.url);
+  if (i >= 0) starts.splice(i, 1);
+  else if (starts.length === 1) starts.pop(); // it failed after being sent on
+});
 
 chrome.webNavigation.onBeforeNavigate.addListener(async (d) => {
   if (d.frameId !== 0) return;
   turns.set(d.tabId, (turns.get(d.tabId) ?? 0) + 1);
   if (!/^https?:/i.test(d.url)) return;
   const turn = turns.get(d.tabId);
-  began.set(d.tabId, d.url);
+  began.set(d.tabId, [...(began.get(d.tabId) ?? []).slice(-9), d.url]);
   const host = publicHost(d.url);
   const access = await accessNow();
   if (!host || !isOn(access)) return;
@@ -346,20 +367,19 @@ chrome.webNavigation.onBeforeNavigate.addListener(async (d) => {
 
 chrome.webNavigation.onCommitted.addListener(async (d) => {
   if (d.frameId !== 0) return;
-  const turn = turns.get(d.tabId);
+  landed.set(d.tabId, (landed.get(d.tabId) ?? 0) + 1);
+  const place = placeOf(d.tabId);
   if (/^https?:/i.test(d.url)) opened.set(d.tabId, { now: d.url, before: opened.get(d.tabId)?.now });
   clearTimeout(later.get(d.tabId));
+  const q = d.transitionQualifiers as string[];
+  const start = startOf(d.tabId, d.url, q.includes('server_redirect')) ?? undefined; // before any waiting: the next page may already be starting
   await chrome.storage.session.remove(pageKey(d.tabId));
   if (d.url.startsWith(chrome.runtime.getURL(''))) return; // our warning page keeps the state it shows
-  const start = began.get(d.tabId);
-  began.delete(d.tabId);
-  let from: string | undefined;
-  const q = d.transitionQualifiers as string[];
-  if (q.includes('server_redirect')) from = start;
+  let from = start;
   if (q.includes('client_redirect')) from = (await tabState(d.tabId))?.url ?? from;
   const a = from && publicHost(from);
   const b = publicHost(d.url);
-  if (turns.get(d.tabId) === turn) await look(d.tabId, d.url, a && b && registrableOf(a) !== registrableOf(b) ? a : undefined);
+  if (placeOf(d.tabId) === place) await look(d.tabId, d.url, a && b && registrableOf(a) !== registrableOf(b) ? a : undefined);
 });
 
 chrome.webNavigation.onHistoryStateUpdated.addListener(async (d) => {
@@ -372,6 +392,7 @@ chrome.webNavigation.onHistoryStateUpdated.addListener(async (d) => {
 chrome.tabs.onRemoved.addListener((id) => {
   began.delete(id);
   turns.delete(id);
+  landed.delete(id);
   opened.delete(id);
   clearTimeout(later.get(id));
   void chrome.storage.session.remove([tabKey(id), pageKey(id)]);
@@ -381,7 +402,7 @@ chrome.tabs.onRemoved.addListener((id) => {
 const sentBack = new Map<number, { url: string; at: number }>();
 /** The last good page, unless it is what led here again or has turned out to be dangerous. */
 async function safePlace(tabId: number): Promise<string> {
-  const blank = 'chrome://newtab/';
+  const blank = EMPTY_TAB;
   const url = (await tabState(tabId))?.safeUrl;
   const host = url && /^https?:/i.test(url) ? publicHost(url) : null;
   if (!url || !host) return blank;
@@ -398,8 +419,7 @@ chrome.tabs.onRemoved.addListener((id) => void sentBack.delete(id));
 function deviceName(): string {
   const ua = navigator.userAgent;
   const os = /Windows/.test(ua) ? 'Windows' : /CrOS/.test(ua) ? 'ChromeOS' : /Mac OS/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : 'a computer';
-  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : 'Chrome';
-  return `${browser} on ${os}`;
+  return `${BROWSER} on ${os}`;
 }
 
 async function startLink(): Promise<void> {
@@ -467,8 +487,10 @@ async function openCheck(text: string, where: 'here' | 'tab' | 'behind' = 'tab')
 
 /* ------------------------------------------------- "chekueit" in the address bar */
 
-/** Suggestions are XML: what a person pastes must never become part of it. */
-const xml = (t: string) => t.replace(/[^\x20-\x7E\u00A0-\uD7FF\uE000-\uFFFD]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+/** Suggestions are XML (plain text in Firefox): what a person pastes must never become part of it. */
+const clean = (t: string) => t.replace(/[^\x20-\x7E\u00A0-\uD7FF\uE000-\uFFFD]/g, '');
+const xml = (t: string) => (inFirefox ? clean(t) : clean(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;'));
+const styled = (t: string) => (inFirefox ? t.replace(/<\/?(url|dim)>/g, '') : t);
 const THIS_PAGE = 'this website';
 async function currentWebsite(): Promise<string | null> {
   const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -493,8 +515,8 @@ chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
     if (official) more.push({ content: official, description: `Check ${xml(r.lookalike!.brand)}'s official website instead: <url>${xml(official)}</url>` });
   } else if (typed && r.reason !== 'empty' && !here) first = xml(r.message);
   if (here && typed !== THIS_PAGE) more.push({ content: THIS_PAGE, description: `Check the website in this tab: <url>${xml(publicHost(here)!)}</url>` });
-  chrome.omnibox.setDefaultSuggestion({ description: first });
-  suggest(more);
+  chrome.omnibox.setDefaultSuggestion({ description: styled(first) });
+  suggest(more.map((m) => ({ ...m, description: styled(m.description) })));
 });
 chrome.omnibox.onInputEntered.addListener(async (text, disposition) => {
   const where = disposition === 'currentTab' ? 'here' : disposition === 'newBackgroundTab' ? 'behind' : 'tab';
@@ -585,7 +607,7 @@ function fromText(id: number, text: string): Task {
 
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command !== 'verify-page' || !tab) return;
-  void chrome.sidePanel.open({ windowId: tab.windowId });
+  openPanel(tab);
   void (async () => {
     // The shortcut lets the extension see this tab's address, as a click on its icon does.
     const url = tab.url ?? (tab.id === undefined ? undefined : (await tabState(tab.id))?.url);
@@ -596,7 +618,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab) return;
   // First and without waiting: Chrome only opens the panel directly from the click.
-  void chrome.sidePanel.open({ windowId: tab.windowId });
+  openPanel(tab);
   const id = Date.now();
   const url = info.pageUrl ?? tab.url ?? '';
   const task: Task | null =

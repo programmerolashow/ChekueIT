@@ -4,6 +4,7 @@ import { Button } from '../../../../src/components/ui/primitives';
 import { ArrowRight, FileSearch, QrCode } from '../../../../src/components/ui/icons';
 import { SentryMark } from '../../../../src/components/sentry/SentryMark';
 import { loadAccount } from '../api.ts';
+import { openPanel } from '../browser.ts';
 import { publicHost } from '../../../../src/shared/browserGuard.ts';
 import { saveSession, type Task } from '../state.ts';
 import { ask, mount, useGuard, type GuardState } from './common.tsx';
@@ -21,7 +22,7 @@ function Home({ guard }: { guard: GuardState }) {
   const go = (task: NewTask) => {
     if (!tab) return;
     // Straight from the click, or Chrome refuses to open the panel.
-    void chrome.sidePanel.open({ windowId: tab.windowId });
+    openPanel(tab);
     void saveSession('task', { ...task, id: Date.now() }).then(() => window.close());
   };
   const web = Boolean(state && publicHost(state.url));
