@@ -83,7 +83,7 @@ export const fetchOfficialPage: PageFetcher = async (start, domains, signal) => 
     if (!(await validateUrlForSsrf(url)).safe) return fail('unavailable');
     let res: Response;
     try {
-      res = await fetch(url, { redirect: 'manual', signal, headers: { 'User-Agent': 'ChekueIT-SecurityInspector/1.0 (+https://chekueit.security)', Accept: 'text/html,*/*;q=0.5' } });
+      res = await fetch(url, { redirect: 'manual', signal, headers: { 'User-Agent': 'ChekueIT-SecurityInspector/1.0 (+https://chekueit.digital)', Accept: 'text/html,*/*;q=0.5' } });
     } catch {
       return fail('unavailable');
     }

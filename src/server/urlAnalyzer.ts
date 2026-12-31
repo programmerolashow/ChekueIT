@@ -85,7 +85,7 @@ async function inspectTlsCertificate(hostname: string, port = 443): Promise<TlsI
       method: 'HEAD',
       redirect: 'manual',
       signal: controller.signal,
-      headers: { 'User-Agent': 'ChekueIT-SecurityInspector/1.0 (+https://chekueit.security)' },
+      headers: { 'User-Agent': 'ChekueIT-SecurityInspector/1.0 (+https://chekueit.digital)' },
     });
     res.body?.cancel().catch(() => {});
     // 525/526 are Cloudflare's "SSL handshake failed" / "invalid SSL certificate" upstream errors.
@@ -184,7 +184,7 @@ export async function safeInspectHttpChain(initialUrl: string): Promise<{
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          'User-Agent': 'ChekueIT-SecurityInspector/1.0 (+https://chekueit.security)',
+          'User-Agent': 'ChekueIT-SecurityInspector/1.0 (+https://chekueit.digital)',
           Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
         },
       });
