@@ -11,9 +11,11 @@ import { api, loadAccount } from '../api.ts';
 import { page } from '../config.ts';
 import type { Task } from '../state.ts';
 import { Loading, message, openTab, time, type GuardState } from './common.tsx';
+import { usePage } from './page.tsx';
 import { useCurrentTab } from './site.tsx';
 
-type Shared = { url: string; title: string };
+/** signs: codes of what Browser Guard found on the page. Never its text. */
+type Shared = { url: string; title: string; signs?: string[]; brand?: string };
 const ABOUT_PAGE = ['Is this website legitimate?', 'Who runs this website?', 'Is it safe to pay here?'];
 
 export function Sentry({ guard, task, take }: { guard: GuardState; task: Task | null; take: (id: number) => boolean }) {
@@ -32,16 +34,19 @@ export function Sentry({ guard, task, take }: { guard: GuardState; task: Task | 
 
   const url = state ? bareUrl(state.url) : null;
   const host = url ? publicHost(url) : null;
-  const shared: Shared | null = url && host && sharing === host ? { url, title: tab?.title ?? '' } : null;
+  const read = usePage(tab);
+  const findings = guard.access === 'active' && read?.result && host && publicHost(read.url) === host ? read.result.findings : [];
+  const about: Shared | null = url && host ? { url, title: tab?.title ?? '', ...(findings.length ? { signs: findings.map((f) => f.code), brand: read!.result!.brand?.name } : {}) } : null;
+  const shared = about && sharing === host ? about : null;
   useEffect(() => {
-    if (sharing && host && sharing !== host) setSharing(null);
+    if (sharing && host && sharing !== host) setSharing(null); // moving on ends it
   }, [host, sharing]);
   // Braces matter: Chrome's scrollIntoView returns a promise, which React would take for a clean-up.
   useEffect(() => {
     void end.current?.scrollIntoView({ block: 'end' });
   }, [messages, busy]);
 
-  const send = async (text: string, about: Shared | null = shared) => {
+  const send = async (text: string, told: Shared | null = shared) => {
     const said = text.trim();
     if (!said || busy) return;
     setBusy(true);
@@ -50,7 +55,7 @@ export function Sentry({ guard, task, take }: { guard: GuardState; task: Task | 
     setInput('');
     setMessages((m) => [...m, { role: 'user', content: said, toolResults: [] }]);
     try {
-      const r = await api<SentryReply>('/sentry/message', { method: 'POST', body: { message: said, conversationId: conversation ?? undefined, page: about ?? undefined }, timeoutMs: 120_000 });
+      const r = await api<SentryReply>('/sentry/message', { method: 'POST', body: { message: said, conversationId: conversation ?? undefined, page: told ?? undefined }, timeoutMs: 120_000 });
       setConversation(r.conversationId);
       setMessages((m) => [...m, { role: 'assistant', content: r.reply, toolResults: r.toolResults }]);
       setFollowups(r.followups);
@@ -142,10 +147,10 @@ export function Sentry({ guard, task, take }: { guard: GuardState; task: Task | 
             <p className="text-[13px] leading-5 text-ink-muted">Ask about a link, a message or an offer. Sentry runs ChekueIT's checks and explains what they found.</p>
             {url && host && (
               <div className="space-y-2 text-start">
-                {ABOUT_PAGE.map((q) => (
-                  <button key={q} type="button" className="block w-full rounded-2xl border border-line px-4 py-2.5 text-start text-sm text-ink hover:border-brand" onClick={() => { setSharing(host); void send(q, { url, title: tab?.title ?? '' }); }}>
+                {[...(findings.length ? ['What is suspicious on this page?'] : []), ...ABOUT_PAGE].map((q) => (
+                  <button key={q} type="button" className="block w-full rounded-2xl border border-line px-4 py-2.5 text-start text-sm text-ink hover:border-brand" onClick={() => { setSharing(host); void send(q, about); }}>
                     {q}
-                    <span className="block break-all text-xs text-ink-faint">{`Shares the address ${host} with Sentry`}</span>
+                    <span className="block break-all text-xs text-ink-faint">{findings.length ? `Shares the address ${host} and the warning signs found with Sentry` : `Shares the address ${host} with Sentry`}</span>
                   </button>
                 ))}
               </div>
@@ -167,7 +172,7 @@ export function Sentry({ guard, task, take }: { guard: GuardState; task: Task | 
         {error && <Notice tone="elevated" icon={AlertCircle}>{error}</Notice>}
         {shared ? (
           <div className="flex items-center gap-2 rounded-2xl bg-sunken py-1 ps-3 pe-1 text-xs text-ink-muted">
-            <span className="min-w-0 flex-1"><span className="block">Sentry can see this page's address and title, not its content:</span><span className="block truncate font-mono text-ink" title={shared.url}>{shared.url.replace(/^https?:\/\//, '')}</span></span>
+            <span className="min-w-0 flex-1"><span className="block">{findings.length ? "Sentry can see this page's address, title and the warning signs found, not its content:" : "Sentry can see this page's address and title, not its content:"}</span><span className="block truncate font-mono text-ink" title={shared.url}>{shared.url.replace(/^https?:\/\//, '')}</span></span>
             <IconButton size="sm" icon={X} label="Stop sharing this page" onClick={() => setSharing(null)} />
           </div>
         ) : host && <button type="button" onClick={() => setSharing(host)} className="text-xs text-ink-muted underline underline-offset-2">{`Share this page's address (${host}) with Sentry`}</button>}

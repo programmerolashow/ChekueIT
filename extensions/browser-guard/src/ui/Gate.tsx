@@ -78,6 +78,7 @@ export function FullProtection({ guard, short }: { guard: GuardState; short?: bo
         <ul className="list-disc space-y-1 ps-4 text-[13px] leading-5 text-ink">
           <li>Automatic checks of the websites you visit</li>
           <li>Reading pages for fake forms, misleading links and QR codes</li>
+          <li>Warnings beside links, and checks of risky downloads</li>
           <li>QR codes on pages and in pictures</li>
           <li>Documents and receipts</li>
           <li>More checks and Sentry messages each month</li>

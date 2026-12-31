@@ -16,6 +16,8 @@ export interface Settings {
   pageChecks: boolean;
   /** Warn beside a link before it is opened. Needs Chrome's permission as well. */
   linkHover: boolean;
+  /** Look at the name and origin of downloads. Needs Chrome's permission as well. */
+  downloadChecks: boolean;
   /** Pause before a website whose name imitates a known one. */
   askLookalikes: boolean;
   phishingWarnings: boolean;
@@ -25,7 +27,7 @@ export interface Settings {
   /** Websites where Browser Guard does nothing. */
   pausedSites: string[];
 }
-export const DEFAULT_SETTINGS: Settings = { siteChecks: false, pageChecks: false, linkHover: false, askLookalikes: false, phishingWarnings: true, redirectWarnings: true, notifications: false, contextMenu: true, pausedSites: [] };
+export const DEFAULT_SETTINGS: Settings = { siteChecks: false, pageChecks: false, linkHover: false, downloadChecks: false, askLookalikes: false, phishingWarnings: true, redirectWarnings: true, notifications: false, contextMenu: true, pausedSites: [] };
 
 export interface Snapshot {
   data: GuardAccount;
@@ -40,7 +42,7 @@ export interface Blocklist {
 export interface GuardEvent {
   at: number;
   host: string;
-  kind: 'stopped' | 'paused' | 'warned' | 'opened_anyway';
+  kind: 'stopped' | 'paused' | 'warned' | 'opened_anyway' | 'download_stopped' | 'download_held' | 'download_kept';
   reason: string;
 }
 export interface LocalState {
@@ -149,5 +151,5 @@ export async function addEvent(e: GuardEvent): Promise<void> {
   const { events = [] } = await local('events');
   const last = events[0];
   if (last && last.host === e.host && last.kind === e.kind && e.at - last.at < 60_000) return;
-  await saveLocal({ events: [e, ...events].slice(0, 100) });
+  await saveLocal({ events: [e, ...events].slice(0, 300) });
 }

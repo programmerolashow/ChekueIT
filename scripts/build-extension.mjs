@@ -73,7 +73,7 @@ await build({
   plugins: [englishOnly, usedIcons, react({ jsxImportSource: '@/src/i18n' }), tailwindcss()],
   build: {
     outDir: dist, emptyOutDir: true, target: 'chrome116', modulePreload: { polyfill: false }, chunkSizeWarningLimit: 2000,
-    rolldownOptions: { input: Object.fromEntries(['popup', 'panel', 'guard', 'check'].map((n) => [n, path.join(root, `${n}.html`)])) },
+    rolldownOptions: { input: Object.fromEntries(['popup', 'panel', 'guard', 'check', 'download', 'dashboard'].map((n) => [n, path.join(root, `${n}.html`)])) },
   },
 });
 await build({
@@ -89,7 +89,10 @@ await build({
 const manifest = JSON.parse(readFileSync(path.join(root, 'static/manifest.json'), 'utf8').replaceAll('__SERVER__', server));
 if (dev) {
   // Tests only: nobody is there to answer Chrome's question.
-  if (process.argv.includes('--allowed')) manifest.host_permissions.push(...manifest.optional_host_permissions);
+  if (process.argv.includes('--allowed')) {
+    manifest.host_permissions.push(...manifest.optional_host_permissions);
+    manifest.permissions.push('downloads');
+  }
   manifest.name += ' (development)';
   delete manifest.homepage_url;
 }

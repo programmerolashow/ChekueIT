@@ -3,6 +3,7 @@
  * The page is read by `collect` inside the page and judged here. Nothing is sent.
  */
 import jsQR from 'jsqr'; // Chrome refuses import() in a service worker
+import type { DownloadRules } from '../../../src/server/downloadSignals.ts';
 import type { PageRules } from '../../../src/server/pageSignals.ts';
 import { publicHost } from '../../../src/shared/browserGuard.ts';
 import { api, ApiError } from './api.ts';
@@ -15,16 +16,18 @@ export const pageKey = (tabId: number) => `page:${tabId}`;
 const RULES_MAX_AGE = 6 * 3600_000;
 
 /** The rules are part of full protection: the server refuses them to other accounts, and without them no page is read. */
-export async function pageRules(): Promise<PageRules> {
-  const known = await session<{ at: number; data: PageRules }>('pageRules');
+interface GuardRules { rules: PageRules; downloads: DownloadRules }
+export const pageRules = async (): Promise<PageRules> => (await guardRules()).rules;
+export async function guardRules(): Promise<GuardRules> {
+  const known = await session<{ at: number; data: GuardRules }>('guardRules');
   if (known && Date.now() - known.at < RULES_MAX_AGE) return known.data;
   try {
-    const { rules: data } = await api<{ rules: PageRules }>('/page-rules');
-    await saveSession('pageRules', { at: Date.now(), data });
+    const data = await api<GuardRules>('/page-rules');
+    await saveSession('guardRules', { at: Date.now(), data });
     return data;
   } catch (e) {
     if (known && !(e instanceof ApiError && e.status < 500 && e.status > 0)) return known.data; // no answer: yesterday's rules still help
-    await chrome.storage.session.remove('pageRules');
+    await chrome.storage.session.remove('guardRules');
     throw e;
   }
 }

@@ -98,6 +98,26 @@ const FILLER = /\b(log ?in|sign ?in|log ?on|sign ?on|sign ?up|register|welcome( 
 const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}&]+/gu, ' ').trim();
 const joined = (s: string) => s.replace(/[^\p{L}\p{N}]+/gu, '');
 
+/**
+ * The page signs a person shared with Sentry, in our own words. Only known codes and brands
+ * are accepted, so a page cannot put text of its own in front of the assistant.
+ */
+export function signsFromCodes(codes: unknown, brand: unknown, brands: KnownBrand[] = []): string[] {
+  if (!Array.isArray(codes)) return [];
+  const b = typeof brand === 'string' ? [...brands, ...KNOWN_BRANDS].find((x) => x.name === brand) : undefined;
+  const words: Record<string, string> = {
+    imitation: b ? `The page calls itself ${b.name} and asks for private details, but its address is not a known ${b.name} website (official: ${b.domains[0]}).` : 'The page calls itself a known organisation and asks for private details, but its address is not a known one of that organisation.',
+    seed: 'The page asks for a wallet recovery phrase.',
+    card_pin: 'The page asks for a card number together with a PIN.',
+    not_encrypted: 'The page asks for private details over a connection that is not encrypted.',
+    sends_elsewhere: 'What is entered on the page goes to another website. Some honest websites do this too.',
+    bvn: 'The page asks for a BVN together with other private details.',
+    scam_link: 'The page leads to a website that ChekueIT moderators confirmed as a scam.',
+  };
+  for (const p of PAGE_RULES.phrases) words[`phrase:${p.id}`] = p.text;
+  return [...new Set(codes.slice(0, 20))].flatMap((c) => (typeof c === 'string' && Object.hasOwn(words, c) ? [words[c]!] : []));
+}
+
 /** The organisation a page names as itself: a whole part of its title or its site name, not a mention. */
 export function claimedBrand(d: Pick<PageDigest, 'title' | 'siteName' | 'heading'>, host: string, brands: KnownBrand[]): KnownBrand | null {
   const parts = [d.siteName, d.heading, ...d.title.split(/\s[-–—|:·•»]\s|\|/)].map(plain).filter((p) => p && p.length <= 60);

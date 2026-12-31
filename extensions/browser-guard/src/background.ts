@@ -10,11 +10,13 @@
  * - Reading pages for warning signs (pages.ts), on the same plans: when asked, or on
  *   every page once the person allows it. The page stays on this device.
  * - Links under the pointer (hover.ts): judged here from what this device already knows.
+ * - Downloads (downloads.ts): the name and origin are judged here. Files are never read.
  * - Everything else is sent only when the person asks for it.
  */
 import { bareUrl, publicHost, type SiteScan } from '../../../src/shared/browserGuard.ts';
 import { api, ApiError, forget, loadAccount } from './api.ts';
 import { SERVER } from './config.ts';
+import { decide, watchDownloads } from './downloads.ts';
 import { EVERY_WEBSITE, pageKey, pageRules, readPage } from './pages.ts';
 import type { HoverAnswer, HoverQuestion } from './hover.ts';
 import { candidateHashes, isKnownOfficial, isPrivatePage, lookalikeFor, shownElsewhere, readLink, registrableOf, type KnownBrand, type LinkReading } from './shared.ts';
@@ -104,7 +106,15 @@ async function syncHover(): Promise<void> {
   const r = await pageRules().catch(() => null); // refused without full protection
   if (r) await chrome.scripting.registerContentScripts([{ id: 'hover', js: ['hover.js'], matches: EVERY_WEBSITE.origins, excludeMatches: r.privateHosts.flatMap((h) => [`*://${h}/*`, `*://*.${h}/*`]), runAt: 'document_idle' }]);
 }
-chrome.permissions.onAdded.addListener(() => void once('hover', syncHover));
+const downloads = () => watchDownloads(async () => (await accessNow()) === 'active', async () => {
+  const l = await blocklist();
+  return { brands: l?.data.brands ?? [], hashes: l?.set ?? new Set() };
+});
+downloads();
+chrome.permissions.onAdded.addListener(() => {
+  downloads();
+  void once('hover', syncHover);
+});
 chrome.permissions.onRemoved.addListener(() => void once('hover', syncHover));
 
 /** Only what is already on this device: the confirmed scams, the known names, and checks done since Chrome opened. */
@@ -503,6 +513,7 @@ export type Msg =
   | { type: 'page:check'; tabId: number }
   | { type: 'link:view'; text: string }
   | { type: 'link:check'; text: string }
+  | { type: 'download'; id: number; keep: boolean }
   | { type: 'leave'; tabId: number }
   | { type: 'open-anyway'; tabId: number };
 
@@ -531,6 +542,8 @@ async function handle(m: Msg): Promise<unknown> {
       return viewLink(m.text);
     case 'link:check':
       return openCheck(m.text);
+    case 'download':
+      return decide(m.id, m.keep);
     case 'leave':
       await chrome.tabs.update(m.tabId, { url: await safePlace(m.tabId) });
       return null;

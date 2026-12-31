@@ -17,6 +17,9 @@ The server decides on every request (`src/worker/extensionRoutes.ts`). What the 
 | Dangerous websites stopped after the automatic check | No | Yes, once turned on |
 | Asking first before look-alike websites | No | Yes, once turned on |
 | Warnings beside links, before they are opened | No | Yes, once allowed |
+| Holding downloads that look risky | No | Yes, once allowed |
+| Sentry told what was found on the page | No | When the page is shared |
+| Dashboard | Counts and what is on | Days, websites, own checks, spreadsheet |
 | QR codes, receipts and documents | No | Yes |
 
 Full protection comes with a plan where `api_plans.browser_guard` is on (never a free one: the database refuses it), an
@@ -44,7 +47,8 @@ for 90 days has to be connected again.
 | `POST /check {url}` | basic | `UrlAnalysisReport`, signed. With `source: "qr"`: full |
 | `GET`, `POST /history` | basic | Latest checks; saves a signed report |
 | `POST /sentry/message`, `/sentry/conversations` | basic | Sentry |
-| `GET /page-rules` | full | `PageRules`: phrases, and the websites never read |
+| `GET /page-rules` | full | `PageRules` (phrases, and the websites never read) and `DownloadRules` |
+| `GET /summary` | full | `GuardSummary`: the account's checks in the last 30 days, or as far back as the plan's history goes |
 | `POST /scan {host}` | full | `SiteScan`: the automatic check of a website's name |
 | `POST /document`, `/issuer-code` | full | The website's own document and issuer checks |
 
@@ -104,6 +108,26 @@ given back when they turn it off. Without it the person can allow one website, o
 It is not loaded on mail and chat websites. When the pointer or the keyboard rests on a link to another website, it asks the
 extension, which answers from what the device already has: the confirmed scams, the known names, the link's own signs, and
 website checks done since Chrome opened. **No hovered link is sent to ChekueIT.** No warning means nothing is known, and nothing is drawn.
+
+## Downloads
+
+`src/downloads.ts` works with full protection, the "Download checks" setting and the browser's own permission for downloads.
+`src/server/downloadSignals.ts` judges the file's name and origin on the device. **Files are never opened, read or sent. This is
+not a virus scan**, and the question page says so.
+
+- Never kept: anything from a confirmed scam website, or started from one.
+- Held until the person decides: a program named like a document (`receipt.pdf.exe`), hidden characters in the name, file types
+  people are hardly ever sent for a good reason (`.scr`, `.hta`, `.vbs`, `.lnk`…), anything from a website listed as dangerous,
+  programs and archives from a website with warning signs, and programs without encryption or from a bare number address.
+- An ordinary program from an ordinary website over https raises nothing.
+
+A small file may already have arrived when it is held. "Delete the file" then removes it from the disk. Chrome's own warnings come as well.
+
+## Sentry and the page
+
+When a person with full protection shares the open page, the extension adds the kinds of signs it found (`page.signs`, such as
+`card_pin`) and the name of the imitated organisation. The server accepts only codes and names it knows and turns them into its
+own sentences, so a page cannot speak to Sentry. The page's text is never sent.
 
 ## Known limits
 

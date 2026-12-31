@@ -27,6 +27,7 @@ npm run build                                  # the website, needed by the next
 npm run test:extension-chrome -- guard         # a paid plan in a real Chrome (development database)
 npm run test:extension-chrome -- page          # reading pages
 npm run test:extension-chrome -- protect       # link warnings, look-alikes and blocking
+npm run test:extension-chrome -- assist        # downloads, Sentry with a page, the dashboard
 npm run test:extension-chrome -- links         # a free account and link checks. Run it after the other, not beside it
 npm run test:extension && npm run lint:extension
 ```
@@ -66,7 +67,7 @@ npm run test:extension && npm run lint:extension
 > • Be stopped before websites that ChekueIT moderators confirmed as scams
 > • Ask Sentry, ChekueIT's assistant, beside the page
 >
-> Paid plans add warnings beside links before you open them, page checks for fake forms, misleading links and QR codes, automatic website checks, receipts and documents, and more checks each month.
+> Paid plans add warnings beside links before you open them, page checks for fake forms, misleading links and QR codes, a second look at risky downloads (by name and origin, not a virus scan), a dashboard, automatic website checks, receipts and documents, and more checks each month.
 >
 > You choose what is sent. Automatic website checks are off until you turn them on. They send only the website's name, never the page or what you type, and never in incognito windows.
 >
@@ -91,6 +92,7 @@ npm run test:extension && npm run lint:extension
 | `alarms` | Refreshes the list of confirmed scams and the plan status regularly. |
 | `activeTab` | After the person clicks the extension or presses its shortcut, reads the address of that tab and, when they choose Scan QR codes, takes a picture of the visible part to read QR codes on the device. |
 | `sidePanel` | Shows results and Sentry beside the page. |
+| `downloads` (optional) | Asked for only when the person turns on download checks. Reads the name and origin of a new download on the device, holds or deletes it when the person says so. Never reads files. |
 | `notifications` (optional) | Asked for only when the person turns on notifications about websites with warning signs. |
 | `https://chekueit.digital/*` | The only server the extension talks to. |
 

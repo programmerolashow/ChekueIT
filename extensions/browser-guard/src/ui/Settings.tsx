@@ -35,6 +35,14 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
   /** Chrome keeps its own list, and the person can change it there. */
   const [mayRead, setMayRead] = useState(true);
   useEffect(() => void chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] }).then(setMayRead), [s.pageChecks, s.linkHover]);
+  const [mayWatch, setMayWatch] = useState(true);
+  useEffect(() => void chrome.permissions.contains({ permissions: ['downloads'] }).then(setMayWatch), [s.downloadChecks]);
+  const downloads = async (on: boolean) => {
+    setNote(null);
+    if (on && !(await chrome.permissions.request({ permissions: ['downloads'] }))) return setNote('Chrome needs your permission before Browser Guard can check downloads.');
+    if (!on) await chrome.permissions.remove({ permissions: ['downloads'] }).catch(() => false);
+    set({ downloadChecks: on });
+  };
   const pages = async (key: 'pageChecks' | 'linkHover', on: boolean) => {
     setNote(null);
     if (on) {
@@ -59,6 +67,7 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
           {guard.access === 'active' && <Switch on={s.pageChecks && mayRead} label="Read pages for warning signs" text="Looks at each page you open for forms that ask for private details, misleading links and QR codes. Pages are read on this device and not sent. Never mail, chat or incognito windows." onChange={(v) => void pages('pageChecks', v)} />}
           {guard.access === 'active' && <Switch on={s.linkHover && mayRead} label="Link warnings" text="Warns beside a link when you point at it, before you open it. Decided on this device; links are not sent. Works on pages you open from now on, except mail and chat websites." onChange={(v) => void pages('linkHover', v)} />}
           <Switch on={s.phishingWarnings} label="Phishing warnings" text="Shows a full-page warning before dangerous websites. Confirmed scams are always stopped." onChange={(v) => set({ phishingWarnings: v })} />
+          {guard.access === 'active' && <Switch on={s.downloadChecks && mayWatch} label="Download checks" text="Holds a download when its name or origin looks wrong, such as a program named like a PDF. Files are not opened or sent, and this is not a virus scan." onChange={(v) => void downloads(v)} />}
           {guard.access === 'active' && <Switch on={s.askLookalikes} label="Ask before look-alike websites" text="Pauses before a website whose name imitates a well-known one, so you can choose the official website instead." onChange={(v) => set({ askLookalikes: v })} />}
           <Switch on={s.redirectWarnings} label="Redirect warnings" text="Tells you when a link sends you to a different website that has warning signs." onChange={(v) => set({ redirectWarnings: v })} />
           <Switch on={s.notifications} label="Notifications" text="A Chrome notification when a website has warning signs." onChange={(v) => void notify(v)} />

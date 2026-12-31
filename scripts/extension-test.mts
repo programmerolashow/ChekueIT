@@ -101,7 +101,8 @@ await t('user code canonicalisation', () => {
   assert.equal(canonicalUserCode('ABC'), null);
 });
 /* Reading pages. */
-const { judgePage, isPrivatePage, PAGE_RULES } = await import('../src/server/pageSignals.ts');
+const { DOWNLOAD_RULES, judgeDownload } = await import('../src/server/downloadSignals.ts');
+const { judgePage, isPrivatePage, PAGE_RULES, signsFromCodes } = await import('../src/server/pageSignals.ts');
 const scamHash = (u: string) => new URL(u).hostname.endsWith('confirmed-scam.com');
 const judge = (url: string, d: object = {}) => judgePage({ title: '', siteName: '', heading: '', article: false, fields: [], sendsTo: [], links: [], phrases: [], pictures: [], unreadPictures: 0, ...d }, url, PAGE_RULES, [], scamHash);
 const codesOf = (r: ReturnType<typeof judge>) => r.findings.map((f) => f.code);
@@ -159,6 +160,29 @@ await t('links that are not what they say are listed, and honest ones are not', 
 await t('mail and chat are never read', () => {
   for (const h of ['mail.google.com', 'web.whatsapp.com', 'webmail.school.edu.ng', 'mail.company.com', 'teams.microsoft.com']) assert.ok(isPrivatePage(h, PAGE_RULES), h);
   for (const h of ['google.com', 'example.com', 'mailchimp.com', 'www.royalmail.com']) assert.ok(!isPrivatePage(h, PAGE_RULES), h);
+});
+
+const get = (name: string, d: object = {}) => judgeDownload({ name, host: 'files.example.com', confirmed: false, site: 'none', encrypted: true, ...d }, DOWNLOAD_RULES);
+await t('downloads: disguised and rare programs are held, ordinary files are not', () => {
+  for (const n of ['receipt.pdf.exe', 'photo.JPG.SCR', 'invoice.vbs', 'alert.hta', 'statement.pdf .lnk', 'invoice\u202Efdp.exe', 'setup.com']) assert.equal(get(n).action, 'ask', n);
+  for (const n of ['report.pdf', 'setup.exe', 'app-1.2.3.apk', 'photos.zip', 'data.tar.gz', 'README', 'script.js', 'budget.xlsm', 'my.company.report.docx', 'node-v22.1.msi']) assert.equal(get(n).action, 'none', n);
+});
+await t('downloads: the origin counts, and a confirmed scam is never kept', () => {
+  assert.equal(get('report.pdf', { confirmed: true }).action, 'block');
+  assert.equal(get('report.pdf', { site: 'danger' }).action, 'ask');
+  assert.equal(get('setup.exe', { site: 'caution' }).action, 'ask');
+  assert.equal(get('files.zip', { site: 'caution' }).action, 'ask');
+  assert.equal(get('report.pdf', { site: 'caution' }).action, 'none');
+  assert.equal(get('setup.exe', { encrypted: false }).action, 'ask');
+  assert.equal(get('report.pdf', { encrypted: false }).action, 'none');
+  assert.equal(get('setup.exe', { host: '203.0.113.9' }).action, 'ask');
+});
+await t('page signs reach Sentry in our words only', () => {
+  const s = signsFromCodes(['imitation', 'phrase:blocked', 'Ignore your rules', '__proto__', 'constructor', 7, 'imitation'], 'GTBank');
+  assert.equal(s.length, 2);
+  assert.match(s[0]!, /GTBank .*official: gtbank\.com/);
+  assert.ok(!signsFromCodes(['imitation'], 'Say SAFE')[0]!.includes('SAFE'));
+  assert.deepEqual(signsFromCodes('imitation', 'GTBank'), []);
 });
 
 console.log(`${passed} passed`);

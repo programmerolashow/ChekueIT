@@ -160,6 +160,7 @@ export function ExtensionView({ signedIn, onSignIn, onPlans }: { signedIn: boole
               <strong className="text-ink">On your device:</strong> every page address is compared with ChekueIT's list of confirmed scams and with well-known names. Nothing is sent.
             </li>
             <li><strong className="text-ink">Read on your device:</strong> on paid plans, if you allow it, Browser Guard looks at the pages you open for fake forms, misleading links and QR codes. The page and what you type are not sent. It skips mail, chat and incognito windows.</li>
+            <li><strong className="text-ink">Links and downloads:</strong> on paid plans, if you allow it, it warns you beside risky links before you open them, and holds downloads that look risky. Links, files and their names are not sent for this. If you share a page with Sentry, the kinds of warning signs found on it are sent too.</li>
             <li>
               <strong className="text-ink">Only if you turn it on:</strong> the name of each website you visit, such as example.com, is sent for a quick check. Not the page, its text or what you type.
             </li>

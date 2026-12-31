@@ -18,7 +18,8 @@
  *   GET    /api/extension/me              account, plan access and what is left this month
  *   DELETE /api/extension/session         disconnects this browser
  *   GET    /api/extension/blocklist       hashes of moderator-confirmed scams plus the brand list
- *   GET    /api/extension/page-rules      full: how pages are read for warning signs, in the browser
+ *   GET    /api/extension/page-rules      full: how pages and downloads are judged, in the browser
+ *   GET    /api/extension/summary         full: the account's checks in the last 30 days, for the dashboard
  *   POST   /api/extension/scan            full: automatic check of one website name (no AI, not metered, daily cap)
  *   GET    /api/extension/history         the account's latest checks
  *   POST   /api/extension/history         saves a server-signed report, as the website does
@@ -29,6 +30,7 @@
  *
  * Website side: GET /api/data/extension/access, GET/DELETE /api/data/extension/devices[/:id]
  */
+import { DOWNLOAD_RULES } from '../server/downloadSignals.ts';
 import { PAGE_RULES } from '../server/pageSignals.ts';
 import crypto from 'node:crypto';
 import { Hono, type MiddlewareHandler } from 'hono';
@@ -38,7 +40,7 @@ import { historyDaysFor } from '../server/usage.ts';
 import { loadVerifiedBrands } from '../server/identity/verifiedBrands.ts';
 import { guardAccess, guardUsage, scanSite, takeSiteCheck } from '../server/browserGuard.ts';
 import { getSettings } from '../server/settings.ts';
-import { IDLE_DAYS, MAX_BROWSERS, publicHost, type GuardAccess, type GuardAccount } from '../shared/browserGuard.ts';
+import { IDLE_DAYS, MAX_BROWSERS, publicHost, type GuardAccess, type GuardAccount, type GuardSummary } from '../shared/browserGuard.ts';
 import { assistantData } from './assistantRoutes.ts';
 import { isAdminUser, optionalAuth, requireUser, saveVerification, type DataEnv } from './dataRoutes.ts';
 
@@ -209,7 +211,22 @@ extensionPublic.route('/sentry', assistantData);
 
 let blocklistCache: { at: number; body: unknown } | null = null;
 /** How to read a page for warning signs. The reading happens in the browser, so this is where the plan is checked. */
-extensionPublic.get('/page-rules', extensionAuth, requireGuard, (c) => c.json({ rules: PAGE_RULES }));
+extensionPublic.get('/page-rules', extensionAuth, requireGuard, (c) => c.json({ rules: PAGE_RULES, downloads: DOWNLOAD_RULES }));
+
+/** Counts for the dashboard. Titles and results stay in the history. */
+extensionPublic.get('/summary', extensionAuth, requireGuard, async (c) => {
+  const uid = c.get('authUser')!.uid;
+  const days = Math.min(30, (await historyDaysFor(uid)) ?? 30);
+  const rows = await db()`
+    SELECT type, risk_classification AS risk, verification_status IN ('UNVERIFIED', 'ANALYSIS FAILED') AS unsure, count(*)::int AS n
+    FROM verifications WHERE owner_id = ${uid} AND created_at > now() - make_interval(days => ${days}::int) GROUP BY 1, 2, 3`;
+  const sum = (f: (r: (typeof rows)[number]) => boolean) => rows.filter(f).reduce((t, r) => t + Number(r.n), 0);
+  return c.json({ summary: {
+    days, total: sum(() => true), unsure: sum((r) => r.unsure === true),
+    risky: sum((r) => !r.unsure && /^(High|Critical) Risk$/.test(String(r.risk))),
+    byType: Object.fromEntries(['url', 'qr', 'document'].map((x) => [x, sum((r) => r.type === x)])),
+  } satisfies GuardSummary });
+});
 
 extensionPublic.get('/blocklist', extensionAuth, async (c) => {
   if (!blocklistCache || Date.now() - blocklistCache.at > 5 * 60_000) {

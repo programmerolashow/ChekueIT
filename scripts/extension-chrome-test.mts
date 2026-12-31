@@ -9,6 +9,8 @@
  * page: reading open pages for warning signs, with Chrome's permission given beforehand.
  *   npm run test:extension-chrome -- protect [folder for screenshots]
  * protect: link warnings, look-alikes, the way back, and confirmed scams staying blocked.
+ *   npm run test:extension-chrome -- assist [folder for screenshots]
+ * assist: downloads, the dashboard, and Sentry knowing what was found on the page.
  * links: a free account, checking links from everywhere, and what an upgrade adds.
  * Each part takes about a minute. Run them one after the other: they share a port and a build.
  */
@@ -28,7 +30,7 @@ const PORT = 4193;
 const SITES = 4194;
 const HOME = `http://localhost:${PORT}`;
 const part = process.argv[2];
-if (part !== 'guard' && part !== 'links' && part !== 'page' && part !== 'protect') throw new Error('Say which part to run: guard, links, page or protect.');
+if (part !== 'guard' && part !== 'links' && part !== 'page' && part !== 'protect' && part !== 'assist') throw new Error('Say which part to run: guard, links, page, protect or assist.');
 const shots = process.argv[3];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until<T>(what: string, f: () => Promise<T>, ms = 30_000): Promise<NonNullable<T>> {
@@ -110,6 +112,7 @@ const PAGES: Record<string, string> = {
 const sites = http.createServer((q, s) => {
   const u = new URL(q.url!, 'http://x');
   if (u.pathname === '/to') return void s.writeHead(302, { location: u.searchParams.get('u')! }).end();
+  if (u.pathname === '/get') return void s.setHeader('content-type', 'application/octet-stream').setHeader('content-disposition', `attachment; filename="${u.searchParams.get('n')}"`).end(`file-text-${run}`);
   if (u.pathname === '/qr.png') return void s.setHeader('content-type', 'image/png').end(qrPng);
   const made = PAGES[u.pathname];
   if (made) return void s.setHeader('content-type', 'text/html').end(made);
@@ -117,11 +120,13 @@ const sites = http.createServer((q, s) => {
 }).listen(SITES);
 
 /* Chrome, driven over a pipe. */
-execFileSync(process.execPath, ['scripts/build-extension.mjs', '--dev', `--port=${PORT}`, ...(part === 'page' || part === 'protect' ? ['--allowed'] : [])], { stdio: 'pipe' });
+execFileSync(process.execPath, ['scripts/build-extension.mjs', '--dev', `--port=${PORT}`, ...(part === 'page' || part === 'protect' || part === 'assist' ? ['--allowed'] : [])], { stdio: 'pipe' });
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'chekueit-guard-'));
 // The stand-in websites have no certificates, and Chrome refuses plain http by default.
 fs.mkdirSync(path.join(profile, 'Default'));
-fs.writeFileSync(path.join(profile, 'Default/Preferences'), JSON.stringify({ https_only_mode_enabled: false, https_first_balanced_mode_enabled: false }));
+const saved = path.join(profile, 'saved');
+fs.mkdirSync(saved);
+fs.writeFileSync(path.join(profile, 'Default/Preferences'), JSON.stringify({ https_only_mode_enabled: false, https_first_balanced_mode_enabled: false, download: { default_directory: saved, prompt_for_download: false } }));
 const chrome = spawn(process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', [
   '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
   `--user-data-dir=${profile}`, `--host-resolver-rules=MAP * 127.0.0.1:${SITES}, EXCLUDE localhost`, '--window-size=1280,900', '--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable', 'about:blank',
@@ -290,6 +295,7 @@ async function connect(u: User) {
 if (part === 'links') await linksPart();
 else if (part === 'page') await pagePart();
 else if (part === 'protect') await protectPart();
+else if (part === 'assist') await assistPart();
 else await guardPart();
 
 async function guardPart() {
@@ -480,6 +486,112 @@ await check('disconnecting ends the key on the server', async () => {
 });
 }
 
+/* ------------------------------------------ assist: downloads, dashboard, Sentry */
+async function assistPart() {
+const site = (n: string) => `http://${n}-${run}.com`;
+const set = (patch: object) => sw.ev(`chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, ...${JSON.stringify(patch)} } }))`);
+/** Clicks a link that downloads, on a website, as a person would. */
+const get = async (n: string, name: string) => {
+  await tab.go(`${site(n)}/calm`);
+  await tab.has('Garden club');
+  await tab.ev(`document.body.append(Object.assign(document.createElement('a'), { id: 'get', href: '/get?n=${encodeURIComponent(name)}', textContent: 'Get' })), document.getElementById('get').click()`);
+};
+const last = () => sw.ev<any>("chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 }).then((l) => l[0] ?? null)");
+/** Fully here and not held. Windows can take long to finish a file from a website that does not exist. */
+const arrived = (d: any) => !!d && !d.paused && (d.state === 'complete' || (d.totalBytes > 0 && d.bytesReceived === d.totalBytes));
+const question = async () => Page.attach((await until('the download question', async () => (await targets()).find((x) => x.type === 'page' && x.url.startsWith(`${inside}/download.html`)))).targetId);
+await check('downloads are left alone until the person turns checks on', async () => {
+  const p = await connect(paid);
+  await p.click('Only check when I ask');
+  await p.has('Verify This Website');
+  await p.close();
+  await get('files', 'first.sh');
+  await until('the file', async () => arrived(await last())).catch(async (e) => {
+    throw new Error(`${e.message} ${JSON.stringify(await last())} ${await tab.ev('location.href')}`);
+  });
+  assert.ok(!(await targets()).some((x) => x.url.includes('download.html')));
+});
+await check('an ordinary file arrives without a question', async () => {
+  await set({ downloadChecks: true });
+  await get('files', 'report.pdf');
+  await until('the file', async () => { const d = await last(); return d?.filename.endsWith('report.pdf') && arrived(d); });
+  await sleep(500);
+  assert.ok(!(await targets()).some((x) => x.url.includes('download.html')));
+});
+await check('a program named like a PDF is held, and deleted when the person says so', async () => {
+  sent.length = 0;
+  await get('files', 'receipt.pdf.sh');
+  const q = await question();
+  await q.has('Do you want to keep this file?');
+  await q.has('It is named like a .pdf file, but it is a program (.sh).');
+  await q.has('This is not a virus scan');
+  await q.shot('d1-download', 1100, 760);
+  await q.click('Delete the file');
+  await q.has('The file was deleted');
+  assert.ok(!fs.readdirSync(saved).some((f) => f.includes('receipt')), String(fs.readdirSync(saved)));
+  await q.close();
+  assert.ok(!sent.some((x) => /receipt|file-text/.test(x.body)), 'nothing about the file was sent');
+});
+await check('a held file is kept when the person says so', async () => {
+  await get('files', 'setup.sh');
+  const q = await question();
+  await q.has('sent without encryption');
+  await q.click('Keep it anyway');
+  await q.has('You kept the file');
+  await until('the file', async () => { const d = await last(); return d?.filename.endsWith('setup.sh') && arrived(d) && d.exists; });
+  await q.close();
+});
+await check('a file from a confirmed scam is never kept', async () => {
+  await sw.ev(`chrome.downloads.download({ url: 'http://${scam}/get?n=photo.png' }).catch(() => 0)`);
+  const q = await question();
+  await q.has('ChekueIT stopped this download');
+  await q.has('moderators confirmed as a scam');
+  assert.ok(!(await q.text()).includes('Keep it'));
+  await until('it to be gone', async () => !fs.readdirSync(saved).some((f) => f.includes('photo')));
+  await q.close();
+});
+await check('Sentry is told what was found on the page, as codes and never its text', async () => {
+  await set({ pageChecks: true });
+  await tab.go(`${site('quiet')}/bank`);
+  await until('the page to be read', async () => Object.entries(await sw.ev<Record<string, any>>('chrome.storage.session.get(null)')).some(([k, v]) => k.startsWith('page:') && v.result?.level === 'caution'));
+  await cdp('Page.bringToFront', {}, tab.s);
+  const target = (await targets()).find((x) => x.type === 'tab' && x.url.startsWith(site('quiet')));
+  await cdp('Extensions.triggerAction', { id: ext, targetId: target!.targetId });
+  const popup = await Page.attach((await until('the popup', async () => (await targets()).find((x) => x.type !== 'tab' && x.url.startsWith(`${inside}/popup.html`)))).targetId);
+  await popup.has(`quiet-${run}.com`);
+  await popup.click('Open Browser Guard');
+  panel = await Page.attach((await until('the side panel', async () => (await targets()).find((x) => x.type !== 'tab' && x.url.startsWith(`${inside}/panel.html`)))).targetId);
+  await panel.has('On this page');
+  await panel.click('Sentry');
+  await panel.has('and the warning signs found with Sentry');
+  sent.length = 0;
+  await panel.click('What is suspicious on this page?');
+  await panel.has('What Browser Guard saw on the page', 60_000);
+  await panel.has('a card number together with a PIN');
+  const m = JSON.parse(sent.find((x) => x.path.endsWith('/sentry/message'))!.body);
+  assert.ok(m.page.signs.includes('imitation') && m.page.brand === 'GTBank');
+  assert.ok(!/typed-secret|collector|has been suspended/.test(JSON.stringify(sent)));
+  await panel.shot('d2-sentry', 400, 900);
+});
+await check('the dashboard counts what happened, and its details come with the plan', async () => {
+  const d = await Page.open(`${inside}/dashboard.html`);
+  await d.has('Warnings per day');
+  await d.has('Websites with the most warnings');
+  assert.equal(await d.ev("document.querySelectorAll('button[aria-label]')[29].getAttribute('aria-label').endsWith(': 3')"), true, 'keeping a file is not a warning');
+  await d.has('Download stopped');
+  await d.has('Found high risk');
+  await d.ev("document.querySelectorAll('button[aria-label]')[29].focus()");
+  await d.shot('d3-dashboard', 1100, 1500);
+  await d.shot('d4-dashboard-narrow', 420, 1700);
+  await subscribe('expired');
+  await d.close();
+  const basic = await Page.open(`${inside}/dashboard.html`);
+  await basic.has('Your subscription has ended');
+  assert.ok((await basic.text()).includes('Stopped') && !(await basic.text()).includes('Warnings per day'));
+  await basic.close();
+});
+}
+
 /* ------------------------------------------ protect: links, look-alikes, the way back */
 async function protectPart() {
 const site = (n: string) => `http://${n}-${run}.com`;
@@ -579,7 +691,7 @@ await check('a look-alike pauses first when asked to, and the person decides', a
 });
 await check('without the plan, link warnings and pauses stop', async () => {
   await subscribe('expired');
-  await sw.ev("chrome.storage.session.remove('pageRules')");
+  await sw.ev("chrome.storage.session.remove('guardRules')");
   const p = await popupPage();
   await sw.ev(`chrome.storage.local.get('snapshot').then((r) => chrome.storage.local.set({ snapshot: { ...r.snapshot, at: Date.now() - 20 * 60_000 } }))`);
   await tab.go(`${site('shop')}/calm`);
@@ -699,7 +811,7 @@ await check('mail, paused and official websites are not read', async () => {
 });
 await check('when the plan ends, the server refuses the rules and pages are no longer read', async () => {
   await subscribe('expired');
-  await sw.ev("chrome.storage.session.remove('pageRules')");
+  await sw.ev("chrome.storage.session.remove('guardRules')");
   await tab.go(`${site('ended')}/bank`);
   await sleep(2500);
   await noPage();
@@ -842,7 +954,7 @@ await check('no page of the extension reported an error, and no website was cont
   // The right-clicks and the shortcut were simulated, and Chrome opens the panel only for a real one.
   assert.deepEqual(crashes.filter((e) => !e.includes('may only be called in response to a user gesture')), []);
   assert.ok(crashes.length <= 2, String(crashes));
-  assert.equal(asked.length > 0, part !== 'page' && part !== 'protect', 'nothing here asks a source');
+  assert.equal(asked.length > 0, part !== 'page' && part !== 'protect', 'only checks ask a source');
 });
 await clean();
 await finish();

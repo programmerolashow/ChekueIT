@@ -24,7 +24,10 @@ import { checkIdentity } from '../server/identity/checker.ts';
 import { communityData, communityPublic } from './communityRoutes.ts';
 import { assistantData, loadHistory, saveExchange } from './assistantRoutes.ts';
 import { sentryTurn } from '../server/assistant/sentry.ts';
-import { extensionAuth, extensionData, extensionPublic, requireGuard, requireGuardForQr } from './extensionRoutes.ts';
+import { extensionAuth, extensionData, extensionPublic, requireGuard, requireGuardForQr, type ExtensionEnv } from './extensionRoutes.ts';
+import { guardAccess } from '../server/browserGuard.ts';
+import { loadVerifiedBrands } from '../server/identity/verifiedBrands.ts';
+import { signsFromCodes } from '../server/pageSignals.ts';
 import { orgData } from './orgRoutes.ts';
 import { recordFeature } from '../server/feedbackEngagement.ts';
 import { experienceData } from './experienceRoutes.ts';
@@ -405,7 +408,7 @@ app.post('/analyze/identity', analysisLimit, bodyLimit, optionalAuth, maintenanc
 // and quota as the check pages (each check is metered), and explains the result.
 // Signed-in users' conversations are stored; guests send their recent history.
 const sentryRoute = async (c: Context<AppEnv>) => {
-  const body = await readJson<{ message?: unknown; qrPayload?: unknown; conversationId?: unknown; history?: unknown; page?: { url?: unknown; title?: unknown } }>(c);
+  const body = await readJson<{ message?: unknown; qrPayload?: unknown; conversationId?: unknown; history?: unknown; page?: { url?: unknown; title?: unknown; signs?: unknown; brand?: unknown } }>(c);
   const message = typeof body?.message === 'string' ? body.message.trim() : '';
   const qrPayload = typeof body?.qrPayload === 'string' && body.qrPayload.trim() ? hideSecrets(body.qrPayload.trim().slice(0, 4096)) : undefined;
   if (!message && !qrPayload) return c.json({ error: 'Type a message, or attach a QR code image.' }, 400);
@@ -413,9 +416,11 @@ const sentryRoute = async (c: Context<AppEnv>) => {
 
   // Browser Guard: the open page, only when the person chose to share it. Query values never get this far.
   const pageUrl = typeof body?.page?.url === 'string' ? bareUrl(body.page.url) : null;
-  const page = pageUrl ? { url: pageUrl, title: typeof body?.page?.title === 'string' ? body.page.title.replace(/\s+/g, ' ').trim().slice(0, 200) : '' } : undefined;
+  const page: { url: string; title: string; signs?: string[] } | undefined = pageUrl ? { url: pageUrl, title: typeof body?.page?.title === 'string' ? body.page.title.replace(/\s+/g, ' ').trim().slice(0, 200) : '' } : undefined;
 
   const u = c.get('authUser');
+  // What the extension found on the page is part of full protection. It comes as codes, never as text from the page.
+  if (page && u && body?.page?.signs && (c as unknown as Context<ExtensionEnv>).get('extDevice') && (await guardAccess(u.uid)).allowed) page.signs = signsFromCodes(body.page.signs, body.page.brand, await loadVerifiedBrands().catch(() => []));
   // Each message uses AI, so it needs an account to count against.
   if (!u) return c.json({ error: 'Sign in to chat with Sentry. It is free.', code: 'sign_in_required' }, 401);
   const persist = u.emailVerified === true;

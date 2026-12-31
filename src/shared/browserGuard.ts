@@ -31,6 +31,17 @@ export interface GuardAccount {
   usage: GuardUsage | null;
 }
 
+/** The account's own checks, counted for the extension's dashboard. */
+export interface GuardSummary {
+  days: number;
+  total: number;
+  /** High or critical risk. */
+  risky: number;
+  /** Checks that could not tell. */
+  unsure: number;
+  byType: Record<string, number>;
+}
+
 /**
  * Result of the automatic check of a website's name.
  *  danger:  a threat source lists it, or strong signs of imitation together with a new or reported address
