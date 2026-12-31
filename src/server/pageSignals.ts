@@ -115,7 +115,7 @@ export function claimedBrand(d: Pick<PageDigest, 'title' | 'siteName' | 'heading
 }
 
 /** A link whose text is an address of another website. */
-function shownElsewhere(text: string, href: string, host: string): string | null {
+export function shownElsewhere(text: string, href: string, host: string): string | null {
   const t = text.trim();
   if (/\s/.test(t) || !/^(https?:\/\/|www\.)|\.(com|org|net|ng|co\.uk)(\/|$)/i.test(t)) return null;
   const shown = publicHost(t);

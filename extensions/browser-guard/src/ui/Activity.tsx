@@ -11,7 +11,7 @@ import { Loading, message, openTab, time, useStored } from './common.tsx';
 
 interface Item { id: string; type: string; title: string; score: number; classification: RiskClassification; status: string; atIso: string }
 const KIND: Record<GuardEvent['kind'], { label: string; tone: 'critical' | 'elevated' | 'neutral' }> = {
-  stopped: { label: 'Stopped', tone: 'critical' }, warned: { label: 'Warned', tone: 'elevated' }, opened_anyway: { label: 'You opened it', tone: 'neutral' },
+  stopped: { label: 'Stopped', tone: 'critical' }, paused: { label: 'Paused first', tone: 'elevated' }, warned: { label: 'Warned', tone: 'elevated' }, opened_anyway: { label: 'You opened it', tone: 'neutral' },
 };
 const TYPE: Record<string, string> = { url: 'Link', qr: 'QR code', document: 'Document' };
 

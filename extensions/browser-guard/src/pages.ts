@@ -15,7 +15,7 @@ export const pageKey = (tabId: number) => `page:${tabId}`;
 const RULES_MAX_AGE = 6 * 3600_000;
 
 /** The rules are part of full protection: the server refuses them to other accounts, and without them no page is read. */
-async function rules(): Promise<PageRules> {
+export async function pageRules(): Promise<PageRules> {
   const known = await session<{ at: number; data: PageRules }>('pageRules');
   if (known && Date.now() - known.at < RULES_MAX_AGE) return known.data;
   try {
@@ -68,7 +68,7 @@ export async function readPage(tabId: number, brands: KnownBrand[], hashes: Set<
   if (!url) return save({ url: '', status: 'needs_access' });
   const host = publicHost(url);
   if (!host) return save({ url, status: 'cannot' });
-  const r = await rules();
+  const r = await pageRules();
   if (isPrivatePage(host, r)) return save({ url, status: 'private' });
   let digest;
   try {

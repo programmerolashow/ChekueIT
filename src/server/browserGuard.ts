@@ -143,6 +143,7 @@ export function judgeSite(e: SiteEvidence): Omit<SiteScan, 'checkedAtIso'> {
     domainAgeDays: age, registrar: e.registrar,
     lookalike: lookalike ? { brand: lookalike.brand, officialDomains: lookalike.officialDomains, evidence: lookalike.evidence } : null,
     googleAdvisory: listed.some((r) => r.provider === 'Google Safe Browsing'),
+    ...(e.confirmed ? { confirmed: true as const } : {}),
   };
 }
 
@@ -166,7 +167,8 @@ export async function scanSite(rawHost: string): Promise<SiteScan | null> {
   ]);
   const confirmed = community.some((h) => h.status === 'confirmed');
   // A new moderator decision counts at once, whatever was remembered.
-  if (cached && !confirmed) return cached.result as SiteScan;
+  // And one that was taken back must not stay blocked.
+  if (cached && !confirmed && !(cached.result as SiteScan).confirmed) return cached.result as SiteScan;
 
   const now = () => new Date().toISOString();
   if (!confirmed && [...verified, ...KNOWN_BRANDS].some((b) => b.domains.some((d) => host === d || host.endsWith(`.${d}`)))) {

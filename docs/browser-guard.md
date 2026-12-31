@@ -14,6 +14,9 @@ The server decides on every request (`src/worker/extensionRoutes.ts`). What the 
 | Sentry and saved chats | Within the plan's messages | Within the plan's messages |
 | Automatic check of each website's name | No | Yes, once turned on |
 | Reading pages for warning signs, links and QR codes | No | On request, or on every page once allowed |
+| Dangerous websites stopped after the automatic check | No | Yes, once turned on |
+| Asking first before look-alike websites | No | Yes, once turned on |
+| Warnings beside links, before they are opened | No | Yes, once allowed |
 | QR codes, receipts and documents | No | Yes |
 
 Full protection comes with a plan where `api_plans.browser_guard` is on (never a free one: the database refuses it), an
@@ -82,7 +85,31 @@ list are read only when the person asks.
 Reading every page needs Chrome's permission for all websites. It is optional, asked for when the person turns it on, and
 given back when they turn it off. Without it the person can allow one website, or click the toolbar icon on a page.
 
+## Stopping and warning
+
+1. When a tab starts to open an address, and again after every redirect, the extension compares it with the list of confirmed
+   scams on the device. A match replaces the page with `guard.html`.
+2. **Confirmed scams stay blocked.** There is no way to continue, and pausing a website, an earlier "open it anyway" or turning
+   off phishing warnings changes nothing. "This is a mistake" opens ChekueIT's support page. When moderators take a decision back,
+   browsers follow within about 30 minutes.
+3. Websites that the automatic check finds dangerous (a threat list, or strong imitation together with other signs) are stopped
+   too, but the person can continue after a second confirmation.
+4. With "Ask before look-alike websites" on, a name that imitates a known one pauses first and shows the official website.
+5. "Back to safety" goes to the last good page in that tab. If that page led straight back here within a minute, or has turned
+   out to be dangerous, it opens an empty tab instead, so it never goes round in circles. Nobody is sent to a website they did not choose.
+
+## Links under the pointer
+
+`src/hover.ts` runs on web pages only with full protection, the "Link warnings" setting and Chrome's permission for all websites.
+It is not loaded on mail and chat websites. When the pointer or the keyboard rests on a link to another website, it asks the
+extension, which answers from what the device already has: the confirmed scams, the known names, the link's own signs, and
+website checks done since Chrome opened. **No hovered link is sent to ChekueIT.** No warning means nothing is known, and nothing is drawn.
+
 ## Known limits
+
+- A page can begin to load before the extension stops it. Chrome's own blocking rules cannot be used, because the list holds only
+  fingerprints (hashes) of addresses. The page is replaced within moments, before anyone can type in it.
+- Link warnings start on pages opened after they are turned on, and do not cover links inside frames.
 
 - Only the top page is read, not frames inside it, and wording rules know English only.
 - QR codes are read from pictures the page is allowed to share. For others the panel offers "QR codes on this page". Codes drawn
@@ -90,5 +117,4 @@ given back when they turn it off. Without it the person can allow one website, o
 - A scam page that names no known organisation and uses no known wording gets no warning. That is said on screen.
 
 - Chrome does not let an extension change what a keyword is called, or react to the address bar without it.
-- "Dangerous" pages can still be opened after a second confirmation. Phase 3 changes this for confirmed scams.
 - The extension is in English only, and has been tested in Chrome only. Other browsers are Phase 5.

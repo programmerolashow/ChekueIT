@@ -52,6 +52,8 @@ export interface SiteScan {
   lookalike: { brand: string; officialDomains: string[]; evidence: string } | null;
   /** Google asks for its name to be shown when its list is the reason. */
   googleAdvisory: boolean;
+  /** ChekueIT moderators confirmed it as a scam. These stay blocked. */
+  confirmed?: true;
   checkedAtIso: string;
 }
 

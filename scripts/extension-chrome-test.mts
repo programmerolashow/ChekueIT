@@ -7,6 +7,8 @@
  * guard: a paid plan, warnings, files, Sentry, and what happens when the plan ends.
  *   npm run test:extension-chrome -- page [folder for screenshots]
  * page: reading open pages for warning signs, with Chrome's permission given beforehand.
+ *   npm run test:extension-chrome -- protect [folder for screenshots]
+ * protect: link warnings, look-alikes, the way back, and confirmed scams staying blocked.
  * links: a free account, checking links from everywhere, and what an upgrade adds.
  * Each part takes about a minute. Run them one after the other: they share a port and a build.
  */
@@ -19,14 +21,14 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { asked, feeds } from './lib/guard-feeds.mts';
-import { fetchRaw, finish, run, sql, t, user, type User } from './lib/worker-harness.mts';
+import { fetchRaw, finish, run, sql, t, tidy, user, type User } from './lib/worker-harness.mts';
 import { normaliseIndicator } from '../src/server/community/indicators.ts';
 
 const PORT = 4193;
 const SITES = 4194;
 const HOME = `http://localhost:${PORT}`;
 const part = process.argv[2];
-if (part !== 'guard' && part !== 'links' && part !== 'page') throw new Error('Say which part to run: guard, links or page.');
+if (part !== 'guard' && part !== 'links' && part !== 'page' && part !== 'protect') throw new Error('Say which part to run: guard, links, page or protect.');
 const shots = process.argv[3];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until<T>(what: string, f: () => Promise<T>, ms = 30_000): Promise<NonNullable<T>> {
@@ -101,6 +103,7 @@ const PAGES: Record<string, string> = {
   '/bank': `<title>GTBank - Internet Banking</title><h1>Welcome back</h1><p>Your account has been suspended.</p><form action="http://collector-${run}.net/take"><input type="password" name="pwd" value="${typed}"><input name="cardNumber" value="${typed}"><input name="atmPin" value="${typed}"></form>`,
   '/links': `<title>Links</title><h1>Useful links</h1><p>private-text-${run}</p><a href="http://evil-${run}.net/x">https://gtbank.com/login</a> <a href="http://${scam}/">Prize</a> <a href="http://good-${run}.com/">A friend</a>`,
   '/code': `<title>Pay here</title><h1>Pay here</h1><img alt="QR code" src="/qr.png"><img src="${qrScam}">`,
+  '/hover': `<title>Offers</title><body style="margin:40px;font:18px system-ui"><h1>Offers</h1><p><a id="scam" href="http://${scam}/win?ref=private-${run}">Claim your prize</a></p><p><a id="bank" href="http://gtbank-login-${run}.com/">GTBank</a></p><p><a id="lie" href="http://other-${run}.net/">https://gtbank.com/login</a></p><p><a id="fine" href="http://friend-${run}.com/">A friend</a></p><p><a id="home" href="/calm">Home</a></p>`,
   '/calm': '<title>Garden club</title><h1>Garden club</h1><p>We meet on Friday.</p>',
   '/late': '<title>App</title><div id="a">Loading</div><script>setTimeout(() => { history.pushState({}, "", "/late?step=2"); document.title = "PayPal"; document.getElementById("a").innerHTML = "<h1>PayPal</h1><input type=password>" }, 1500)</script>',
 };
@@ -114,7 +117,7 @@ const sites = http.createServer((q, s) => {
 }).listen(SITES);
 
 /* Chrome, driven over a pipe. */
-execFileSync(process.execPath, ['scripts/build-extension.mjs', '--dev', `--port=${PORT}`, ...(part === 'page' ? ['--allowed'] : [])], { stdio: 'pipe' });
+execFileSync(process.execPath, ['scripts/build-extension.mjs', '--dev', `--port=${PORT}`, ...(part === 'page' || part === 'protect' ? ['--allowed'] : [])], { stdio: 'pipe' });
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'chekueit-guard-'));
 // The stand-in websites have no certificates, and Chrome refuses plain http by default.
 fs.mkdirSync(path.join(profile, 'Default'));
@@ -146,6 +149,7 @@ const cdp = (method: string, params: object = {}, sessionId?: string) => new Pro
 });
 const targets = async () => (await cdp('Target.getTargets', { filter: [{}] })).targetInfos as Array<{ targetId: string; type: string; url: string }>;
 class Page {
+  refused = '';
   constructor(readonly id: string, readonly s: string) {}
   static async attach(id: string) {
     const { sessionId } = await cdp('Target.attachToTarget', { targetId: id, flatten: true });
@@ -163,6 +167,7 @@ class Page {
   async go(url: string) {
     const r = await cdp('Page.navigate', { url }, this.s);
     // Being stopped by the extension also ends the first navigation.
+    if (r.errorText) this.refused = `${url}: ${r.errorText}`;
     if (r.errorText && r.errorText !== 'net::ERR_ABORTED') throw new Error(`${url}: ${r.errorText}`);
   }
   text = () => this.ev<string>('document.body.innerText');
@@ -210,11 +215,13 @@ async function clean() {
   closeChrome();
   website.close();
   sites.close();
+  await tidy(async () => {
   await sql`DELETE FROM community_indicators WHERE id = ${indicator}`;
   await sql`DELETE FROM site_scans WHERE result->>'host' LIKE ${`%${run}%`}`;
   await sql`DELETE FROM usage_counters WHERE subject LIKE ANY(${[paid, free].map((u) => `%:${u.id}`)}::text[])`;
   await sql`DELETE FROM subscriptions WHERE user_id = ${free.id}`;
   await sql`DELETE FROM extension_link_codes WHERE user_id = ANY(${[paid.id, free.id]}::text[])`;
+  });
   await sleep(2500); // Chrome lets go of its files
   try {
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
@@ -282,6 +289,7 @@ async function connect(u: User) {
 }
 if (part === 'links') await linksPart();
 else if (part === 'page') await pagePart();
+else if (part === 'protect') await protectPart();
 else await guardPart();
 
 async function guardPart() {
@@ -328,6 +336,7 @@ await check('a look-alike reached through a redirect gets a warning, not a block
   await tab.go(`http://plain-${run}.com/to?u=${encodeURIComponent(`http://gtbank-login-${run}.com/`)}`);
   const v = await level(`gtbank-login-${run}.com`);
   assert.equal(v.level, 'caution', JSON.stringify(v));
+  if (!/You started/.test(v.reasons[0])) console.log('     ' + JSON.stringify(v));
   assert.match(v.reasons[0], new RegExp(`You started at plain-${run}.com and were sent to gtbank-login-${run}.com`));
   assert.ok((await tab.text()).includes('Site gtbank-login'));
   const badge = await sw.ev("chrome.tabs.query({}).then((l) => Promise.all(l.map((t) => chrome.action.getBadgeText({ tabId: t.id }))))");
@@ -468,6 +477,114 @@ await check('disconnecting ends the key on the server', async () => {
   await panel.has('Connect ChekueIT Account');
   assert.equal((await fetchRaw(null, 'GET', '/api/extension/me', undefined, { authorization: `Bearer ${token}` })).status, 401);
   assert.equal(await stored('local', 'auth'), undefined);
+});
+}
+
+/* ------------------------------------------ protect: links, look-alikes, the way back */
+async function protectPart() {
+const site = (n: string) => `http://${n}-${run}.com`;
+const set = (patch: object) => sw.ev(`chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, ...${JSON.stringify(patch)} } }))`);
+/** The words of the warning, which the page itself cannot read. */
+const tip = async () => {
+  const { root } = await cdp('DOM.getDocument', { depth: -1, pierce: true }, tab.s);
+  const html = root.children?.find((n: any) => n.nodeName === 'HTML');
+  const words = (n: any): string => (n.nodeName === '#text' ? `${n.nodeValue} ` : '') + [...(n.shadowRoots ?? []), ...(n.children ?? [])].map(words).join('');
+  const box = html?.children?.find((n: any) => n.attributes?.includes('tooltip'));
+  return box ? words(box) : '';
+};
+const point = async (id: string) => {
+  const { x, y } = await tab.ev<{ x: number; y: number }>(`(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { x: r.x + 10, y: r.y + r.height / 2 } })()`);
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, tab.s);
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, tab.s);
+};
+await check('links are left alone until the person turns warnings on', async () => {
+  const p = await connect(paid);
+  await p.click('Only check when I ask');
+  await p.has('Verify This Website');
+  await p.close();
+  await tab.go(`${site('shop')}/hover`);
+  await tab.has('Offers');
+  await point('scam');
+  await sleep(900);
+  assert.equal(await tip(), '');
+  assert.equal((await sw.ev<unknown[]>('chrome.scripting.getRegisteredContentScripts()')).length, 0);
+});
+await check('pointing at a link warns before it is opened, and sends nothing', async () => {
+  await set({ linkHover: true });
+  await until('the link script', () => sw.ev("chrome.scripting.getRegisteredContentScripts().then((l) => l[0]?.excludeMatches?.includes('*://mail.google.com/*'))"));
+  sent.length = 0;
+  await tab.go(`${site('shop')}/hover`);
+  await tab.has('Offers');
+  await point('scam');
+  assert.match(await until('the scam warning', tip), /do not open this link .*moderators confirmed/);
+  await tab.shot('n1-hover-scam', 900, 520);
+  await point('bank');
+  assert.match(await until('the look-alike warning', async () => ((await tip()).includes('GTBank') ? tip() : null)), /be careful .*Official website: gtbank\.com/);
+  await tab.shot('n2-hover-lookalike', 900, 520);
+  await point('lie');
+  await until('the misleading link', async () => (await tip()).includes(`The link says gtbank.com, but opens other-${run}.net`));
+  await tab.ev("dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  assert.equal(await tip(), '', 'Escape closes it');
+  for (const id of ['fine', 'home']) {
+    await point(id);
+    await sleep(900);
+    assert.equal(await tip(), '', id);
+  }
+  await tab.ev("document.getElementById('scam').focus()");
+  await until('the warning for the keyboard', async () => (await tip()).includes('do not open'));
+  assert.equal(await tab.ev("document.querySelector('[role=tooltip]').shadowRoot"), null, 'the page cannot read it');
+  assert.deepEqual(sent, []);
+});
+await check('a confirmed scam cannot be opened, whatever the settings say', async () => {
+  await set({ phishingWarnings: false, pausedSites: [scam] });
+  await sw.ev(`chrome.storage.session.set({ allow: [${JSON.stringify(scam)}] })`);
+  await tab.ev("document.getElementById('scam').click()");
+  await tab.has('ChekueIT stopped this website');
+  await tab.has('so it stays blocked');
+  assert.ok(!/I understand the risk|Continue to this website/.test(await tab.text()));
+  const id = await tab.ev<number>('chrome.tabs.getCurrent().then((t) => t.id)');
+  const r = await tab.ev<{ ok: boolean }>(`chrome.runtime.sendMessage({ type: 'open-anyway', tabId: ${id} })`);
+  assert.equal(r.ok, false);
+  await tab.shot('n3-confirmed', 1100, 860);
+  await set({ phishingWarnings: true, pausedSites: [] });
+  await sw.ev("chrome.storage.session.remove('allow')");
+});
+await check('"Back to safety" returns once, and does not go round in circles', async () => {
+  await tab.click('Back to safety');
+  await tab.has('Offers');
+  await tab.ev(`location.href = 'http://${scam}/again'`);
+  await tab.has('ChekueIT stopped this website');
+  const here = await tab.ev<number>('chrome.tabs.getCurrent().then((t) => t.id)');
+  await tab.click('Back to safety');
+  await until('an empty tab', async () => /^chrome:\/\/(newtab|new-tab-page)/.test(await tab.ev('location.href')) && (await tab.ev('document.readyState')) === 'complete');
+  // The way out works: from here the person can go anywhere.
+  await sw.ev(`chrome.tabs.update(${here}, { url: ${JSON.stringify(`${site('shop')}/calm`)} })`);
+  await tab.has("Garden club");
+});
+await check('a look-alike pauses first when asked to, and the person decides', async () => {
+  await set({ askLookalikes: true });
+  await tab.go(`${site('gtbank-login')}/`);
+  await tab.has('Is this the website you want?');
+  await tab.has('The official GTBank website');
+  await tab.shot('n4-lookalike', 1100, 860);
+  await tab.click('Back to safety');
+  await tab.has('Garden club');
+  await tab.go(`${site('shop')}/to?u=${encodeURIComponent(`${site('gtbank-login')}/`)}`);
+  await tab.has('Is this the website you want?');
+  await tab.has(`You started at shop-${run}.com`);
+  await tab.click('Continue to this website');
+  await tab.has('Site gtbank-login');
+  await sleep(1000);
+  assert.ok((await tab.text()).includes('Site gtbank-login'), 'asked once');
+});
+await check('without the plan, link warnings and pauses stop', async () => {
+  await subscribe('expired');
+  await sw.ev("chrome.storage.session.remove('pageRules')");
+  const p = await popupPage();
+  await sw.ev(`chrome.storage.local.get('snapshot').then((r) => chrome.storage.local.set({ snapshot: { ...r.snapshot, at: Date.now() - 20 * 60_000 } }))`);
+  await tab.go(`${site('shop')}/calm`);
+  await until('the link script to go', async () => !(await sw.ev<unknown[]>('chrome.scripting.getRegisteredContentScripts()')).length);
+  await p.close();
 });
 }
 
@@ -725,7 +842,7 @@ await check('no page of the extension reported an error, and no website was cont
   // The right-clicks and the shortcut were simulated, and Chrome opens the panel only for a real one.
   assert.deepEqual(crashes.filter((e) => !e.includes('may only be called in response to a user gesture')), []);
   assert.ok(crashes.length <= 2, String(crashes));
-  assert.equal(asked.length > 0, part !== 'page', 'reading pages asks no source');
+  assert.equal(asked.length > 0, part !== 'page' && part !== 'protect', 'nothing here asks a source');
 });
 await clean();
 await finish();

@@ -2,16 +2,16 @@
 import { Badge, Button, Card, Notice } from '../../../../src/components/ui/primitives';
 import { AlertCircle, AlertTriangle, FileSearch, HelpCircle } from '../../../../src/components/ui/icons';
 import { withoutSecrets } from '../checks.ts';
-import { patchSettings, type PageState } from '../state.ts';
+import { patchSettings, type PageState, type Settings } from '../state.ts';
 import { ask, Loading, useAction, useStored } from './common.tsx';
 import { OfficialSites, type CurrentTab } from './site.tsx';
 
 export const usePage = (tab: CurrentTab | null) => useStored<PageState>('session', tab ? `page:${tab.id}` : null) ?? null;
 
 /** Chrome asks the person. Must run straight from a click. */
-export async function allowEveryPage(): Promise<boolean> {
+export async function allowEveryPage(patch: Partial<Settings> = { pageChecks: true }): Promise<boolean> {
   const yes = await chrome.permissions.request({ origins: ['http://*/*', 'https://*/*'] });
-  if (yes) await patchSettings({ pageChecks: true });
+  if (yes) await patchSettings(patch);
   return yes;
 }
 

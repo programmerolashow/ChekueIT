@@ -14,6 +14,10 @@ export interface Settings {
   siteChecks: boolean;
   /** Read every page for warning signs, on this device. Needs Chrome's permission as well. */
   pageChecks: boolean;
+  /** Warn beside a link before it is opened. Needs Chrome's permission as well. */
+  linkHover: boolean;
+  /** Pause before a website whose name imitates a known one. */
+  askLookalikes: boolean;
   phishingWarnings: boolean;
   redirectWarnings: boolean;
   notifications: boolean;
@@ -21,7 +25,7 @@ export interface Settings {
   /** Websites where Browser Guard does nothing. */
   pausedSites: string[];
 }
-export const DEFAULT_SETTINGS: Settings = { siteChecks: false, pageChecks: false, phishingWarnings: true, redirectWarnings: true, notifications: false, contextMenu: true, pausedSites: [] };
+export const DEFAULT_SETTINGS: Settings = { siteChecks: false, pageChecks: false, linkHover: false, askLookalikes: false, phishingWarnings: true, redirectWarnings: true, notifications: false, contextMenu: true, pausedSites: [] };
 
 export interface Snapshot {
   data: GuardAccount;
@@ -36,7 +40,7 @@ export interface Blocklist {
 export interface GuardEvent {
   at: number;
   host: string;
-  kind: 'stopped' | 'warned' | 'opened_anyway';
+  kind: 'stopped' | 'paused' | 'warned' | 'opened_anyway';
   reason: string;
 }
 export interface LocalState {
@@ -57,6 +61,8 @@ export interface SiteView {
   scan?: SiteScan;
   /** The website the person was on or opened before being sent here. */
   redirectedFrom?: string;
+  /** Confirmed by ChekueIT moderators: stays blocked, whatever the settings say. */
+  confirmed?: true;
   /** Why a check could not be done. */
   problem?: string;
 }
@@ -65,6 +71,8 @@ export interface TabState {
   view: SiteView;
   /** Last page in this tab without a danger warning. */
   safeUrl: string | null;
+  /** The warning page is shown instead of the website. */
+  stopped?: true;
 }
 /** A QR code found on a page, read on this device. */
 export interface PageQr {

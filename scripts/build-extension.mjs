@@ -80,6 +80,11 @@ await build({
   ...shared,
   build: { outDir: dist, emptyOutDir: false, target: 'chrome116', lib: { entry: path.join(root, 'src/background.ts'), formats: ['es'], fileName: () => 'background.js' } },
 });
+// Runs inside pages, so it is one plain script.
+await build({
+  ...shared,
+  build: { outDir: dist, emptyOutDir: false, target: 'chrome116', lib: { entry: path.join(root, 'src/hover.ts'), formats: ['iife'], name: 'chekueitHover', fileName: () => 'hover.js' } },
+});
 
 const manifest = JSON.parse(readFileSync(path.join(root, 'static/manifest.json'), 'utf8').replaceAll('__SERVER__', server));
 if (dev) {

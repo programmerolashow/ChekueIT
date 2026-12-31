@@ -34,17 +34,18 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
   };
   /** Chrome keeps its own list, and the person can change it there. */
   const [mayRead, setMayRead] = useState(true);
-  useEffect(() => void chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] }).then(setMayRead), [s.pageChecks]);
-  const pages = async (on: boolean) => {
+  useEffect(() => void chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] }).then(setMayRead), [s.pageChecks, s.linkHover]);
+  const pages = async (key: 'pageChecks' | 'linkHover', on: boolean) => {
     setNote(null);
     if (on) {
-      const yes = await allowEveryPage();
+      const yes = await allowEveryPage({ [key]: true });
       setMayRead(yes);
-      if (!yes) setNote('Chrome needs your permission before Browser Guard can read pages.');
+      if (!yes) setNote('Chrome needs your permission before Browser Guard can do this.');
       return;
     }
-    set({ pageChecks: false });
-    await chrome.permissions.remove({ origins: ['http://*/*', 'https://*/*'] }).catch(() => false);
+    await patchSettings({ [key]: false });
+    // Given back once nothing needs it.
+    if (!s[key === 'pageChecks' ? 'linkHover' : 'pageChecks']) await chrome.permissions.remove({ origins: ['http://*/*', 'https://*/*'] }).catch(() => false);
   };
   const pause = async (site: string, on: boolean) => {
     await patchSettings({ pausedSites: on ? [...new Set([...s.pausedSites, site])] : s.pausedSites.filter((x) => x !== site) });
@@ -55,8 +56,10 @@ export function SettingsTab({ guard }: { guard: GuardState }) {
       <Card padded={false} className="px-4 py-1">
         <div className="divide-y divide-line">
           {guard.access === 'active' && <Switch on={s.siteChecks} label="Automatic website checks" text="Sends the name of each website you visit, such as example.com, to ChekueIT for a quick check. Never in incognito windows." onChange={(v) => set({ siteChecks: v })} />}
-          {guard.access === 'active' && <Switch on={s.pageChecks && mayRead} label="Read pages for warning signs" text="Looks at each page you open for forms that ask for private details, misleading links and QR codes. Pages are read on this device and not sent. Never mail, chat or incognito windows." onChange={(v) => void pages(v)} />}
-          <Switch on={s.phishingWarnings} label="Phishing warnings" text="Shows a full-page warning before confirmed scams and dangerous websites." onChange={(v) => set({ phishingWarnings: v })} />
+          {guard.access === 'active' && <Switch on={s.pageChecks && mayRead} label="Read pages for warning signs" text="Looks at each page you open for forms that ask for private details, misleading links and QR codes. Pages are read on this device and not sent. Never mail, chat or incognito windows." onChange={(v) => void pages('pageChecks', v)} />}
+          {guard.access === 'active' && <Switch on={s.linkHover && mayRead} label="Link warnings" text="Warns beside a link when you point at it, before you open it. Decided on this device; links are not sent. Works on pages you open from now on, except mail and chat websites." onChange={(v) => void pages('linkHover', v)} />}
+          <Switch on={s.phishingWarnings} label="Phishing warnings" text="Shows a full-page warning before dangerous websites. Confirmed scams are always stopped." onChange={(v) => set({ phishingWarnings: v })} />
+          {guard.access === 'active' && <Switch on={s.askLookalikes} label="Ask before look-alike websites" text="Pauses before a website whose name imitates a well-known one, so you can choose the official website instead." onChange={(v) => set({ askLookalikes: v })} />}
           <Switch on={s.redirectWarnings} label="Redirect warnings" text="Tells you when a link sends you to a different website that has warning signs." onChange={(v) => set({ redirectWarnings: v })} />
           <Switch on={s.notifications} label="Notifications" text="A Chrome notification when a website has warning signs." onChange={(v) => void notify(v)} />
           <Switch on={s.contextMenu} label="Right-click menu" text={guard.access === 'active' ? 'Adds ChekueIT to the menu for links, selected text, pictures and pages.' : 'Adds ChekueIT to the menu for links, selected text and pages.'} onChange={(v) => set({ contextMenu: v })} />

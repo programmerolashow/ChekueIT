@@ -2,12 +2,12 @@
  * Shared logic for the extension, bundled from ChekueIT's own server modules so
  * normalisation and look-alike detection are identical to the website.
  */
-import { isPrivatePage, judgePage } from '../../../src/server/pageSignals.ts';
+import { isPrivatePage, judgePage, shownElsewhere } from '../../../src/server/pageSignals.ts';
 import { readLink, type LinkReading } from '../../../src/server/linkSignals.ts';
 import { normaliseIndicator } from '../../../src/server/community/indicators.ts';
 import { findLookalike, KNOWN_BRANDS, splitHost, type KnownBrand, type LookalikeMatch } from '../../../src/server/identity/lookalike.ts';
 
-export { isPrivatePage, judgePage, readLink };
+export { isPrivatePage, judgePage, readLink, shownElsewhere };
 export type { KnownBrand, LinkReading, LookalikeMatch };
 
 /** Hashes a page could match in the confirmed-scam list: its URL, its host and parent domains. */

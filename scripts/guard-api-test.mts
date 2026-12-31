@@ -6,7 +6,9 @@
  *   npm run test:guard -- access       only one half: access | checks (they can run side by side)
  */
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { asked, feeds } from './lib/guard-feeds.mts';
+import { normaliseIndicator } from '../src/server/community/indicators.ts';
 import { call, fetchRaw, finish, run, sql, t as test, user, type User } from './lib/worker-harness.mts';
 
 const { ADMIN_ROLES } = await import('../src/server/rbac.ts');
@@ -213,6 +215,16 @@ await t('a scan takes a site name only, and private names are refused', async ()
   assert.equal(publicHost('http://10.0.0.1/'), null);
   assert.equal(publicHost('8.8.8.8'), '8.8.8.8');
   assert.equal(bareUrl('https://u:p@example.com/a/b?token=secret#frag'), 'https://example.com/a/b');
+});
+await t('a scam that moderators take back is no longer marked as confirmed', async () => {
+  const host = `taken-back-${run}.com`;
+  const id = `cin_${crypto.randomBytes(10).toString('hex')}`;
+  await sql`INSERT INTO community_indicators (id, kind, value_normalized, value_hash, status, reviewed_at) VALUES (${id}, 'domain', ${host}, ${normaliseIndicator('domain', host).hash}, 'confirmed', now())`;
+  const before = await scan(host);
+  await sql`DELETE FROM community_indicators WHERE id = ${id}`;
+  const after = await scan(host);
+  assert.deepEqual([before.level, before.confirmed, after.confirmed], ['danger', true, undefined]);
+  assert.notEqual(after.level, 'danger');
 });
 await t('what is remembered about a site does not say who visited it', async () => {
   const rows = await sql`SELECT * FROM site_scans WHERE result->>'host' LIKE ${`%${run}%`}`;

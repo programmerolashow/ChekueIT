@@ -9,16 +9,18 @@
  *   website (never the page, its text or what is typed) goes to ChekueIT once.
  * - Reading pages for warning signs (pages.ts), on the same plans: when asked, or on
  *   every page once the person allows it. The page stays on this device.
+ * - Links under the pointer (hover.ts): judged here from what this device already knows.
  * - Everything else is sent only when the person asks for it.
  */
 import { bareUrl, publicHost, type SiteScan } from '../../../src/shared/browserGuard.ts';
 import { api, ApiError, forget, loadAccount } from './api.ts';
 import { SERVER } from './config.ts';
-import { EVERY_WEBSITE, pageKey, readPage } from './pages.ts';
-import { candidateHashes, isKnownOfficial, lookalikeFor, readLink, registrableOf, type KnownBrand, type LinkReading } from './shared.ts';
+import { EVERY_WEBSITE, pageKey, pageRules, readPage } from './pages.ts';
+import type { HoverAnswer, HoverQuestion } from './hover.ts';
+import { candidateHashes, isKnownOfficial, isPrivatePage, lookalikeFor, shownElsewhere, readLink, registrableOf, type KnownBrand, type LinkReading } from './shared.ts';
 import {
   accessOf, addEvent, getSettings, isOn, local, saveLocal, saveSession, session,
-  type Access, type Blocklist, type CheckJob, type Link, type PageState, type SiteView, type TabState, type Task,
+  type Access, type Blocklist, type CheckJob, type Link, type PageState, type Settings, type SiteView, type TabState, type Task,
 } from './state.ts';
 
 const ACCOUNT_MAX_AGE = 15 * 60_000;
@@ -71,6 +73,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes.blocklist && !changes.blocklist.newValue) list = null;
   if (changes.snapshot || changes.settings || changes.auth || changes.consentAt) void once('look', syncLook);
+  if (changes.snapshot || changes.settings || changes.auth) void once('hover', syncHover);
 });
 
 /** Right-click entries and the toolbar mark follow the account and the settings. */
@@ -87,6 +90,45 @@ async function syncLook(): Promise<void> {
   add({ id: 'text', title: 'Check selected text with ChekueIT', contexts: ['selection'] });
   if (access === 'active') add({ id: 'image', title: 'Check QR codes on this screen with ChekueIT', contexts: ['image'] });
   add({ id: 'page', title: 'Verify this website with ChekueIT', contexts: ['page'] });
+}
+
+/* ------------------------------------------------- Links under the pointer */
+
+/** hover.js runs on pages only with full protection, the setting and Chrome's permission, and never on mail or chat websites. */
+async function syncHover(): Promise<void> {
+  const { auth, snapshot } = await local('auth', 'snapshot');
+  const want = accessOf(auth, snapshot) === 'active' && (await getSettings()).linkHover && (await chrome.permissions.contains(EVERY_WEBSITE));
+  const have = (await chrome.scripting.getRegisteredContentScripts({ ids: ['hover'] })).length > 0;
+  if (!want) return have ? chrome.scripting.unregisterContentScripts({ ids: ['hover'] }) : undefined;
+  if (have) return;
+  const r = await pageRules().catch(() => null); // refused without full protection
+  if (r) await chrome.scripting.registerContentScripts([{ id: 'hover', js: ['hover.js'], matches: EVERY_WEBSITE.origins, excludeMatches: r.privateHosts.flatMap((h) => [`*://${h}/*`, `*://*.${h}/*`]), runAt: 'document_idle' }]);
+}
+chrome.permissions.onAdded.addListener(() => void once('hover', syncHover));
+chrome.permissions.onRemoved.addListener(() => void once('hover', syncHover));
+
+/** Only what is already on this device: the confirmed scams, the known names, and checks done since Chrome opened. */
+async function hovered(q: HoverQuestion, tab: chrome.tabs.Tab, pageUrl: string): Promise<HoverAnswer | null> {
+  const page = publicHost(pageUrl);
+  const host = publicHost(q.url);
+  if (!host || tab.incognito || q.url.length > 2048 || (await accessNow()) !== 'active') return null;
+  const s = await getSettings();
+  if (!s.linkHover || (page && (s.pausedSites.includes(page) || isPrivatePage(page, await pageRules())))) return null;
+  const l = await blocklist();
+  const known = await deviceView(q.url, host);
+  if (known.level === 'danger') return { level: 'danger', host, text: known.reasons[0]!, official: null };
+  if (isKnownOfficial(host, l?.data.brands ?? [])) {
+    const shown = shownElsewhere(q.text, q.url, host);
+    return shown ? { level: 'caution', host, text: `The link says ${shown}, but opens ${host}.`, official: null } : null;
+  }
+  const scan = await session<SiteScan>(`site:${host}`);
+  if (scan?.level === 'danger') return { level: 'danger', host, text: scan.reasons[0] ?? 'ChekueIT found this website dangerous.', official: scan.lookalike?.officialDomains[0] ?? null };
+  const r = readLink(q.url, l?.data.brands ?? []);
+  if (!r.ok) return null;
+  const shown = shownElsewhere(q.text, q.url, host);
+  const sign = r.signals.find((x) => x.weight === 'warning')?.text;
+  const text = sign ?? (shown ? `The link says ${shown}, but opens ${host}.` : scan?.level === 'caution' ? scan.reasons[0] : undefined);
+  return text ? { level: 'caution', host: r.shownHost, text, official: r.lookalike?.officialDomains[0] ?? null } : null;
 }
 
 /* -------------------------------------------------------------- Websites */
@@ -111,7 +153,7 @@ const allowed = async (host: string) => ((await session<string[]>('allow')) ?? [
 async function deviceView(url: string, host: string): Promise<SiteView> {
   const l = await blocklist();
   if (l && candidateHashes(url).some((h) => l.set.has(h))) {
-    return { host, level: 'danger', reasons: ['ChekueIT moderators confirmed reports about this address as a scam.'] };
+    return { host, level: 'danger', reasons: ['ChekueIT moderators confirmed reports about this address as a scam.'], confirmed: true };
   }
   const like = lookalikeFor(url, l?.data.brands ?? []);
   if (like) {
@@ -145,20 +187,45 @@ async function siteScan(host: string): Promise<SiteScan> {
 
 const tabState = (id: number) => session<TabState>(tabKey(id));
 
+/** The website a tab shows and the one before it, noted as they open, so the way back is known even when someone moves on quickly. */
+const opened = new Map<number, { now: string; before?: string }>();
+
 /** Replaces the page with the warning. The page reads the details from memory, not from its address. */
 async function stop(tabId: number, url: string, view: SiteView, before: TabState | undefined): Promise<void> {
-  const safeUrl = before && before.view.level !== 'danger' && before.url !== url ? before.url : before?.safeUrl ?? null;
-  await saveSession(tabKey(tabId), { url, view, safeUrl } satisfies TabState);
+  const o = opened.get(tabId);
+  // A page that turned out to be bad is not a way back.
+  if (o?.now === url) {
+    if (o.before) opened.set(tabId, { now: o.before });
+    else opened.delete(tabId);
+  }
+  const last = opened.get(tabId)?.now;
+  const safeUrl = last && last !== url ? last : before && !before.stopped && before.view.level !== 'danger' && before.url !== url ? before.url : before?.safeUrl ?? null;
+  await saveSession(tabKey(tabId), { url, view, safeUrl, stopped: true } satisfies TabState);
   await show(tabId, view);
-  await addEvent({ at: Date.now(), host: view.host, kind: 'stopped', reason: view.reasons[0] ?? '' });
+  await addEvent({ at: Date.now(), host: view.host, kind: view.level === 'danger' ? 'stopped' : 'paused', reason: view.reasons[0] ?? '' });
   await chrome.tabs.update(tabId, { url: chrome.runtime.getURL('guard.html') });
 }
 
+/** Settings that may switch a warning off never apply to confirmed scams. */
+async function mustStop(view: SiteView, s: Settings, full: boolean): Promise<boolean> {
+  if (view.confirmed) return true;
+  if (s.pausedSites.includes(view.host) || (await allowed(view.host))) return false;
+  if (view.level === 'danger') return s.phishingWarnings;
+  // Only for people who asked for this: an honest name can look like a known one.
+  return full && s.askLookalikes && view.level === 'caution' && !!view.scan?.lookalike;
+}
+
+/** Counts the navigations of each tab, so a slow answer about the last page never replaces what is known about this one. */
+const turns = new Map<number, number>();
+
 async function look(tabId: number, url: string, redirectedFrom?: string): Promise<SiteView> {
+  const turn = turns.get(tabId);
+  const moved = () => turns.get(tabId) !== turn;
   const before = await tabState(tabId);
   const host = publicHost(url) ?? '';
   const keep = async (view: SiteView) => {
-    const safeUrl = before && before.view.level !== 'danger' ? before.url : before?.safeUrl ?? null;
+    if (moved()) return view;
+    const safeUrl = before && !before.stopped && before.view.level !== 'danger' ? before.url : before?.safeUrl ?? null;
     await saveSession(tabKey(tabId), { url, view, safeUrl } satisfies TabState);
     await show(tabId, view);
     return view;
@@ -167,10 +234,10 @@ async function look(tabId: number, url: string, redirectedFrom?: string): Promis
   const access = await accessNow();
   if (!isOn(access)) return keep({ host, level: 'off', reasons: [] });
   const settings = await getSettings();
-  if (settings.pausedSites.includes(host)) return keep({ host, level: 'paused', reasons: [] });
 
   const l = await blocklist();
   const first = await deviceView(url, host);
+  if (settings.pausedSites.includes(host) && !first.confirmed) return keep({ host, level: 'paused', reasons: [] });
   /** Being sent to a website with warning signs is part of the warning. */
   const complete = (v: SiteView): SiteView => ({
     ...v, redirectedFrom,
@@ -184,18 +251,19 @@ async function look(tabId: number, url: string, redirectedFrom?: string): Promis
       await keep(first.level === 'caution' ? view : { ...view, level: 'checking' });
       try {
         const scan = await siteScan(host);
-        view = complete({ host, level: scan.level, reasons: scan.reasons, scan });
+        view = complete({ host, level: scan.level, reasons: scan.reasons, scan, confirmed: scan.confirmed });
       } catch (e) {
         // The plan ended meanwhile: the basics go on. Otherwise no answer is never good news: say that it was not checked.
         if (!(e instanceof ApiError && e.code === 'subscription_required')) view = { ...view, level: first.level === 'caution' ? 'caution' : 'unknown', problem: e instanceof Error ? e.message : 'This website could not be checked.' };
       }
       const now = await tabState(tabId);
-      if (!now || publicHost(now.url) !== host) return view; // the person has moved on
+      if (moved() || !now || publicHost(now.url) !== host) return view; // the person has moved on
       url = now.url;
     }
   }
   const risky = view.level === 'danger' || view.level === 'caution';
-  if (view.level === 'danger' && settings.phishingWarnings && !(await allowed(host))) {
+  if ((view.confirmed || !official) && (await mustStop(view, settings, access === 'active'))) {
+    if (moved()) return view;
     await stop(tabId, url, view, before);
     return view;
   }
@@ -252,18 +320,24 @@ chrome.webNavigation.onCompleted.addListener((d) => {
 const began = new Map<number, string>();
 
 chrome.webNavigation.onBeforeNavigate.addListener(async (d) => {
-  if (d.frameId !== 0 || !/^https?:/i.test(d.url)) return;
+  if (d.frameId !== 0) return;
+  turns.set(d.tabId, (turns.get(d.tabId) ?? 0) + 1);
+  if (!/^https?:/i.test(d.url)) return;
+  const turn = turns.get(d.tabId);
   began.set(d.tabId, d.url);
   const host = publicHost(d.url);
-  if (!host || !isOn(await accessNow())) return;
-  const s = await getSettings();
-  if (!s.phishingWarnings || s.pausedSites.includes(host) || (await allowed(host))) return;
+  const access = await accessNow();
+  if (!host || !isOn(access)) return;
+  const l = await blocklist();
   const view = await deviceView(d.url, host);
-  if (view.level === 'danger') await stop(d.tabId, d.url, view, await tabState(d.tabId));
+  if (!view.confirmed && isKnownOfficial(host, l?.data.brands ?? [])) return;
+  if ((await mustStop(view, await getSettings(), access === 'active')) && turns.get(d.tabId) === turn) await stop(d.tabId, d.url, view, await tabState(d.tabId));
 });
 
 chrome.webNavigation.onCommitted.addListener(async (d) => {
   if (d.frameId !== 0) return;
+  const turn = turns.get(d.tabId);
+  if (/^https?:/i.test(d.url)) opened.set(d.tabId, { now: d.url, before: opened.get(d.tabId)?.now });
   clearTimeout(later.get(d.tabId));
   await chrome.storage.session.remove(pageKey(d.tabId));
   if (d.url.startsWith(chrome.runtime.getURL(''))) return; // our warning page keeps the state it shows
@@ -275,7 +349,7 @@ chrome.webNavigation.onCommitted.addListener(async (d) => {
   if (q.includes('client_redirect')) from = (await tabState(d.tabId))?.url ?? from;
   const a = from && publicHost(from);
   const b = publicHost(d.url);
-  await look(d.tabId, d.url, a && b && registrableOf(a) !== registrableOf(b) ? a : undefined);
+  if (turns.get(d.tabId) === turn) await look(d.tabId, d.url, a && b && registrableOf(a) !== registrableOf(b) ? a : undefined);
 });
 
 chrome.webNavigation.onHistoryStateUpdated.addListener(async (d) => {
@@ -287,9 +361,27 @@ chrome.webNavigation.onHistoryStateUpdated.addListener(async (d) => {
 });
 chrome.tabs.onRemoved.addListener((id) => {
   began.delete(id);
+  turns.delete(id);
+  opened.delete(id);
   clearTimeout(later.get(id));
   void chrome.storage.session.remove([tabKey(id), pageKey(id)]);
 });
+
+/** Where "Back to safety" last sent each tab. */
+const sentBack = new Map<number, { url: string; at: number }>();
+/** The last good page, unless it is what led here again or has turned out to be dangerous. */
+async function safePlace(tabId: number): Promise<string> {
+  const blank = 'chrome://newtab/';
+  const url = (await tabState(tabId))?.safeUrl;
+  const host = url && /^https?:/i.test(url) ? publicHost(url) : null;
+  if (!url || !host) return blank;
+  const last = sentBack.get(tabId);
+  if (last?.url === url && Date.now() - last.at < 60_000) return blank;
+  if ((await deviceView(url, host)).level === 'danger' || (await session<SiteScan>(`site:${host}`))?.level === 'danger') return blank;
+  sentBack.set(tabId, { url, at: Date.now() });
+  return url;
+}
+chrome.tabs.onRemoved.addListener((id) => void sentBack.delete(id));
 
 /* -------------------------------------------------------------- Connecting */
 
@@ -439,14 +531,13 @@ async function handle(m: Msg): Promise<unknown> {
       return viewLink(m.text);
     case 'link:check':
       return openCheck(m.text);
-    case 'leave': {
-      const s = await tabState(m.tabId);
-      await chrome.tabs.update(m.tabId, { url: s?.safeUrl && /^https?:/i.test(s.safeUrl) ? s.safeUrl : 'chrome://newtab/' });
+    case 'leave':
+      await chrome.tabs.update(m.tabId, { url: await safePlace(m.tabId) });
       return null;
-    }
     case 'open-anyway': {
       const s = await tabState(m.tabId);
       if (!s || !/^https?:/i.test(s.url)) return null;
+      if (s.view.confirmed) throw new Error('ChekueIT keeps confirmed scams blocked.');
       await saveSession('allow', [...new Set([...((await session<string[]>('allow')) ?? []), s.view.host])]);
       await addEvent({ at: Date.now(), host: s.view.host, kind: 'opened_anyway', reason: s.view.reasons[0] ?? '' });
       await chrome.tabs.update(m.tabId, { url: s.url });
@@ -455,8 +546,15 @@ async function handle(m: Msg): Promise<unknown> {
   }
 }
 
-chrome.runtime.onMessage.addListener((m: Msg, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) return;
+chrome.runtime.onMessage.addListener((m: Msg | HoverQuestion, sender, reply) => {
+  if (sender.id !== chrome.runtime.id) return;
+  // The only thing a web page's side may ask. It learns nothing but the warning it draws.
+  if (m.type === 'hover') {
+    if (!sender.tab || !sender.url || typeof m.url !== 'string' || typeof m.text !== 'string') return;
+    hovered(m, sender.tab, sender.url).then(reply, () => reply(null));
+    return true;
+  }
+  if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return;
   handle(m).then(
     (data) => reply({ ok: true, data }),
     (e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : 'Something went wrong.' })
