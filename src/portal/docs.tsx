@@ -468,6 +468,33 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
     ),
   },
 
+  troubleshooting: {
+    title: 'Troubleshooting',
+    render: () => (
+      <>
+        <H1 lead="The problems people meet most, and what to do about them.">Troubleshooting</H1>
+        <Table
+          head={['What you see', 'Likely cause', 'What to do']}
+          rows={[
+            [<C>401</C>, 'The key is missing from the header, incomplete, expired or revoked.', <>Send <C>Authorization: Bearer</C> followed by the whole key. Check its state in the dashboard.</>],
+            [<C>INSUFFICIENT_PERMISSIONS</C>, 'The key may not use this endpoint.', <>Read <C>details.required_scope</C> and use a key with that scope.</>],
+            [<C>VERIFICATION_NOT_FOUND</C>, 'The check was made with a key of another account, or in the other environment.', 'Use a key from the same account and environment. Test and live data are kept apart.'],
+            [<C>RATE_LIMIT_EXCEEDED</C>, 'Too many requests in one minute.', <>Wait for the seconds in <C>Retry-After</C>, then continue more slowly.</>],
+            [<C>QUOTA_EXCEEDED</C>, 'The quota for this month is used up.', <>Wait for the date in <C>details.resets_at</C> or move to a larger plan. Trying again sooner does not help.</>],
+            [<C>queued</C>, 'The check runs in the background.', 'Wait for the webhook, or ask for the verification again after a few seconds.'],
+            [<C>inconclusive</C>, 'This is an answer, not an error: there was not enough evidence.', <>Treat it as unknown, never as safe. <C>limitations</C> says what was missing.</>],
+            ['The webhook signature never matches', 'The body was parsed and written again, the secret is from another endpoint, or the server clock is wrong.', 'Use the raw body exactly as it arrived, the secret of this endpoint and a correct clock.'],
+            ['No webhook arrives', 'The address is not public HTTPS, the event is not selected, or the endpoint was turned off after repeated failures.', 'Use “Send test” in the dashboard, then open the delivery to see every attempt and its answer.'],
+          ]}
+        />
+        <H2>Still stuck?</H2>
+        <P>
+          Look at <Link href="/status" className="text-brand underline">the status page</Link> first. Then <Link href="/developers/support" className="text-brand underline">write to us</Link> with the <C>request_id</C> and the time. Never send us your key.
+        </P>
+      </>
+    ),
+  },
+
   'rate-limits': {
     title: 'Rate limits and quotas',
     render: () => (

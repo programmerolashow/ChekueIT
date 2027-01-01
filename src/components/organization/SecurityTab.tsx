@@ -32,11 +32,11 @@ function Days({ days }: { days: OrgSecurity['days'] }) {
   const shown = hover === null ? null : days[hover];
   return (
     <Card>
-      <CardHeader title="Checks per day" description="The darker part was dangerous or suspicious." action={shown && <span className="text-[13px] text-ink-muted tabular-nums">{`${shown.day}: ${num(shown.checks)} checks, ${num(shown.risky)} risky`}</span>} />
+      <CardHeader title="Checks per day" description="The orange part was dangerous or suspicious." action={shown && <span className="text-[13px] text-ink-muted tabular-nums">{`${shown.day}: ${num(shown.checks)} checks, ${num(shown.risky)} risky`}</span>} />
       <div className="mt-4 h-32 flex items-end gap-[2px]" onMouseLeave={() => setHover(null)} aria-hidden="true">
         {days.map((d, i) => (
           <div key={d.day} className="flex-1 h-full flex flex-col justify-end" onMouseEnter={() => setHover(i)}>
-            <div className={cx('w-full rounded-t-[4px] bg-brand-soft', hover === i && 'opacity-80')} style={{ height: d.checks ? `${((d.checks - d.risky) / max) * 100}%` : '2px' }} />
+            <div className={cx('w-full rounded-t-[4px]', hover === i ? 'bg-brand-hover' : 'bg-brand')} style={{ height: d.checks ? `${((d.checks - d.risky) / max) * 100}%` : '2px' }} />
             <div className="w-full bg-risk-high" style={{ height: `${(d.risky / max) * 100}%` }} />
           </div>
         ))}

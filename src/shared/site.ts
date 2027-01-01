@@ -24,7 +24,7 @@ export const PUBLIC_PATHS = [
   '/developers',
   '/developers/pricing',
   '/developers/support',
-  ...['quickstart', 'authentication', 'environments', 'api-reference', 'webhooks', 'async-and-idempotency', 'errors', 'rate-limits', 'security', 'sdks', 'guides', 'changelog'].map((s) => `/developers/docs/${s}`),
+  ...['quickstart', 'authentication', 'environments', 'api-reference', 'webhooks', 'async-and-idempotency', 'errors', 'troubleshooting', 'rate-limits', 'security', 'sdks', 'guides', 'versioning', 'changelog'].map((s) => `/developers/docs/${s}`),
   '/status',
   '/terms',
   '/refund-policy',
