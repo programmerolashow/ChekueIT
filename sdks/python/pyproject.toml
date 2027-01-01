@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,5 +8,18 @@ version = "0.1.0"
 description = "ChekueIT API client: URL, QR and document verification, webhook signature helpers."
 requires-python = ">=3.9"
 dependencies = []
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
+keywords = ["chekueit", "verification", "fraud", "phishing", "qr", "documents", "webhooks"]
+classifiers = ["Private :: Do Not Upload", "Programming Language :: Python :: 3", "Operating System :: OS Independent", "Typing :: Typed"]
+
+[project.urls]
+Documentation = "https://chekueit.digital/developers"
+Source = "https://github.com/programmerolashow/ChekueIT"
+
+[tool.setuptools]
+packages = ["chekueit"]
+
+[tool.setuptools.package-data]
+chekueit = ["py.typed"]

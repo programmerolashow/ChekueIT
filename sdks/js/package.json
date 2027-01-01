@@ -7,7 +7,11 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "files": ["dist"],
+  "files": ["dist", "README.md", "CHANGELOG.md", "LICENSE"],
+  "sideEffects": false,
+  "homepage": "https://chekueit.digital/developers",
+  "repository": { "type": "git", "url": "git+https://github.com/programmerolashow/ChekueIT.git", "directory": "sdks/js" },
+  "keywords": ["chekueit", "verification", "fraud", "phishing", "qr", "documents", "webhooks"],
   "engines": { "node": ">=18" },
   "scripts": {
     "build": "tsc -p tsconfig.json"

@@ -4,9 +4,12 @@
  *   npm run test:sdk
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import crypto from 'node:crypto';
 import { ChekueIT, ChekueITError, verifyWebhookSignature } from '../sdks/js/src/index.ts';
 
@@ -85,5 +88,27 @@ const code = await new Promise((r) => p.once('close', r));
 assert.equal(code, 0, 'the Python part failed');
 seen.splice(0, seen.length - 3);
 sentWell('Python');
-console.log('ok   Python SDK\nAll passed');
+console.log('ok   Python SDK');
+
+// Ready to publish, but guarded: nobody can publish by accident.
+const text = (f: string) => readFileSync(new URL(`../sdks/${f}`, import.meta.url), 'utf8');
+const pkg = JSON.parse(text('js/package.json'));
+const toml = text('python/pyproject.toml');
+const pyVersion = /^version = "(.+)"$/m.exec(toml)![1];
+assert.equal(pkg.private, true);
+assert.match(toml, /Private :: Do Not Upload/);
+assert.equal(pyVersion, /^__version__ = "(.+)"$/m.exec(text('python/chekueit/__init__.py'))![1]);
+for (const [dir, version] of [['js', pkg.version], ['python', pyVersion]]) {
+  assert.equal(/^## (\S+)/m.exec(text(`${dir}/CHANGELOG.md`))![1], version, `${dir}: the changelog starts with another version`);
+  assert.match(text(`${dir}/LICENSE`), /^MIT License/);
+  assert.match(text(`${dir}/README.md`), /constructWebhookEvent|construct_webhook_event/);
+}
+// The package must really build: some compiler errors only show when files are written.
+const out = mkdtempSync(join(tmpdir(), 'chekueit-sdk-'));
+const built = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'sdks/js/tsconfig.json', '--outDir', out], { encoding: 'utf8' });
+const files = readdirSync(out).sort();
+rmSync(out, { recursive: true });
+assert.equal(built.status, 0, built.stdout);
+assert.deepEqual(files, ['index.d.ts', 'index.js']); // where package.json points
+console.log('ok   packages\nAll passed');
 server.close();
