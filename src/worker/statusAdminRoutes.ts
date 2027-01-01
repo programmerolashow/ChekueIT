@@ -32,7 +32,7 @@ function read(b: Record<string, unknown>): Fields | { error: string; field: stri
   return f;
 }
 
-export function statusAdminRoutes({ can, readBody, adminAudit }: AdminTools) {
+export function statusAdminRoutes({ can, readBody, changeAndAudit }: AdminTools) {
   const app = new Hono<DataEnv>();
   app.use('*', can('status.manage'));
 
@@ -54,9 +54,8 @@ export function statusAdminRoutes({ can, readBody, adminAudit }: AdminTools) {
       if (!(ahead > -3600_000 && ahead < 90 * 86400_000)) return c.json({ error: 'Choose a start within the next 90 days.', field: 'startsAtIso' }, 400);
     }
     const id = `inc_${crypto.randomBytes(8).toString('hex')}`;
-    const [row] = await db()`INSERT INTO status_incidents (id, kind, title, message, impact, starts_at, created_by)
-      VALUES (${id}, ${f.kind}, ${f.title}, ${f.message}, ${f.impact}, ${startsAt.toISOString()}, ${c.get('caller')!.uid}) RETURNING *`;
-    await adminAudit(c, 'STATUS_POST', 'status_incident', id, { metadata: { ...f, startsAt: startsAt.toISOString() } });
+    const [row] = await changeAndAudit(c, db()`INSERT INTO status_incidents (id, kind, title, message, impact, starts_at, created_by)
+      VALUES (${id}, ${f.kind}, ${f.title}, ${f.message}, ${f.impact}, ${startsAt.toISOString()}, ${c.get('caller')!.uid}) RETURNING *`, 'STATUS_POST', 'status_incident', id, { metadata: { ...f, startsAt: startsAt.toISOString() } });
     return c.json({ incident: out(row!) }, 201);
   });
 
@@ -71,14 +70,13 @@ export function statusAdminRoutes({ can, readBody, adminAudit }: AdminTools) {
     if ('error' in f) return c.json(f, 400);
     const close = b.close === true;
     // Only what this person had on screen is replaced, and planned work called off early never ends before it starts.
-    const [row] = await sql`UPDATE status_incidents SET title = ${f.title}, message = ${f.message}, impact = ${f.impact},
+    const [row] = await changeAndAudit(c, sql`UPDATE status_incidents SET title = ${f.title}, message = ${f.message}, impact = ${f.impact},
         status = CASE WHEN ${close} THEN 'resolved' ELSE status END, resolved_at = CASE WHEN ${close} THEN now() END,
         starts_at = CASE WHEN ${close} THEN LEAST(starts_at, now()) ELSE starts_at END
-      WHERE id = ${id} AND status = 'open' AND message = ${typeof b.seenMessage === 'string' ? b.seenMessage : before.message} RETURNING *`;
-    if (!row) return c.json({ error: before.status === 'open' ? 'Someone else changed this. Reload and try again.' : 'This is already closed.', code: 'changed' }, 409);
-    await adminAudit(c, close ? 'STATUS_CLOSE' : 'STATUS_UPDATE', 'status_incident', id, {
+      WHERE id = ${id} AND status = 'open' AND message = ${typeof b.seenMessage === 'string' ? b.seenMessage : before.message} RETURNING *`, close ? 'STATUS_CLOSE' : 'STATUS_UPDATE', 'status_incident', id, {
       metadata: { before: { title: before.title, message: before.message, impact: before.impact }, after: { title: f.title, message: f.message, impact: f.impact } },
     });
+    if (!row) return c.json({ error: before.status === 'open' ? 'Someone else changed this. Reload and try again.' : 'This is already closed.', code: 'changed' }, 409);
     return c.json({ incident: out(row) });
   });
   return app;

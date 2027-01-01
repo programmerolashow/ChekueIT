@@ -39,6 +39,7 @@ import type { BillingProvider } from '../server/billing/types.ts';
 import { paymentOut, settleByReference } from '../server/billing/service.ts';
 import { invoiceOut } from './billingRoutes.ts';
 import { churn30d, revenueFigures } from '../server/billing/figures.ts';
+import { auditEntry, auditedChange, type AuditEntry, type Outcome } from '../server/adminAudit.ts';
 import { statusAdminRoutes } from './statusAdminRoutes.ts';
 import { tellOrganisation, type OrgNews } from '../server/orgNews.ts';
 import { complaintAdminRoutes, developerQueueRoutes } from './adminComplaintRoutes.ts';
@@ -57,7 +58,7 @@ import {
 } from '../server/adminAuth.ts';
 
 /** What the admin routes kept in other files need from this one. */
-export type AdminTools = { can: typeof can; readBody: typeof readBody; requireReason: typeof requireReason; adminAudit: typeof adminAudit };
+export type AdminTools = { can: typeof can; readBody: typeof readBody; requireReason: typeof requireReason; adminAudit: typeof adminAudit; changeAndAudit: typeof changeAndAudit };
 
 export const admin = new Hono<DataEnv>();
 
@@ -80,7 +81,6 @@ function clientIp(c: Context): string | null {
   return normaliseIp(c.req.header('cf-connecting-ip'));
 }
 
-type Outcome = 'success' | 'denied' | 'failed';
 
 async function adminAudit(
   c: Context<DataEnv>,
@@ -89,14 +89,22 @@ async function adminAudit(
   targetId: string,
   opts: { reason?: string | null; metadata?: Record<string, unknown>; result?: Outcome } = {}
 ): Promise<void> {
+  await auditEntry(entryFor(c, action, targetType, targetId, opts));
+}
+
+type AuditOpts = { reason?: string | null; metadata?: Record<string, unknown>; result?: Outcome };
+const entryFor = (c: Context<DataEnv>, action: string, targetType: string, targetId: string, opts: AuditOpts): AuditEntry => {
   const me = c.get('caller')!;
-  const sql = db();
-  await sql`
-    INSERT INTO admin_audit_logs (id, actor_id, actor_email, actor_role, action, target_type, target_id, reason, metadata, ip, result)
-    VALUES (${`aal_${crypto.randomBytes(8).toString('hex')}`}, ${me.uid}, ${me.email.slice(0, 254)}, ${me.adminRole ?? 'NONE'},
-            ${action.slice(0, 100)}, ${targetType.slice(0, 60)}, ${targetId.slice(0, 128) || '-'},
-            ${opts.reason ? opts.reason.slice(0, 1000) : null}, ${JSON.stringify(opts.metadata ?? {})}::jsonb,
-            ${clientIp(c)}, ${opts.result ?? 'success'})`;
+  return { actor: { id: me.uid, email: me.email, role: me.adminRole ?? 'NONE' }, ip: clientIp(c), action, targetType, targetId, ...opts };
+};
+
+/** Makes a change and writes its audit entry in one statement (see auditedChange). Returns the changed rows. */
+async function changeAndAudit(
+  c: Context<DataEnv>, change: ReturnType<ReturnType<typeof db>>, action: string, targetType: string, targetId: string,
+  opts: AuditOpts & { fromRow?: Record<string, string> } = {}
+): Promise<Array<Record<string, any>>> {
+  const { fromRow, ...rest } = opts;
+  return auditedChange(change, entryFor(c, action, targetType, targetId, rest), fromRow);
 }
 
 /** Runs after the answer is sent when it can; local tools have no execution context and wait. */
@@ -571,9 +579,10 @@ admin.post('/users/:id/suspend', can('users.suspend'), async (c) => {
     await adminAudit(c, 'USER_SUSPEND', 'user', id, { reason, result: 'denied', metadata: { why: 'target_admin' } });
     return c.json({ error: 'Only a Super admin can suspend another administrator.' }, 403);
   }
-  await sql`UPDATE app_users SET status = 'suspended', suspended_reason = ${reason}, updated_at = now() WHERE id = ${id}`;
+  await changeAndAudit(c, sql`UPDATE app_users SET status = 'suspended', suspended_reason = ${reason}, updated_at = now() WHERE id = ${id} RETURNING id`,
+    'USER_SUSPEND', 'user', id, { reason, metadata: { email: target.email, previousStatus: target.status } });
   const revoked = await revokeSessions(id);
-  await adminAudit(c, 'USER_SUSPEND', 'user', id, { reason, metadata: { email: target.email, previousStatus: target.status, sessionsRevoked: revoked } });
+  if (revoked) await adminAudit(c, 'USER_SESSIONS_REVOKE', 'user', id, { reason, metadata: { sessionsRevoked: revoked } });
   return c.json({ ok: true, sessionsRevoked: revoked });
 });
 
@@ -587,14 +596,13 @@ admin.post('/users/:id/developer', can('users.update'), async (c) => {
   if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
   const me = c.get('caller')!;
   const sql = db();
-  const [row] = await sql`
+  const [row] = await changeAndAudit(c, sql`
     UPDATE app_users SET developer_enabled = ${body.enabled},
       developer_enabled_at = CASE WHEN ${body.enabled} THEN now() ELSE developer_enabled_at END,
       developer_enabled_by = CASE WHEN ${body.enabled} THEN ${me.uid} ELSE developer_enabled_by END,
       updated_at = now()
-    WHERE id = ${id} RETURNING email`;
+    WHERE id = ${id} RETURNING email`, body.enabled ? 'USER_DEVELOPER_ENABLED' : 'USER_DEVELOPER_DISABLED', 'user', id, { reason, fromRow: { email: 'email' } });
   if (!row) return c.json({ error: 'User not found.' }, 404);
-  await adminAudit(c, body.enabled ? 'USER_DEVELOPER_ENABLED' : 'USER_DEVELOPER_DISABLED', 'user', id, { reason, metadata: { email: row.email } });
   return c.json({ ok: true });
 });
 
@@ -617,14 +625,13 @@ admin.post('/users/:id/api-access', can('users.suspend'), async (c) => {
   if (!user) return c.json({ error: 'User not found.' }, 404);
   const access = body.suspended ? 'suspended' : 'enabled';
   // A new row needs a plan. A default plan here is ignored by effective_plan_id(), so nobody's plan changes.
-  const rows = await sql`
+  const rows = await changeAndAudit(c, sql`
     INSERT INTO api_accounts AS a (user_id, plan_id, access, suspended_reason)
     SELECT ${id}, p.id, ${access}, ${body.suspended ? reason.slice(0, 500) : null} FROM api_plans p WHERE p.is_default AND p.audience = 'personal' LIMIT 1
     ON CONFLICT (user_id) DO UPDATE SET access = EXCLUDED.access, suspended_reason = EXCLUDED.suspended_reason, updated_at = now()
       WHERE a.access <> EXCLUDED.access
-    RETURNING user_id`;
+    RETURNING user_id`, action, 'user', id, { reason, metadata: { email: user.email } });
   if (!rows.length) return c.json({ error: body.suspended ? 'API access is already suspended.' : 'API access is not suspended.' }, 409);
-  await adminAudit(c, action, 'user', id, { reason, metadata: { email: user.email } });
   await notifyUser(id, body.suspended
     ? { kind: 'support', title: 'Your API access was suspended', body: `Your API keys are refused until ChekueIT restores access. Reason: ${reason}`, page: 'support' }
     : { kind: 'support', title: 'Your API access was restored', body: 'Your API keys work again.', page: 'integrations' });
@@ -640,9 +647,9 @@ admin.post('/users/:id/reactivate', can('users.suspend'), async (c) => {
   const refused = await refuseAdminTarget(c, 'USER_REACTIVATE', id, reason);
   if (refused) return refused;
   const sql = db();
-  const rows = await sql`UPDATE app_users SET status = 'active', suspended_reason = NULL, updated_at = now() WHERE id = ${id} AND email NOT LIKE ${DELETED_LIKE} RETURNING email`;
+  const rows = await changeAndAudit(c, sql`UPDATE app_users SET status = 'active', suspended_reason = NULL, updated_at = now() WHERE id = ${id} AND email NOT LIKE ${DELETED_LIKE} RETURNING email`,
+    'USER_REACTIVATE', 'user', id, { reason, fromRow: { email: 'email' } });
   if (!rows.length) return c.json({ error: 'User not found.' }, 404);
-  await adminAudit(c, 'USER_REACTIVATE', 'user', id, { reason, metadata: { email: rows[0].email } });
   return c.json({ ok: true });
 });
 
@@ -784,15 +791,14 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
     return c.json({ error: 'This organisation was changed by someone else. Reload and try again.' }, 409);
   }
   // Conditional update: a concurrent review cannot be silently overwritten.
-  const updated = await sql`
+  const updated = await changeAndAudit(c, sql`
     UPDATE organizations SET verification_status = ${decision.to}, review_reason = ${reason}, reviewed_by = ${me.uid}, reviewed_at = now()
     WHERE id = ${id} AND verification_status = ${o.verification_status}
-      AND (${decision.to !== 'verified'} OR date_trunc('milliseconds', updated_at) = ${iso(o.updated_at)}::timestamptz) RETURNING *`;
-  if (!updated.length) return c.json({ error: 'This organisation was changed by someone else. Reload and try again.' }, 409);
-  await adminAudit(c, action, 'organization', id, {
+      AND (${decision.to !== 'verified'} OR date_trunc('milliseconds', updated_at) = ${iso(o.updated_at)}::timestamptz) RETURNING id`, action, 'organization', id, {
     reason,
     metadata: { name: o.name, orgType: o.org_type, from: o.verification_status, to: decision.to },
   });
+  if (!updated.length) return c.json({ error: 'This organisation was changed by someone else. Reload and try again.' }, 409);
   await later(c, tellOrganisation({ orgId: id, news: decision.to as OrgNews, action, target: ['organization', id], name: String(o.name), reason, appUrl: linkOrigin(c.req.url) }));
   const told: Partial<Record<string, string>> = {
     under_review: 'is now under review',
@@ -1014,6 +1020,7 @@ admin.post('/issuer-profiles/:id/review', can('organisations.review'), async (c)
   if (decision.to === 'approved' && body.updatedAtIso !== iso(p.updated_at)) {
     return c.json({ error: 'This profile was changed by someone else. Reload and try again.' }, 409);
   }
+  const entry = { reason, metadata: { name: p.name, orgId: p.org_id, from: p.status, to: decision.to }, fromRow: { version: 'approved_version' } };
   let updated;
   if (String(body.decision) === 'approve') {
     let definition;
@@ -1023,24 +1030,20 @@ admin.post('/issuer-profiles/:id/review', can('organisations.review'), async (c)
       if (e instanceof ProfileValidationError) return c.json({ error: `The profile is not valid: ${e.message}` }, 400);
       throw e;
     }
-    updated = await sql`
+    updated = await changeAndAudit(c, sql`
       UPDATE issuer_profiles SET status = 'approved', approved_definition = ${JSON.stringify(definition)}::jsonb,
         approved_name = name, approved_document_category = document_category,
         approved_version = approved_version + 1, approved_at = now(), review_reason = ${reason}, reviewed_by = ${me.uid},
         reviewed_at = now(), updated_at = now()
-      WHERE id = ${id} AND status = ${p.status} AND date_trunc('milliseconds', updated_at) = ${iso(p.updated_at)}::timestamptz RETURNING *`;
+      WHERE id = ${id} AND status = ${p.status} AND date_trunc('milliseconds', updated_at) = ${iso(p.updated_at)}::timestamptz RETURNING *`, action, 'issuer_profile', id, entry);
   } else if (String(body.decision) === 'reinstate' && !p.approved_definition) {
     return c.json({ error: 'This profile was never approved; review it instead.' }, 409);
   } else {
-    updated = await sql`
+    updated = await changeAndAudit(c, sql`
       UPDATE issuer_profiles SET status = ${decision.to}, review_reason = ${reason}, reviewed_by = ${me.uid}, reviewed_at = now(), updated_at = now()
-      WHERE id = ${id} AND status = ${p.status} AND date_trunc('milliseconds', updated_at) = ${iso(p.updated_at)}::timestamptz RETURNING *`;
+      WHERE id = ${id} AND status = ${p.status} AND date_trunc('milliseconds', updated_at) = ${iso(p.updated_at)}::timestamptz RETURNING *`, action, 'issuer_profile', id, entry);
   }
   if (!updated.length) return c.json({ error: 'This profile was changed by someone else. Reload and try again.' }, 409);
-  await adminAudit(c, action, 'issuer_profile', id, {
-    reason,
-    metadata: { name: p.name, orgId: p.org_id, from: p.status, to: decision.to, version: updated[0].approved_version },
-  });
   await later(c, tellOrganisation({ orgId: String(p.org_id), news: `profile_${decision.to}` as OrgNews, action, target: ['issuerProfile', id], name: String(p.name), reason, appUrl: linkOrigin(c.req.url) }));
   if (p.owner_id) {
     await notifyUser(String(p.owner_id), {
@@ -1190,10 +1193,13 @@ admin.post('/community/reports/:id/review', can('threats.manage'), async (c) => 
   const note = str(body.noteToReporter, 1000) || null;
   if (key === 'request_info' && !note) return c.json({ error: 'Tell the reporter what information you need.' }, 400);
 
-  const updated = await sql`
+  const updated = await changeAndAudit(c, sql`
     UPDATE community_reports SET status = ${decision.to}, duplicate_of = ${duplicateOf}, public_summary = ${publicSummary},
       moderator_note = ${note}, reviewed_by = ${me.uid}, reviewed_at = now(), updated_at = now()
-    WHERE id = ${id} AND status = ${r.status} RETURNING id`;
+    WHERE id = ${id} AND status = ${r.status} RETURNING id`, `COMMUNITY_REPORT_${key.toUpperCase()}`, 'community_report', id, {
+    reason,
+    metadata: { from: r.status, to: decision.to, category: r.category, indicatorId: r.indicator_id, duplicateOf, public: Boolean(publicSummary) },
+  });
   if (!updated.length) return c.json({ error: 'This report was changed by someone else. Reload and try again.' }, 409);
   if (r.indicator_id) await recountIndicator(String(r.indicator_id));
   const outcome = REPORT_OUTCOME[key];
@@ -1201,10 +1207,6 @@ admin.post('/community/reports/:id/review', can('threats.manage'), async (c) => 
     const what = (REPORT_CATEGORY_LABEL[String(r.category)] ?? 'scam').toLowerCase();
     await notifyUser(String(r.reporter_id), { kind: 'report_update', title: outcome.title, body: `${outcome.body(what)}${note ? ` Moderator: ${note}` : ''}`, page: 'community' });
   }
-  await adminAudit(c, `COMMUNITY_REPORT_${key.toUpperCase()}`, 'community_report', id, {
-    reason,
-    metadata: { from: r.status, to: decision.to, category: r.category, indicatorId: r.indicator_id, duplicateOf, public: Boolean(publicSummary) },
-  });
   return c.json({ ok: true, status: decision.to });
 });
 
@@ -1236,17 +1238,17 @@ admin.post('/community/indicators/:id/review', can('threats.manage'), async (c) 
     const [own] = await sql`SELECT 1 FROM community_reports WHERE indicator_id = ${id} AND status = 'approved' AND reporter_id <> ${me.uid} LIMIT 1`;
     if (!own) return c.json({ error: 'An indicator backed only by your own reports must be confirmed by another moderator.' }, 403);
   }
-  const update = sql`
+  // Who was alerted is not in the entry: the alert is a notification of its own.
+  const update = auditedChange(sql`
     UPDATE community_indicators SET status = ${decision.to}, review_note = ${reason}, reviewed_by = ${me.uid}, reviewed_at = now()
-    WHERE id = ${id} AND status = ${i.status} RETURNING id`;
+    WHERE id = ${id} AND status = ${i.status} RETURNING id`, entryFor(c, `COMMUNITY_INDICATOR_${key.toUpperCase()}`, 'community_indicator', id, {
+    reason,
+    metadata: { kind: i.kind, value: String(i.value_normalized).slice(0, 200), from: i.status, to: decision.to },
+  }));
   // A confirmed scam alerts every account, saved together with the confirmation.
-  const [updated, announced = []] = key === 'confirm' ? await sql.transaction([update, announceConfirmedScam(id)]) : [await update];
+  const [updated] = key === 'confirm' ? await sql.transaction([update, announceConfirmedScam(id)]) : [await update];
   if (!updated.length) return c.json({ error: 'This indicator was changed by someone else. Reload and try again.' }, 409);
   if (key === 'reopen') await recountIndicator(id);
-  await adminAudit(c, `COMMUNITY_INDICATOR_${key.toUpperCase()}`, 'community_indicator', id, {
-    reason,
-    metadata: { kind: i.kind, value: String(i.value_normalized).slice(0, 200), from: i.status, to: decision.to, usersNotified: announced.length > 0 },
-  });
   return c.json({ ok: true, status: decision.to });
 });
 
@@ -1261,9 +1263,8 @@ admin.post('/community/bans', can('threats.manage'), async (c) => {
   const sql = db();
   const [u] = await sql`SELECT id FROM app_users WHERE id = ${userId}`;
   if (!u) return c.json({ error: 'User not found.' }, 404);
-  await sql`INSERT INTO community_reporter_bans (user_id, reason, banned_by) VALUES (${userId}, ${reason}, ${me.uid})
-            ON CONFLICT (user_id) DO UPDATE SET reason = EXCLUDED.reason, banned_by = EXCLUDED.banned_by, created_at = now()`;
-  await adminAudit(c, 'COMMUNITY_REPORTER_BAN', 'user', userId, { reason });
+  await changeAndAudit(c, sql`INSERT INTO community_reporter_bans (user_id, reason, banned_by) VALUES (${userId}, ${reason}, ${me.uid})
+            ON CONFLICT (user_id) DO UPDATE SET reason = EXCLUDED.reason, banned_by = EXCLUDED.banned_by, created_at = now() RETURNING user_id`, 'COMMUNITY_REPORTER_BAN', 'user', userId, { reason });
   return c.json({ ok: true });
 });
 
@@ -1273,9 +1274,8 @@ admin.delete('/community/bans/:userId', can('threats.manage'), async (c) => {
   const reason = requireReason(body);
   if (!ID.test(userId)) return c.json({ error: 'Invalid user.' }, 400);
   if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
-  const removed = await db()`DELETE FROM community_reporter_bans WHERE user_id = ${userId} RETURNING user_id`;
+  const removed = await changeAndAudit(c, db()`DELETE FROM community_reporter_bans WHERE user_id = ${userId} RETURNING user_id`, 'COMMUNITY_REPORTER_UNBAN', 'user', userId, { reason });
   if (!removed.length) return c.json({ error: 'This account is not restricted.' }, 404);
-  await adminAudit(c, 'COMMUNITY_REPORTER_UNBAN', 'user', userId, { reason });
   return c.json({ ok: true });
 });
 
@@ -1429,11 +1429,10 @@ admin.put('/settings/:key', can('settings.manage'), async (c) => {
   if (checked.ok === false) return c.json({ error: checked.error }, 400);
   const before = (await getSettings())[key as keyof typeof DEFAULT_SETTINGS];
   const sql = db();
-  await sql`
+  await changeAndAudit(c, sql`
     INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES (${key}, ${JSON.stringify(checked.value)}::jsonb, ${me.uid}, now())
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now() RETURNING key`, 'SETTING_UPDATE', 'setting', key, { reason, metadata: { before, after: checked.value } });
   invalidateSettingsCache();
-  await adminAudit(c, 'SETTING_UPDATE', 'setting', key, { reason, metadata: { before, after: checked.value } });
   return c.json({ key, value: checked.value });
 });
 
@@ -1467,12 +1466,11 @@ admin.post('/plans', can('billing.manage'), async (c) => {
   if (!(AUDIENCES as readonly string[]).includes(audience)) return c.json({ error: 'Choose who the plan is for.', field: 'audience' }, 400);
   if (p.priceMonthlyKobo === 0) return c.json({ error: 'Each audience already has its free plan. New plans need a price.', field: 'priceMonthly' }, 400);
   const sql = db();
-  const rows = await sql`
+  const rows = await changeAndAudit(c, sql`
     INSERT INTO api_plans (id, audience, name, description, app_monthly_checks, checks_per_minute, checks_per_hour, live_monthly_quota, test_monthly_quota, rate_per_minute, max_upload_mb, max_keys, max_webhooks, sentry_monthly_messages, history_days, max_members, activity_days, active, browser_guard, price_monthly_kobo, price_yearly_kobo, sort_order)
     VALUES (${id}, ${audience}, ${p.name}, ${p.description}, ${p.appMonthlyChecks}, ${p.checksPerMinute}, ${p.checksPerHour}, ${p.liveMonthlyQuota}, ${p.testMonthlyQuota}, ${p.ratePerMinute}, ${p.maxUploadMb}, ${p.maxKeys}, ${p.maxWebhooks}, ${p.sentryMonthlyMessages}, ${p.historyDays}, ${p.maxMembers}, ${p.activityDays}, ${p.active}, ${p.browserGuard}, ${p.priceMonthlyKobo}, ${p.priceYearlyKobo}, ${p.sortOrder})
-    ON CONFLICT (id) DO NOTHING RETURNING *`;
+    ON CONFLICT (id) DO NOTHING RETURNING *`, 'PLAN_CREATE', 'plan', id, { reason, metadata: { after: p } });
   if (!rows.length) return c.json({ error: 'A plan with this id already exists.', field: 'id' }, 409);
-  await adminAudit(c, 'PLAN_CREATE', 'plan', id, { reason, metadata: { after: p } });
   return c.json({ plan: adminPlanOut(rows[0]) }, 201);
 });
 
@@ -1491,17 +1489,17 @@ admin.put('/plans/:id', can('billing.manage'), async (c) => {
   if (before.is_default && !p.active) return c.json({ error: 'A free plan cannot be switched off.', field: 'active' }, 409);
   if (before.is_default && p.priceMonthlyKobo > 0) return c.json({ error: 'Free plans stay free. Create a new plan to charge for it.', field: 'priceMonthly' }, 409);
   if (!before.is_default && p.priceMonthlyKobo === 0) return c.json({ error: 'A paid plan needs a price. Switch it off instead.', field: 'priceMonthly' }, 409);
-  const [after] = await sql`
+  const browserGuard = body.browserGuard === undefined ? before.browser_guard === true : p.browserGuard;
+  const [after] = await changeAndAudit(c, sql`
     UPDATE api_plans SET name = ${p.name}, description = ${p.description}, app_monthly_checks = ${p.appMonthlyChecks},
       checks_per_minute = ${p.checksPerMinute}, checks_per_hour = ${p.checksPerHour},
       live_monthly_quota = ${p.liveMonthlyQuota}, test_monthly_quota = ${p.testMonthlyQuota}, rate_per_minute = ${p.ratePerMinute},
       max_upload_mb = ${p.maxUploadMb}, max_keys = ${p.maxKeys}, max_webhooks = ${p.maxWebhooks}, active = ${p.active},
-      browser_guard = ${body.browserGuard === undefined ? before.browser_guard === true : p.browserGuard},
+      browser_guard = ${browserGuard},
       sentry_monthly_messages = ${p.sentryMonthlyMessages}, history_days = ${p.historyDays}, max_members = ${p.maxMembers}, activity_days = ${p.activityDays},
       price_monthly_kobo = ${p.priceMonthlyKobo}, price_yearly_kobo = ${p.priceYearlyKobo}, sort_order = ${p.sortOrder}, updated_at = now()
-    WHERE id = ${id} RETURNING *`;
-  await adminAudit(c, 'PLAN_UPDATE', 'plan', id, { reason, metadata: { before: adminPlanOut(before), after: adminPlanOut(after) } });
-  return c.json({ plan: adminPlanOut(after) });
+    WHERE id = ${id} RETURNING *`, 'PLAN_UPDATE', 'plan', id, { reason, metadata: { before: adminPlanOut(before), after: { ...p, browserGuard } } });
+  return c.json({ plan: adminPlanOut(after!) });
 });
 
 /** Puts a user on a plan by hand (support, pilots). Paid plans will come from billing. */
@@ -1522,10 +1520,9 @@ admin.post('/users/:id/plan', can('billing.manage'), async (c) => {
   if (!user) return c.json({ error: 'User not found.' }, 404);
   if (!plan) return c.json({ error: 'Plan not found.' }, 404);
   if (!plan.active) return c.json({ error: 'That plan is switched off. Switch it on first.' }, 409);
-  await sql`
+  await changeAndAudit(c, sql`
     INSERT INTO api_accounts (user_id, plan_id) VALUES (${id}, ${planId})
-    ON CONFLICT (user_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, updated_at = now()`;
-  await adminAudit(c, 'USER_PLAN_CHANGE', 'user', id, { reason, metadata: { email: user.email, before: current?.plan_id ?? null, after: planId } });
+    ON CONFLICT (user_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, updated_at = now() RETURNING user_id`, 'USER_PLAN_CHANGE', 'user', id, { reason, metadata: { email: user.email, before: current?.plan_id ?? null, after: planId } });
   if (current?.plan_id !== planId) {
     await notifyUser(id, { kind: 'billing', title: 'Your plan was changed', body: `ChekueIT support moved your account to the ${plan.name} plan.`, page: 'billing' });
   }
@@ -1541,10 +1538,10 @@ const PAY_STATUSES = ['pending', 'success', 'failed', 'abandoned', 'refunded', '
 const SUB_ID = /^sub_[a-f0-9]{24}$/;
 const PAY_ID = /^pay_[a-f0-9]{24}$/;
 
-admin.route('/complaints', complaintAdminRoutes({ can, readBody, requireReason, adminAudit }));
-admin.route('/developer-queue', developerQueueRoutes({ can, readBody, requireReason, adminAudit }));
-admin.route('/status', statusAdminRoutes({ can, readBody, requireReason, adminAudit }));
-admin.route('/billing/regional', regionalPricingRoutes({ can, readBody, requireReason, adminAudit }));
+admin.route('/complaints', complaintAdminRoutes({ can, readBody, requireReason, adminAudit, changeAndAudit }));
+admin.route('/developer-queue', developerQueueRoutes({ can, readBody, requireReason, adminAudit, changeAndAudit }));
+admin.route('/status', statusAdminRoutes({ can, readBody, requireReason, adminAudit, changeAndAudit }));
+admin.route('/billing/regional', regionalPricingRoutes({ can, readBody, requireReason, adminAudit, changeAndAudit }));
 
 admin.get('/billing/overview', can('billing.read'), async (c) => {
   const sql = db();
@@ -1756,11 +1753,10 @@ admin.post('/billing/subscriptions/:id/suspend', can('billing.manage'), async (c
   const reason = requireReason(body);
   if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
   const sql = db();
-  const [s] = await sql`
+  const [s] = await changeAndAudit(c, sql`
     UPDATE subscriptions SET status = 'suspended', suspended_reason = ${reason.slice(0, 500)}, updated_at = now()
-    WHERE id = ${id} AND status IN ('active', 'past_due') RETURNING user_id, status`;
+    WHERE id = ${id} AND status IN ('active', 'past_due') RETURNING user_id, status`, 'SUBSCRIPTION_SUSPEND', 'subscription', id, { reason, fromRow: { userId: 'user_id' } });
   if (!s) return c.json({ error: 'Only an active or past-due subscription can be suspended.' }, 409);
-  await adminAudit(c, 'SUBSCRIPTION_SUSPEND', 'subscription', id, { reason, metadata: { userId: s.user_id } });
   return c.json({ ok: true });
 });
 
@@ -1772,13 +1768,12 @@ admin.post('/billing/subscriptions/:id/unsuspend', can('billing.manage'), async 
   if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
   const sql = db();
   // Back to active if the paid period is still running, else it simply ends.
-  const [s] = await sql`
+  const [s] = await changeAndAudit(c, sql`
     UPDATE subscriptions SET status = CASE WHEN current_period_end > now() THEN 'active' ELSE 'expired' END,
       ended_at = CASE WHEN current_period_end > now() THEN NULL ELSE now() END,
       suspended_reason = NULL, updated_at = now()
-    WHERE id = ${id} AND status = 'suspended' RETURNING user_id, status`;
+    WHERE id = ${id} AND status = 'suspended' RETURNING user_id, status`, 'SUBSCRIPTION_UNSUSPEND', 'subscription', id, { reason, fromRow: { userId: 'user_id', status: 'status' } });
   if (!s) return c.json({ error: 'That subscription is not suspended.' }, 409);
-  await adminAudit(c, 'SUBSCRIPTION_UNSUSPEND', 'subscription', id, { reason, metadata: { userId: s.user_id, status: s.status } });
   return c.json({ ok: true, status: s.status });
 });
 
@@ -1829,15 +1824,14 @@ admin.put('/admins/:userId', can('admins.manage'), async (c) => {
   if (!target) return c.json({ error: 'User not found. They must sign in once before they can be given a role.' }, 404);
   if (target.status === 'suspended') return c.json({ error: 'Reactivate this account before giving it a role.' }, 409);
   try {
-    await sql`
+    await changeAndAudit(c, sql`
       INSERT INTO admin_roles (user_id, role, granted_by, granted_at) VALUES (${userId}, ${role}, ${me.uid}, now())
-      ON CONFLICT (user_id) DO UPDATE SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by, granted_at = now()`;
+      ON CONFLICT (user_id) DO UPDATE SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by, granted_at = now() RETURNING user_id`, 'ADMIN_ROLE_SET', 'user', userId, { reason, metadata: { email: target.email, from: target.role ?? null, to: role } });
   } catch (err) {
     // keep_one_super_admin trigger: demoting the last SUPER_ADMIN.
     await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, result: 'failed', metadata: { role, error: String((err as Error).message).slice(0, 200) } });
     return c.json({ error: 'This change would leave the platform without a Super admin.' }, 409);
   }
-  await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, metadata: { email: target.email, from: target.role ?? null, to: role } });
   return c.json({ ok: true });
 });
 
@@ -1856,12 +1850,11 @@ admin.delete('/admins/:userId', can('admins.manage'), async (c) => {
   try {
     // Their admin sign-in goes with the role: given one again, they create a new one.
     const [rows] = await sql.transaction([
-      sql`DELETE FROM admin_roles WHERE user_id = ${userId} RETURNING role`,
+      auditedChange(sql`DELETE FROM admin_roles WHERE user_id = ${userId} RETURNING role`, entryFor(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason }), { from: 'role' }),
       sql`DELETE FROM admin_credentials WHERE user_id = ${userId}`,
       sql`DELETE FROM admin_sessions WHERE user_id = ${userId}`,
     ]);
     if (!rows.length) return c.json({ error: 'This user has no admin role.' }, 404);
-    await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, metadata: { from: rows[0].role } });
   } catch (err) {
     await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, result: 'failed', metadata: { error: String((err as Error).message).slice(0, 200) } });
     return c.json({ error: 'This change would leave the platform without a Super admin.' }, 409);
@@ -1885,8 +1878,8 @@ admin.delete('/admins/:userId/credentials', can('admins.manage'), async (c) => {
   await sql.transaction([
     sql`DELETE FROM admin_credentials WHERE user_id = ${userId}`,
     sql`DELETE FROM admin_sessions WHERE user_id = ${userId}`,
+    auditEntry(entryFor(c, 'ADMIN_CREDENTIALS_RESET', 'user', userId, { reason })),
   ]);
-  await adminAudit(c, 'ADMIN_CREDENTIALS_RESET', 'user', userId, { reason });
   return c.json({ ok: true });
 });
 
@@ -1927,8 +1920,7 @@ admin.patch('/feedback/:id', can('support.update'), async (c) => {
   const sql = db();
   const [before] = await sql`SELECT status FROM feedback WHERE id = ${id}`;
   if (!before) return c.json({ error: 'Not found.' }, 404);
-  await sql`UPDATE feedback SET status = ${String(body.status)} WHERE id = ${id}`;
-  await adminAudit(c, 'FEEDBACK_STATUS', 'feedback', id, { metadata: { from: before.status, to: body.status } });
+  await changeAndAudit(c, sql`UPDATE feedback SET status = ${String(body.status)} WHERE id = ${id} RETURNING id`, 'FEEDBACK_STATUS', 'feedback', id, { metadata: { from: before.status, to: body.status } });
   return c.json({ ok: true });
 });
 
@@ -1980,9 +1972,8 @@ admin.patch('/experience/:id', can('user_feedback.manage'), async (c) => {
   const id = c.req.param('id');
   const { status } = await readBody(c);
   if (status !== 'new' && status !== 'reviewed') return c.json({ error: 'Invalid status.' }, 400);
-  const rows = FEEDBACK_ID.test(id) ? await db()`UPDATE experience_feedback SET status = ${status}, updated_at = now() WHERE id = ${id} RETURNING id` : [];
+  const rows = FEEDBACK_ID.test(id) ? await changeAndAudit(c, db()`UPDATE experience_feedback SET status = ${status}, updated_at = now() WHERE id = ${id} RETURNING id`, 'EXPERIENCE_FEEDBACK_STATUS', 'experience_feedback', id, { metadata: { to: status } }) : [];
   if (!rows.length) return c.json({ error: 'Not found.' }, 404);
-  await adminAudit(c, 'EXPERIENCE_FEEDBACK_STATUS', 'experience_feedback', id, { metadata: { to: status } });
   return c.json({ ok: true });
 });
 

@@ -247,6 +247,22 @@ try {
     assert.deepEqual(log.map((l) => l.action), ['STATUS_POST', 'STATUS_UPDATE', 'STATUS_CLOSE']);
   });
 
+  await t('a staff change and its audit entry are saved together, or not at all', async () => {
+    const { auditedChange } = await import('../src/server/adminAudit.ts');
+    const entry = { actor: { id: boss.id, email: 'boss@example.com', role: 'SUPER_ADMIN' }, ip: null, action: 'TEST_TOGETHER', targetType: 'user', targetId: `t_${run}` };
+    const rename = (to: string, id = owner.id) => sql`UPDATE app_users SET display_name = ${to} WHERE id = ${id} RETURNING id, display_name`;
+    const name = async () => (await sql`SELECT display_name FROM app_users WHERE id = ${owner.id}`)[0].display_name;
+    const entries = () => sql`SELECT metadata FROM admin_audit_logs WHERE target_id = ${`t_${run}`}`;
+    const before = await name();
+    await assert.rejects(Promise.resolve(auditedChange(rename('Not saved'), { ...entry, result: 'impossible' as never })));
+    assert.equal(await name(), before, 'no entry, no change');
+    assert.equal((await auditedChange(rename('Nobody', 'no-such-user'), entry)).length, 0);
+    assert.equal((await entries()).length, 0, 'no change, no entry');
+    const [row] = await auditedChange(rename('Saved'), { ...entry, metadata: { was: before } }, { now: 'display_name' });
+    assert.equal(row!.display_name, 'Saved');
+    assert.deepEqual((await entries()).map((e) => e.metadata), [{ was: before, now: 'Saved' }]);
+  });
+
   /* ---------------------------------------------------------------- Billing */
   let refund: () => Promise<{ status: string }> = async () => ({ status: 'processed' });
   let answer: Record<string, unknown> | null = null;
