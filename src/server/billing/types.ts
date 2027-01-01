@@ -13,6 +13,8 @@ export interface ProviderTransaction {
   gatewayResponse: string | null;
   paidAtIso: string | null;
   customerCode: string | null;
+  /** What the company keeps of it, in the same currency and unit. Missing or null while it does not say. */
+  feeKobo?: number | null;
   /** Present when the payment left a card that can be charged again. */
   authorization: { code: string; reusable: boolean; brand: string | null; last4: string | null; exp: string | null } | null;
   /** The next four only from a company that sells for us (see Recurring). */

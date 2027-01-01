@@ -14,7 +14,7 @@ import { db, isDbConfigured } from '../server/db.ts';
 import { runComplaintTimers } from '../server/complaints.ts';
 import { recordServiceHealth } from '../server/serviceHealth.ts';
 import { recordAppError, runOpsAlerts } from '../server/opsAlerts.ts';
-import { deleteExpiredReports, warnBeforeDeletion } from '../server/retention.ts';
+import { deleteExpiredReports, deleteOldRequestLogs, warnBeforeDeletion } from '../server/retention.ts';
 import { remindSecurityChecks } from '../server/security/store.ts';
 import { processDueDeliveries } from '../server/webhooks.ts';
 import { failTimedOutJobs, processQueuedJobs } from './publicApi.ts';
@@ -50,6 +50,11 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
     tasks.push(sql`DELETE FROM service_checks WHERE checked_at < now() - interval '90 days'`);
     tasks.push(sql`DELETE FROM site_scans WHERE expires_at < now()`);
     tasks.push(warnBeforeDeletion());
+    tasks.push(
+      deleteOldRequestLogs().then((n) => {
+        if (n) console.log('[cron] request log entries deleted:', n);
+      })
+    );
     tasks.push(remindSecurityChecks());
     tasks.push(
       runComplaintTimers().then((n) => {

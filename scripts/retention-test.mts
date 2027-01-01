@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { call, finish, sql, t, user, type User } from './lib/worker-harness.mts';
 
-const { deleteExpiredReports, warnBeforeDeletion } = await import('../src/server/retention.ts');
+const { deleteExpiredReports, deleteOldRequestLogs, warnBeforeDeletion } = await import('../src/server/retention.ts');
 const [a, b] = await Promise.all([user('keep30'), user('keep90')]);
 const only = [a.id, b.id];
 await sql`UPDATE app_users SET retention_days = 30 WHERE id = ${a.id}`;
@@ -52,6 +52,18 @@ await t('when the plan decides, nothing goes before the notice is a week old', a
   await aged(b, 8);
   assert.equal((await deleteExpiredReports(only)).reports, 1);
   assert.deepEqual(await left(b), ['d31', 'd89']);
+});
+await t('API request logs go after 13 months, unless there is a legal hold', async () => {
+  const log = (u: User, tag: string, age: string) => sql`INSERT INTO api_requests (id, owner_id, environment, method, endpoint, status_code, duration_ms, created_at)
+    VALUES (${`req_${tag}_${u.id}`}, ${u.id}, 'test', 'GET', '/v1/usage', 200, 1, now() - ${age}::interval)`;
+  const logs = async (u: User) => (await sql`SELECT split_part(id, '_', 2) AS tag FROM api_requests WHERE owner_id = ${u.id} ORDER BY 1`).map((r) => r.tag);
+  await Promise.all([log(a, 'new', '12 months'), log(a, 'old', '13 months 1 hour'), log(b, 'old', '20 months')]);
+  await sql`UPDATE app_users SET legal_hold_at = now() WHERE id = ${b.id}`;
+  assert.equal(await deleteOldRequestLogs(only), 1);
+  assert.deepEqual([await logs(a), await logs(b)], [['new'], ['old']]);
+  await sql`UPDATE app_users SET legal_hold_at = NULL WHERE id = ${b.id}`;
+  assert.equal(await deleteOldRequestLogs(only), 1);
+  await sql`DELETE FROM api_requests WHERE owner_id = ANY(${only}::text[])`;
 });
 await t('how long each plan keeps reports', async () => {
   const keep = async (u: User) => (await sql`SELECT report_keep_days(${u.id}) AS d`)[0].d;

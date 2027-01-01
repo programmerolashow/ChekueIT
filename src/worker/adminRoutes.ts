@@ -97,7 +97,11 @@ async function adminAudit(
 type AuditOpts = { reason?: string | null; metadata?: Record<string, unknown>; result?: Outcome };
 const entryFor = (c: Context<DataEnv>, action: string, targetType: string, targetId: string, opts: AuditOpts): AuditEntry => {
   const me = c.get('caller')!;
-  return { actor: { id: me.uid, email: me.email, role: me.adminRole ?? 'NONE' }, ip: clientIp(c), action, targetType, targetId, ...opts };
+  const note = c.get('staffNote');
+  return {
+    actor: { id: me.uid, email: me.email, role: me.adminRole ?? 'NONE' }, ip: clientIp(c), action, targetType, targetId, ...opts,
+    ...(note ? { metadata: { ...opts.metadata, staffNote: note } } : {}),
+  };
 };
 
 /** Makes a change and writes its audit entry in one statement (see auditedChange). Returns the changed rows. */
@@ -139,8 +143,11 @@ function can(permission: Permission): MiddlewareHandler<DataEnv> {
   };
 }
 
+/** A note for other staff (`staffNote`) goes into the audit entry of whatever is decided, and nowhere else. */
 async function readBody(c: Context): Promise<Record<string, unknown>> {
-  return ((await c.req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+  const body = ((await c.req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+  c.set('staffNote', str(body.staffNote, 1000));
+  return body;
 }
 
 /** Sensitive actions must say why (stored in the audit trail). */
@@ -513,7 +520,7 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     billing ? sql`SELECT s.id, s.status, s.billing_interval, s.current_period_end, s.cancel_at_period_end, s.suspended_reason, s.provider, p.name, p.audience FROM subscriptions s JOIN api_plans p ON p.id = s.plan_id WHERE s.user_id = ${id}` : [],
     billing ? sql`SELECT id, reference, provider, status, total_kobo, refunded_kobo, currency, created_at FROM payments WHERE user_id = ${id} ORDER BY created_at DESC LIMIT 5` : [],
     tickets ? sql`SELECT id, reference, subject, category, status, created_at FROM complaints WHERE user_id = ${id} AND (${scope}::text[] IS NULL OR category = ANY(${scope}::text[])) ORDER BY created_at DESC LIMIT 10` : [],
-    logs ? sql`SELECT id, action, actor_email, reason, result, created_at FROM admin_audit_logs WHERE target_type = 'user' AND target_id = ${id} ORDER BY created_at DESC LIMIT 10` : [],
+    logs ? sql`SELECT id, action, actor_email, reason, metadata->>'staffNote' AS note, result, created_at FROM admin_audit_logs WHERE target_type = 'user' AND target_id = ${id} ORDER BY created_at DESC LIMIT 10` : [],
     logs ? sql`SELECT id, action, details, created_at FROM audit_logs WHERE actor_id = ${id} ORDER BY created_at DESC LIMIT 10` : [],
   ]);
   // Session data lives in Neon Auth; tolerate its absence (e.g. schema change).
@@ -537,6 +544,8 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     })),
     activeApiKeys: keys[0].active,
     apiSuspended: keys[0].access === 'suspended',
+    /** Null when this role may not see it. */
+    legalHoldAtIso: may.includes('users.hold') ? iso(u.legal_hold_at) : null,
     usage,
     emails: emails.map((e) => ({ kind: e.kind, subject: e.subject, status: e.status, error: e.error ?? null, attempts: Number(e.attempts), updatedAtIso: iso(e.updated_at) })),
     developerProfile: devProfile[0]
@@ -559,7 +568,7 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     })),
     payments: !billing ? null : payments.map((p) => ({ id: p.id, reference: p.reference, provider: p.provider, status: p.status, totalKobo: Number(p.total_kobo), refundedKobo: Number(p.refunded_kobo), currency: p.currency, createdAtIso: iso(p.created_at) })),
     complaints: !tickets ? null : complaints.map((x) => ({ id: x.id, reference: x.reference, subject: x.subject, category: x.category, status: x.status, createdAtIso: iso(x.created_at) })),
-    staffActions: !logs ? null : staffActions.map((a) => ({ id: a.id, action: a.action, actorEmail: a.actor_email, reason: a.reason ?? null, result: a.result, createdAtIso: iso(a.created_at) })),
+    staffActions: !logs ? null : staffActions.map((a) => ({ id: a.id, action: a.action, actorEmail: a.actor_email, reason: a.reason ?? null, staffNote: a.note ?? null, result: a.result, createdAtIso: iso(a.created_at) })),
     activity: !logs ? null : activity.map((a) => ({ id: a.id, action: a.action, details: a.details, createdAtIso: iso(a.created_at) })),
   });
 });
@@ -665,6 +674,24 @@ admin.post('/users/:id/api-access', can('users.suspend'), async (c) => {
   await notifyUser(id, body.suspended
     ? { kind: 'support', title: 'Your API access was suspended', body: `Your API keys are refused until ChekueIT restores access. Reason: ${reason}`, page: 'support' }
     : { kind: 'support', title: 'Your API access was restored', body: 'Your API keys work again.', page: 'integrations' });
+  return c.json({ ok: true });
+});
+
+/** Keeps one account's API request log for a legal matter, past 13 months and past the deletion of the account. The customer is not told. */
+admin.post('/users/:id/legal-hold', can('users.hold'), async (c) => {
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const reason = requireReason(body);
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (typeof body.hold !== 'boolean') return c.json({ error: 'hold must be true or false.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const rows = await changeAndAudit(c, sql`
+    UPDATE app_users SET legal_hold_at = CASE WHEN ${body.hold}::boolean THEN now() END WHERE id = ${id} AND (legal_hold_at IS NULL) = ${body.hold}::boolean RETURNING id`,
+    body.hold ? 'USER_LEGAL_HOLD' : 'USER_LEGAL_HOLD_END', 'user', id, { reason });
+  if (!rows.length) return c.json({ error: body.hold ? 'This log is already being kept, or the user does not exist.' : 'This log is not being kept.' }, 409);
+  // The account was deleted in the meantime: its log should have gone with it.
+  if (!body.hold) await sql`DELETE FROM api_requests WHERE owner_id = ${id} AND EXISTS (SELECT 1 FROM app_users WHERE id = ${id} AND legal_hold_at IS NULL AND email LIKE ${DELETED_LIKE})`;
   return c.json({ ok: true });
 });
 
@@ -1630,7 +1657,7 @@ admin.get('/billing/overview', can('billing.read'), async (c) => {
   ]);
   const inCurrency = (currency: string) => {
     const m = figures.find((r) => r.currency === currency);
-    return { gross: m?.gross ?? 0, net: m?.net ?? 0, vat: m?.vat ?? 0, month: m?.month ?? 0, last30: m?.last30 ?? 0, refunded: m?.refunded ?? 0, mrr: Number(recurring.find((r) => r.currency === currency)?.mrr ?? 0) };
+    return { gross: m?.gross ?? 0, net: m?.net ?? 0, vat: m?.vat ?? 0, month: m?.month ?? 0, last30: m?.last30 ?? 0, refunded: m?.refunded ?? 0, fees: m?.fees ?? 0, feesUnknown: m?.feesUnknown ?? 0, mrr: Number(recurring.find((r) => r.currency === currency)?.mrr ?? 0) };
   };
   const count = (key: 'paid30d' | 'failed30d' | 'abandoned30d') => figures.reduce((n, r) => n + r[key], 0);
   const naira = inCurrency('NGN');
@@ -1645,6 +1672,8 @@ admin.get('/billing/overview', can('billing.read'), async (c) => {
       grossThisMonthKobo: naira.month,
       gross30dKobo: naira.last30,
       refundedAllKobo: naira.refunded,
+      feesAllKobo: naira.fees,
+      feesUnknown: naira.feesUnknown,
       mrrKobo: naira.mrr,
       byMonth: (figures.find((r) => r.currency === 'NGN')?.byMonth ?? []).map((m) => ({ month: m.month, grossKobo: m.gross, payments: m.payments })),
       /** Everything above is naira. The rest, each on its own. */
@@ -1732,7 +1761,7 @@ admin.get('/billing/payments', can('billing.read'), async (c) => {
       AND (${like}::text IS NULL OR lower(u.email) LIKE ${like} OR lower(p.reference) LIKE ${like} OR lower(COALESCE(i.number, '')) LIKE ${like})
     ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`;
   return c.json({
-    payments: rows.map((r) => ({ ...paymentOut(r), userId: String(r.user_id), email: String(r.email) })),
+    payments: rows.map((r) => ({ ...paymentOut(r), feeKobo: r.fee_kobo === null ? null : Number(r.fee_kobo), userId: String(r.user_id), email: String(r.email) })),
     total: rows.length ? Number(rows[0].total) : 0,
     limit,
     offset,

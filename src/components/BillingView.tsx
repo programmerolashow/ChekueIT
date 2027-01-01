@@ -4,6 +4,7 @@ import {
   billingApi,
   longDate,
   printInvoice,
+  type BillingDetails,
   type BillingOverview,
   type BillingPayment,
   type BillingPlan,
@@ -16,7 +17,7 @@ import { money } from '../shared/currencies';
 import { currencyName, RatesCredit } from '../lib/publicPlans';
 import { span } from '../lib/planText';
 import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Lock, RefreshCw, Wallet } from './ui/icons';
-import { Badge, Button, Card, CardHeader, ConfirmDialog, cx, EmptyState, Notice, PageHeader, SegmentedControl, Sheet, Skeleton, type Tone } from './ui/primitives';
+import { Badge, Button, Card, CardHeader, ConfirmDialog, cx, EmptyState, Field, Input, Notice, PageHeader, SegmentedControl, Sheet, Skeleton, Textarea, type Tone } from './ui/primitives';
 
 type Audience = BillingOverview['audience'];
 
@@ -663,6 +664,8 @@ export function BillingView({ uid }: { uid: string | null }) {
             {data.market.currency !== 'NGN' && <p className="text-xs text-ink-faint"><RatesCredit /></p>}
           </section>
 
+          <BillingDetailsCard />
+
           <Card>
             <CardHeader title="Payments and invoices" description="Every payment attempt on your account. Paid ones have an invoice you can print or save as PDF." />
             <div className="mt-3">
@@ -738,5 +741,70 @@ export function BillingView({ uid }: { uid: string | null }) {
         onCancel={() => setConfirm(null)}
       />
     </div>
+  );
+}
+
+/** What the customer wants printed on invoices issued from now on. */
+function BillingDetailsCard() {
+  const [saved, setSaved] = useState<BillingDetails | null>(null);
+  const [form, setForm] = useState<BillingDetails>({ name: '', address: '', taxId: '' });
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ tone: 'low' | 'critical'; text: string } | null>(null);
+  const load = useCallback(() => {
+    setNote(null);
+    billingApi
+      .details()
+      .then(({ details }) => {
+        setSaved(details);
+        setForm(details);
+      })
+      .catch((e: unknown) => setNote({ tone: 'critical', text: e instanceof Error ? e.message : 'Could not load your billing details.' }));
+  }, []);
+  useEffect(load, [load]);
+  const set = (part: Partial<BillingDetails>) => {
+    setNote(null);
+    setForm((f) => ({ ...f, ...part }));
+  };
+  const changed = saved !== null && (['name', 'address', 'taxId'] as const).some((k) => form[k].trim() !== saved[k]);
+  const save = async (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    setBusy(true);
+    setNote(null);
+    try {
+      const { details } = await billingApi.saveDetails(form);
+      setSaved(details);
+      setForm(details);
+      setNote({ tone: 'low', text: 'Saved. Your next invoice will show these details.' });
+    } catch (err) {
+      setNote({ tone: 'critical', text: err instanceof Error ? err.message : 'Could not save your billing details.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card>
+      <CardHeader title="Billing details" description="Printed on your next invoices. Invoices you already have do not change." />
+      {note && <Notice tone={note.tone} icon={note.tone === 'low' ? CheckCircle2 : AlertCircle} className="mt-3">{note.text}</Notice>}
+      {!saved ? (
+        note ? <Button size="sm" className="mt-3" icon={RefreshCw} onClick={load}>Try again</Button> : <Skeleton className="h-24 mt-3" />
+      ) : (
+        <form className="mt-3 grid gap-4 sm:grid-cols-2" onSubmit={(e) => void save(e)}>
+          <Field label="Name or company" htmlFor="bd-name" hint="Leave empty to use the name on your account.">
+            <Input id="bd-name" value={form.name} maxLength={160} autoComplete="organization" onChange={(e) => set({ name: e.target.value })} />
+          </Field>
+          <Field label="Tax number (optional)" htmlFor="bd-tax" hint="For example your TIN or VAT number.">
+            <Input id="bd-tax" value={form.taxId} maxLength={40} onChange={(e) => set({ taxId: e.target.value })} />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Address (optional)" htmlFor="bd-address">
+              <Textarea id="bd-address" rows={3} value={form.address} maxLength={400} autoComplete="street-address" onChange={(e) => set({ address: e.target.value })} />
+            </Field>
+          </div>
+          <div className="sm:col-span-2">
+            <Button type="submit" variant="primary" loading={busy} disabled={!changed}>Save details</Button>
+          </div>
+        </form>
+      )}
+    </Card>
   );
 }

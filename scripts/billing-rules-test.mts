@@ -8,12 +8,13 @@ import './lib/no-live-payments.mts';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { db } from '../src/server/db.ts';
-import { flutterwave } from '../src/server/billing/flutterwave.ts';
+import { flutterwave, flutterwaveTx } from '../src/server/billing/flutterwave.ts';
 import { churn, last30Rows, revenueFigures } from '../src/server/billing/figures.ts';
-import { paystack } from '../src/server/billing/paystack.ts';
+import { paddleTx } from '../src/server/billing/paddle.ts';
+import { paystack, txOut } from '../src/server/billing/paystack.ts';
 import { setBillingProvidersForTests } from '../src/server/billing/providers.ts';
 import type { BillingProvider, ProviderTransaction } from '../src/server/billing/types.ts';
-import { cancelAtPeriodEnd, loadSubscription, payOverdue, quote, runBillingCycle, settleByReference, startCheckout, syncRefunds } from '../src/server/billing/service.ts';
+import { cancelAtPeriodEnd, fillFees, loadSubscription, payOverdue, quote, runBillingCycle, settleByReference, startCheckout, syncRefunds } from '../src/server/billing/service.ts';
 
 const sql = db();
 const run = crypto.randomBytes(4).toString('hex');
@@ -30,14 +31,14 @@ async function t(name: string, fn: () => Promise<void>) {
 }
 
 /** What the payment company does, per person (their email), so cases can run at the same time. */
-type Mode = { verify?: 'success' | 'pending' | 'error' | 'unknown'; charge?: 'success' | 'pending' | 'error'; card?: boolean; paidAt?: string };
+type Mode = { fee?: number | null; verify?: 'success' | 'pending' | 'error' | 'unknown'; charge?: 'success' | 'pending' | 'error'; card?: boolean; paidAt?: string };
 const modes = new Map<string, Mode>();
 const seen = new Map<string, { email: string; amount: number }>();
 const charges: string[] = []; // emails
 const given = new Map<string, number>(); // refunded, by reference
 const answer = (reference: string, status: ProviderTransaction['status'], m: Mode): ProviderTransaction => ({
   reference, status, amountKobo: seen.get(reference)!.amount, currency: 'NGN', channel: m.card === false ? 'bank_transfer' : 'card', gatewayResponse: 'Approved',
-  paidAtIso: m.paidAt ?? new Date().toISOString(), customerCode: 'CUS_test',
+  paidAtIso: m.paidAt ?? new Date().toISOString(), customerCode: 'CUS_test', feeKobo: m.fee,
   authorization: m.card === false ? null : { code: 'AUTH_x', reusable: true, brand: 'visa', last4: '4081', exp: '12/30' },
 });
 const fake: BillingProvider = {
@@ -120,7 +121,7 @@ try {
       await back(undone, 0); // the refund failed after all
       const r = (await revenueFigures()).find((x) => x.currency === currency)!;
       assert.deepEqual(r, {
-        currency, gross: 48375, vat: 3375, net: 45000, refunded: 5375, month: 16125, last30: 16125, paid30d: 2, failed30d: 1, abandoned30d: 0,
+        currency, gross: 48375, vat: 3375, net: 45000, refunded: 5375, fees: 0, feesUnknown: 5, month: 16125, last30: 16125, paid30d: 2, failed30d: 1, abandoned30d: 0,
         byMonth: [{ month: d.m_first, gross: 10750, payments: 1 }, { month: d.m_earlier, gross: 10750, payments: 1 }, { month: d.m_now, gross: 16125, payments: 2 }],
       });
     }),
@@ -137,9 +138,50 @@ try {
       const old = await add('new', 'personal_plus', 45); // paid before the period, refunded in it
       await sql`UPDATE payments SET refunded_kobo = 750, status = 'partially_refunded' WHERE id = ${old}`;
       assert.deepEqual((await last30Rows()).filter((r) => r.currency === currency), [
-        { currency, purpose: 'new', audience: 'personal', provider: 'paystack', received: 10750, refunded: 750, payments: 1 },
-        { currency, purpose: 'renewal', audience: 'personal', provider: 'paystack', received: 21500, refunded: 0, payments: 2 },
+        { currency, purpose: 'new', audience: 'personal', provider: 'paystack', received: 10750, refunded: 750, fees: 0, feesUnknown: 1, payments: 1 },
+        { currency, purpose: 'renewal', audience: 'personal', provider: 'paystack', received: 21500, refunded: 0, fees: 0, feesUnknown: 2, payments: 2 },
       ]);
+    }),
+    t('each company names its fee in its own way', async () => {
+      assert.equal(txOut({ reference: 'r', status: 'success', amount: 215000, currency: 'NGN', fees: 3225 }).feeKobo, 3225);
+      assert.equal(txOut({ reference: 'r', status: 'success', amount: 215000, currency: 'NGN' }).feeKobo, null);
+      const fw = { id: 'chg_1', reference: 'chk-a', status: 'succeeded', amount: 2150, currency: 'NGN' };
+      assert.equal(flutterwaveTx({ ...fw, fees: [{ type: 'app', amount: 30.1 }, { type: 'vat', amount: 2.26 }] }).feeKobo, 3236);
+      assert.equal(flutterwaveTx(fw).feeKobo, null);
+      const pd = (fee: string | null) => paddleTx({ id: 'txn_1', status: 'completed', origin: 'api', currency_code: 'USD', details: { totals: { total: '1200', tax: '200', fee } } }, 'r').feeKobo;
+      assert.deepEqual([pd('110'), pd(null)], [110, null]);
+    }),
+    t('the fee is saved with the payment, asked for later when missing, and never guessed', async () => {
+      const [now, later, wrong] = await Promise.all(['fee_now', 'fee_later', 'fee_wrong'].map(person));
+      modes.set(now!.email, { fee: 3225 });
+      modes.set(wrong!.email, { fee: 99_999_999 }); // more than was paid
+      await Promise.all([now!, later!, wrong!].map(async (p) => {
+        await open(p);
+        assert.equal(await pay(p), 'settled');
+      }));
+      const fee = async (p: P) => (await last(p)).fee_kobo;
+      assert.deepEqual([Number(await fee(now!)), await fee(later!), await fee(wrong!)], [3225, null, null]);
+      const mine = [now!.id, later!.id, wrong!.id];
+      modes.set(later!.email, { fee: 0 });
+      assert.equal(await fillFees(mine), 0, 'asked a moment ago');
+      await sql`UPDATE payments SET fee_checked_at = now() - interval '2 days' WHERE user_id = ANY(${mine}::text[])`;
+      assert.equal(await fillFees(mine), 1);
+      assert.deepEqual([Number(await fee(later!)), await fee(wrong!)], [0, null]);
+      await assert.rejects(sql`UPDATE payments SET fee_kobo = 1 WHERE user_id = ${now!.id}`, /cannot be changed/);
+    }),
+    t('an invoice keeps the billing details of its day, and neither it nor the payment can be rewritten', async () => {
+      const p = await person('details');
+      const details = (name: string, address: string, tax: string) => sql`INSERT INTO billing_details (user_id, name, address, tax_id) VALUES (${p.id}, ${name}, ${address}, ${tax})
+        ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name, address = EXCLUDED.address, tax_id = EXCLUDED.tax_id`;
+      await details('Ade Books Ltd', '1 Taiwo Road', 'TIN-1');
+      await open(p);
+      await pay(p);
+      await details('Somebody Else', '', '');
+      const [i] = await sql`SELECT * FROM invoices WHERE user_id = ${p.id}`;
+      assert.deepEqual([i.bill_to_name, i.bill_to_address, i.bill_to_tax_id, i.bill_to_email], ['Ade Books Ltd', '1 Taiwo Road', 'TIN-1', p.email]);
+      await assert.rejects(sql`UPDATE invoices SET bill_to_name = 'Other' WHERE id = ${i.id}`, /cannot be changed/);
+      await assert.rejects(sql`UPDATE payments SET total_kobo = total_kobo + 1, subtotal_kobo = subtotal_kobo + 1 WHERE user_id = ${p.id}`, /cannot be changed/);
+      await sql`UPDATE payments SET refunded_kobo = 100, status = 'partially_refunded' WHERE user_id = ${p.id}`; // a refund still can
     }),
     t('churn counts who left, not who came back or only just joined', async () => {
       const [stays, leaves, returns, goes, joins] = await Promise.all(['stays', 'leaves', 'returns', 'goes', 'joins'].map((x) => subscribed(`churn_${x}`)));

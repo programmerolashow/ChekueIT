@@ -12,6 +12,8 @@ export const PERMISSIONS = [
   'users.read',
   'users.update',
   'users.suspend',
+  // Keep somebody's API request log for a legal matter. Only the Super admin.
+  'users.hold',
   'organisations.read',
   'organisations.review',
   'organisations.approve',

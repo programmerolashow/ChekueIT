@@ -94,6 +94,8 @@ export type FlutterwaveCharge = {
   status: string;
   amount: number;
   currency: string;
+  /** One line for each kind (app, vat, stamp_duty...), in whole units like amount. */
+  fees?: Array<{ type?: string; amount?: number }> | null;
   customer_id?: string | null;
   created_datetime?: string | null;
   payment_method_details?: { type?: string | null } | null;
@@ -118,6 +120,7 @@ export function flutterwaveTx(d: FlutterwaveCharge): ProviderTransaction {
     status: d.status === 'succeeded' ? 'success' : d.status === 'failed' || d.status === 'voided' ? 'failed' : 'pending',
     amountKobo: toMinor(d.amount, currency),
     currency,
+    feeKobo: d.fees?.length ? d.fees.reduce((n, f) => n + toMinor(f.amount, currency), 0) : null,
     channel: d.payment_method_details?.type ?? null,
     gatewayResponse: says ? String(says).slice(0, 300) : null,
     paidAtIso: d.created_datetime && !Number.isNaN(Date.parse(d.created_datetime)) ? new Date(d.created_datetime).toISOString() : null,

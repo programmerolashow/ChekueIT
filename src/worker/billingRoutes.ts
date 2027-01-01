@@ -46,7 +46,7 @@ import {
   withVat,
   type Interval,
 } from '../server/billing/service.ts';
-import { optionalAuth, requireUser, type DataEnv } from './dataRoutes.ts';
+import { audit, optionalAuth, requireUser, type DataEnv } from './dataRoutes.ts';
 
 const PLAN_ID = /^[a-z0-9_]{2,32}$/;
 const INVOICE_ID = /^inv_[a-f0-9]{24}$/;
@@ -319,6 +319,34 @@ billing.get('/payments', async (c) => {
   return c.json({ payments: rows.map(paymentOut) });
 });
 
+/* What the customer wants on invoices issued from now on. Issued ones never change. */
+
+const DETAILS = { name: 160, address: 400, taxId: 40 } as const;
+
+billing.get('/details', async (c) => {
+  const [d] = await db()`SELECT name, address, tax_id FROM billing_details WHERE user_id = ${c.get('caller')!.uid}`;
+  return c.json({ details: { name: d?.name ?? '', address: d?.address ?? '', taxId: d?.tax_id ?? '' } });
+});
+
+billing.put('/details', async (c) => {
+  const me = c.get('caller')!;
+  const body = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  const v: Record<string, string> = {};
+  for (const [k, max] of Object.entries(DETAILS)) {
+    if (typeof body[k] !== 'string') return c.json({ error: 'Send name, address and taxId as text.' }, 400);
+    // Lines only in the address; no other control characters anywhere.
+    const text = (body[k] as string).replace(/\r\n?/g, '\n').replace(k === 'address' ? /[^\P{Cc}\n]/gu : /\p{Cc}/gu, ' ').trim();
+    if (text.length > max) return c.json({ error: `That is too long: at most ${max} characters.` }, 400);
+    v[k] = text;
+  }
+  const rows = await db()`
+    INSERT INTO billing_details AS d (user_id, name, address, tax_id) VALUES (${me.uid}, ${v.name}, ${v.address}, ${v.taxId})
+    ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name, address = EXCLUDED.address, tax_id = EXCLUDED.tax_id, updated_at = now()
+      WHERE (d.name, d.address, d.tax_id) IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.address, EXCLUDED.tax_id) RETURNING 1`;
+  if (rows.length) await audit(me, 'BILLING_DETAILS_UPDATED', 'account', me.uid, 'Changed the details printed on new invoices.');
+  return c.json({ details: v });
+});
+
 billing.get('/invoices/:id', async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
@@ -340,6 +368,8 @@ export function invoiceOut(i: Record<string, unknown>) {
     number: String(i.number),
     billToName: String(i.bill_to_name),
     billToEmail: String(i.bill_to_email),
+    billToAddress: (i.bill_to_address as string | null) ?? null,
+    billToTaxId: (i.bill_to_tax_id as string | null) ?? null,
     description: String(i.description),
     currency: String(i.currency ?? 'NGN'),
     priceKobo: Number(i.price_kobo),

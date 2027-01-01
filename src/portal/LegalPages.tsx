@@ -173,12 +173,13 @@ export function PrivacyPage() {
       <H2>How long we keep it</H2>
       <UL>
         <li>Saved reports, agreement analyses and security checks are kept for as long as your plan shows them, and for at least 90 days. You can choose a period yourself in Settings. When a paid plan ends, everything stays for 90 more days. We tell you in the app a week before anything is deleted. You can delete them sooner.</li>
+        <li>The log of API requests is kept for 13 months, then deleted. We keep it longer only when a law or a dispute requires it.</li>
         <li>Account, billing and security records are kept while your account is open and for as long as the law requires.</li>
       </UL>
       <H2>When you delete your account</H2>
       <P>
         We delete your profile, saved reports, shared links, chats, uploaded files, API keys and sign-in at once. We keep payments and invoices for as long as tax law requires, checks you made
-        for an organisation, and a record of administrator actions. Scam reports keep the reported address or number, without your name, words or screenshots. Backups are overwritten in time.
+        for an organisation, and a record of administrator actions. Your API request log goes too, unless a law or a dispute requires us to keep it. Scam reports keep the reported address or number, without your name, words or screenshots. Backups are overwritten in time.
       </P>
       <H2>Sharing you control</H2>
       <P>

@@ -44,6 +44,20 @@ export async function deleteExpiredReports(onlyUsers: string[] | null = null): P
   return { reports: reports.length, agreements: agreements.length, security: security.length };
 }
 
+/** How long the API request log is kept: a month can be compared with the same month a year before. */
+export const REQUEST_LOG_MONTHS = 13;
+
+/** Deletes old entries of the API request log, except for accounts under a legal hold. `onlyUsers` is for tests. */
+export async function deleteOldRequestLogs(onlyUsers: string[] | null = null): Promise<number> {
+  const rows = await db()`
+    DELETE FROM api_requests WHERE id IN (
+      SELECT r.id FROM api_requests r
+      WHERE r.created_at < now() - make_interval(months => ${REQUEST_LOG_MONTHS}::int) AND (${onlyUsers}::text[] IS NULL OR r.owner_id = ANY(${onlyUsers}::text[]))
+        AND NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id = r.owner_id AND u.legal_hold_at IS NOT NULL)
+      ORDER BY r.created_at LIMIT ${BATCH * 5}) RETURNING 1`;
+  return rows.length;
+}
+
 /** Tells owners whose reports will be deleted within a week. */
 export async function warnBeforeDeletion(onlyUsers: string[] | null = null, now = new Date()): Promise<void> {
   const month = now.toISOString().slice(0, 7);

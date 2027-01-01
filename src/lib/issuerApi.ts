@@ -76,8 +76,8 @@ export type AdminIssuerProfile = IssuerProfileRow & { organizationStatus: string
 
 export const adminIssuerApi = {
   list: (status?: string) => adminApi<{ profiles: AdminIssuerProfile[] }>(`/issuer-profiles${status ? `?status=${status}` : ''}`),
-  review: (id: string, decision: 'approve' | 'reject' | 'suspend' | 'reinstate', reason: string, updatedAtIso: string) =>
-    adminApi<{ profile: IssuerProfileRow }>(`/issuer-profiles/${id}/review`, { method: 'POST', body: { decision, reason, updatedAtIso } }),
+  review: (id: string, decision: 'approve' | 'reject' | 'suspend' | 'reinstate', reason: string, updatedAtIso: string, staffNote = '') =>
+    adminApi<{ profile: IssuerProfileRow }>(`/issuer-profiles/${id}/review`, { method: 'POST', body: { decision, reason, updatedAtIso, staffNote } }),
 };
 
 /**

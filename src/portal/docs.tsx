@@ -541,7 +541,7 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
           <li>Queued async files are deleted when the job starts.</li>
           <li>URL analysis never fetches private, loopback or reserved network addresses; webhook targets are checked the same way.</li>
           <li>Tenant isolation: a key sees only its owner’s (or organisation’s) data, in its own environment.</li>
-          <li>Request logs never contain request bodies, files or keys. They are kept while your account is open and deleted with it.</li>
+          <li>Request logs never contain request bodies, files or keys. They are kept for 13 months, then deleted. If you delete your account, they go at once, unless a law or a dispute requires us to keep them.</li>
         </UL>
         <H2>What you should do</H2>
         <UL>
@@ -576,7 +576,9 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
         <UL>
           <li>The <Link className="text-brand underline" href="/developers/docs/changelog">changelog</Link> lists every change to the public API.</li>
           <li>A deprecated endpoint answers with a <C>Deprecation</C> header. Log it, so that you notice in time.</li>
-          <li>Security problems may force a faster change. We then explain why in the changelog.</li>
+          <li>
+            We can only give less than 12 months for an urgent security threat, a legal requirement, abuse, or an event outside our control. We then tell you as early as we can and explain why in the changelog.
+          </li>
         </UL>
       </>
     ),

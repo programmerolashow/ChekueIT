@@ -14,8 +14,8 @@ const DELETED_DOMAIN = '@deleted.invalid';
 export const DELETED_LIKE = `%${DELETED_DOMAIN}`;
 export const isDeletedEmail = (email: unknown) => typeof email === 'string' && email.endsWith(DELETED_DOMAIN);
 
-/** Never leaves the server, whatever table it is in: secrets, internal storage paths and staff notes. */
-const PRIVATE_COLUMN = /(_hash|_enc|_encrypted|_token|^token|secret\w*|storage_key|customer_code|moderator_note|review_note|reviewed_by|granted_by|created_by|developer_enabled_by|evidence_files|phone_google_id|dedupe_key|provider_id)$/;
+/** Never leaves the server, whatever table it is in: secrets, internal storage paths, staff notes, legal holds and what a payment cost us. */
+const PRIVATE_COLUMN = /(_hash|_enc|_encrypted|_token|^token|secret\w*|storage_key|customer_code|moderator_note|review_note|reviewed_by|granted_by|created_by|developer_enabled_by|evidence_files|phone_google_id|dedupe_key|provider_id|legal_hold_at|fee_kobo|fee_checked_at)$/;
 const KEEP = new Set(['sha256_hash']);
 
 const own = (table: string, column: string, order = 'created_at') => `SELECT * FROM ${table} WHERE ${column} = $1 ORDER BY ${order}`;
@@ -52,6 +52,7 @@ export const SECTIONS: Array<[string, string]> = [
   ['subscription', own('subscriptions', 'user_id')],
   ['paddle_subscriptions', own('paddle_subscriptions', 'user_id')],
   ['payments', own('payments', 'user_id')],
+  ['billing_details', own('billing_details', 'user_id', 'updated_at')],
   ['invoices', own('invoices', 'user_id', 'issued_at')],
   ['usage_totals', "SELECT subject, period, used, updated_at FROM usage_counters WHERE subject IN ('user:' || $1, 'sentry:' || $1, 'guard:' || $1) ORDER BY period, subject"],
   ['api_account', own('api_accounts', 'user_id', 'updated_at')],
@@ -148,7 +149,8 @@ export async function deleteAccount(uid: string, email: string): Promise<void> {
     // Developer tools: keys and webhooks stop at once.
     sql`DELETE FROM api_idempotency WHERE key_id IN (SELECT id FROM api_keys WHERE owner_id = ${uid})`,
     sql`DELETE FROM api_verifications WHERE owner_id = ${uid}`,
-    sql`DELETE FROM api_requests WHERE owner_id = ${uid}`,
+    // A legal hold keeps the log until staff lift it, which then deletes it.
+    sql`DELETE FROM api_requests WHERE owner_id = ${uid} AND NOT EXISTS (SELECT 1 FROM app_users WHERE id = ${uid} AND legal_hold_at IS NOT NULL)`,
     sql`DELETE FROM webhook_endpoints WHERE owner_id = ${uid}`,
     sql`DELETE FROM api_keys WHERE owner_id = ${uid}`,
     sql`DELETE FROM api_accounts WHERE user_id = ${uid}`,
@@ -171,6 +173,7 @@ export async function deleteAccount(uid: string, email: string): Promise<void> {
     sql`UPDATE audit_logs SET details = replace(replace(details, ${email}, '[removed]'), ${email.toLowerCase()}, '[removed]') WHERE strpos(lower(details), ${email.toLowerCase()}) > 0`,
     // The saved card goes with the subscription, so nothing can be charged again. Payments and invoices stay.
     sql`DELETE FROM subscriptions WHERE user_id = ${uid}`,
+    sql`DELETE FROM billing_details WHERE user_id = ${uid}`,
     sql`DELETE FROM usage_events WHERE user_id = ${uid}`,
     sql`DELETE FROM usage_counters WHERE subject = ANY(${['user', 'sentry', 'guard'].map((k) => `${k}:${uid}`)}::text[])`,
     // Invitations are emailed to an address, not to an account.

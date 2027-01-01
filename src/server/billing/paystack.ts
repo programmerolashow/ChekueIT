@@ -36,6 +36,8 @@ type PaystackTx = {
   status: string;
   amount: number;
   currency: string;
+  /** In kobo, like amount. */
+  fees?: number | null;
   channel?: string | null;
   gateway_response?: string | null;
   paid_at?: string | null;
@@ -52,7 +54,8 @@ type PaystackTx = {
   } | null;
 };
 
-function txOut(d: PaystackTx): ProviderTransaction {
+/** Exported for the tests. */
+export function txOut(d: PaystackTx): ProviderTransaction {
   const s = String(d.status);
   const status: ProviderTransaction['status'] =
     s === 'success' ? 'success' : s === 'failed' ? 'failed' : s === 'abandoned' ? 'abandoned' : s === 'reversed' ? 'reversed' : 'pending';
@@ -63,6 +66,7 @@ function txOut(d: PaystackTx): ProviderTransaction {
     status,
     amountKobo: Number(d.amount),
     currency: String(d.currency || ''),
+    feeKobo: d.fees ?? null,
     channel: d.channel ?? null,
     gatewayResponse: d.gateway_response ? String(d.gateway_response).slice(0, 300) : null,
     paidAtIso: d.paid_at || d.paidAt ? new Date(String(d.paid_at || d.paidAt)).toISOString() : null,
