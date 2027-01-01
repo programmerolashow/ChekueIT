@@ -483,6 +483,19 @@ Telemetry:
   }
 }
 
+const withScheme = (link: string) => (/^https?:\/\//i.test(link) ? link : `https://${link}`);
+
+/** Whether a report's `inputUrl` is about this link, as somebody typed it. */
+export function isReportOf(typed: string, inputUrl: unknown): boolean {
+  const link = typed.trim();
+  if (inputUrl === link || inputUrl === hideSecrets(link)) return true;
+  try {
+    return inputUrl === new URL(withScheme(link)).toString();
+  } catch {
+    return false;
+  }
+}
+
 export async function analyzeUrl(params: {
   rawInput: string;
   intendedPurpose?: string;
@@ -635,7 +648,7 @@ export async function analyzeUrl(params: {
     return report;
   }
 
-  const normalizedInput = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const normalizedInput = withScheme(trimmed);
   let initialParsed: URL;
   try {
     initialParsed = new URL(normalizedInput);

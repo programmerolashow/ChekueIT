@@ -11,6 +11,7 @@ const password = `Aa1-${crypto.randomBytes(12).toString('hex')}`;
 const other = `Bb2-${crypto.randomBytes(12).toString('hex')}`;
 const email = `admin-${run}@example.com`;
 const reason = 'Automated test';
+const mailOf = (name: string) => `test-${name}-${run}@example.com`;
 const setup = (u: User, body: object = { email, password }) => call(u, 'POST', '/api/admin/session/setup', body);
 
 const [boss, owner, fresh, plain, racer, manager, support, security, billing] = await Promise.all(['boss', 'owner', 'fresh', 'plain', 'racer', 'manager', 'support', 'security', 'billing'].map(user));
@@ -142,6 +143,53 @@ try {
       for (const { u, status } of got) if ((status !== 403) !== (u === boss || allowed.includes(u))) wrong.push(`${method} ${path} ${u.id}: ${status}`);
     }
     assert.deepEqual(wrong, []);
+  });
+  await t('people are told when staff change their account, once and with the reason', async () => {
+    const news = async (u: User) => (await sql`SELECT title, body FROM notifications WHERE user_id = ${u.id} AND dedupe_key LIKE 'account_news:%' ORDER BY created_at`).map((n) => `${n.title} ${n.body}`);
+    const mails = async (u: User) => (await sql`SELECT kind FROM email_log WHERE user_id = ${u.id} AND kind LIKE 'account_%' ORDER BY created_at`).map((m) => m.kind);
+    const why = `Sent spam ${run}`;
+    for (const path of ['suspend', 'suspend', 'reactivate', 'reactivate']) assert.equal((await call(boss, 'POST', `/api/admin/users/${plain.id}/${path}`, { reason: why })).status, 200);
+    // Notices go out after the answer, so give them a moment.
+    const until = async (ok: () => Promise<boolean>) => { for (let i = 0; i < 40 && !(await ok()); i++) await new Promise((r) => setTimeout(r, 250)); };
+    await until(async () => (await mails(plain)).length >= 2);
+    const told = await news(plain);
+    assert.equal(told.length, 2, told.join(' | '));
+    assert.ok(told[0]!.includes('suspended') && told[0]!.includes(why) && told[1]!.includes('open again'));
+    assert.deepEqual(await mails(plain), ['account_suspended', 'account_restored'], 'also by email: they cannot open the app');
+    for (const role of ['SUPPORT_ADMIN', 'SUPPORT_ADMIN']) assert.equal((await call(boss, 'PUT', `/api/admin/admins/${plain.id}`, { role, reason: why })).status, 200);
+    assert.equal((await call(boss, 'DELETE', `/api/admin/admins/${plain.id}`, { reason: why })).status, 200);
+    await until(async () => (await news(plain)).length >= 4);
+    const roles = (await news(plain)).slice(2);
+    assert.equal(roles.length, 2, 'the same role again is not news');
+    assert.ok(roles[0]!.includes('Support admin') && roles[1]!.includes('removed') && !roles.join().includes(why), 'the reason for a role stays with staff');
+  });
+  await t('the audit log is filtered by who, about whom, which action and which days', async () => {
+    const list = async (q: string) => (await call(boss, 'GET', `/api/admin/audit-logs?limit=100&${q}`)).json.logs as Array<{ action: string; targetId: string; actorId: string }>;
+    const about = `about=${encodeURIComponent(mailOf('plain'))}`;
+    const all = await list(about);
+    assert.ok(all.length >= 6 && all.every((l) => l.targetId === plain.id), 'an email finds what was done to that person');
+    assert.deepEqual([...new Set((await list(`${about}&action=user%20suspend`)).map((l) => l.action))], ['USER_SUSPEND']);
+    assert.ok((await list(`${about}&by=${encodeURIComponent(mailOf('boss'))}`)).length === all.length);
+    assert.equal((await list(`${about}&by=${encodeURIComponent(mailOf('owner'))}`)).length, 0);
+    const lagos = (days: number) => new Date(Date.now() + 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+    assert.equal((await list(`${about}&from=${lagos(0)}&to=${lagos(0)}`)).length, all.length);
+    assert.equal((await list(`${about}&to=${lagos(-1)}`)).length + (await list(`${about}&from=${lagos(1)}`)).length, 0);
+    assert.equal((await list('about=%25')).filter((l) => !l.targetId.includes('%')).length, 0, 'a percent sign is a character, not "everything"');
+    assert.equal((await call(boss, 'GET', `/api/admin/activity?by=${encodeURIComponent(mailOf('plain'))}&limit=5`)).status, 200);
+  });
+  await t('the customer view shows each role only its own part', async () => {
+    const parts = async (u: User) => {
+      const d = (await call(u, 'GET', `/api/admin/users/${plain.id}`)).json;
+      return ['subscription', 'payments', 'complaints', 'staffActions', 'activity'].filter((k) => d[k] !== null);
+    };
+    assert.deepEqual(await parts(boss), ['subscription', 'payments', 'complaints', 'staffActions', 'activity']);
+    assert.deepEqual(await parts(support), ['complaints']);
+    assert.deepEqual(await parts(billing), ['subscription', 'payments', 'complaints']);
+    assert.deepEqual(await parts(security), ['complaints', 'staffActions', 'activity']);
+    const seen = (await call(boss, 'GET', `/api/admin/users/${plain.id}`)).json.staffActions.map((a: { action: string }) => a.action);
+    assert.ok(seen.includes('USER_SUSPEND') && seen.includes('ADMIN_ROLE_REMOVE'));
+    const g = (await call(support, 'GET', '/api/admin/overview')).json.growth;
+    assert.ok(['active_orgs_30d', 'new_orgs_30d', 'developers', 'new_developers_30d', 'accounts_with_key', 'accounts_calling_30d'].every((k) => Number.isInteger(g[k])), JSON.stringify(g));
   });
   await t('removing the role deletes the sign-in; a new role starts fresh', async () => {
     const entry = (await call(boss, 'GET', '/api/admin/admins')).json.admins.find((a: { userId: string }) => a.userId === fresh.id);

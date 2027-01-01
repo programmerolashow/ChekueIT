@@ -3,12 +3,13 @@ import { numberLocale } from '../../i18n';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { certificateLink, loadSigner, type Signer } from '../../lib/issuerCodes';
 import { issuerApi } from '../../lib/issuerApi';
-import { downloadBlob, orgApi, orgError, type Org } from '../../lib/orgApi';
+import { downloadBlob, orgApi, orgError, type Org, type QrCodeRow } from '../../lib/orgApi';
 import { parseCsv, toCsv } from '../../shared/csv';
+import { signedFingerprint } from '../../shared/qrCodes';
 import { linkOrigin } from '../../shared/site';
-import { AlertCircle, ArrowLeft, CheckCircle2, Download } from '../ui/icons';
-import { Button, Card, CardHeader, Field, Input, Notice, SegmentedControl, Select } from '../ui/primitives';
-import { LoadGate, useLoad } from './shared';
+import { AlertCircle, ArrowLeft, CheckCircle2, Download, Search } from '../ui/icons';
+import { Badge, Button, Card, CardHeader, Field, Input, Notice, SegmentedControl, Select, Sheet, Textarea } from '../ui/primitives';
+import { LoadGate, day, useLoad } from './shared';
 
 type Kind = 'link' | 'signed';
 interface CodeField { claim: string; label: string; required: boolean }
@@ -24,6 +25,7 @@ export function QrPage({ org, onBack, onChanged }: { org: Org; onBack: () => voi
   const [signer, setSigner] = useState<Signer | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [made, setMade] = useState(0);
 
   const live = useMemo(() => (data?.profiles ?? []).filter((p) => p.isLive), [data]);
   const profile = live.find((p) => p.id === profileId) ?? live[0];
@@ -42,6 +44,17 @@ export function QrPage({ org, onBack, onChanged }: { org: Org; onBack: () => voi
   const make = async (values: Record<string, string>): Promise<string> => {
     if (kind === 'link') return certificateLink(linkOrigin(window.location.origin), org.id, values.ref);
     return signer!.sign({ ...(profile ? { typ: profile.approvedDocumentCategory ?? profile.documentCategory, prf: profile.id } : {}), ...values });
+  };
+
+  /** Kept before anyone gets the code, so each one can be found and withdrawn later. */
+  const keep: Keep = async (codes) => {
+    for (let i = 0; i < codes.length; i += 1000) {
+      const part = codes.slice(i, i + 1000);
+      await orgApi.saveCodes(org.id, kind === 'link'
+        ? { kind, codes: part.map((c) => ({ reference: c.reference })) }
+        : { kind, kid: signer!.kid, codes: await Promise.all(part.map(async (c) => ({ reference: c.reference, fingerprint: await signedFingerprint(c.text) }))) });
+    }
+    setMade((n) => n + 1);
   };
 
   const turnOn = async () => {
@@ -103,15 +116,96 @@ export function QrPage({ org, onBack, onChanged }: { org: Org; onBack: () => voi
       </Card>
       {ready && (
         <div key={`${kind}:${profile?.id}`} className="grid gap-4 lg:grid-cols-2 items-start">
-          <SingleCode fields={fields} make={make} />
-          <ManyCodes fields={fields} make={make} />
+          <SingleCode fields={fields} make={make} keep={keep} />
+          <ManyCodes fields={fields} make={make} keep={keep} />
         </div>
       )}
+      <SavedCodes org={org} made={made} />
     </div>
   );
 }
 
-function SingleCode({ fields, make }: { fields: CodeField[]; make: (v: Record<string, string>) => Promise<string> }) {
+type Keep = (codes: Array<{ reference: string; text: string }>) => Promise<void>;
+/** What a code is found by: its reference, or else its first required value. */
+const referenceOf = (fields: CodeField[], values: Record<string, string>) => (values.ref || values[(fields.find((f) => f.required) ?? fields[0]!).claim] || '').slice(0, 128);
+
+/** Every code made here, newest first. Codes made before this list existed are not in it. */
+function SavedCodes({ org, made }: { org: Org; made: number }) {
+  const [typed, setTyped] = useState('');
+  const [f, setF] = useState({ q: '', kind: '', status: '', page: 0 });
+  useEffect(() => {
+    const timer = setTimeout(() => setF((x) => (x.q === typed.trim() ? x : { ...x, q: typed.trim(), page: 0 })), 300);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  const { data, error, reload } = useLoad(() => orgApi.codes(org.id, f), [org.id, f, made]);
+  const [taking, setTaking] = useState<QrCodeRow | null>(null);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const change = async (row: QrCodeRow, withdrawn: boolean) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await orgApi.withdrawCode(org.id, row.id, withdrawn ? { withdrawn, reason: reason.trim() } : { withdrawn });
+      setTaking(null);
+      setReason('');
+      reload();
+    } catch (e) {
+      setProblem(orgError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pages = data ? Math.ceil(data.total / data.pageSize) : 0;
+  return (
+    <Card>
+      <CardHeader title="Codes you made" description="Only the reference and a fingerprint are kept, not the names inside signed codes. A signed code cannot be downloaded again: make a new one." />
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <Field label="Search by reference" htmlFor="codes-q"><Input id="codes-q" leadingIcon={Search} value={typed} onChange={(e) => setTyped(e.target.value)} /></Field>
+        <Field label="Kind of code" htmlFor="codes-kind"><Select id="codes-kind" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value, page: 0 })}><option value="">All</option><option value="link">Link code</option><option value="signed">Signed code</option></Select></Field>
+        <Field label="Status" htmlFor="codes-status"><Select id="codes-status" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value, page: 0 })}><option value="">All</option><option value="active">In use</option><option value="withdrawn">Withdrawn</option></Select></Field>
+      </div>
+      {problem && !taking && <Notice tone="critical" icon={AlertCircle} className="mt-4">{problem}</Notice>}
+      <div className="mt-4">
+        {!data ? <LoadGate error={error} onRetry={reload} /> : data.codes.length === 0 ? (
+          <p className="text-sm text-ink-muted">{f.q || f.kind || f.status ? 'No codes match.' : 'No codes yet. Codes you make from now on appear here.'}</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {data.codes.map((r) => (
+              <li key={r.id} className="py-3 flex flex-wrap items-center gap-3 text-[13px]">
+                <div className="min-w-0 flex-1 basis-56">
+                  <p className="font-medium text-ink wrap-anywhere">{r.reference} <Badge tone={r.withdrawnAtIso ? 'critical' : 'neutral'}>{r.withdrawnAtIso ? 'Withdrawn' : r.kind === 'link' ? 'Link code' : 'Signed code'}</Badge></p>
+                  <p className="text-xs text-ink-faint mt-0.5 wrap-anywhere">{day(r.createdAtIso)}{r.createdBy && ` · ${r.createdBy}`}{r.withdrawReason && ` · ${r.withdrawReason}`}</p>
+                </div>
+                {org.role === 'owner' && (r.withdrawnAtIso
+                  ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void change(r, false)}>Bring back</Button>
+                  : <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setProblem(null); setReason(''); setTaking(r); }}>Withdraw</Button>)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {pages > 1 && (
+        <div className="mt-3 flex items-center justify-between gap-3 text-[13px] text-ink-muted">
+          <Button size="sm" disabled={f.page === 0} onClick={() => setF({ ...f, page: f.page - 1 })}>Previous</Button>
+          <span>{`Page ${f.page + 1} of ${pages}`}</span>
+          <Button size="sm" disabled={f.page + 1 >= pages} onClick={() => setF({ ...f, page: f.page + 1 })}>Next</Button>
+        </div>
+      )}
+      <Sheet open={taking !== null} onClose={() => setTaking(null)} title={`Withdraw the code for ${taking?.reference}?`} description="Anyone who checks it from now on is told that you took it back. The document itself is not revoked: do that under All documents.">
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void change(taking!, true); }}>
+          <Field label="Reason" htmlFor="code-reason" hint="Only your team sees this.">
+            <Textarea id="code-reason" rows={3} required minLength={5} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          {problem && <Notice tone="critical" icon={AlertCircle}>{problem}</Notice>}
+          <Button type="submit" variant="danger" block loading={busy}>Withdraw code</Button>
+        </form>
+      </Sheet>
+    </Card>
+  );
+}
+
+function SingleCode({ fields, make, keep }: { fields: CodeField[]; make: (v: Record<string, string>) => Promise<string>; keep: Keep }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [code, setCode] = useState<{ text: string; svg: string; name: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -119,7 +213,9 @@ function SingleCode({ fields, make }: { fields: CodeField[]; make: (v: Record<st
     e.preventDefault();
     setProblem(null);
     try {
-      const text = await make(Object.fromEntries(fields.map((f) => [f.claim, (values[f.claim] ?? '').trim()]).filter(([, v]) => v)));
+      const filled: Record<string, string> = Object.fromEntries(fields.map((f) => [f.claim, (values[f.claim] ?? '').trim()]).filter(([, v]) => v));
+      const text = await make(filled);
+      await keep([{ reference: referenceOf(fields, filled), text }]);
       const { toString } = await import('qrcode');
       setCode({ text, svg: await toString(text, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' }), name: safeName(values[fields[0].claim] ?? '') });
     } catch (err) {
@@ -156,7 +252,7 @@ function SingleCode({ fields, make }: { fields: CodeField[]; make: (v: Record<st
   );
 }
 
-function ManyCodes({ fields, make }: { fields: CodeField[]; make: (v: Record<string, string>) => Promise<string> }) {
+function ManyCodes({ fields, make, keep }: { fields: CodeField[]; make: (v: Record<string, string>) => Promise<string>; keep: Keep }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -175,12 +271,16 @@ function ManyCodes({ fields, make }: { fields: CodeField[]; make: (v: Record<str
       if (!rows.length) throw new Error('The file has a header but no rows.');
       if (rows.length > MAX_ROWS) throw new Error(`Up to ${MAX_ROWS.toLocaleString(numberLocale())} rows at a time.`);
       const out: string[][] = [];
+      const codes: Array<{ reference: string; text: string }> = [];
       for (const [i, r] of rows.entries()) {
         const values = Object.fromEntries(columns.map((k, n) => [k, at[n] < 0 ? '' : (r[at[n]] ?? '').trim()]).filter(([, v]) => v));
         const empty = fields.find((f) => f.required && !values[f.claim]);
         if (empty) throw new Error(`Line ${i + 2} has no ${empty.claim}.`);
-        out.push([...r.slice(0, head.length), ...Array(Math.max(0, head.length - r.length)).fill(''), await make(values)]);
+        const text = await make(values);
+        codes.push({ reference: referenceOf(fields, values), text });
+        out.push([...r.slice(0, head.length), ...Array(Math.max(0, head.length - r.length)).fill(''), text]);
       }
+      await keep(codes);
       downloadBlob(new Blob([toCsv([[...head, 'qr_content'], ...out])], { type: 'text/csv;charset=utf-8' }), 'certificate-qr-codes.csv');
       setDone(`${out.length.toLocaleString(numberLocale())} codes created.`);
     } catch (e) {
@@ -197,7 +297,7 @@ function ManyCodes({ fields, make }: { fields: CodeField[]; make: (v: Record<str
         action={<Button size="sm" icon={Download} onClick={() => downloadBlob(new Blob([toCsv([columns, fields.map((f) => (f.claim === 'date' ? '2026-07-01' : `Example ${f.label.toLowerCase()}`))])], { type: 'text/csv;charset=utf-8' }), 'qr-template.csv')}>Template</Button>}
       />
       <div className="mt-4">
-        <Field label="CSV file" htmlFor="qr-csv" hint={`Columns: ${columns.join(', ')}. The file stays on this device.`}>
+        <Field label="CSV file" htmlFor="qr-csv" hint={`Columns: ${columns.join(', ')}. The file stays on this device. Only the references are saved with your organisation.`}>
           <input id="qr-csv" type="file" accept=".csv,text/csv" disabled={busy} className={fileInput} onChange={(e) => { const f = e.target.files?.[0]; if (f) void run(f); e.target.value = ''; }} />
         </Field>
       </div>

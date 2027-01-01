@@ -23,6 +23,31 @@ const QUEUES: Array<{ value: string; label: string; count: keyof ComplaintCounts
   { value: 'all', label: 'All', count: null },
 ];
 
+/** "45 min", "3 h", "2 days". */
+const span = (min: number | null) => (min === null ? '—' : min < 60 ? `${min} min` : min < 2880 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} days`);
+
+function ResponseTimes() {
+  const [days, setDays] = useState('30');
+  const { data } = useLoad(() => staffComplaintsApi.responseTimes(days), [days]);
+  return (
+    <Card>
+      <CardHeader
+        title="Response times"
+        description="For complaints sent in this period. Half were answered faster than the time shown."
+        action={<Select aria-label="Period" value={days} onChange={(e) => setDays(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></Select>}
+      />
+      {data && (
+        <dl className="mt-3 grid grid-cols-2 lg:grid-cols-4 gap-3 text-[13px]">
+          <div><dt className="text-ink-muted">First answer</dt><dd className="mt-0.5 font-medium text-ink tabular-nums">{span(data.firstReplyMinutes)}</dd></div>
+          <div><dt className="text-ink-muted">Solved</dt><dd className="mt-0.5 font-medium text-ink tabular-nums">{span(data.resolutionMinutes)}</dd></div>
+          <div><dt className="text-ink-muted">Answered within 24 hours</dt><dd className="mt-0.5 font-medium text-ink tabular-nums">{data.answeredWithinDay} / {data.received}</dd></div>
+          <div><dt className="text-ink-muted">Not answered yet</dt><dd className="mt-0.5 font-medium text-ink tabular-nums">{data.unanswered}{data.oldestUnansweredMinutes !== null && <span className="block text-xs font-normal text-ink-muted">{`oldest ${span(data.oldestUnansweredMinutes)}`}</span>}</dd></div>
+        </dl>
+      )}
+    </Card>
+  );
+}
+
 export function ComplaintsTab({ can, currentUid, selected, onSelect }: { can: (p: string) => boolean; currentUid: string; selected: string | null; onSelect: (id: string | null) => void }) {
   const [typed, setTyped] = useState('');
   const [f, setF] = useState({ q: '', queue: 'open', category: '', priority: '', assignee: '' });
@@ -48,6 +73,7 @@ export function ComplaintsTab({ can, currentUid, selected, onSelect }: { can: (p
           ))}
         </dl>
       )}
+      <ResponseTimes />
       <SegmentedControl label="Queue" value={f.queue} onChange={(queue) => change({ queue })} options={QUEUES.map((q) => ({ value: q.value, label: counts && q.count ? `${q.label} (${counts[q.count]})` : q.label }))} />
       <Card>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

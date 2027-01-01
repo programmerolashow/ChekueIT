@@ -74,7 +74,7 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
   const [r] = await sql`
     SELECT k.id, k.owner_id, k.org_id, k.environment, k.scopes, k.name, k.status, k.expires_at,
            (k.org_id IS NULL OR EXISTS (SELECT 1 FROM organization_members m
-              WHERE m.org_id = k.org_id AND m.user_id = k.owner_id AND m.member_role = ANY(${KEY_ROLES}))) AS org_ok,
+              WHERE m.org_id = k.org_id AND m.user_id = k.owner_id AND m.suspended_at IS NULL AND m.member_role = ANY(${KEY_ROLES}))) AS org_ok,
            EXISTS (SELECT 1 FROM organizations o WHERE o.id = k.org_id AND o.verification_status = ANY(${CLOSED_STATUSES})) AS org_closed,
            u.status AS user_status, a.access AS api_access,
            (u.developer_enabled OR EXISTS (SELECT 1 FROM admin_roles ar WHERE ar.user_id = k.owner_id AND ar.role IN ('SUPER_ADMIN', 'ADMIN'))) AS developer_ok

@@ -190,18 +190,21 @@ class ChekueIT:
 
 
 def verify_webhook_signature(raw_body: bytes, header: Optional[str], secret: str, tolerance: int = 300) -> bool:
-    """Checks ChekueIT-Signature (t=<unix>,v1=<hex HMAC-SHA256 of "t.raw_body">) over the raw body."""
-    parts = dict(p.split("=", 1) for p in (header or "").split(",") if "=" in p)
+    """Checks ChekueIT-Signature (t=<unix>,v1=<hex HMAC-SHA256 of "t.raw_body">) over the raw body.
+
+    There are two v1 values for a day after you replace the secret; either may match.
+    """
+    parts = [p.split("=", 1) for p in (header or "").split(",") if "=" in p]
     try:
-        t = int(parts.get("t", "0"))
+        t = int(next((v for k, v in parts if k == "t"), "0"))
     except ValueError:
         return False
-    if not t or "v1" not in parts or abs(time.time() - t) > tolerance:
+    if not t or abs(time.time() - t) > tolerance:
         return False
     if isinstance(raw_body, str):
         raw_body = raw_body.encode()
     expected = hmac.new(secret.encode(), f"{t}.".encode() + raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, parts["v1"])
+    return any(hmac.compare_digest(expected.encode(), v.encode()) for k, v in parts if k == "v1")
 
 
 def construct_webhook_event(raw_body: bytes, header: Optional[str], secret: str, tolerance: int = 300) -> dict:

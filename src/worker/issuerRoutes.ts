@@ -32,18 +32,20 @@ const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 export type OrgRole = 'owner' | 'analyst' | 'viewer';
 
 /** The caller's role in the organisation. Platform admins have none unless they belong to it. */
-export async function orgRole(orgId: string, me: Caller): Promise<{ role: OrgRole | null; status: string | null; name: string | null }> {
+export async function orgRole(orgId: string, me: Caller): Promise<{ role: OrgRole | null; status: string | null; name: string | null; paused?: OrgRole }> {
   if (!ID.test(orgId)) return { role: null, status: null, name: null };
   const sql = db();
   const rows = await sql`
-    SELECT o.owner_id, o.verification_status, COALESCE(o.display_name, o.name) AS name, m.member_role
+    SELECT o.owner_id, o.verification_status, COALESCE(o.display_name, o.name) AS name, m.member_role, m.suspended_at
     FROM organizations o LEFT JOIN organization_members m ON m.org_id = o.id AND m.user_id = ${me.uid}
     WHERE o.id = ${orgId}`;
   const r = rows[0];
   if (!r) return { role: null, status: null, name: null };
   const role: OrgRole | null =
     r.owner_id === me.uid ? 'owner' : ((r.member_role as OrgRole | null) ?? null);
-  return { role, status: String(r.verification_status), name: String(r.name) };
+  const org = { status: String(r.verification_status), name: String(r.name) };
+  // A paused member has no role at all, so every route treats them as an outsider.
+  return r.suspended_at && role !== 'owner' ? { ...org, role: null, paused: role ?? undefined } : { ...org, role };
 }
 
 async function audit(me: Caller, orgId: string, action: string, targetType: string, targetId: string, details: string) {

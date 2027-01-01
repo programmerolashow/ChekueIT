@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { call, fetchRaw, finish, giveRole, makeAdmin, run, sql, t, tidy, user } from './lib/worker-harness.mts';
 
 const worker = (await import('../src/worker/index.ts')).default;
@@ -14,7 +15,7 @@ const { tellAdministrators } = await import('../src/server/opsAlerts.ts');
 const { failTimedOutJobs, processQueuedJobs } = await import('../src/worker/publicApi.ts');
 
 const reason = 'Automated test';
-const [boss, money, guard, owner, dev, applicant] = await Promise.all(['boss', 'money', 'guard', 'owner', 'dev', 'applicant'].map(user));
+const [boss, money, guard, owner, dev, applicant, many, few] = await Promise.all(['boss', 'money', 'guard', 'owner', 'dev', 'applicant', 'many', 'few'].map(user));
 const org = `org_trust${run}`;
 const hash = () => crypto.randomBytes(32).toString('hex');
 const id = (p: string, n = 12) => `${p}_${crypto.randomBytes(n).toString('hex')}`;
@@ -27,7 +28,7 @@ const want = async (status: number, r: Promise<{ status: number; json: any }>) =
 const orgs: string[] = [org];
 
 try {
-  await Promise.all([makeAdmin(boss, 'SUPER_ADMIN'), giveRole(money, 'BILLING_ADMIN'), giveRole(guard, 'SECURITY_ADMIN')]);
+  await Promise.all([makeAdmin(boss, 'SUPER_ADMIN'), makeAdmin(money, 'BILLING_ADMIN'), giveRole(guard, 'SECURITY_ADMIN')]);
   await sql`UPDATE app_users SET account_type = 'developer', developer_enabled = true WHERE id = ${dev.id}`;
   await sql`INSERT INTO organizations (id, name, sector, owner_id, account_category, org_type, verification_status, region)
     VALUES (${org}, ${`Trust Test ${run}`}, 'Education', ${owner.id}, 'institution', 'educational_institution', 'verified', 'Kwara')`;
@@ -46,7 +47,7 @@ try {
 
   await t('a job that times out loses its file, and the developer is told', async () => {
     await sql`INSERT INTO webhook_endpoints (id, owner_id, environment, url, events, secret_encrypted, secret_prefix) VALUES (${id('whk')}, ${dev.id}, 'test', 'https://example.com/hook', ARRAY['verification.failed'], 'x', 'x')`;
-    const [read, swept, fresh] = [await job('document', 'queued', '20 minutes', null), await job('document', 'queued', '20 minutes', null), await job('document', 'queued', '2 minutes', null)];
+    const [read, swept, fresh] = [await job('document', 'queued', '70 minutes', null), await job('document', 'queued', '70 minutes', null), await job('document', 'queued', '30 minutes', null)];
     const r = (await (await api(secret, 'GET', `/verifications/${read}`)).json()) as any;
     assert.equal(r.data.status, 'failed');
     assert.equal(await files(read), 0);
@@ -75,7 +76,7 @@ try {
       return r.data.id as string;
     };
     const late = await send();
-    await sql`UPDATE api_verifications SET created_at = now() - interval '20 minutes' WHERE id = ${late}`;
+    await sql`UPDATE api_verifications SET created_at = now() - interval '70 minutes' WHERE id = ${late}`;
     await failTimedOutJobs(late);
     assert.equal(await used(late), false, 'timed out');
     const broken = await send();
@@ -86,6 +87,41 @@ try {
     const fine = (await (await api(secret, 'POST', '/issuers/verify-document', { sha256: hash() })).json()) as any;
     assert.equal(fine.data.status, 'completed');
     assert.equal(await logged(fine.data.id), true);
+  });
+  await t('a large batch does not hold up another account, and every document runs once', async () => {
+    const wait = (who: string, n: number, age: string) => sql.transaction([
+      sql`INSERT INTO api_verifications (id, key_id, owner_id, environment, type, status, created_at)
+        SELECT 'ver_' || substr(md5(${who} || g), 1, 24), ${record.id}, ${who}, 'test', 'document', 'queued', now() - ${age}::interval + g * interval '1 second' FROM generate_series(1, ${n}::int) g`,
+      // Not a real document, so nothing is sent to the AI.
+      sql`INSERT INTO api_job_inputs (verification_id, file_base64, file_name) SELECT id, 'eHh4', 'x.pdf' FROM api_verifications WHERE owner_id = ${who} AND status = 'queued'`,
+    ]);
+    const ended = async (who: string) => Number((await sql`SELECT count(*)::int AS n FROM api_verifications WHERE owner_id = ${who} AND status = 'failed' AND error_code = 'UNSUPPORTED_FILE_TYPE'`)[0].n);
+    await sql`DELETE FROM api_job_inputs WHERE verification_id IN (SELECT id FROM api_verifications WHERE owner_id = ${dev.id})`;
+    await wait(many.id, 18, '20 minutes');
+    await wait(few.id, 3, '1 minute');
+    assert.equal(await processQueuedJobs(6), 6);
+    assert.equal(await ended(few.id), 3, 'the small account is not behind the large one');
+    assert.equal(await ended(many.id), 3);
+    const [a, b] = await Promise.all([processQueuedJobs(20), processQueuedJobs(20)]);
+    assert.equal(a + b, 15, 'two runs at once share the work');
+    assert.equal(await ended(many.id), 18);
+    await wait(applicant.id, 1, '1 minute');
+    assert.equal(await processQueuedJobs(20, 0), 0, 'nothing starts after the time is up');
+  });
+  await t('the limit per address is above every plan; repeated wrong keys are stopped', async () => {
+    const config = fs.readFileSync('wrangler.jsonc', 'utf8');
+    const allowed = Number(/"DEVELOPER_API_LIMITER".*?"limit": (\d+), "period": 60/.exec(config)?.[1]);
+    const [{ most }] = await sql`SELECT max(rate_per_minute)::int AS most FROM api_plans`;
+    assert.ok(allowed > most, `${allowed} against ${most}`);
+    let left = 2;
+    const env = { WRONG_KEY_LIMITER: { limit: async () => ({ success: left-- > 0 }) } };
+    const go = (key: string) => (worker.fetch as any)(new Request('http://localhost/api/v1/account', { headers: { authorization: `Bearer ${key}` } }), env, { waitUntil: () => undefined }) as Promise<Response>;
+    const wrong = `chk_live_${crypto.randomBytes(24).toString('hex')}`;
+    assert.deepEqual([(await go(wrong)).status, (await go('nonsense')).status], [401, 401]);
+    const stopped = await go(wrong);
+    assert.equal(stopped.status, 429);
+    assert.equal(stopped.headers.get('retry-after'), '60');
+    assert.equal((await go(secret)).status, 200, 'a good key is not affected');
   });
   await t('staff can suspend API access, and the user cannot undo it', async () => {
     const plan = async () => (await sql`SELECT effective_plan_id(${dev.id}) AS p`)[0].p;
@@ -107,7 +143,7 @@ try {
     assert.equal((await sql`SELECT count(*)::int AS n FROM notifications WHERE user_id = ${dev.id} AND title LIKE 'Your API access was %'`)[0].n, 2);
   });
   await t('refusals in front of the API have the same shape as its own errors', async () => {
-    const busy = { API_LIMITER: { limit: async () => ({ success: false }) } };
+    const busy = { DEVELOPER_API_LIMITER: { limit: async () => ({ success: false }) } };
     const go = (env: unknown, init: RequestInit) => (worker.fetch as any)(new Request('http://localhost/api/v1/account', init), env, { waitUntil: () => undefined }) as Promise<Response>;
     const many = await go(busy, {});
     const big = await go({}, { method: 'POST', headers: { 'content-length': String(21 * 1024 * 1024) }, body: 'x' });
@@ -164,6 +200,69 @@ try {
     await assert.rejects(decide(row as any, 'approve', boss.id, null, true), /it is suspended/);
   });
 
+  await t('staff decisions are in the organisation\'s activity, without naming who decided', async () => {
+    const judged = `org_judged${run}`;
+    orgs.push(judged);
+    await sql`INSERT INTO organizations (id, name, sector, owner_id, account_category, org_type, verification_status) VALUES (${judged}, ${`Judged ${run}`}, 'Trade', ${owner.id}, 'business', 'business', 'pending')`;
+    await sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${judged}, ${owner.id}, 'o@example.com', 'owner')`;
+    const review = async (decision: string) => {
+      const { organization } = await want(200, call(boss, 'GET', `/api/admin/organizations/${judged}`));
+      return want(200, call(boss, 'POST', `/api/admin/organizations/${judged}/review`, { decision, reason: 'Papers were unclear', updatedAtIso: organization.updatedAtIso }));
+    };
+    for (const d of ['start_review', 'request_info', 'approve', 'suspend', 'reactivate', 'revoke']) await review(d);
+    const rows = async () => sql`SELECT action, actor_email, details FROM audit_logs WHERE org_id = ${judged} ORDER BY created_at`;
+    for (let i = 0; i < 40 && (await rows()).length < 6; i++) await new Promise((r) => setTimeout(r, 100));
+    const { items } = await want(200, call(owner, 'GET', `/api/data/org/${judged}/activity`));
+    assert.deepEqual(items.map((x: any) => x.action).sort(), ['ORG_APPROVE', 'ORG_REACTIVATE', 'ORG_REQUEST_INFO', 'ORG_REVOKE', 'ORG_START_REVIEW', 'ORG_SUSPEND']);
+    assert.ok(items.every((x: any) => x.actorEmail === 'ChekueIT'), 'the member of staff is not named');
+    assert.match(items.find((x: any) => x.action === 'ORG_SUSPEND').details, /Papers were unclear/);
+    assert.doesNotMatch(items.find((x: any) => x.action === 'ORG_APPROVE').details, /unclear/);
+  });
+
+  await t('staff post, update and close an outage on the public status page', async () => {
+    const post = (u: typeof boss, b: unknown) => call(u, 'POST', '/api/admin/status', b);
+    const words = { kind: 'incident', title: `Test outage ${run}`, message: 'Document checks are failing.', impact: 'critical' };
+    await want(403, post(money, words)); // money handles billing only
+    assert.equal((await want(400, post(boss, { ...words, message: 'short' }))).field, 'message');
+    assert.equal((await want(400, post(boss, { ...words, impact: 'none' }))).field, 'impact');
+    const seen = async () => (await want(200, call(null, 'GET', '/api/status'))) as any;
+    const { incident } = await want(201, post(boss, words));
+    let page = await seen();
+    assert.equal(page.overall, 'major_outage');
+    assert.equal(page.incidents.find((i: any) => i.id === incident.id).status, 'open');
+    assert.ok(!JSON.stringify(page).includes('@'), 'no member of staff is named');
+    const change = (b: unknown) => call(boss, 'PATCH', `/api/admin/status/${incident.id}`, b);
+    await want(200, change({ message: 'A fix is being tested.', seenMessage: words.message }));
+    await want(409, change({ message: 'Written over the top.', seenMessage: words.message }));
+    await want(200, change({ message: 'Everything works again.', close: true }));
+    await want(409, change({ message: 'After it was closed.' }));
+    page = await seen();
+    const shown = page.incidents.find((i: any) => i.id === incident.id);
+    assert.deepEqual([shown.status, shown.message, !!shown.resolvedAt], ['resolved', 'Everything works again.', true]);
+    assert.notEqual(page.overall, 'major_outage');
+    const planned = await want(201, post(boss, { kind: 'maintenance', title: `Planned ${run}`, message: 'Short break for an update.', startsAtIso: new Date(Date.now() + 86400_000).toISOString() }));
+    assert.notEqual((await seen()).overall, 'major_outage');
+    assert.ok(Date.parse(planned.incident.startsAtIso) > Date.now());
+    const log = await sql`SELECT action FROM admin_audit_logs WHERE target_id = ${incident.id} ORDER BY created_at`;
+    assert.deepEqual(log.map((l) => l.action), ['STATUS_POST', 'STATUS_UPDATE', 'STATUS_CLOSE']);
+  });
+
+  await t('a staff change and its audit entry are saved together, or not at all', async () => {
+    const { auditedChange } = await import('../src/server/adminAudit.ts');
+    const entry = { actor: { id: boss.id, email: 'boss@example.com', role: 'SUPER_ADMIN' }, ip: null, action: 'TEST_TOGETHER', targetType: 'user', targetId: `t_${run}` };
+    const rename = (to: string, id = owner.id) => sql`UPDATE app_users SET display_name = ${to} WHERE id = ${id} RETURNING id, display_name`;
+    const name = async () => (await sql`SELECT display_name FROM app_users WHERE id = ${owner.id}`)[0].display_name;
+    const entries = () => sql`SELECT metadata FROM admin_audit_logs WHERE target_id = ${`t_${run}`}`;
+    const before = await name();
+    await assert.rejects(Promise.resolve(auditedChange(rename('Not saved'), { ...entry, result: 'impossible' as never })));
+    assert.equal(await name(), before, 'no entry, no change');
+    assert.equal((await auditedChange(rename('Nobody', 'no-such-user'), entry)).length, 0);
+    assert.equal((await entries()).length, 0, 'no change, no entry');
+    const [row] = await auditedChange(rename('Saved'), { ...entry, metadata: { was: before } }, { now: 'display_name' });
+    assert.equal(row!.display_name, 'Saved');
+    assert.deepEqual((await entries()).map((e) => e.metadata), [{ was: before, now: 'Saved' }]);
+  });
+
   /* ---------------------------------------------------------------- Billing */
   let refund: () => Promise<{ status: string }> = async () => ({ status: 'processed' });
   let answer: Record<string, unknown> | null = null;
@@ -202,11 +301,13 @@ try {
     assert.deepEqual(await heard(`chargeback:trust:${run}`), [], 'not someone suspended');
   });
 } finally {
+  await tidy(() => sql`DELETE FROM status_incidents WHERE title LIKE ${`%${run}`}`);
   await tidy(() => sql`DELETE FROM notifications WHERE dedupe_key LIKE ${`%${run}%`} OR dedupe_key LIKE 'refund_unsaved:%'`);
   await tidy(() => sql`DELETE FROM webhook_endpoints WHERE owner_id = ${dev.id}`);
   await tidy(() => sql`DELETE FROM payments WHERE user_id = ${dev.id}`);
-  await tidy(() => sql`DELETE FROM api_verifications WHERE owner_id = ${dev.id}`);
+  await tidy(() => sql`DELETE FROM api_verifications WHERE owner_id = ANY(${[dev.id, many.id, few.id, applicant.id]})`);
   await tidy(() => sql`DELETE FROM api_keys WHERE owner_id = ${dev.id}`);
+  await tidy(() => sql`DELETE FROM audit_logs WHERE org_id = ANY(${orgs})`);
   await tidy(() => sql`DELETE FROM organizations WHERE id = ANY(${orgs})`);
 }
 await finish();

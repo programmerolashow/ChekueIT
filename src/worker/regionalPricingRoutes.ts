@@ -27,7 +27,7 @@ function readMarket(currency: unknown, country: unknown): { currency: string; co
 }
 const amount = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null);
 
-export function regionalPricingRoutes({ can, readBody, requireReason, adminAudit }: AdminTools) {
+export function regionalPricingRoutes({ can, readBody, requireReason, adminAudit, changeAndAudit }: AdminTools) {
   const app = new Hono<DataEnv>();
 
   app.get('/', can('billing.read'), async (c) => {
@@ -82,13 +82,12 @@ export function regionalPricingRoutes({ can, readBody, requireReason, adminAudit
     if (typeof body.enabled !== 'boolean') return c.json({ error: 'Say whether this currency is shown.' }, 400);
     const sql = db();
     const [before] = await sql`SELECT enabled, adjustment_bps, min_monthly_minor, rounding FROM regional_rules WHERE country = ${m.country} AND currency = ${m.currency}`;
-    await sql`
+    await changeAndAudit(c, sql`
       INSERT INTO regional_rules (country, currency, enabled, adjustment_bps, min_monthly_minor, rounding, updated_by)
       VALUES (${m.country}, ${m.currency}, ${body.enabled}, ${bps}, ${floor}, ${rounding ? JSON.stringify(rounding) : null}::jsonb, ${c.get('caller')!.uid})
       ON CONFLICT (country, currency) DO UPDATE SET enabled = EXCLUDED.enabled, adjustment_bps = EXCLUDED.adjustment_bps, min_monthly_minor = EXCLUDED.min_monthly_minor,
-        rounding = EXCLUDED.rounding, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+        rounding = EXCLUDED.rounding, updated_by = EXCLUDED.updated_by, updated_at = now() RETURNING country`, 'REGIONAL_RULE_UPDATE', 'regional_price', ruleKey(m.country, m.currency), { reason, metadata: { before: before ?? PARITY, after: { enabled: body.enabled, adjustmentBps: bps, minMonthlyMinor: floor, rounding } } });
     forgetPrices();
-    await adminAudit(c, 'REGIONAL_RULE_UPDATE', 'regional_price', ruleKey(m.country, m.currency), { reason, metadata: { before: before ?? PARITY, after: { enabled: body.enabled, adjustmentBps: bps, minMonthlyMinor: floor, rounding } } });
     return c.json({ ok: true });
   });
 
@@ -104,18 +103,16 @@ export function regionalPricingRoutes({ can, readBody, requireReason, adminAudit
     const target = `${ruleKey(m.country, m.currency)}:${plan.id}`;
     const [before] = await sql`SELECT monthly_minor, yearly_minor FROM regional_overrides WHERE country = ${m.country} AND currency = ${m.currency} AND plan_id = ${plan.id}`;
     if (body.remove === true) {
-      await sql`DELETE FROM regional_overrides WHERE country = ${m.country} AND currency = ${m.currency} AND plan_id = ${plan.id}`;
-      await adminAudit(c, 'REGIONAL_OVERRIDE_REMOVE', 'regional_price', target, { reason, metadata: { before: before ?? null } });
+      await changeAndAudit(c, sql`DELETE FROM regional_overrides WHERE country = ${m.country} AND currency = ${m.currency} AND plan_id = ${plan.id} RETURNING country`, 'REGIONAL_OVERRIDE_REMOVE', 'regional_price', target, { reason, metadata: { before: before ?? null } });
       return c.json({ ok: true });
     }
     const monthly = amount(body.monthly);
     const yearly = amount(body.yearly);
     if (!monthly || !yearly) return c.json({ error: 'Enter a monthly and a yearly price above zero.' }, 400);
     if (yearly > monthly * 12) return c.json({ error: 'The yearly price cannot be more than twelve months.' }, 400);
-    await sql`
+    await changeAndAudit(c, sql`
       INSERT INTO regional_overrides (country, currency, plan_id, monthly_minor, yearly_minor, updated_by) VALUES (${m.country}, ${m.currency}, ${plan.id}, ${monthly}, ${yearly}, ${c.get('caller')!.uid})
-      ON CONFLICT (country, currency, plan_id) DO UPDATE SET monthly_minor = EXCLUDED.monthly_minor, yearly_minor = EXCLUDED.yearly_minor, updated_by = EXCLUDED.updated_by, updated_at = now()`;
-    await adminAudit(c, 'REGIONAL_OVERRIDE_SET', 'regional_price', target, { reason, metadata: { before: before ?? null, after: { monthly, yearly } } });
+      ON CONFLICT (country, currency, plan_id) DO UPDATE SET monthly_minor = EXCLUDED.monthly_minor, yearly_minor = EXCLUDED.yearly_minor, updated_by = EXCLUDED.updated_by, updated_at = now() RETURNING country`, 'REGIONAL_OVERRIDE_SET', 'regional_price', target, { reason, metadata: { before: before ?? null, after: { monthly, yearly } } });
     return c.json({ ok: true });
   });
 
@@ -128,11 +125,10 @@ export function regionalPricingRoutes({ can, readBody, requireReason, adminAudit
     if (!provider || !ALL_CURRENCIES.includes(currency) || typeof body.enabled !== 'boolean') return c.json({ error: 'Choose a payment company and a currency.' }, 400);
     if (currency === 'NGN') return c.json({ error: 'Naira is always on: it is what everyone else falls back to.' }, 409);
     const sql = db();
-    await sql`
+    await changeAndAudit(c, sql`
       INSERT INTO provider_currencies (provider, currency, enabled, updated_by) VALUES (${provider}, ${currency}, ${body.enabled}, ${c.get('caller')!.uid})
-      ON CONFLICT (provider, currency) DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+      ON CONFLICT (provider, currency) DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now() RETURNING provider`, body.enabled ? 'PAYMENT_CURRENCY_ON' : 'PAYMENT_CURRENCY_OFF', 'provider_currency', `${provider}:${currency}`, { reason });
     forgetPrices();
-    await adminAudit(c, body.enabled ? 'PAYMENT_CURRENCY_ON' : 'PAYMENT_CURRENCY_OFF', 'provider_currency', `${provider}:${currency}`, { reason });
     return c.json({ ok: true });
   });
 

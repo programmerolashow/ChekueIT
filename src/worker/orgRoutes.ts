@@ -11,8 +11,12 @@ import { sendEmail } from '../server/email.ts';
 import { organizationInviteEmail } from '../server/emailTemplates.ts';
 import { notifyUser } from '../server/notifications.ts';
 import { CLOSED_STATUSES, CLOSED_TEXT, LOCKED_FIELDS, LOCKED_STATUSES, REPLY_STATUSES, orgCan, validateRecord, type OrgAction, type OrgRole, type RecordInput } from '../server/org.ts';
+import { securityOverview } from '../server/orgSecurity.ts';
+import { addCodeRoutes } from './orgCodeRoutes.ts';
 import { appUsageFor, usageWindow, userSubject } from '../server/usage.ts';
+import { isReportOf } from '../server/urlAnalyzer.ts';
 import { toCsv } from '../shared/csv.ts';
+import { countLinks } from '../shared/linkBatch.ts';
 import { optionalAuth, orgOut, requireUser, verificationOut, type Caller, type DataEnv } from './dataRoutes.ts';
 import { orgRole } from './issuerRoutes.ts';
 
@@ -58,19 +62,22 @@ async function orgLimits(orgId: string): Promise<{ members: number; activityDays
 async function access(c: Context<DataEnv>, action: OrgAction): Promise<Access | Response> {
   const me = c.get('caller')!;
   const orgId = c.req.param('orgId') ?? '';
-  const a = await orgRole(orgId, me);
+  const found = await orgRole(orgId, me);
+  // Leaving the team and stopping to share one's own checks stay possible: that is about the person.
+  const own = c.req.path.endsWith(`/members/${me.uid}`) || c.req.path.endsWith('/sharing');
+  const a = found.paused && own && c.req.method !== 'GET' ? { ...found, role: found.paused } : found;
   if (!a.role) return c.json({ error: 'Organisation not found.' }, 404);
   if (!orgCan(a.role, action)) {
     const need = orgCan('analyst', action) ? 'the owner or an analyst' : 'the owner';
     return c.json({ error: `Only ${need} of this organisation can do this.`, code: 'org_role' }, 403);
   }
-  // Leaving the team and stopping to share one's own checks stay possible: that is about the person.
   const closed = CLOSED_STATUSES.includes(a.status!);
-  const own = c.req.path.endsWith(`/members/${me.uid}`) || c.req.path.endsWith('/sharing');
-  if (c.req.method !== 'GET' && !own && closed) return c.json({ error: CLOSED_TEXT, code: 'org_suspended' }, 403);
+  if (c.req.method !== 'GET' && !own && closed && !c.req.path.endsWith('/reinstatement')) return c.json({ error: CLOSED_TEXT, code: 'org_suspended' }, 403);
   // Everyone is a viewer then, so the pages offer nothing that would be refused.
   return { orgId, role: closed ? 'viewer' : a.role, status: a.status!, name: a.name!, me };
 }
+
+addCodeRoutes(orgData, { access, orgAudit });
 
 // ─── Invites addressed to me ────────────────────────────────────────────────
 
@@ -96,19 +103,26 @@ orgData.post('/invites/:id/:answer{accept|decline}', async (c) => {
   const me = c.get('caller')!;
   const accept = c.req.param('answer') === 'accept';
   const sql = db();
+  const full = () => c.json({ error: 'This team is full on its current plan. Ask the owner to upgrade or make room.', code: 'plan_limit' }, 409);
+  let seats = 0;
   if (accept) {
     // The plan may have changed since the invite was sent.
     const [i] = await sql`SELECT i.org_id, o.verification_status, (SELECT count(*)::int FROM organization_members m WHERE m.org_id = i.org_id) AS members
       FROM organization_invites i JOIN organizations o ON o.id = i.org_id WHERE i.id = ${c.req.param('id')} AND i.email = ${me.email} AND i.status = 'pending'`;
     if (i && CLOSED_STATUSES.includes(String(i.verification_status))) return c.json({ error: 'This organisation is suspended, so nobody can join it now.', code: 'org_suspended' }, 409);
-    if (i && Number(i.members) >= (await orgLimits(String(i.org_id))).members) return c.json({ error: 'This team is full on its current plan. Ask the owner to upgrade or make room.', code: 'plan_limit' }, 409);
+    if (i) seats = (await orgLimits(String(i.org_id))).members;
+    if (i && Number(i.members) >= seats) return full();
   }
   // One statement: the invite is used once, and membership appears only with it.
   const rows = accept
-    ? await sql`
+    ? (await sql.transaction([
+        // Two people taking the last place wait for each other here.
+        sql`SELECT pg_advisory_xact_lock(hashtextextended('org-team:' || org_id, 0)) FROM organization_invites WHERE id = ${c.req.param('id')} AND email = ${me.email}`,
+        sql`
         WITH used AS (
-          UPDATE organization_invites SET status = 'accepted', responded_at = now()
+          UPDATE organization_invites i SET status = 'accepted', responded_at = now()
           WHERE id = ${c.req.param('id')} AND email = ${me.email} AND status = 'pending' AND expires_at > now()
+            AND (SELECT count(*) FROM organization_members m WHERE m.org_id = i.org_id) < ${seats}
           RETURNING org_id, member_role, invited_by),
         joined AS (
           INSERT INTO organization_members (org_id, user_id, email, member_role)
@@ -116,13 +130,17 @@ orgData.post('/invites/:id/:answer{accept|decline}', async (c) => {
           ON CONFLICT (org_id, user_id) DO NOTHING RETURNING org_id),
         linked AS (
           UPDATE app_users SET org_id = (SELECT org_id FROM used) WHERE id = ${me.uid} AND org_id IS NULL AND EXISTS (SELECT 1 FROM used) RETURNING id)
-        SELECT u.org_id, u.member_role, u.invited_by, o.name FROM used u JOIN organizations o ON o.id = u.org_id`
+        SELECT u.org_id, u.member_role, u.invited_by, o.name FROM used u JOIN organizations o ON o.id = u.org_id`,
+      ]))[1]!
     : await sql`
         UPDATE organization_invites i SET status = 'declined', responded_at = now() FROM organizations o
         WHERE i.id = ${c.req.param('id')} AND i.email = ${me.email} AND i.status = 'pending' AND o.id = i.org_id
         RETURNING i.org_id, i.member_role, i.invited_by, o.name`;
   const r = rows[0];
-  if (!r) return c.json({ error: 'This invite has expired or was already used.' }, 404);
+  if (!r) {
+    const [open] = accept ? await sql`SELECT 1 FROM organization_invites WHERE id = ${c.req.param('id')} AND email = ${me.email} AND status = 'pending' AND expires_at > now()` : [];
+    return open ? full() : c.json({ error: 'This invite has expired or was already used.' }, 404);
+  }
   const did = accept ? 'joined' : 'declined to join';
   await orgAudit(me, String(r.org_id), accept ? 'ORG_MEMBER_JOINED' : 'ORG_INVITE_DECLINED', 'organization', String(r.org_id), `${me.email} ${did} as ${r.member_role}.`);
   await notifyUser(String(r.invited_by), { kind: 'organization', title: `Invite ${accept ? 'accepted' : 'declined'}`, body: `${me.email} ${did} ${r.name}.`, page: 'organization' });
@@ -165,13 +183,14 @@ orgData.get('/:orgId/team', async (c) => {
   const a = await access(c, 'read');
   if (a instanceof Response) return a;
   const sql = db();
-  const [[org], members, invites] = await Promise.all([
+  const [[org], members, invites, [transfer]] = await Promise.all([
     sql`SELECT o.owner_id, p.audience FROM organizations o LEFT JOIN api_plans p ON p.id = effective_plan_id(o.owner_id) WHERE o.id = ${a.orgId}`,
-    sql`SELECT m.user_id, m.email, m.member_role, m.added_at, m.share_checks_since, u.display_name FROM organization_members m
+    sql`SELECT m.user_id, m.email, m.member_role, m.added_at, m.share_checks_since, m.suspended_at, u.display_name FROM organization_members m
         LEFT JOIN app_users u ON u.id = m.user_id WHERE m.org_id = ${a.orgId}
         ORDER BY CASE m.member_role WHEN 'owner' THEN 0 WHEN 'analyst' THEN 1 ELSE 2 END, m.added_at`,
     sql`SELECT id, email, member_role, created_at, expires_at FROM organization_invites
         WHERE org_id = ${a.orgId} AND status = 'pending' AND expires_at > now() ORDER BY created_at DESC`,
+    sql`SELECT to_user, expires_at FROM organization_transfers WHERE org_id = ${a.orgId} AND status = 'pending' AND expires_at > now()`,
   ]);
   const [{ period }, limits] = await Promise.all([usageWindow(String(org.owner_id)), orgLimits(a.orgId)]);
   const [plan, spent] = await Promise.all([
@@ -189,9 +208,10 @@ orgData.get('/:orgId/team', async (c) => {
     limit: limits.members,
     checks: { shared: org.audience === 'organization', planName: plan.planName, used: plan.used, limit: plan.limit, resetsAtIso: plan.resetsAtIso },
     members: members.map((m) => ({
-      userId: m.user_id, email: m.email, name: m.display_name ?? null, role: m.member_role, addedAtIso: iso(m.added_at), sharesChecks: Boolean(m.share_checks_since),
+      userId: m.user_id, email: m.email, name: m.display_name ?? null, role: m.member_role, addedAtIso: iso(m.added_at), sharesChecks: Boolean(m.share_checks_since), pausedAtIso: iso(m.suspended_at),
       checksUsed: spent ? used.get(m.user_id) ?? 0 : null,
     })),
+    transfer: transfer ? { toUserId: transfer.to_user, expiresAtIso: iso(transfer.expires_at) } : null,
     invites: invites.map((i) => ({ id: i.id, email: i.email, role: i.member_role, createdAtIso: iso(i.created_at), expiresAtIso: iso(i.expires_at) })),
   });
 });
@@ -212,15 +232,23 @@ orgData.post('/:orgId/invites', async (c) => {
     (SELECT count(*)::int FROM organization_invites WHERE org_id = ${a.orgId} AND created_at > now() - interval '1 day') AS today`;
   if (n.member) return c.json({ error: 'This person is already in the team.', field: 'email' }, 409);
   const limits = await orgLimits(a.orgId);
-  if (n.seats >= limits.members) return c.json({ error: `The ${limits.planName} plan allows ${limits.members} people in a team, including pending invites. Upgrade to add more.`, code: 'plan_limit' }, 409);
+  const full = () => c.json({ error: `The ${limits.planName} plan allows ${limits.members} people in a team, including pending invites. Upgrade to add more.`, code: 'plan_limit' }, 409);
+  if (n.seats >= limits.members) return full();
   // Each invite can send an email, so a day's total is capped.
   if (n.today >= MAX_TEAM) return c.json({ error: 'Too many invites today. Try again tomorrow.' }, 429);
   const id = newId('inv');
-  const [, made] = await sql.transaction([
+  // Counted again behind one lock, so several invites at once cannot pass the limits above.
+  const [, , made, [room]] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended('org-team:' || ${a.orgId}, 0))`,
     sql`UPDATE organization_invites SET status = 'cancelled', responded_at = now() WHERE org_id = ${a.orgId} AND email = ${email} AND status = 'pending' AND expires_at <= now()`,
-    sql`INSERT INTO organization_invites (id, org_id, email, member_role, invited_by) VALUES (${id}, ${a.orgId}, ${email}, ${role}, ${a.me.uid})
+    sql`INSERT INTO organization_invites (id, org_id, email, member_role, invited_by)
+        SELECT ${id}, ${a.orgId}, ${email}, ${role}, ${a.me.uid}
+        WHERE (SELECT count(*) FROM organization_members WHERE org_id = ${a.orgId}) + (SELECT count(*) FROM organization_invites WHERE org_id = ${a.orgId} AND status = 'pending' AND expires_at > now()) < ${limits.members}
+          AND (SELECT count(*) FROM organization_invites WHERE org_id = ${a.orgId} AND created_at > now() - interval '1 day') < ${MAX_TEAM}
         ON CONFLICT (org_id, email) WHERE status = 'pending' DO NOTHING RETURNING id`,
+    sql`SELECT EXISTS (SELECT 1 FROM organization_invites WHERE org_id = ${a.orgId} AND email = ${email} AND status = 'pending') AS invited`,
   ]);
+  if (!made.length && !room!.invited) return full();
   if (!made.length) return c.json({ error: 'This person already has a pending invite.', field: 'email' }, 409);
   await orgAudit(a.me, a.orgId, 'ORG_MEMBER_INVITED', 'organization', a.orgId, `Invited ${email} as ${role}.`);
   const mail = await sendEmail({
@@ -247,12 +275,83 @@ orgData.delete('/:orgId/invites/:id', async (c) => {
 orgData.patch('/:orgId/members/:userId', async (c) => {
   const a = await access(c, 'manage_team');
   if (a instanceof Response) return a;
-  const role = (await body(c)).role;
+  const b = await body(c);
+  const userId = c.req.param('userId');
+  if (typeof b.paused === 'boolean') {
+    // Nothing of theirs is removed: their role, keys and work are there when they come back.
+    const [m] = await db()`UPDATE organization_members SET suspended_at = CASE WHEN ${b.paused} THEN COALESCE(suspended_at, now()) END
+      WHERE org_id = ${a.orgId} AND user_id = ${userId} AND member_role <> 'owner' RETURNING email`;
+    if (!m) return c.json({ error: 'The owner cannot be paused.' }, 409);
+    if (b.paused) await db()`UPDATE organization_transfers SET status = 'cancelled', responded_at = now() WHERE org_id = ${a.orgId} AND to_user = ${userId} AND status = 'pending'`;
+    await orgAudit(a.me, a.orgId, b.paused ? 'ORG_MEMBER_PAUSED' : 'ORG_MEMBER_RESUMED', 'organization', a.orgId, b.paused ? `Paused ${m.email}.` : `Gave ${m.email} access again.`);
+    await notifyUser(userId, b.paused
+      ? { kind: 'organization', title: 'Your access to a team is paused', body: `You cannot open ${a.name} until its owner gives you access again.`, page: 'dashboard' }
+      : { kind: 'organization', title: 'You can use your team again', body: `The owner of ${a.name} gave you access again.`, page: 'organization' });
+    return c.json({ ok: true });
+  }
+  const role = b.role;
   if (role !== 'analyst' && role !== 'viewer') return c.json({ error: 'Choose a role: analyst or viewer.' }, 400);
   const [r] = await db()`UPDATE organization_members m SET member_role = ${role} FROM organizations o
     WHERE m.org_id = ${a.orgId} AND m.user_id = ${c.req.param('userId')} AND o.id = m.org_id AND o.owner_id <> m.user_id AND m.member_role <> 'owner' RETURNING m.email`;
   if (!r) return c.json({ error: "The owner's role cannot be changed." }, 409);
   await orgAudit(a.me, a.orgId, 'ORG_MEMBER_ROLE_CHANGED', 'organization', a.orgId, `Changed ${r.email} to ${role}.`);
+  return c.json({ ok: true });
+});
+
+// ─── Handing the organisation to another member ─────────────────────────────
+
+/** The owner offers; nothing changes until the other person accepts. */
+orgData.post('/:orgId/transfer', async (c) => {
+  const a = await access(c, 'manage_team');
+  if (a instanceof Response) return a;
+  const b = await body(c);
+  const to = str(b.userId, 128);
+  if (str(b.confirmName, 140).toLowerCase() !== a.name.toLowerCase()) return c.json({ error: 'Type the name of the organisation to confirm.', field: 'confirmName' }, 400);
+  const id = newId('trf');
+  const sql = db();
+  const [, made] = await sql.transaction([
+    sql`UPDATE organization_transfers SET status = 'cancelled', responded_at = now() WHERE org_id = ${a.orgId} AND status = 'pending' AND expires_at <= now()`,
+    sql`INSERT INTO organization_transfers (id, org_id, from_user, to_user)
+        SELECT ${id}, m.org_id, ${a.me.uid}, m.user_id FROM organization_members m JOIN app_users u ON u.id = m.user_id
+        WHERE m.org_id = ${a.orgId} AND m.user_id = ${to} AND m.member_role <> 'owner' AND m.suspended_at IS NULL AND u.status = 'active'
+        ON CONFLICT (org_id) WHERE status = 'pending' DO NOTHING RETURNING (SELECT email FROM organization_members x WHERE x.org_id = ${a.orgId} AND x.user_id = ${to}) AS email`,
+  ]);
+  if (!made!.length) return c.json({ error: 'Choose an active member of the team. Only one offer can be open at a time.' }, 409);
+  await orgAudit(a.me, a.orgId, 'ORG_TRANSFER_OFFERED', 'organization', a.orgId, `Offered the ownership to ${made![0].email}.`);
+  await notifyUser(to, { kind: 'organization', title: 'You can become the owner of an organisation', body: `${a.me.name} wants to hand ${a.name} to you. Open Team to accept or decline.`, page: 'organization' });
+  return c.json({ ok: true }, 201);
+});
+
+orgData.delete('/:orgId/transfer', async (c) => {
+  const a = await access(c, 'manage_team');
+  if (a instanceof Response) return a;
+  const rows = await db()`UPDATE organization_transfers SET status = 'cancelled', responded_at = now() WHERE org_id = ${a.orgId} AND status = 'pending' RETURNING to_user`;
+  if (!rows.length) return c.json({ error: 'There is no open offer.' }, 404);
+  await orgAudit(a.me, a.orgId, 'ORG_TRANSFER_CANCELLED', 'organization', a.orgId, 'Withdrew the offer to hand over the ownership.');
+  return c.json({ ok: true });
+});
+
+orgData.post('/:orgId/transfer/:answer{accept|decline}', async (c) => {
+  const a = await access(c, 'read');
+  if (a instanceof Response) return a;
+  const accept = c.req.param('answer') === 'accept';
+  // One statement: the organisation never has two owners, or none.
+  const [r] = accept
+    ? await db()`
+      WITH used AS (
+        UPDATE organization_transfers t SET status = 'accepted', responded_at = now() FROM organizations o
+        WHERE t.org_id = ${a.orgId} AND t.to_user = ${a.me.uid} AND t.status = 'pending' AND t.expires_at > now() AND o.id = t.org_id AND o.owner_id = t.from_user
+          AND EXISTS (SELECT 1 FROM organization_members m WHERE m.org_id = t.org_id AND m.user_id = t.to_user AND m.suspended_at IS NULL)
+        RETURNING t.org_id, t.from_user, t.to_user),
+      org AS (UPDATE organizations o SET owner_id = u.to_user, updated_at = now() FROM used u WHERE o.id = u.org_id RETURNING o.id),
+      roles AS (UPDATE organization_members m SET member_role = CASE WHEN m.user_id = u.to_user THEN 'owner' ELSE 'analyst' END
+        FROM used u WHERE m.org_id = u.org_id AND m.user_id IN (u.from_user, u.to_user) RETURNING m.user_id)
+      SELECT from_user, (SELECT count(*) FROM org) AS moved FROM used`
+    : await db()`UPDATE organization_transfers SET status = 'declined', responded_at = now()
+        WHERE org_id = ${a.orgId} AND to_user = ${a.me.uid} AND status = 'pending' RETURNING from_user`;
+  if (!r) return c.json({ error: 'This offer has expired or was withdrawn.' }, 404);
+  await orgAudit(a.me, a.orgId, accept ? 'ORG_TRANSFER_ACCEPTED' : 'ORG_TRANSFER_DECLINED', 'organization', a.orgId, accept ? `${a.me.email} is now the owner. The previous owner is an analyst.` : `${a.me.email} declined to become the owner.`);
+  await notifyUser(String(r.from_user), { kind: 'organization', title: accept ? 'You handed over your organisation' : 'Your offer was declined', body: accept ? `${a.me.name} is now the owner of ${a.name}. You are an analyst.` : `${a.me.name} does not want to become the owner of ${a.name}.`, page: 'organization' });
   return c.json({ ok: true });
 });
 
@@ -269,6 +368,8 @@ orgData.delete('/:orgId/members/:userId', async (c) => {
       WHERE m.org_id = ${a.orgId} AND m.user_id = ${userId} AND o.id = m.org_id AND o.owner_id <> m.user_id AND m.member_role <> 'owner' RETURNING m.email, m.user_id),
     keys AS (UPDATE api_keys SET status = 'revoked', revoked_at = now()
       WHERE org_id = ${a.orgId} AND owner_id IN (SELECT user_id FROM gone) AND status = 'active' RETURNING id),
+    offers AS (UPDATE organization_transfers SET status = 'cancelled', responded_at = now()
+      WHERE org_id = ${a.orgId} AND to_user IN (SELECT user_id FROM gone) AND status = 'pending' RETURNING id),
     unlinked AS (UPDATE app_users SET org_id = NULL WHERE org_id = ${a.orgId} AND id IN (SELECT user_id FROM gone) RETURNING id)
     SELECT email FROM gone`;
   if (!r) return c.json({ error: 'The owner cannot leave or be removed.' }, 409);
@@ -291,6 +392,7 @@ orgData.get('/:orgId/settings', async (c) => {
     organization: { ...orgOut(org), role: a.role },
     lockedFields: LOCKED_STATUSES.includes(a.status) ? LOCKED_FIELDS : [],
     canReply: orgCan(a.role, 'edit_settings') && REPLY_STATUSES.includes(a.status),
+    canAskReinstatement: a.status === 'suspended' && org.owner_id === a.me.uid && !org.reinstatement_requested_at,
     replies: replies.map((r) => ({ id: String(r.id), message: r.message, createdAtIso: iso(r.created_at) })),
   });
 });
@@ -323,6 +425,7 @@ orgData.patch('/:orgId/settings', async (c) => {
     contactEmail: pick('contactEmail', 254).toLowerCase(),
     region: pick('region', 80),
     address: pick('address', 300),
+    description: pick('description', 600),
   };
   const bad = (field: string, error: string) => c.json({ error, field }, 400);
   if (LOCKED_STATUSES.includes(a.status)) {
@@ -343,7 +446,7 @@ orgData.patch('/:orgId/settings', async (c) => {
   // The status condition stops an edit from landing after an approval it was not reviewed for.
   const rows = await sql`UPDATE organizations SET name = ${v.name}, display_name = ${v.displayName || null}, official_domain = ${v.officialDomain || null},
       website = ${v.website || null}, registration_number = ${v.registrationNumber || null}, sector = ${v.sector}, contact_email = ${v.contactEmail || null},
-      region = ${v.region || null}, address = ${v.address || null}, updated_at = now()
+      region = ${v.region || null}, address = ${v.address || null}, description = ${v.description || null}, updated_at = now()
     WHERE id = ${a.orgId} AND verification_status = ${a.status} RETURNING *`;
   if (!rows.length) return c.json({ error: 'The review status just changed. Reload and try again.' }, 409);
   await orgAudit(a.me, a.orgId, 'ORG_DETAILS_UPDATED', 'organization', a.orgId, `Changed: ${changed.join(', ')}.`);
@@ -366,6 +469,23 @@ orgData.post('/:orgId/review-reply', async (c) => {
   return c.json({ ok: true });
 });
 
+/** A suspended organisation asks for another look. It stays suspended until ChekueIT decides; a removed approval is final. */
+orgData.post('/:orgId/reinstatement', async (c) => {
+  const a = await access(c, 'read');
+  if (a instanceof Response) return a;
+  // access() shows everyone in a suspended organisation as a viewer.
+  if ((await orgRole(a.orgId, a.me)).role !== 'owner') return c.json({ error: 'Only the owner of this organisation can do this.', code: 'org_role' }, 403);
+  const message = str((await body(c)).message, 2000);
+  if (message.length < 20) return c.json({ error: 'Explain in at least 20 characters what has changed.' }, 400);
+  const [r] = await db()`
+    WITH asked AS (
+      UPDATE organizations SET reinstatement_requested_at = now() WHERE id = ${a.orgId} AND verification_status = 'suspended' AND reinstatement_requested_at IS NULL RETURNING id)
+    INSERT INTO organization_review_replies (org_id, author_id, message) SELECT id, ${a.me.uid}, ${message} FROM asked RETURNING id`;
+  if (!r) return c.json({ error: a.status === 'suspended' ? 'You already asked. We answer as soon as we can.' : 'This organisation is not suspended.' }, 409);
+  await orgAudit(a.me, a.orgId, 'ORG_REINSTATEMENT_REQUESTED', 'organization', a.orgId, 'Asked ChekueIT to lift the suspension.');
+  return c.json({ ok: true });
+});
+
 // ─── Activity ───────────────────────────────────────────────────────────────
 
 function activityOut(r: Record<string, unknown>) {
@@ -380,6 +500,20 @@ orgData.get('/:orgId/activity', async (c) => {
   const rows = await db()`SELECT id, actor_email, action, details, created_at, count(*) OVER()::int AS total FROM audit_logs
     WHERE org_id = ${a.orgId} AND (${activityDays}::int IS NULL OR created_at > now() - make_interval(days => ${activityDays}::int)) ORDER BY created_at DESC, id LIMIT ${PAGE} OFFSET ${page * PAGE}`;
   return c.json({ items: rows.map(activityOut), total: rows[0]?.total ?? 0, pageSize: PAGE, shownDays: activityDays });
+});
+
+/** ?from=YYYY-MM-DD&to=YYYY-MM-DD, both included, at most a year. Without them: the last 30 days. */
+orgData.get('/:orgId/security', async (c) => {
+  const a = await access(c, 'read');
+  if (a instanceof Response) return a;
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const today = Date.now() + 3_600_000; // Lagos
+  const from = c.req.query('from') ?? day(today - 29 * 86_400_000);
+  const to = c.req.query('to') ?? day(today);
+  const real = (s: string) => /^20\d\d-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && day(Date.parse(s)) === s;
+  if (!real(from) || !real(to) || from > to || Date.parse(to) - Date.parse(from) > 365 * 86_400_000) return c.json({ error: 'Choose a start and an end date, at most one year apart.' }, 400);
+  const { activityDays } = await orgLimits(a.orgId);
+  return c.json(await securityOverview(a.orgId, from, to, activityDays));
 });
 
 // ─── Shared checks ──────────────────────────────────────────────────────────
@@ -585,14 +719,15 @@ orgData.get('/:orgId/batches', async (c) => {
   const a = await access(c, 'read');
   if (a instanceof Response) return a;
   const rows = await db()`
-    SELECT b.id, b.name, b.created_at, b.created_by, u.email, count(i.*)::int AS total, count(*) FILTER (WHERE i.status = 'done')::int AS done,
-      count(*) FILTER (WHERE i.status = 'failed')::int AS failed, count(*) FILTER (WHERE i.risk_classification IN ('High Risk', 'Critical Risk'))::int AS risky
-    FROM link_batches b LEFT JOIN link_batch_items i ON i.batch_id = b.id LEFT JOIN app_users u ON u.id = b.created_by
-    WHERE b.org_id = ${a.orgId} GROUP BY b.id, u.email ORDER BY b.created_at DESC LIMIT 100`;
+    SELECT b.id, b.name, b.created_at, b.created_by, u.email,
+      (SELECT json_agg(g) FROM (SELECT status, verification_status AS "verificationStatus", risk_classification AS "riskClassification", count(*)::int AS n
+        FROM link_batch_items WHERE batch_id = b.id GROUP BY 1, 2, 3) g) AS results
+    FROM link_batches b LEFT JOIN app_users u ON u.id = b.created_by
+    WHERE b.org_id = ${a.orgId} ORDER BY b.created_at DESC LIMIT 100`;
   return c.json({
     role: a.role,
     limit: MAX_BATCH,
-    batches: rows.map((r) => ({ id: r.id, name: r.name, createdBy: r.email, mine: r.created_by === a.me.uid, createdAtIso: iso(r.created_at), total: r.total, done: r.done, failed: r.failed, risky: r.risky })),
+    batches: rows.map((r) => ({ id: r.id, name: r.name, createdBy: r.email, mine: r.created_by === a.me.uid, createdAtIso: iso(r.created_at), counts: countLinks(r.results ?? []) })),
   });
 });
 
@@ -641,6 +776,11 @@ orgData.patch('/:orgId/batches/:id/items/:position', async (c) => {
   if (!Number.isInteger(position)) return c.json({ error: 'Invalid item.' }, 400);
   const verificationId = str(b.verificationId, 128);
   const sql = db();
+  if (verificationId) {
+    const [x] = await sql`SELECT i.url, v.report_payload->>'inputUrl' AS checked FROM link_batch_items i JOIN link_batches b ON b.id = i.batch_id, verifications v
+      WHERE i.batch_id = ${c.req.param('id')} AND i.position = ${position} AND b.org_id = ${a.orgId} AND b.created_by = ${a.me.uid} AND v.id = ${verificationId} AND v.owner_id = ${a.me.uid}`;
+    if (x && !isReportOf(String(x.url), x.checked)) return c.json({ error: 'This result is about a different link.', code: 'other_link' }, 409);
+  }
   const rows = verificationId
     ? await sql`UPDATE link_batch_items i SET status = 'done', verification_id = v.id, verification_status = v.verification_status, risk_score = v.risk_score,
           risk_classification = v.risk_classification, error = NULL, finished_at = now()

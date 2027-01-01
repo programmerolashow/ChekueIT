@@ -45,7 +45,7 @@ const ISSUER_CODE_COPY: Record<IssuerCodeResult['status'], { title: string; tone
   valid: { title: 'Signed by a verified issuer', tone: 'low', text: (r) => `This code was signed by ${r.organizationName}, an issuer ChekueIT has verified. Compare the signed details below with the document you were given: if any differ, the document was changed.` },
   invalid: { title: 'Signature does not match', tone: 'critical', text: (r) => `The code claims to come from ${r.organizationName ?? 'a registered issuer'}, but its signature does not verify. The code was altered or forged.` },
   revoked_key: { title: 'Signed with a revoked key', tone: 'critical', text: (r) => `${r.organizationName ?? 'The issuer'} has revoked the key that signed this code. Do not rely on it.` },
-  revoked_document: { title: 'This document was revoked', tone: 'critical', text: (r) => `The code is genuine, but ${r.organizationName ?? 'The issuer'} has revoked this document. Do not accept it.` },
+  revoked_document: { title: 'No longer valid', tone: 'critical', text: (r) => `The code is genuine, but ${r.organizationName ?? 'The issuer'} has revoked the document or withdrawn the code. Do not accept it.` },
   unknown_key: { title: 'Unknown signer', tone: 'elevated', text: () => 'This looks like a ChekueIT verification code, but no issuer ChekueIT has verified registered the key that signed it. Treat it as unproven.' },
   malformed: { title: 'Damaged verification code', tone: 'elevated', text: () => 'The code is not a valid signed token. It may be damaged or imitated.' },
   absent: { title: 'No signature', tone: 'elevated', text: () => 'No signature was found.' },

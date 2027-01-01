@@ -30,6 +30,9 @@ assert.ok(fs.existsSync(new URL('../public/icons/icon-512.png', import.meta.url)
 const description = /name="description"\s+content="([^"]+)"/.exec(html)![1]!;
 assert.ok(description.length > 60 && description.length < 200 && !/nigeria/i.test(description), 'the description fits a search result and names no single country');
 
+// Looking an icon up by a text keeps the whole library (1.7 MB, compressed) in the first download.
+assert.ok(!/\b(Bold|Outline)\[/.test(read('src/components/ui/icons.tsx')), 'icons are named in the code');
+
 // Links that leave the app always use the official address, wherever they were made.
 assert.equal(linkOrigin('https://chekueit.olanrewajuillias.workers.dev/api/x?y=1'), SITE_URL);
 assert.equal(linkOrigin(SITE_URL), SITE_URL);

@@ -30,6 +30,7 @@ import { publicOrigin } from '../config.ts';
 import { linkOrigin } from '../../shared/site.ts';
 import { getSettings } from '../settings.ts';
 import { sendEmail } from '../email.ts';
+import { ACCOUNT_NEWS, tellAccount } from '../accountNews.ts';
 import { notifyUser } from '../notifications.ts';
 import { receiptEmail, renewalDueEmail, renewalFailedEmail, subscriptionEndedEmail } from '../emailTemplates.ts';
 import type { Audience } from '../plans.ts';
@@ -835,15 +836,22 @@ async function endUnusedSubscriptions(): Promise<number> {
 export async function syncRefunds(key: string, providerId: BillingProviderId): Promise<'refund_unmatched' | 'ignored' | 'refund_recorded' | 'refund_undone'> {
   const sql = db();
   const provider = billingProvider(providerId);
-  const [p] = await sql`SELECT id, reference, provider_ref, refunded_kobo, paid_at, created_at FROM payments WHERE provider = ${providerId} AND (provider_ref = ${key} OR reference = ${key})`;
+  const [p] = await sql`SELECT id, user_id, currency, reference, provider_ref, refunded_kobo, paid_at, created_at FROM payments WHERE provider = ${providerId} AND (provider_ref = ${key} OR reference = ${key})`;
   if (!p) return 'refund_unmatched';
   if (!provider.refunded) return 'ignored';
   const back = await provider.refunded({ reference: String(p.reference), providerRef: p.provider_ref as string | null, sinceIso: new Date((p.paid_at ?? p.created_at) as string).toISOString() });
-  await sql`
+  const [saved] = await sql`
     UPDATE payments SET refunded_kobo = LEAST(total_kobo, ${back}),
       status = CASE WHEN ${back} <= 0 THEN 'success' WHEN ${back} >= total_kobo THEN 'refunded' ELSE 'partially_refunded' END, updated_at = now()
-    WHERE id = ${p.id} AND status IN ('success', 'partially_refunded', 'refunded')`;
+    WHERE id = ${p.id} AND status IN ('success', 'partially_refunded', 'refunded') RETURNING refunded_kobo`;
+  if (saved && Number(saved.refunded_kobo) > Number(p.refunded_kobo)) await tellRefunded(p, Number(saved.refunded_kobo));
   return back < Number(p.refunded_kobo) ? 'refund_undone' : 'refund_recorded';
+}
+
+/** Tells the customer, once for each total that went back. */
+export async function tellRefunded(p: Record<string, unknown>, back: number): Promise<void> {
+  const reference = String(p.reference);
+  await tellAccount(String(p.user_id), 'refunded', ACCOUNT_NEWS.refunded(money(back, String(p.currency), true), reference), publicOrigin(), `${p.id}:${back}`);
 }
 
 /** Once a day: refunds no event told us about, and accepted ones that failed later. */

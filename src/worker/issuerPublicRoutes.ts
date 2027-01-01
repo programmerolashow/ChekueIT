@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import { db } from '../server/db.ts';
 import { recordIssuerEvent } from '../server/issuer/engine.ts';
 import { nameMatches } from '../server/org.ts';
+import { linkFingerprint } from '../shared/qrCodes.ts';
 
 export const issuersPublic = new Hono();
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -14,6 +15,7 @@ const ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const publicOrg = (r: Record<string, unknown>) => ({
   id: r.id, name: r.display_name || r.name, legalName: r.name, officialDomain: r.official_domain ?? null, category: r.account_category ?? 'business',
   region: r.region ?? null, certificateCheck: r.public_check === true,
+  description: r.description ?? null, websiteProved: Boolean(r.website_proved_at) && r.website_proved_domain === r.official_domain,
 });
 
 issuersPublic.get('/', async (c) => {
@@ -49,6 +51,11 @@ issuersPublic.post('/:id/check', async (c) => {
   const o = await verifiedOrg(c.req.param('id'));
   if (!o) return c.json(NOT_VERIFIED, 404);
   if (o.public_check !== true) return c.json({ error: 'This organisation does not offer certificate checks by reference.', code: 'check_off' }, 403);
+  const [withdrawn] = await db()`SELECT withdrawn_at FROM organization_qr_codes WHERE org_id = ${o.id} AND kind = 'link' AND fingerprint = ${await linkFingerprint(reference)} AND withdrawn_at IS NOT NULL`;
+  if (withdrawn) {
+    await recordIssuerEvent({ orgId: String(o.id), result: 'issuer_verification_failed' }, 'public');
+    return c.json({ result: 'code_withdrawn', withdrawnOn: new Date(withdrawn.withdrawn_at as string).toISOString().slice(0, 10) });
+  }
   const rows = await db()`SELECT document_category, recipient_name, issued_date, status, revoked_at FROM authoritative_records
     WHERE org_id = ${o.id} AND lower(reference_number) = lower(${reference}) ORDER BY (status = 'active') DESC, created_at DESC LIMIT 20`;
   const orgId = String(o.id);

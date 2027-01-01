@@ -15,12 +15,15 @@ export interface DevApiKey {
   orgId?: string;
   name: string;
   appName: string | null;
+  description: string | null;
   keyPrefix: string;
   environment: ApiEnvironment;
   scopes: string[];
   status: 'active' | 'revoked';
   usageCount: number;
   requests30d?: number;
+  /** Countries the key was used from, latest first. */
+  places?: Array<{ country: string; lastIp: string | null; lastSeenAtIso: string; requests: number }>;
   expiresAtIso: string | null;
   revokedAtIso: string | null;
   rotatedFrom: string | null;
@@ -79,6 +82,8 @@ export interface DevWebhook {
   status: 'active' | 'disabled';
   disabledReason: string | null;
   secretPrefix: string;
+  /** While the secret before this one still works. */
+  oldSecretUntilIso: string | null;
   createdAtIso: string;
 }
 
@@ -112,9 +117,10 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
 }
 
 export const developerApi = {
-  keys: () => call<{ keys: DevApiKey[]; scopes: ScopeInfo[] }>('/api-keys'),
-  createKey: (body: { name: string; environment: ApiEnvironment; scopes: string[]; expiresInDays?: number | null; appName?: string; orgId?: string }) =>
+  keys: () => call<{ keys: DevApiKey[]; scopes: ScopeInfo[]; termsAccepted: boolean }>('/api-keys'),
+  createKey: (body: { name: string; environment: ApiEnvironment; scopes: string[]; expiresInDays?: number | null; appName?: string; description?: string; orgId?: string; acceptTerms?: boolean }) =>
     call<{ record: DevApiKey; rawSecret: string }>('/api-keys', { method: 'POST', body }),
+  editKey: (id: string, body: { name: string; description: string }) => call<{ record: DevApiKey }>(`/api-keys/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
   rotateKey: (id: string) => call<{ record: DevApiKey; rawSecret: string }>(`/api-keys/${encodeURIComponent(id)}/rotate`, { method: 'POST' }),
   revokeKey: (id: string) => call<{ ok: true }>(`/api-keys/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
   overview: (env: ApiEnvironment) => call<DevOverview>(`/developer/overview?environment=${env}`),
@@ -151,8 +157,26 @@ export interface DevAlerts { quotaApp: boolean; quotaEmail: boolean; webhookApp:
 const params = (q: Record<string, string | number>) => new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '').map(([k, v]) => [k, String(v)])).toString();
 const at = (path: string, id: string) => `/developer/${path}/${encodeURIComponent(id)}`;
 
+/** '' means no limit. Dates are days in UTC, both included. */
+export interface LogFilters { key: string; endpoint: string; from: string; to: string }
+export interface DevAnalytics {
+  from: string;
+  to: string;
+  totals: { requests: number; failed: number; limited: number; p50: number | null; p95: number | null; p99: number | null };
+  daily: Array<{ day: string; requests: number; failed: number }>;
+  byEndpoint: Array<{ endpoint: string; requests: number; failed: number; p95: number | null }>;
+  byKey: Array<{ keyId: string | null; name: string | null; requests: number; failed: number; p95: number | null }>;
+  errors: Array<{ code: string; n: number }>;
+  /** Every endpoint used in the period, for the filter. */
+  endpoints: string[];
+}
+export interface DevAttempt { attempt: number; statusCode: number | null; error: string | null; durationMs: number; atIso: string }
+export type ChecklistStep = 'profile' | 'terms' | 'key' | 'request' | 'webhook' | 'live';
+
 export const developerDetails = {
-  requests: (q: { environment: ApiEnvironment; result: string; q: string; page: number }) => call<{ requests: DevRequestRow[]; hasMore: boolean }>(`/developer/requests?${params(q)}`),
+  checklist: () => call<{ steps: Record<ChecklistStep, boolean> }>('/developer/checklist').then((d) => d.steps),
+  analytics: (q: LogFilters & { environment: ApiEnvironment; result: string }) => call<DevAnalytics>(`/developer/analytics?${params({ ...q })}`),
+  requests: (q: LogFilters & { environment: ApiEnvironment; result: string; q: string; page: number }) => call<{ requests: DevRequestRow[]; hasMore: boolean }>(`/developer/requests?${params({ ...q })}`),
   request: (id: string) => call<{ request: DevRequestRow; verification: DevVerification | null }>(at('requests', id)),
   verifications: (q: { environment: ApiEnvironment; type: string; status: string; q: string; page: number }) =>
     call<{ verifications: DevVerification[]; hasMore: boolean }>(`/developer/verifications?${params(q)}`),
@@ -160,8 +184,8 @@ export const developerDetails = {
     call<{ verification: DevVerification & { metadata: Record<string, string>; result: unknown; errorMessage: string | null }; requests: DevRequestRow[] }>(at('verifications', id)),
   webhook: (id: string, page: number) => call<{ endpoint: DevWebhook; deliveries: DevDelivery[]; hasMore: boolean; events: ScopeInfo[] }>(`${at('webhooks', id)}?page=${page}`),
   updateWebhook: (id: string, body: { url: string; description: string; events: string[] }) => call<{ endpoint: DevWebhook }>(at('webhooks', id), { method: 'PATCH', body }),
-  rollSecret: (id: string) => call<{ endpoint: DevWebhook; secret: string }>(`${at('webhooks', id)}/roll-secret`, { method: 'POST' }),
-  delivery: (id: string) => call<{ delivery: DevDelivery; payload: unknown }>(at('deliveries', id)),
+  rollSecret: (id: string, overlap: boolean) => call<{ endpoint: DevWebhook; secret: string }>(`${at('webhooks', id)}/roll-secret`, { method: 'POST', body: { overlap } }),
+  delivery: (id: string) => call<{ delivery: DevDelivery; payload: unknown; attempts: DevAttempt[] }>(at('deliveries', id)),
   alerts: () => call<{ alerts: DevAlerts }>('/developer/alerts').then((d) => d.alerts),
   saveAlerts: (body: DevAlerts) => call<{ alerts: DevAlerts }>('/developer/alerts', { method: 'PUT', body }).then((d) => d.alerts),
 };

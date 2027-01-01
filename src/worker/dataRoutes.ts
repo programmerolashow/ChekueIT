@@ -3,6 +3,7 @@
  * authenticates the Neon Auth JWT and enforces, server-side, the ownership
  * rules firestore.rules used to enforce. The browser never talks to Postgres.
  */
+import { API_TERMS_VERSION } from '../shared/apiTerms.ts';
 import crypto from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
@@ -17,7 +18,7 @@ import {
   planFor,
   type ApiEnvironment,
 } from '../server/apiPlatform.ts';
-import { EVENT_DESCRIPTIONS, WEBHOOK_EVENTS, deliver, encryptSecret, enqueueEvent, newWebhookSecret, validateWebhookUrl } from '../server/webhooks.ts';
+import { EVENT_DESCRIPTIONS, WEBHOOK_EVENTS, addWebhook, deliver, encryptSecret, enqueueEvent, newWebhookSecret, validateWebhookUrl } from '../server/webhooks.ts';
 import { hasGlobalDataAccess, isAdminRole, permissionsFor, type AdminRole } from '../server/rbac.ts';
 import { featuresFor, type Feature } from '../server/entitlements.ts';
 import { ORG_TYPE_FOR_INSTITUTION, validateOnboarding } from '../server/onboarding.ts';
@@ -33,6 +34,7 @@ import { isCountry, isCurrency, isTimeZone } from '../shared/regions.ts';
 import { parsePhone, savePhoneFromGoogle, saveTypedPhone, syncPhone } from '../server/phone.ts';
 import { listNotifications, markSeen } from '../server/notifications.ts';
 import { isLanguage, LANGUAGES, languageOf } from '../shared/languages.ts';
+import { PAGE, readCursor, splitPage } from './paging.ts';
 import { appUsageFor, historyDaysFor, sentryUsageFor, teamUsageFor, usageWindow } from '../server/usage.ts';
 import { isDeletedEmail } from '../server/accountData.ts';
 import { reportsOlderThan } from '../server/retention.ts';
@@ -139,7 +141,7 @@ async function permittedOrgId(caller: Caller, raw: unknown, roles = ['owner', 'a
   if (!orgId || !ID.test(orgId)) return null;
   const sql = db();
   const rows = await sql`SELECT 1 FROM organization_members m JOIN organizations o ON o.id = m.org_id
-    WHERE m.org_id = ${orgId} AND m.user_id = ${caller.uid} AND m.member_role = ANY(${roles}) AND NOT o.verification_status = ANY(${CLOSED_STATUSES})`;
+    WHERE m.org_id = ${orgId} AND m.user_id = ${caller.uid} AND m.suspended_at IS NULL AND m.member_role = ANY(${roles}) AND NOT o.verification_status = ANY(${CLOSED_STATUSES})`;
   return rows.length ? orgId : null;
 }
 
@@ -619,7 +621,7 @@ data.patch('/me', requireUser, async (c) => {
   if (body.orgId !== undefined) {
     orgId = str(body.orgId, 128);
     if (orgId) {
-      const ok = await sql`SELECT 1 FROM organization_members WHERE org_id = ${orgId} AND user_id = ${me.uid}`;
+      const ok = await sql`SELECT 1 FROM organization_members WHERE org_id = ${orgId} AND user_id = ${me.uid} AND suspended_at IS NULL`;
       if (!ok.length) return c.json({ error: 'You are not a member of that organization.' }, 403);
     }
     changed.push('orgId');
@@ -706,16 +708,23 @@ export const listVerifications = async (c: Context<DataEnv>) => {
   // Always the caller's own checks. Admins see other users' activity only in
   // the Administration panel (/api/admin/verifications), never in their own History.
   const sql = db();
+  const from = readCursor(c.req.query('before'));
+  if (!from) return c.json({ error: 'Invalid page. Reload your history.' }, 400);
   const days = me.adminRole !== null ? null : await historyDaysFor(me.uid);
   // Reports older than the plan shows stay saved (see /me/usage).
-  // The latest 100, plus older risky ones so they can still be reported (same rule as src/lib/reportDraft.ts).
-  const rows = await sql`
+  const { page, last, next } = splitPage(await sql`
+    SELECT *, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM verifications
+    WHERE owner_id = ${me.uid} AND (${days}::int IS NULL OR created_at > now() - make_interval(days => ${days}::int))
+      AND (created_at, id) < (${from.at}::timestamptz, ${from.id})
+    ORDER BY created_at DESC, id DESC LIMIT ${PAGE + 1}`);
+  // The first page also carries older risky checks, so they can still be reported (same rule as src/lib/reportDraft.ts).
+  const risky = c.req.query('before') || !last ? [] : await sql`
     SELECT * FROM verifications
-    WHERE owner_id = ${me.uid} AND (${days}::int IS NULL OR created_at > now() - make_interval(days => ${days}::int)) AND (
-      id IN (SELECT id FROM verifications WHERE owner_id = ${me.uid} ORDER BY created_at DESC LIMIT 100)
-      OR verification_status IN ('SUSPICIOUS', 'HIGH RISK') OR risk_score >= 60 OR risk_classification IN ('High Risk', 'Critical Risk'))
-    ORDER BY created_at DESC LIMIT 400`;
-  return c.json({ verifications: rows.map(verificationOut) });
+    WHERE owner_id = ${me.uid} AND (${days}::int IS NULL OR created_at > now() - make_interval(days => ${days}::int))
+      AND (created_at, id) < (${last.at}::timestamptz, ${last.id})
+      AND (verification_status IN ('SUSPICIOUS', 'HIGH RISK') OR risk_score >= 60 OR risk_classification IN ('High Risk', 'Critical Risk'))
+    ORDER BY created_at DESC, id DESC LIMIT 300`;
+  return c.json({ verifications: [...page, ...risky].map(verificationOut), next });
 };
 data.get('/verifications', requireUser, listVerifications);
 
@@ -815,6 +824,11 @@ export function orgOut(r: Record<string, unknown>) {
     taxId: (r.tax_id as string | null) ?? undefined,
     intendedUses: (r.intended_uses as string[] | null) ?? [],
     publicCheck: r.public_check === true,
+    description: (r.description as string | null) ?? undefined,
+    /** When the organisation proved that it controls its present official domain. */
+    websiteProvedAtIso: r.website_proved_at && r.website_proved_domain === r.official_domain ? iso(r.website_proved_at) : undefined,
+    /** The owner asked ChekueIT to lift the suspension and waits for an answer. */
+    reinstatementRequestedAtIso: r.reinstatement_requested_at ? iso(r.reinstatement_requested_at) : undefined,
   };
 }
 
@@ -824,10 +838,13 @@ data.get('/organizations', requireUser, requireFeature('organization'), async (c
   // Organisations the caller owns or belongs to; admins review everyone's in the Administration panel.
   const rows = await sql`
     SELECT o.*, CASE WHEN o.owner_id = ${me.uid} THEN 'owner' ELSE m.member_role END AS my_role
-    FROM organizations o LEFT JOIN organization_members m ON m.org_id = o.id AND m.user_id = ${me.uid}
+    FROM organizations o LEFT JOIN organization_members m ON m.org_id = o.id AND m.user_id = ${me.uid} AND m.suspended_at IS NULL
     WHERE o.owner_id = ${me.uid} OR m.user_id IS NOT NULL
     ORDER BY (o.owner_id = ${me.uid}) DESC, o.created_at DESC LIMIT 25`;
-  return c.json({ organizations: rows.map((r) => ({ ...orgOut(r), role: r.my_role })) });
+  // Teams that paused this person: only the name, so they know why it is gone and can leave.
+  const paused = await sql`SELECT o.id, COALESCE(o.display_name, o.name) AS name FROM organization_members m JOIN organizations o ON o.id = m.org_id
+    WHERE m.user_id = ${me.uid} AND m.suspended_at IS NOT NULL ORDER BY m.suspended_at DESC LIMIT 25`;
+  return c.json({ organizations: rows.map((r) => ({ ...orgOut(r), role: r.my_role })), paused });
 });
 
 data.post('/organizations', requireUser, requireFeature('organization'), async (c) => {
@@ -880,11 +897,14 @@ function keyOut(r: Record<string, unknown>) {
     orgId: r.org_id || undefined,
     name: r.name,
     appName: r.app_name ?? null,
+    description: r.description ?? null,
     keyPrefix: r.key_prefix,
     environment: r.environment,
     scopes: r.scopes ?? [],
     status: r.status,
     usageCount: Number(r.usage_count),
+    /** Countries the key was used from, latest first. */
+    places: (r.places as unknown[] | null) ?? [],
     requests30d: r.requests_30d !== undefined ? Number(r.requests_30d) : undefined,
     expiresAtIso: r.expires_at ? iso(r.expires_at) : null,
     revokedAtIso: r.revoked_at ? iso(r.revoked_at) : null,
@@ -909,29 +929,41 @@ data.get('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   const sql = db();
   const rows = await sql`
     SELECT k.*, u.email AS owner_email,
-           (SELECT count(*) FROM api_requests r WHERE r.key_id = k.id AND r.created_at > now() - interval '30 days') AS requests_30d
+           (SELECT count(*) FROM api_requests r WHERE r.key_id = k.id AND r.created_at > now() - interval '30 days') AS requests_30d,
+           (SELECT json_agg(json_build_object('country', p.country, 'lastIp', p.last_ip, 'lastSeenAtIso', p.last_seen_at, 'requests', p.requests) ORDER BY p.last_seen_at DESC)
+              FROM api_key_places p WHERE p.key_id = k.id) AS places
     FROM api_keys k JOIN app_users u ON u.id = k.owner_id
     WHERE k.owner_id = ${me.uid} OR k.org_id IN (
       SELECT org_id FROM organization_members WHERE user_id = ${me.uid} AND member_role = 'owner')
     ORDER BY k.created_at DESC LIMIT 200`;
-  return c.json({ keys: rows.map(keyOut), scopes: API_SCOPES.map((s) => ({ id: s, description: SCOPE_DESCRIPTIONS[s] })) });
+  return c.json({ keys: rows.map(keyOut), scopes: API_SCOPES.map((s) => ({ id: s, description: SCOPE_DESCRIPTIONS[s] })), termsAccepted: await acceptedApiTerms(me.uid) });
 });
+
+const acceptedApiTerms = async (uid: string) =>
+  (await db()`SELECT 1 FROM api_terms_acceptances WHERE user_id = ${uid} AND version = ${API_TERMS_VERSION}`).length > 0;
 
 async function issueKey(
   me: Caller,
-  opts: { name: string; appName: string | null; environment: ApiEnvironment; scopes: string[]; orgId: string | null; expiresAt: string | null; rotatedFrom: string | null }
+  opts: { name: string; description: string | null; appName: string | null; environment: ApiEnvironment; scopes: string[]; orgId: string | null; expiresAt: string | null; rotatedFrom: string | null },
+  /** Active keys the plan allows. A rotation replaces a key, so it is not counted. */
+  max: number | null = null
 ) {
   const { secret, prefix, hash } = generateApiKey(opts.environment);
   const id = makeId('key');
   const sql = db();
   // The old key ends in the same statement, so two rotations at once make one new key.
-  const [row] = await sql`
+  // Counted and saved behind one lock, so several requests at once cannot pass the limit.
+  const [, [row]] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended('api-keys:' || ${me.uid}, 0))`,
+    sql`
     WITH old AS (UPDATE api_keys SET status = 'revoked', revoked_at = now() WHERE id = ${opts.rotatedFrom}::text AND status = 'active' RETURNING id)
-    INSERT INTO api_keys (id, owner_id, org_id, name, app_name, key_prefix, key_hash, environment, scopes, expires_at, rotated_from, created_by)
+    INSERT INTO api_keys (id, owner_id, org_id, name, app_name, key_prefix, key_hash, environment, scopes, expires_at, rotated_from, created_by, description)
     SELECT ${id}, ${me.uid}, ${opts.orgId}, ${opts.name}, ${opts.appName}, ${prefix}, ${hash}, ${opts.environment}, ${opts.scopes}::text[],
-           ${opts.expiresAt}::timestamptz, ${opts.rotatedFrom}, ${me.uid}
-    WHERE ${opts.rotatedFrom}::text IS NULL OR EXISTS (SELECT 1 FROM old)
-    RETURNING *`;
+           ${opts.expiresAt}::timestamptz, ${opts.rotatedFrom}, ${me.uid}, ${opts.description}
+    WHERE EXISTS (SELECT 1 FROM old) OR (${opts.rotatedFrom}::text IS NULL
+      AND (SELECT count(*) FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active') < ${max ?? 0}::int)
+    RETURNING *`,
+  ]);
   return row ? { row, secret } : null;
 }
 
@@ -955,16 +987,33 @@ data.post('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   const orgId = await permittedOrgId(me, b.orgId, KEY_ROLES);
   if (b.orgId && !orgId) return c.json({ error: 'Only the owner or an analyst of an organisation that is not suspended can do this.' }, 403);
   const sql = db();
+  if (b.acceptTerms === true) await sql`INSERT INTO api_terms_acceptances (user_id, version) VALUES (${me.uid}, ${API_TERMS_VERSION}) ON CONFLICT DO NOTHING`;
+  else if (!(await acceptedApiTerms(me.uid))) return c.json({ error: 'Accept the API terms before you create a key.', code: 'api_terms' }, 409);
   const plan = await planFor(me.uid);
-  const [{ n }] = await sql`SELECT count(*)::int AS n FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active'`;
   if (plan.maxKeys === 0) return c.json({ error: `The ${plan.name} plan has no API keys. Choose a developer or organisation plan to use the API.`, code: 'plan_limit' }, 409);
   if (environment === 'live' && plan.liveMonthlyQuota === 0) return c.json({ error: `The ${plan.name} plan is for testing only. Create a sandbox key, or upgrade for live keys.`, code: 'plan_limit' }, 409);
-  if (n >= plan.maxKeys) return c.json({ error: `Your plan allows ${plan.maxKeys} active key${plan.maxKeys === 1 ? '' : 's'}. Revoke one first, or upgrade.` }, 409);
   const access = await sql`SELECT access FROM api_accounts WHERE user_id = ${me.uid}`;
   if (access[0]?.access === 'suspended') return c.json({ error: 'API access is suspended for this account.' }, 403);
-  const { row, secret } = (await issueKey(me, { name, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null }))!;
+  const issued = await issueKey(me, { name, description: str(b.description, 200) || null, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null }, plan.maxKeys);
+  if (!issued) return c.json({ error: `Your plan allows ${plan.maxKeys} active key${plan.maxKeys === 1 ? '' : 's'}. Revoke one first, or upgrade.` }, 409);
+  const { row, secret } = issued;
   await audit(me, 'API_KEY_CREATED', 'apiKey', String(row.id), `Issued ${environment} API key "${name}" (${row.key_prefix}...) with scopes ${scopes.join(', ')}.`);
   return c.json({ record: keyOut(row), rawSecret: secret });
+});
+
+/** The name and note only: permissions and the end date of a key never change. */
+data.patch('/api-keys/:id', requireUser, requireFeature('developer'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const name = str(b.name, 100);
+  if (!len(name, 2, 100)) return c.json({ error: 'Key name must be 2-100 characters.' }, 400);
+  const old = await manageableKey(me, id);
+  if (!old) return c.json({ error: 'Not found.' }, 404);
+  const [row] = await db()`UPDATE api_keys SET name = ${name}, description = ${str(b.description, 200) || null} WHERE id = ${id} RETURNING *`;
+  await audit(me, 'API_KEY_RENAMED', 'apiKey', id, `Changed the name or note of API key "${old.name}" (${old.key_prefix}...), now "${name}".`);
+  return c.json({ record: keyOut(row) });
 });
 
 /** The same end date, or, for a key that has already ended, the same length of time again. */
@@ -984,6 +1033,7 @@ data.post('/api-keys/:id/rotate', requireUser, requireFeature('developer'), asyn
   if (!old || old.status !== 'active') return c.json({ error: 'Active key not found.' }, 404);
   const issued = await issueKey(me, {
     name: String(old.name),
+    description: (old.description as string | null) ?? null,
     appName: (old.app_name as string | null) ?? null,
     environment: old.environment as ApiEnvironment,
     scopes: (old.scopes as string[]) ?? [],
@@ -1096,6 +1146,8 @@ export function webhookOut(r: Record<string, unknown>) {
     status: r.status,
     disabledReason: r.disabled_reason ?? null,
     secretPrefix: r.secret_prefix,
+    /** Set while the secret before this one still works. */
+    oldSecretUntilIso: r.previous_secret_expires_at && new Date(r.previous_secret_expires_at as string) > new Date() ? iso(r.previous_secret_expires_at) : null,
     createdAtIso: iso(r.created_at),
   };
 }
@@ -1124,18 +1176,11 @@ data.post('/developer/webhooks', requireUser, requireFeature('developer'), async
   const events = Array.isArray(b.events) ? [...new Set(b.events.map(String))] : [];
   if (!events.length || events.some((e) => !(WEBHOOK_EVENTS as readonly string[]).includes(e))) return c.json({ error: 'Choose at least one event.' }, 400);
   const environment: ApiEnvironment = b.environment === 'live' ? 'live' : 'test';
-  const sql = db();
   const plan = await planFor(me.uid);
-  const [{ n }] = await sql`SELECT count(*)::int AS n FROM webhook_endpoints WHERE owner_id = ${me.uid}`;
-  if (n >= plan.maxWebhooks) return c.json({ error: plan.maxWebhooks === 0 ? `The ${plan.name} plan has no webhooks. Upgrade to add one.` : `Your plan allows ${plan.maxWebhooks} webhook endpoint${plan.maxWebhooks === 1 ? '' : 's'}.` }, 409);
-  const secret = newWebhookSecret();
-  const id = `whk_${crypto.randomBytes(12).toString('hex')}`;
-  const [row] = await sql`
-    INSERT INTO webhook_endpoints (id, owner_id, environment, url, description, events, secret_encrypted, secret_prefix)
-    VALUES (${id}, ${me.uid}, ${environment}, ${check.url}, ${str(b.description, 200) || null}, ${events}, ${encryptSecret(secret)}, ${secret.slice(0, 12)})
-    RETURNING *`;
-  await audit(me, 'WEBHOOK_CREATED', 'webhook', id, `Added ${environment} webhook ${check.url.slice(0, 200)}.`);
-  return c.json({ endpoint: webhookOut(row), secret });
+  const added = await addWebhook({ ownerId: me.uid, orgId: null, environment, url: check.url, description: str(b.description, 200) || null, events }, plan.maxWebhooks);
+  if (!added) return c.json({ error: plan.maxWebhooks === 0 ? `The ${plan.name} plan has no webhooks. Upgrade to add one.` : `Your plan allows ${plan.maxWebhooks} webhook endpoint${plan.maxWebhooks === 1 ? '' : 's'}.` }, 409);
+  await audit(me, 'WEBHOOK_CREATED', 'webhook', String(added.row.id), `Added ${environment} webhook ${check.url.slice(0, 200)}.`);
+  return c.json({ endpoint: webhookOut(added.row), secret: added.secret });
 });
 
 data.post('/developer/webhooks/:id/enable', requireUser, requireFeature('developer'), async (c) => {

@@ -13,8 +13,8 @@ delete process.env.RESEND_API_KEY; // never email from a test
 
 const eq: typeof assert.equal = assert.equal;
 const hex = () => crypto.randomBytes(12).toString('hex');
-const [dev, other, plain] = await Promise.all([user('dev'), user('other'), user('plain')]);
-await sql`UPDATE app_users SET developer_enabled = true WHERE id = ANY(${[dev.id, other.id]})`;
+const [dev, other, plain, fresh] = await Promise.all([user('dev'), user('other'), user('plain'), user('fresh')]);
+await sql`UPDATE app_users SET developer_enabled = true WHERE id = ANY(${[dev.id, other.id, fresh.id]})`;
 const [req, bad, ver, hook, evt] = [`req_${run}a`, `req_${run}b`, `ver_${hex()}`, `whk_${hex()}`, `evt_${hex()}`];
 await sql`INSERT INTO api_requests (id, owner_id, environment, method, endpoint, status_code, error_code, duration_ms, billable, verification_id) VALUES
   (${req}, ${dev.id}, 'test', 'POST', '/v1/verify/url', 200, NULL, 812, true, ${ver}),
@@ -91,9 +91,101 @@ try {
     eq(await count(), 3);
     eq((await sql`SELECT 1 FROM email_log WHERE user_id = ${dev.id} AND kind = 'developer_alert'`).length, 1);
   });
+  await t('getting started shows what really happened; a key needs the API terms', async () => {
+    const steps = async () => (await get(fresh, '/checklist')).steps;
+    const keys = (b: object) => call(fresh, 'POST', '/api/data/api-keys', { name: 'First', environment: 'test', ...b });
+    await sql`DELETE FROM api_terms_acceptances WHERE user_id = ${fresh.id}`;
+    assert.deepEqual(await steps(), { profile: false, terms: false, key: false, request: false, webhook: false, live: false });
+    const refused = await keys({});
+    assert.deepEqual([refused.status, refused.json.code], [409, 'api_terms']);
+    eq((await keys({ acceptTerms: 'yes' })).status, 409);
+    const made = await keys({ acceptTerms: true, description: 'Payments server' });
+    assert.deepEqual([made.status, made.json.record.description], [200, 'Payments server']);
+    assert.notEqual((await keys({})).json.code, 'api_terms'); // accepted once is enough (the free plan allows one key)
+    assert.deepEqual(await steps(), { profile: false, terms: true, key: true, request: false, webhook: false, live: false });
+    eq((await get(dev, '/checklist')).steps.request, true);
+
+    const id = made.json.record.id;
+    eq((await call(other, 'PATCH', `/api/data/api-keys/${id}`, { name: 'Mine now' })).status, 404);
+    eq((await call(fresh, 'PATCH', `/api/data/api-keys/${id}`, { name: 'x' })).status, 400);
+    const renamed = (await call(fresh, 'PATCH', `/api/data/api-keys/${id}`, { name: 'Shop', description: 'Checkout' })).json.record;
+    assert.deepEqual([renamed.name, renamed.description, renamed.scopes.length], ['Shop', 'Checkout', made.json.record.scopes.length]);
+    const rotated = (await call(fresh, 'POST', `/api/data/api-keys/${id}/rotate`)).json.record;
+    assert.deepEqual([rotated.name, rotated.description], ['Shop', 'Checkout']);
+  });
+  await t('usage: percentiles, limits and filters, for the owner only', async () => {
+    const [k1, k2] = [`key_${hex()}`, `key_${hex()}`];
+    for (const k of [k1, k2]) await sql`INSERT INTO api_keys (id, owner_id, name, key_prefix, key_hash, environment, scopes, created_by) VALUES (${k}, ${fresh.id}, ${k === k1 ? 'One' : 'Two'}, 'chk_live_x', ${crypto.createHash('sha256').update(k).digest('hex')}, 'live', ${['usage:read']}, ${fresh.id})`;
+    // 1 to 100 ms on 10 March, late in the day (UTC); one refused request on 11 March with the other key.
+    await sql`INSERT INTO api_requests (id, key_id, owner_id, environment, method, endpoint, status_code, duration_ms, billable, created_at)
+      SELECT ${`req_${run}p`} || n, ${k1}, ${fresh.id}, 'live', 'GET', '/v1/usage', 200, n, true, '2026-03-10T23:30:00Z' FROM generate_series(1, 100) n`;
+    await sql`INSERT INTO api_requests (id, key_id, owner_id, environment, method, endpoint, status_code, error_code, duration_ms, billable, created_at)
+      VALUES (${`req_${run}q`}, ${k2}, ${fresh.id}, 'live', 'POST', '/v1/verify/url', 429, 'RATE_LIMIT_EXCEEDED', 5, false, '2026-03-11T00:10:00Z')`;
+    const at = (q: string, u = fresh) => get(u, `/analytics?environment=live&from=2026-03-09&to=2026-03-11${q}`);
+    const all = await at('');
+    assert.deepEqual([all.totals.requests, all.totals.failed, all.totals.limited], [101, 1, 1]);
+    assert.deepEqual(all.daily, [{ day: '2026-03-09', requests: 0, failed: 0 }, { day: '2026-03-10', requests: 100, failed: 0 }, { day: '2026-03-11', requests: 1, failed: 1 }]);
+    const one = await at(`&key=${k1}`);
+    assert.deepEqual([one.totals.p50, one.totals.p95, one.totals.p99], [50, 95, 99]);
+    assert.deepEqual([one.byKey.length, one.byKey[0].name], [1, 'One']);
+    assert.deepEqual([(await at('&result=limited')).totals.requests, (await at('&endpoint=/v1/usage')).totals.requests], [1, 100]);
+    assert.deepEqual((await at('&result=errors')).errors, [{ code: 'RATE_LIMIT_EXCEEDED', n: 1 }]);
+    assert.deepEqual((await at(`&key=${k1}`)).endpoints, ['/v1/usage', '/v1/verify/url']);
+    eq((await at('', other)).totals.requests, 0);
+    eq((await at(`&key=${k1}`, other)).totals.requests, 0);
+    for (const bad of ['from=2026-02-30&to=2026-03-02', 'from=2026-03-02&to=2026-03-01', 'from=2026-01-01&to=2026-12-31', 'from=x']) await get(fresh, `/analytics?${bad}`, 400);
+    const log = async (q: string) => (await get(fresh, `/requests?environment=live&${q}`)).requests.length;
+    assert.deepEqual([await log(`key=${k2}`), await log('endpoint=/v1/verify/url'), await log('from=2026-03-11&to=2026-03-11'), await log('to=2026-03-09')], [1, 1, 1, 0]);
+    await get(fresh, '/requests?from=2026-02-30', 400);
+  });
+  await t('webhook: every attempt is kept, and a replaced secret works for one more day', async () => {
+    const { deliver, encryptSecret, signPayload } = await import('../src/server/webhooks.ts');
+    const first = 'whsec_first';
+    const real = globalThis.fetch;
+    const sent: Array<{ header: string; body: string }> = [];
+    let answer = 500;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== 'https://example.com/new') return real(input, init);
+      sent.push({ header: new Headers(init?.headers).get('chekueit-signature')!, body: String(init?.body) });
+      return new Response(null, { status: answer });
+    }) as typeof fetch;
+    const send = async () => {
+      await sql`UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = now() WHERE id = ${evt}`;
+      await deliver(evt);
+      const { header, body } = sent.at(-1)!;
+      const time = Number(/^t=(\d+)/.exec(header)![1]);
+      const signatures = header.split(',').filter((p) => p.startsWith('v1=')).map((p) => p.slice(3));
+      return { signatures, by: (secret: string) => signPayload(secret, time, body) };
+    };
+    const roll = async (body?: object) => (await call(dev, 'POST', `/api/data/developer/webhooks/${hook}/roll-secret`, body)).json;
+    try {
+      await sql`UPDATE webhook_endpoints SET status = 'active', url = 'https://example.com/new', secret_encrypted = ${encryptSecret(first)}, previous_secret_encrypted = NULL, previous_secret_expires_at = NULL WHERE id = ${hook}`;
+      await sql`UPDATE webhook_deliveries SET attempts = 0 WHERE id = ${evt}`;
+      const a = await send();
+      assert.deepEqual(a.signatures, [a.by(first)]);
+      const next = await roll({ overlap: true });
+      assert.ok(new Date(next.endpoint.oldSecretUntilIso).getTime() > Date.now() + 23 * 3600_000);
+      answer = 200;
+      const b = await send();
+      assert.deepEqual(b.signatures, [b.by(next.secret), b.by(first)]);
+      await sql`UPDATE webhook_endpoints SET previous_secret_expires_at = now() - interval '1 minute' WHERE id = ${hook}`;
+      const c = await send();
+      assert.deepEqual(c.signatures, [c.by(next.secret)]);
+      const last = await roll();
+      eq(last.endpoint.oldSecretUntilIso, null);
+      const d = await send();
+      assert.deepEqual(d.signatures, [d.by(last.secret)]);
+      const seen = await get(dev, `/deliveries/${evt}`);
+      assert.deepEqual(seen.attempts.map((x: any) => [x.attempt, x.statusCode]), [[4, 200], [3, 200], [2, 200], [1, 500]]);
+      assert.match(seen.attempts[3].error, /HTTP 500/);
+      assert.ok(!JSON.stringify(await get(dev, `/webhooks/${hook}`)).includes('v1.'), 'no stored secret may leave the server');
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
 } finally {
   await sql`DELETE FROM email_log WHERE to_email LIKE ${`test-%-${run}@example.com`}`;
-  await sql`DELETE FROM api_requests WHERE id = ANY(${[req, bad]})`;
-  await sql`DELETE FROM audit_logs WHERE target_id = ${hook}`;
+  await sql`DELETE FROM api_requests WHERE id LIKE ${`req_${run}%`}`;
+  await sql`DELETE FROM audit_logs WHERE target_id = ${hook} OR actor_id = ${fresh.id}`;
 }
 await finish();

@@ -488,6 +488,7 @@ Community demo data: `npx tsx scripts/community-demo.mts seed --confirm-host=<te
 - [docs/accounts-and-onboarding.md](docs/accounts-and-onboarding.md): account types, onboarding and feature gating
 - [docs/destination-intelligence.md](docs/destination-intelligence.md): where links lead, official websites, limits
 - [docs/deployment/cloudflare.md](docs/deployment/cloudflare.md): deployment and secrets
+- [docs/security/](docs/security/): who may do what, what we hold and for how long, what to do in an incident
 - [docs/mobile-compatibility.md](docs/mobile-compatibility.md): what works on each phone and browser
 - [sdks/README.md](sdks/README.md): API clients
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuditLogsView } from './components/AuditLogsView';
 import { AdminView } from './components/AdminView';
 import { AgreementsView } from './components/agreements/AgreementsView';
@@ -110,6 +110,13 @@ export default function App() {
   const [accountTypeChangeOpen, setAccountTypeChangeOpen] = useState(false);
 
   const [records, setRecords] = useState<UnifiedVerificationRecord[]>([]);
+  /** Opens the next page of older checks; null when all are loaded. */
+  const [olderRecords, setOlderRecords] = useState<string | null>(null);
+  const loadRecords = async () => {
+    const first = await fetchVerificationsFromFirestore();
+    setRecords(first.records);
+    setOlderRecords(first.next);
+  };
   const [selectedReport, setSelectedReport] = useState<UnifiedVerificationRecord | null>(null);
   const [riskAlerts, setRiskAlerts] = useState<RiskAlertItem[]>([]);
   const [sharedReportLoading, setSharedReportLoading] = useState(false);
@@ -204,6 +211,7 @@ export default function App() {
         setAuthToken(null);
         setProfile(null);
         setRecords([]);
+        setOlderRecords(null);
         return;
       }
 
@@ -233,8 +241,7 @@ export default function App() {
 
         // Until setup is done (and a phone number given) the data API refuses; records load after that.
         if (!syncedProfile.onboarding?.required && !syncedProfile.onboarding?.phoneRequired) {
-          const remoteRecords = await fetchVerificationsFromFirestore(user.uid, syncedProfile.role);
-          setRecords(remoteRecords);
+          await loadRecords();
         }
       } catch (err) {
         setAuthError(err instanceof Error ? err.message : 'Unable to sync account profile.');
@@ -286,6 +293,7 @@ export default function App() {
     setAuthToken(null);
     setProfile(null);
     setRecords([]);
+    setOlderRecords(null);
     setSelectedReport(null);
     if (activePage === 'audit') {
       setActivePage('dashboard');
@@ -424,6 +432,22 @@ export default function App() {
     [authToken, handleSaveReport]
   );
 
+  const currentUid = useRef<string | undefined>(undefined);
+  currentUid.current = authUser?.uid;
+  const handleLoadOlder = async () => {
+    const uid = authUser?.uid;
+    if (!olderRecords) return;
+    const page = await fetchVerificationsFromFirestore(olderRecords);
+    // Signed out, or someone else signed in, while the page was loading.
+    if (currentUid.current !== uid) return;
+    // The first page already holds the older risky checks.
+    setRecords((prev) => {
+      const have = new Set(prev.map((r) => r.id));
+      return [...prev, ...page.records.filter((r) => !have.has(r.id))].sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+    });
+    setOlderRecords(page.next);
+  };
+
   const handleDeleteRecord = async (id: string) => {
     await deleteVerificationFromFirestore(id);
     setRecords((prev) => prev.filter((r) => r.id !== id));
@@ -447,7 +471,7 @@ export default function App() {
     else setActivePage(accountType === 'developer' ? 'integrations' : accountType === 'business' || accountType === 'institution' ? 'organization' : 'dashboard', { replace: true });
     if (authUser) {
       try {
-        setRecords(await fetchVerificationsFromFirestore(authUser.uid, next.role));
+        await loadRecords();
       } catch {
         // History loads on the next visit; setup itself succeeded.
       }
@@ -461,7 +485,7 @@ export default function App() {
   const handlePhoneDone = async (next: UserProfileDoc) => {
     setProfile(next);
     try {
-      setRecords(await fetchVerificationsFromFirestore(next.uid, next.role));
+      await loadRecords();
     } catch {
       // History loads on the next visit; the number itself was saved.
     }
@@ -634,6 +658,7 @@ export default function App() {
             {activePage === 'history' && (
               <HistoryView
                 records={records}
+                onLoadOlder={olderRecords ? handleLoadOlder : null}
                 onSelectReport={handleSelectReport}
                 onDeleteRecord={handleDeleteRecord}
               />
@@ -654,7 +679,7 @@ export default function App() {
             )}
 
             {activePage === 'organization' && (
-              <OrganizationView canAdd={role !== 'user'} onCheckLink={handleCheckLink} onSelectReport={handleSelectReport} />
+              <OrganizationView uid={authUser?.uid ?? ''} canAdd={role !== 'user'} onCheckLink={handleCheckLink} onSelectReport={handleSelectReport} />
             )}
 
             {activePage === 'integrations' && (

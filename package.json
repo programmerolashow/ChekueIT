@@ -36,6 +36,7 @@
     "test:integrations": "tsx scripts/integrations-test.mts",
     "test:phone": "tsx scripts/phone-test.mts",
     "test:admin-access": "tsx scripts/admin-access-test.mts",
+    "test:acceptance": "tsx scripts/acceptance-test.mts",
     "test:access": "tsx scripts/access-control-test.mts",
     "test:limits": "tsx scripts/limits-test.mts",
     "test:trust": "tsx scripts/trust-test.mts",

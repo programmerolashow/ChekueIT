@@ -4,6 +4,7 @@
  *
  * Signature header (Stripe-style, documented in /developers/docs/webhooks):
  *   ChekueIT-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>
+ *   (a second v1 is added while a replaced secret still works)
  */
 import crypto from 'node:crypto';
 import { db } from './db.ts';
@@ -69,6 +70,27 @@ export function decryptSecret(enc: string): string {
   return Buffer.concat([decipher.update(data.subarray(0, data.length - 16)), decipher.final()]).toString('utf8');
 }
 
+/**
+ * Adds an endpoint if the plan still has room, counted and saved in one step:
+ * several requests at once cannot pass the limit. Null when it is full.
+ */
+export async function addWebhook(
+  w: { ownerId: string; orgId: string | null; environment: string; url: string; description: string | null; events: string[] },
+  max: number
+): Promise<{ row: Record<string, unknown>; secret: string } | null> {
+  const sql = db();
+  const secret = newWebhookSecret();
+  const id = `whk_${crypto.randomBytes(12).toString('hex')}`;
+  const [, rows] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`webhooks:${w.ownerId}`}, 0))`,
+    sql`INSERT INTO webhook_endpoints (id, owner_id, org_id, environment, url, description, events, secret_encrypted, secret_prefix)
+        SELECT ${id}, ${w.ownerId}, ${w.orgId}, ${w.environment}, ${w.url}, ${w.description}, ${w.events}::text[], ${encryptSecret(secret)}, ${secret.slice(0, 12)}
+        WHERE (SELECT count(*) FROM webhook_endpoints WHERE owner_id = ${w.ownerId}) < ${max}
+        RETURNING *`,
+  ]);
+  return rows![0] ? { row: rows![0], secret } : null;
+}
+
 export function newWebhookSecret(): string {
   return `whsec_${crypto.randomBytes(24).toString('base64url')}`;
 }
@@ -131,7 +153,8 @@ export async function enqueueEvent(
 export async function deliver(deliveryId: string): Promise<{ status: 'succeeded' | 'pending' | 'failed'; statusCode: number | null }> {
   const sql = db();
   const [d] = await sql`
-    SELECT d.id, d.owner_id, d.event, d.payload, d.attempts, d.status, e.id AS endpoint_id, e.url, e.secret_encrypted, e.status AS endpoint_status
+    SELECT d.id, d.owner_id, d.event, d.payload, d.attempts, d.status, e.id AS endpoint_id, e.url, e.secret_encrypted, e.status AS endpoint_status,
+           CASE WHEN e.previous_secret_expires_at > now() THEN e.previous_secret_encrypted END AS previous_secret_encrypted
     FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id WHERE d.id = ${deliveryId}`;
   if (!d || d.status !== 'pending') return { status: (d?.status as 'succeeded' | 'failed') ?? 'failed', statusCode: null };
   if (d.endpoint_status !== 'active') {
@@ -152,7 +175,8 @@ export async function deliver(deliveryId: string): Promise<{ status: 'succeeded'
     // Re-validate at send time: DNS can change after registration.
     const check = await validateUrlForSsrf(String(d.url));
     if (!check.safe) throw new Error('Endpoint resolves to a private or reserved address.');
-    const secret = decryptSecret(String(d.secret_encrypted));
+    // The new secret first, then the one it replaced while that still works.
+    const secrets = [d.secret_encrypted, d.previous_secret_encrypted].filter(Boolean).map((s) => decryptSecret(String(s)));
     const res = await fetch(String(d.url), {
       method: 'POST',
       redirect: 'manual',
@@ -162,7 +186,7 @@ export async function deliver(deliveryId: string): Promise<{ status: 'succeeded'
         'User-Agent': 'ChekueIT-Webhooks/1.0',
         'ChekueIT-Event': String((d.payload as { type?: string }).type ?? ''),
         'ChekueIT-Delivery': deliveryId,
-        'ChekueIT-Signature': `t=${t},v1=${signPayload(secret, t, body)}`,
+        'ChekueIT-Signature': [`t=${t}`, ...secrets.map((s) => `v1=${signPayload(s, t, body)}`)].join(','),
       },
       body,
     });
@@ -174,16 +198,17 @@ export async function deliver(deliveryId: string): Promise<{ status: 'succeeded'
   }
   const duration = Date.now() - started;
   const attempts = Number(d.attempts) + 1;
+  const attempt = sql`INSERT INTO webhook_attempts (delivery_id, attempt, status_code, error, duration_ms) VALUES (${deliveryId}, ${attempts}, ${statusCode}, ${error}, ${duration})`;
   if (!error) {
-    await sql`UPDATE webhook_deliveries SET status = 'succeeded', attempts = ${attempts}, last_status_code = ${statusCode},
-              last_error = NULL, last_duration_ms = ${duration}, delivered_at = now(), next_attempt_at = NULL WHERE id = ${deliveryId}`;
+    await sql.transaction([attempt, sql`UPDATE webhook_deliveries SET status = 'succeeded', attempts = ${attempts}, last_status_code = ${statusCode},
+              last_error = NULL, last_duration_ms = ${duration}, delivered_at = now(), next_attempt_at = NULL WHERE id = ${deliveryId}`]);
     await sql`UPDATE webhook_endpoints SET consecutive_failures = 0 WHERE id = ${d.endpoint_id}`;
     return { status: 'succeeded', statusCode };
   }
   const exhausted = attempts >= MAX_ATTEMPTS;
   const next = exhausted ? null : new Date(Date.now() + BACKOFF_SECONDS[attempts - 1] * 1000).toISOString();
-  await sql`UPDATE webhook_deliveries SET status = ${exhausted ? 'failed' : 'pending'}, attempts = ${attempts}, last_status_code = ${statusCode},
-            last_error = ${error}, last_duration_ms = ${duration}, next_attempt_at = ${next} WHERE id = ${deliveryId}`;
+  await sql.transaction([attempt, sql`UPDATE webhook_deliveries SET status = ${exhausted ? 'failed' : 'pending'}, attempts = ${attempts}, last_status_code = ${statusCode},
+            last_error = ${error}, last_duration_ms = ${duration}, next_attempt_at = ${next} WHERE id = ${deliveryId}`]);
   const [ep] = await sql`UPDATE webhook_endpoints SET consecutive_failures = consecutive_failures + 1 WHERE id = ${d.endpoint_id} RETURNING consecutive_failures`;
   if (Number(ep?.consecutive_failures) >= DISABLE_AFTER_CONSECUTIVE_FAILURES) {
     const off = await sql`UPDATE webhook_endpoints SET status = 'disabled', disabled_reason = 'Disabled automatically after repeated delivery failures.', updated_at = now()

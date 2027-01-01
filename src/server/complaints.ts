@@ -323,6 +323,32 @@ const QUEUES: Record<string, ComplaintStatus[]> = {
   new: ['submitted', 'reopened'], open: OPEN, awaiting_user: ['awaiting_user'], escalated: ['escalated', 'in_development'], testing: ['awaiting_verification'], resolved: ['resolved', 'closed'],
 };
 
+/**
+ * How fast support answers, over complaints sent in the last `days`. The median
+ * says what most people experience; one forgotten complaint cannot hide in it
+ * because unanswered ones are counted apart.
+ */
+export async function responseTimes(who: Staff, days: number) {
+  const scope = complaintScope(who.role);
+  const [r] = await db()`
+    WITH c AS (
+      SELECT c.created_at, c.resolved_at, c.status, (SELECT min(m.created_at) FROM complaint_messages m WHERE m.complaint_id = c.id AND m.from_staff) AS answered_at
+      FROM complaints c WHERE c.created_at > now() - make_interval(days => ${days}) AND (${scope}::text[] IS NULL OR c.category = ANY(${scope}::text[])))
+    SELECT count(*)::int AS received, count(answered_at)::int AS answered,
+      count(*) FILTER (WHERE answered_at <= created_at + interval '24 hours')::int AS within_day,
+      count(*) FILTER (WHERE resolved_at IS NOT NULL AND status IN ('resolved', 'closed'))::int AS resolved,
+      count(*) FILTER (WHERE answered_at IS NULL AND status NOT IN ('resolved', 'closed'))::int AS unanswered,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM answered_at - created_at)) AS first_reply,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM resolved_at - created_at)) FILTER (WHERE resolved_at IS NOT NULL AND status IN ('resolved', 'closed')) AS resolution,
+      extract(epoch FROM now() - min(created_at) FILTER (WHERE answered_at IS NULL AND status NOT IN ('resolved', 'closed'))) AS oldest
+    FROM c`;
+  const minutes = (v: unknown) => (v === null || v === undefined ? null : Math.round(Number(v) / 60));
+  return {
+    days, received: r!.received as number, answered: r!.answered as number, answeredWithinDay: r!.within_day as number, resolved: r!.resolved as number, unanswered: r!.unanswered as number,
+    firstReplyMinutes: minutes(r!.first_reply), resolutionMinutes: minutes(r!.resolution), oldestUnansweredMinutes: minutes(r!.oldest),
+  };
+}
+
 export async function listComplaints(who: Staff, q: { queue?: string; category?: string; priority?: string; assignee?: string; q?: string; limit: number; offset: number }) {
   const scope = complaintScope(who.role);
   const statuses = QUEUES[q.queue ?? ''] ?? [...OPEN, 'resolved', 'closed'];

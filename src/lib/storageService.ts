@@ -239,9 +239,10 @@ export async function saveVerificationToFirestore(params: {
   return verification;
 }
 
-export async function fetchVerificationsFromFirestore(_uid: string, _role: UserRole): Promise<UnifiedVerificationRecord[]> {
-  const { verifications } = await api<{ verifications: UnifiedVerificationRecord[] }>('/verifications');
-  return verifications;
+/** One page of the history, newest first. `next` opens the following page; null on the last one. */
+export async function fetchVerificationsFromFirestore(before?: string): Promise<{ records: UnifiedVerificationRecord[]; next: string | null }> {
+  const { verifications, next } = await api<{ verifications: UnifiedVerificationRecord[]; next: string | null }>(`/verifications${before ? `?${new URLSearchParams({ before })}` : ''}`);
+  return { records: verifications, next };
 }
 
 /** Saved reports the current plan does not show. They are kept. */
@@ -252,19 +253,6 @@ export async function hiddenReports(): Promise<{ count: number; days: number | n
 
 export async function deleteVerificationFromFirestore(id: string): Promise<void> {
   await api(`/verifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
-}
-
-export async function createDeveloperApiKey(params: {
-  ownerUid: string;
-  ownerEmail: string;
-  orgId?: string;
-  name: string;
-}): Promise<{ record: ApiKeyDoc; rawSecret: string }> {
-  // The secret is generated server-side and returned once; only its hash is stored.
-  return api<{ record: ApiKeyDoc; rawSecret: string }>('/api-keys', {
-    method: 'POST',
-    body: { name: params.name, orgId: params.orgId },
-  });
 }
 
 export async function fetchDeveloperApiKeys(_uid: string, _role: UserRole): Promise<ApiKeyDoc[]> {

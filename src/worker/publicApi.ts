@@ -30,7 +30,7 @@ import {
 } from '../server/apiPlatform.ts';
 import { documentResult, issuerCodeResult, urlResult, type PublicResult } from '../server/apiResults.ts';
 import { db } from '../server/db.ts';
-import { alertQuota } from '../server/developerAlerts.ts';
+import { alertQuota, notePlace } from '../server/developerAlerts.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
 import { checkSignedCode, isSignedQrPayload, recordDocumentCheck } from '../server/issuer/engine.ts';
 import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime, pdfPageCount } from '../server/documentPipeline.ts';
@@ -43,14 +43,14 @@ import { analyzeUrl } from '../server/urlAnalyzer.ts';
 import {
   WEBHOOK_EVENTS,
   deliver,
-  encryptSecret,
+  addWebhook,
   enqueueEvent,
-  newWebhookSecret,
   validateWebhookUrl,
   type WebhookEvent,
 } from '../server/webhooks.ts';
 
 type V1Env = {
+  Bindings: { WRONG_KEY_LIMITER?: RateLimit };
   Variables: {
     requestId: string;
     startedAt: number;
@@ -63,8 +63,10 @@ type V1Env = {
 
 export const API_VERSION = API_VERSION_DATE;
 const JOB_TIMEOUT_MINUTES = 5;
-/** Queued (cron-run) document jobs get longer before they count as stuck. */
-const QUEUED_TIMEOUT_MINUTES = 15;
+/** Documents take longer once they have started… */
+const DOCUMENT_TIMEOUT_MINUTES = 15;
+/** …and may wait this long for their turn when many arrive at once. */
+const DOCUMENT_WAIT_MINUTES = 60;
 
 export const v1 = new Hono<V1Env>();
 
@@ -132,6 +134,9 @@ v1.use('*', async (c, next) => {
   );
   if (key) {
     background(c, sql`UPDATE api_keys SET usage_count = usage_count + 1, last_used_at = now() WHERE id = ${key.id}`);
+    // On Cloudflare the country comes with the request and cannot be sent by the caller; the header is for tests.
+    const cf = (c.req.raw as { cf?: { country?: string } }).cf;
+    background(c, notePlace(key, cf ? cf.country : c.req.header('cf-ipcountry'), clientIp(c)));
   }
 });
 
@@ -169,8 +174,15 @@ const authenticate: MiddlewareHandler<V1Env> = async (c, next) => {
   const authz = c.req.header('authorization') ?? '';
   const raw = authz.startsWith('Bearer ') ? authz.slice(7) : c.req.header('x-api-key');
   const secret = parseApiKey(raw);
-  if (!secret) throw new ApiError('INVALID_API_KEY', 'Provide a valid API key: Authorization: Bearer chk_test_… or chk_live_…');
-  const resolved = await resolveApiKey(secret);
+  const resolved = secret ? await resolveApiKey(secret) : null;
+  if (!resolved || ('problem' in resolved && resolved.problem === 'INVALID_API_KEY')) {
+    const tries = await c.env?.WRONG_KEY_LIMITER?.limit({ key: clientIp(c) ?? 'unknown' });
+    if (tries && !tries.success) {
+      c.header('Retry-After', '60');
+      throw new ApiError('RATE_LIMIT_EXCEEDED', 'Too many requests with a wrong API key from this address. Wait a minute and check the key.');
+    }
+  }
+  if (!resolved) throw new ApiError('INVALID_API_KEY', 'Provide a valid API key: Authorization: Bearer chk_test_… or chk_live_…');
   if ('problem' in resolved) {
     const messages: Record<string, string> = {
       INVALID_API_KEY: 'This API key is not valid.',
@@ -376,12 +388,15 @@ async function giveBack(ids: string[]): Promise<void> {
   if (ids.length) await db()`UPDATE api_requests SET billable = false WHERE verification_id = ANY(${ids}::text[]) AND method = 'POST' AND billable`;
 }
 
+/** Runs a job that was just created. */
 async function executeJob(key: ResolvedKey, id: string, spec: JobSpec): Promise<void> {
+  const claimed = await db()`UPDATE api_verifications SET status = 'processing', started_at = now() WHERE id = ${id} AND status = 'queued' RETURNING id`;
+  if (claimed.length) await runClaimed(key, id, spec);
+}
+
+/** Runs a job already marked as processing, and saves what came out. */
+async function runClaimed(key: ResolvedKey, id: string, spec: Pick<JobSpec, 'type' | 'run'>): Promise<void> {
   const sql = db();
-  // Atomic claim: a job runs once even if the request and the cron both see it.
-  const claimed = await sql`UPDATE api_verifications SET status = 'processing', started_at = now() WHERE id = ${id} AND status = 'queued' RETURNING id`;
-  if (!claimed.length) return;
-  await sql`DELETE FROM api_job_inputs WHERE verification_id = ${id}`;
   try {
     const result = await spec.run();
     const [row] = await sql`
@@ -404,7 +419,7 @@ async function executeJob(key: ResolvedKey, id: string, spec: JobSpec): Promise<
 /**
  * Ends jobs that never finished: the uploaded file goes, and the developer is
  * told. Waiting documents are timed from their arrival, running ones from
- * their start. `id` narrows it to one job (someone is reading it).
+ * their start, each with its own limit. `id` narrows it to one job (someone is reading it).
  */
 export async function failTimedOutJobs(id: string | null = null): Promise<number> {
   const sql = db();
@@ -413,7 +428,8 @@ export async function failTimedOutJobs(id: string | null = null): Promise<number
       UPDATE api_verifications SET status = 'failed', error_code = 'VERIFICATION_TIMEOUT',
         error_message = 'The verification did not finish in time. Retry the request.', completed_at = now()
       WHERE status IN ('queued', 'processing') AND (${id}::text IS NULL OR id = ${id})
-        AND COALESCE(started_at, created_at) < now() - make_interval(mins => CASE WHEN type = 'document' THEN ${QUEUED_TIMEOUT_MINUTES}::int ELSE ${JOB_TIMEOUT_MINUTES}::int END)
+        AND COALESCE(started_at, created_at) < now() - make_interval(mins => CASE WHEN type <> 'document' THEN ${JOB_TIMEOUT_MINUTES}::int
+              WHEN started_at IS NULL THEN ${DOCUMENT_WAIT_MINUTES}::int ELSE ${DOCUMENT_TIMEOUT_MINUTES}::int END)
       RETURNING *),
     gone AS (DELETE FROM api_job_inputs WHERE verification_id IN (SELECT id FROM ended))
     SELECT * FROM ended`;
@@ -656,39 +672,65 @@ v1.post('/verify/document', scope('documents:verify'), acceptVerification, async
   }));
 });
 
-/** Cron: runs queued async document jobs (bounded per minute). */
-export async function processQueuedJobs(limit = 3): Promise<number> {
-  const sql = db();
-  const jobs = await sql`
-    SELECT v.id, v.key_id, v.owner_id, v.org_id, v.environment, i.fields, i.file_base64, i.file_name
-    FROM api_verifications v JOIN api_job_inputs i ON i.verification_id = v.id
-    WHERE v.status = 'queued' ORDER BY v.created_at LIMIT ${limit}`;
-  await Promise.all(
-    jobs.map(async (j) => {
-      const key: ResolvedKey = {
-        id: String(j.key_id),
-        ownerId: String(j.owner_id),
-        orgId: (j.org_id as string | null) ?? null,
-        environment: j.environment as ApiEnvironment,
-        scopes: [],
-        name: '',
-      };
-      const bytes = Buffer.from(String(j.file_base64), 'base64');
-      const mime = sniffDocumentType(bytes);
-      const fields = (j.fields as Record<string, unknown>) ?? {};
-      const spec: JobSpec = {
-        type: 'document',
-        inputSummary: {},
-        metadata: {},
-        run: async () => {
-          if (!mime) throw new ApiError('UNSUPPORTED_FILE_TYPE', 'Unsupported file type.');
-          return runDocument(key, { bytes, mime, fileName: String(j.file_name ?? 'upload'), sha256: sha256Hex(bytes) }, fields);
-        },
-      };
-      await executeJob(key, String(j.id), spec);
-    })
-  );
-  return jobs.length;
+/**
+ * Takes one waiting document and its file, in one step, so two runs at the same
+ * moment never get the same one. Whoever had the fewest documents started
+ * lately goes first: a large batch from one account does not hold up the rest.
+ */
+async function claimDocument(): Promise<Record<string, unknown> | null> {
+  const [job] = await db()`
+    WITH pick AS (
+      SELECT v.id FROM api_verifications v
+      WHERE v.status = 'queued' AND EXISTS (SELECT 1 FROM api_job_inputs i WHERE i.verification_id = v.id)
+      ORDER BY (SELECT count(*) FROM api_verifications r WHERE r.owner_id = v.owner_id AND r.type = 'document'
+                  AND r.created_at > now() - interval '2 hours' AND r.started_at > now() - interval '10 minutes'), v.created_at
+      LIMIT 1 FOR UPDATE OF v SKIP LOCKED),
+    job AS (UPDATE api_verifications SET status = 'processing', started_at = now() WHERE id IN (SELECT id FROM pick) RETURNING *),
+    input AS (DELETE FROM api_job_inputs WHERE verification_id IN (SELECT id FROM pick) RETURNING *)
+    SELECT job.id, job.key_id, job.owner_id, job.org_id, job.environment, input.fields, input.file_base64, input.file_name
+    FROM job JOIN input ON input.verification_id = job.id`;
+  return job ?? null;
+}
+
+async function runQueued(j: Record<string, unknown>): Promise<void> {
+  const key: ResolvedKey = {
+    id: String(j.key_id),
+    ownerId: String(j.owner_id),
+    orgId: (j.org_id as string | null) ?? null,
+    environment: j.environment as ApiEnvironment,
+    scopes: [],
+    name: '',
+  };
+  const bytes = Buffer.from(String(j.file_base64), 'base64');
+  const mime = sniffDocumentType(bytes);
+  const fields = (j.fields as Record<string, unknown>) ?? {};
+  await runClaimed(key, String(j.id), {
+    type: 'document',
+    run: async () => {
+      if (!mime) throw new ApiError('UNSUPPORTED_FILE_TYPE', 'Unsupported file type.');
+      return runDocument(key, { bytes, mime, fileName: String(j.file_name ?? 'upload'), sha256: sha256Hex(bytes) }, fields);
+    },
+  });
+}
+
+/**
+ * Cron: works through waiting documents, three at a time (files of up to 10 MB
+ * share the Worker's memory). Starts at most `max`, none after `startWithinMs`;
+ * the next minute's run carries on.
+ */
+export async function processQueuedJobs(max = 12, startWithinMs = 45_000): Promise<number> {
+  const until = Date.now() + startWithinMs;
+  let started = 0;
+  const lane = async () => {
+    while (started < max && Date.now() < until) {
+      started++;
+      const job = await claimDocument();
+      if (!job) return void started--;
+      await runQueued(job);
+    }
+  };
+  await Promise.all([lane(), lane(), lane()]);
+  return started;
 }
 
 /* ----------------------------------------------------------------- Issuers */
@@ -897,18 +939,10 @@ v1.post('/webhooks', scope('webhooks:manage'), async (c) => {
   }
   const description = optString(body.description, 'description', 200) ?? null;
   const plan = await planFor(key.ownerId);
-  const sql = db();
-  const [{ n }] = await sql`SELECT count(*)::int AS n FROM webhook_endpoints WHERE owner_id = ${key.ownerId}`;
-  if (n >= plan.maxWebhooks) throw new ApiError('LIMIT_REACHED', `Your plan allows ${plan.maxWebhooks} webhook endpoints.`);
-  const secret = newWebhookSecret();
-  const id = `whk_${sha256Hex(secret + Date.now()).slice(0, 24)}`;
-  const [row] = await sql`
-    INSERT INTO webhook_endpoints (id, owner_id, org_id, environment, url, description, events, secret_encrypted, secret_prefix)
-    VALUES (${id}, ${key.ownerId}, ${key.orgId}, ${key.environment}, ${check.url}, ${description}, ${events},
-            ${encryptSecret(secret)}, ${secret.slice(0, 12)})
-    RETURNING *`;
+  const added = await addWebhook({ ownerId: key.ownerId, orgId: key.orgId, environment: key.environment, url: check.url, description, events }, plan.maxWebhooks);
+  if (!added) throw new ApiError('LIMIT_REACHED', `Your plan allows ${plan.maxWebhooks} webhook endpoints.`);
   // The signing secret is shown once.
-  return ok(c, { ...endpointOut(row), secret }, 201);
+  return ok(c, { ...endpointOut(added.row), secret: added.secret }, 201);
 });
 
 v1.get('/webhooks', scope('webhooks:manage'), async (c) => {

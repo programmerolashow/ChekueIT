@@ -27,6 +27,10 @@
   "ratelimits": [
     // Per client IP (CF-Connecting-IP). Counters are per Cloudflare location.
     { "name": "ANALYSIS_LIMITER", "namespace_id": "1001", "simple": { "limit": 35, "period": 60 } },
-    { "name": "API_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
+    { "name": "API_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } },
+    // Developer API: above the largest plan's limit per key, so one server can use all of it.
+    { "name": "DEVELOPER_API_LIMITER", "namespace_id": "1003", "simple": { "limit": 1000, "period": 60 } },
+    // Developer API: requests with a key that does not exist.
+    { "name": "WRONG_KEY_LIMITER", "namespace_id": "1004", "simple": { "limit": 20, "period": 60 } }
   ]
 }

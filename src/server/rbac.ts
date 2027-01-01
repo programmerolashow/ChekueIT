@@ -35,6 +35,8 @@ export const PERMISSIONS = [
   'user_feedback.manage',
   'announcements.read',
   'announcements.manage',
+  // Outages and planned work on the public status page.
+  'status.manage',
   'settings.read',
   // Complaints: read and note within complaintScope, manage = talk to the customer and decide,
   // develop = the technical work on escalated ones, which only the Super admin does.
@@ -66,6 +68,7 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'community.read',
     'user_feedback.read',
     'announcements.read',
+    'status.manage',
     'settings.read',
     'complaints.read',
     'complaints.note',
@@ -84,6 +87,7 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'audit_logs.read',
     'community.read',
     'announcements.read',
+    'status.manage', // told about outages too (opsAlerts.ts)
     'settings.read',
     'complaints.read',
     'complaints.note',

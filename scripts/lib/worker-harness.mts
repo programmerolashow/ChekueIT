@@ -39,6 +39,7 @@ const origin = `http://127.0.0.1:${(keys.address() as AddressInfo).port}`;
 process.env.NEON_AUTH_BASE_URL = origin; // read when the Worker modules load, below
 
 const { db } = await import('../../src/server/db.ts');
+const { API_TERMS_VERSION } = await import('../../src/shared/apiTerms.ts');
 const { sha256Hex } = await import('../../src/server/adminAuth.ts');
 const worker = (await import('../../src/worker/index.ts')).default;
 export const sql = db();
@@ -53,6 +54,7 @@ export async function user(name: string): Promise<User> {
   users.push(id);
   // A phone number on file, so the phone step doesn't apply.
   await sql`INSERT INTO app_users (id, email, display_name, phone, onboarding_completed_at) VALUES (${id}, ${email}, ${`Test ${name}`}, '+2348030000000', now())`;
+  await sql`INSERT INTO api_terms_acceptances (user_id, version) VALUES (${id}, ${API_TERMS_VERSION})`;
   const token = await new SignJWT({ email, name: `Test ${name}`, emailVerified: true })
     .setProtectedHeader({ alg: 'EdDSA', kid: 'test' }).setSubject(id).setIssuer(origin).setAudience(origin).setIssuedAt().setExpirationTime('10m').sign(privateKey);
   return { id, token };

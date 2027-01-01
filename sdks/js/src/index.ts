@@ -266,16 +266,18 @@ function safeEqual(a: string, b: string): boolean {
 
 /**
  * Verifies the ChekueIT-Signature header (t=<unix>,v1=<hex HMAC-SHA256 of "t.rawBody">).
+ * There are two v1 values for a day after you replace the secret; either may match.
  * Pass the raw request body exactly as received.
  */
 export async function verifyWebhookSignature(rawBody: string, header: string | null | undefined, secret: string, toleranceSec = 300): Promise<boolean> {
-  const parts = Object.fromEntries((header ?? '').split(',').map((p) => p.split('=', 2) as [string, string]));
-  const t = Number(parts.t);
-  if (!t || !parts.v1 || Math.abs(Date.now() / 1000 - t) > toleranceSec) return false;
+  const parts = (header ?? '').split(',').map((p) => p.split('=', 2));
+  const t = Number(parts.find(([k]) => k === 't')?.[1]);
+  const signatures = parts.filter(([k, v]) => k === 'v1' && v).map(([, v]) => v);
+  if (!t || Math.abs(Date.now() / 1000 - t) > toleranceSec) return false;
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = hex(await crypto.subtle.sign('HMAC', key, enc.encode(`${t}.${rawBody}`)));
-  return safeEqual(sig, parts.v1);
+  return signatures.some((s) => safeEqual(sig, s));
 }
 
 export interface WebhookEvent {

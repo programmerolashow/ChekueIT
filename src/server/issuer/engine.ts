@@ -22,6 +22,7 @@ import { ISSUER_RESULT_LABEL, SIGNED_QR_PREFIX } from '../../types/issuer.ts';
 import type { AuthoritativeMatchInfo, ExtractedDocumentField } from '../../types/security.ts';
 import { db, isDbConfigured } from '../db.ts';
 import { nameMatches } from '../org.ts';
+import { signedFingerprint } from '../../shared/qrCodes.ts';
 
 export interface ActiveProfile {
   id: string;
@@ -136,18 +137,21 @@ export async function verifySignedToken(payload: string): Promise<SignedToken> {
   if (k.status === 'revoked') return { status: 'revoked_key', ...base };
   if (k.alg !== alg) return { status: 'invalid', ...base };
 
+  const claims: Record<string, string> = {};
   try {
     const key = await importJWK(k.public_jwk as Record<string, string>, alg);
     const { payload: bytes } = await compactVerify(jws, key, { algorithms: [alg] });
     const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
-    const claims: Record<string, string> = {};
     for (const [name, v] of Object.entries(parsed).slice(0, 30)) {
       if (['string', 'number', 'boolean'].includes(typeof v)) claims[name.slice(0, 40)] = String(v).slice(0, 200);
     }
-    return { status: (await documentRevoked(base.orgId, claims)) ? 'revoked_document' : 'valid', ...base, claims };
   } catch {
     return { status: 'invalid', ...base };
   }
+  // Outside the try: a database problem must not read as a forged code.
+  // A withdrawn code and a revoked document mean the same to whoever checks: the issuer took it back.
+  const [withdrawn] = await sql`SELECT 1 FROM organization_qr_codes WHERE org_id = ${base.orgId} AND kind = 'signed' AND fingerprint = ${await signedFingerprint(payload)} AND withdrawn_at IS NOT NULL`;
+  return { status: withdrawn || (await documentRevoked(base.orgId, claims)) ? 'revoked_document' : 'valid', ...base, claims };
 }
 
 /**

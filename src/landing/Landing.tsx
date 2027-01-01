@@ -1730,6 +1730,7 @@ function Footer() {
       links: [
         ['Security', '/developers/docs/security'],
         ['Changelog', '/developers/docs/changelog'],
+        ['For organisations', '/business'],
         ['System status', '/status'],
         ['Support', '/developers/support'],
         ['Terms', '/terms'],

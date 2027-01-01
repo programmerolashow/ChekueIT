@@ -14,11 +14,16 @@ import {
 } from '../lib/developerApi';
 import { orgApi, type Org } from '../lib/orgApi';
 import { AlertsTab } from './developer/AlertsTab';
+import { DailyChart } from './developer/DailyChart';
+import { GettingStarted } from './developer/GettingStarted';
 import { RequestsTab } from './developer/RequestsTab';
+import { UsageTab } from './developer/UsageTab';
 import { VerificationsTab } from './developer/VerificationsTab';
 import { WebhookPage } from './developer/WebhookPage';
 import type { UserRole } from '../types/security';
 import { linkOrigin } from '../shared/site';
+import { currentLanguage } from '../i18n';
+import { languageOf } from '../shared/languages';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -27,6 +32,7 @@ import {
   Check,
   Copy,
   KeyRound,
+  Layers,
   Link2,
   LogIn,
   Plus,
@@ -97,10 +103,11 @@ function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[]) {
 const fmt = (n: number) => n.toLocaleString('en-US');
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
 
-type TabId = 'overview' | 'keys' | 'requests' | 'verifications' | 'webhooks' | 'alerts' | 'playground';
+type TabId = 'overview' | 'usage' | 'keys' | 'requests' | 'verifications' | 'webhooks' | 'alerts' | 'playground';
 
 const TABS: Array<{ value: TabId; label: string; icon: typeof Chart }> = [
   { value: 'overview', label: 'Overview', icon: Chart },
+  { value: 'usage', label: 'Usage', icon: Layers },
   { value: 'keys', label: 'API keys', icon: KeyRound },
   { value: 'requests', label: 'Requests', icon: Terminal },
   { value: 'verifications', label: 'Verifications', icon: ShieldCheck },
@@ -109,7 +116,7 @@ const TABS: Array<{ value: TabId; label: string; icon: typeof Chart }> = [
   { value: 'playground', label: 'Playground', icon: Send },
 ];
 
-const SIGNED_IN_TABS: TabId[] = ['overview', 'keys', 'requests', 'verifications', 'webhooks', 'alerts'];
+const SIGNED_IN_TABS: TabId[] = ['overview', 'usage', 'keys', 'requests', 'verifications', 'webhooks', 'alerts'];
 
 export function IntegrationsView({
   uid,
@@ -173,6 +180,7 @@ export function IntegrationsView({
       ) : (
         <>
           {tab === 'overview' && <OverviewTab env={env} onOpen={setTab} />}
+          {tab === 'usage' && <UsageTab env={env} />}
           {tab === 'keys' && (
             <KeysTab
               uid={uid!}
@@ -306,59 +314,6 @@ function SecretSheet({
 
 /* --------------------------------------------------------------- Overview */
 
-function DailyChart({ data }: { data: DevOverview['daily'] }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(1, ...data.map((d) => d.requests));
-  const total = data.reduce((s, d) => s + d.requests, 0);
-  const shown = hover !== null ? data[hover] : null;
-  return (
-    <Card>
-      <CardHeader
-        title="Requests per day"
-        description="Last 30 days, all endpoints"
-        action={
-          <span className="text-[13px] text-ink-muted tabular-nums">
-            {shown ? `${shown.day}: ${fmt(shown.requests)} requests, ${fmt(shown.failed)} failed` : `${fmt(total)} total`}
-          </span>
-        }
-      />
-      <div className="mt-4 h-36 flex items-end gap-[2px]" onMouseLeave={() => setHover(null)} aria-hidden="true">
-        {data.map((d, i) => (
-          <div key={d.day} className="flex-1 h-full flex items-end cursor-default" onMouseEnter={() => setHover(i)}>
-            <div
-              className={cx('w-full rounded-t-[4px] transition-colors', hover === i ? 'bg-brand-hover' : 'bg-brand')}
-              style={{ height: d.requests ? `${Math.max(4, (d.requests / max) * 100)}%` : '2px', opacity: d.requests ? 1 : 0.25 }}
-            />
-          </div>
-        ))}
-      </div>
-      <div className="flex justify-between text-[11px] text-ink-faint mt-2" aria-hidden="true">
-        <span>{data[0]?.day}</span>
-        <span>{data[data.length - 1]?.day}</span>
-      </div>
-      <table className="sr-only">
-        <caption>API requests per day</caption>
-        <thead>
-          <tr>
-            <th>Day</th>
-            <th>Requests</th>
-            <th>Failed</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.map((d) => (
-            <tr key={d.day}>
-              <td>{d.day}</td>
-              <td>{d.requests}</td>
-              <td>{d.failed}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Card>
-  );
-}
-
 function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) => void }) {
   const { data, error, loading, reload } = useLoad(() => developerApi.overview(env), [env]);
   if (error) return <ErrorNotice error={error} onRetry={reload} />;
@@ -378,17 +333,18 @@ function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) 
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      {totals.requests === 0 && (
+      <GettingStarted onOpen={onOpen} />
+      {totals.requests === 0 && data.activeKeys > 0 && (
         <BaseNotice
           tone="neutral"
           icon={KeyRound}
           action={
-            <Button size="sm" variant="secondary" onClick={() => onOpen('keys')}>
-              Create a key
+            <Button size="sm" variant="secondary" onClick={() => onOpen('playground')}>
+              Open the playground
             </Button>
           }
         >
-          No {env} requests yet in {month}. Create a {env} key, then try it in the playground or follow the quickstart.
+          No {env} requests yet in {month}. Try your key in the playground or follow the quickstart.
         </BaseNotice>
       )}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
@@ -427,7 +383,7 @@ function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) 
           <p className="text-xs text-ink-faint">Every accepted request counts toward the quota, including reads. Errors, rejected requests and checks that failed do not.</p>
         </Card>
         <div className="lg:col-span-2">
-          <DailyChart data={data.daily} />
+          <DailyChart data={data.daily} description="Last 30 days, all endpoints" />
         </div>
       </div>
 
@@ -509,6 +465,7 @@ function KeysTab({ uid, env, onUseInPlayground }: { uid: string; env: ApiEnviron
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showRevoked, setShowRevoked] = useState(false);
+  const [editing, setEditing] = useState<DevApiKey | null>(null);
 
   const keys = useMemo(() => (data?.keys ?? []).filter((k) => k.environment === env), [data, env]);
   const active = keys.filter((k) => k.status === 'active');
@@ -556,7 +513,7 @@ function KeysTab({ uid, env, onUseInPlayground }: { uid: string; env: ApiEnviron
       ) : (
         <div className="space-y-3">
           {active.map((k) => (
-            <KeyCard key={k.id} k={k} onRotate={() => setConfirm({ kind: 'rotate', key: k })} onRevoke={() => setConfirm({ kind: 'revoke', key: k })} />
+            <KeyCard key={k.id} k={k} onEdit={() => setEditing(k)} onRotate={() => setConfirm({ kind: 'rotate', key: k })} onRevoke={() => setConfirm({ kind: 'revoke', key: k })} />
           ))}
         </div>
       )}
@@ -580,14 +537,16 @@ function KeysTab({ uid, env, onUseInPlayground }: { uid: string; env: ApiEnviron
         open={creating}
         uid={uid}
         env={env}
-        scopes={data?.scopes ?? []}
+        scopes={data?.scopes ?? NO_SCOPES}
+        askTerms={data?.termsAccepted === false}
         onClose={() => setCreating(false)}
         onCreated={(secret, key) => {
           setCreating(false);
           setIssued({ secret, key });
-          setData((d) => (d ? { ...d, keys: [key, ...d.keys] } : d));
+          setData((d) => (d ? { ...d, termsAccepted: true, keys: [key, ...d.keys] } : d));
         }}
       />
+      <EditKeySheet k={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />
       <SecretSheet
         open={!!issued}
         title="Your new API key"
@@ -628,7 +587,10 @@ function KeysTab({ uid, env, onUseInPlayground }: { uid: string; env: ApiEnviron
   );
 }
 
-function KeyCard({ k, onRotate, onRevoke }: { k: DevApiKey; onRotate?: () => void; onRevoke?: () => void }) {
+/** T1 is Cloudflare's code for Tor. */
+const placeName = (code: string) => (code === 'T1' ? 'Tor' : (new Intl.DisplayNames([languageOf(currentLanguage()).locale, 'en'], { type: 'region' }).of(code) ?? code));
+
+function KeyCard({ k, onEdit, onRotate, onRevoke }: { k: DevApiKey; onEdit?: () => void; onRotate?: () => void; onRevoke?: () => void }) {
   const expired = k.expiresAtIso ? new Date(k.expiresAtIso).getTime() < Date.now() : false;
   return (
     <Card as="article" className="flex flex-col gap-3">
@@ -647,9 +609,13 @@ function KeyCard({ k, onRotate, onRevoke }: { k: DevApiKey; onRotate?: () => voi
             {k.orgId && <Badge>Organisation key</Badge>}
           </div>
           <code className="block mt-1 text-[12.5px] font-mono text-ink-muted">{k.keyPrefix}••••••••</code>
+          {k.description && <p className="mt-1 text-[13px] text-ink-muted wrap-anywhere">{k.description}</p>}
         </div>
         {k.status === 'active' && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" onClick={onEdit}>
+              Edit
+            </Button>
             <Button size="sm" icon={RefreshCw} onClick={onRotate}>
               Rotate
             </Button>
@@ -692,6 +658,19 @@ function KeyCard({ k, onRotate, onRevoke }: { k: DevApiKey; onRotate?: () => voi
           </dd>
         </div>
       </dl>
+      {!!k.places?.length && (
+        <div className="text-[13px]">
+          <p className="text-ink-faint text-xs">Used from</p>
+          <ul className="mt-1 space-y-0.5">
+            {k.places.map((p) => (
+              <li key={p.country} className="flex flex-wrap gap-x-2 text-ink">
+                <span>{placeName(p.country)}</span>
+                <span className="text-ink-faint wrap-anywhere">{relativeTime(p.lastSeenAtIso)}{p.lastIp ? ` · ${p.lastIp}` : ''}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {(k.appName || k.ownerEmail) && (
         <p className="text-xs text-ink-faint">
           {k.appName && <>App: {k.appName}</>}
@@ -703,11 +682,74 @@ function KeyCard({ k, onRotate, onRevoke }: { k: DevApiKey; onRotate?: () => voi
   );
 }
 
+const NO_SCOPES: ScopeInfo[] = [];
+
+function KeyNote({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <Field label="Note" htmlFor={id} hint="What the key is for and who looks after it." optional>
+      <Input id={id} value={value} maxLength={200} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
+}
+
+function EditKeySheet({ k, onClose, onSaved }: { k: DevApiKey | null; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!k) return;
+    setName(k.name);
+    setNote(k.description ?? '');
+    setError(null);
+  }, [k]);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await developerApi.editKey(k!.id, { name: name.trim(), description: note.trim() });
+      onSaved();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      open={!!k}
+      onClose={onClose}
+      title="Edit key"
+      description="The permissions and end date of a key cannot be changed. Create a new key for that."
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} block className="sm:w-auto">
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={save} loading={busy} disabled={name.trim().length < 2} block className="sm:w-auto">
+            Save changes
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Key name" htmlFor="edit-key-name">
+          <Input id="edit-key-name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <KeyNote id="edit-key-note" value={note} onChange={setNote} />
+        {error && <ErrorNotice error={error} />}
+      </div>
+    </Sheet>
+  );
+}
+
 function CreateKeySheet({
   open,
   uid,
   env,
   scopes,
+  askTerms,
   onClose,
   onCreated,
 }: {
@@ -715,11 +757,14 @@ function CreateKeySheet({
   uid: string;
   env: ApiEnvironment;
   scopes: ScopeInfo[];
+  askTerms: boolean;
   onClose: () => void;
   onCreated: (secret: string, key: DevApiKey) => void;
 }) {
   const [name, setName] = useState('');
   const [appName, setAppName] = useState('');
+  const [note, setNote] = useState('');
+  const [agreed, setAgreed] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [expiry, setExpiry] = useState('');
   const [orgId, setOrgId] = useState('');
@@ -731,6 +776,8 @@ function CreateKeySheet({
     if (!open) return;
     setName('');
     setAppName('');
+    setNote('');
+    setAgreed(false);
     setExpiry('');
     setOrgId('');
     setError(null);
@@ -751,6 +798,8 @@ function CreateKeySheet({
         scopes: picked,
         expiresInDays: expiry ? Number(expiry) : null,
         appName: appName.trim() || undefined,
+        description: note.trim() || undefined,
+        acceptTerms: (askTerms && agreed) || undefined,
         orgId: orgId || undefined,
       });
       onCreated(res.rawSecret, res.record);
@@ -773,7 +822,7 @@ function CreateKeySheet({
           <Button variant="secondary" onClick={onClose} block className="sm:w-auto">
             Cancel
           </Button>
-          <Button variant="primary" onClick={submit} loading={busy} disabled={name.trim().length < 2 || !picked.length} block className="sm:w-auto">
+          <Button variant="primary" onClick={submit} loading={busy} disabled={name.trim().length < 2 || !picked.length || (askTerms && !agreed)} block className="sm:w-auto">
             Create key
           </Button>
         </>
@@ -786,6 +835,7 @@ function CreateKeySheet({
         <Field label="Application" htmlFor="key-app" optional>
           <Input id="key-app" value={appName} maxLength={80} onChange={(e) => setAppName(e.target.value)} />
         </Field>
+        <KeyNote id="key-note" value={note} onChange={setNote} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Expires" htmlFor="key-exp">
             <Select id="key-exp" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
@@ -824,13 +874,19 @@ function CreateKeySheet({
             </label>
           ))}
         </fieldset>
+        {askTerms && (
+          <label className="flex items-start gap-2.5 text-[13px] cursor-pointer">
+            <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-brand)]" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+            <span className="text-ink">
+              I accept the <a href="/terms" target="_blank" rel="noreferrer" className="text-brand underline">terms of service</a>, which also cover the API.
+            </span>
+          </label>
+        )}
         {error && <ErrorNotice error={error} />}
       </div>
     </Sheet>
   );
 }
-
-/* --------------------------------------------------------------- Requests */
 
 /* --------------------------------------------------------------- Webhooks */
 

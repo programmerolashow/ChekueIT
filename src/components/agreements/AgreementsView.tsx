@@ -338,11 +338,32 @@ function SavedList({ onOpen }: { onOpen: (a: AgreementSummaryRow) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AgreementSummaryRow | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [older, setOlder] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  const loadOlder = async () => {
+    if (!older || loadingOlder) return;
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      const page = await listAgreementAnalyses(older);
+      setRows((rs) => [...(rs ?? []), ...page.analyses]);
+      setOlder(page.next);
+    } catch (e) {
+      setOlderError(e instanceof Error ? e.message : 'Older records could not be loaded.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
     listAgreementAnalyses()
-      .then((r) => !cancelled && setRows(r))
+      .then((r) => {
+        if (cancelled) return;
+        setRows(r.analyses);
+        setOlder(r.next);
+      })
       .catch((e) => !cancelled && setError(e instanceof Error ? e.message : 'Saved reports could not be loaded.'));
     return () => {
       cancelled = true;
@@ -358,7 +379,7 @@ function SavedList({ onOpen }: { onOpen: (a: AgreementSummaryRow) => void }) {
         <Skeleton className="h-14" />
       </Card>
     );
-  if (!rows.length)
+  if (!rows.length && !older)
     return (
       <Card>
         <EmptyState icon={Agreement} title="No saved reports yet" description="Agreements you analyse appear here, so you can reopen them later." />
@@ -397,6 +418,14 @@ function SavedList({ onOpen }: { onOpen: (a: AgreementSummaryRow) => void }) {
           </li>
         ))}
       </ul>
+      {older && (
+        <div className="flex flex-col items-center gap-2.5 px-4 py-4 border-t border-line text-center">
+          {olderError && <p role="alert" className="text-[13px] text-risk-critical-ink">{olderError}</p>}
+          <Button size="sm" loading={loadingOlder} onClick={() => void loadOlder()}>
+            Show older records
+          </Button>
+        </div>
+      )}
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         title="Delete this report?"

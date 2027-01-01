@@ -1,11 +1,12 @@
 /** Request log, and one request with its error, timing and linked check. */
 import { useEffect, useState } from 'react';
 import { relativeTime } from '../../lib/clipboard';
-import { developerDetails, type ApiEnvironment } from '../../lib/developerApi';
+import { developerDetails, type ApiEnvironment, type LogFilters } from '../../lib/developerApi';
 import { humanizeCode } from '../../lib/labels';
 import { Fact, LoadGate, dayTime, useLoad } from '../organization/shared';
 import { ArrowRight, RefreshCw, Search, Terminal } from '../ui/icons';
 import { Button, Card, CardHeader, EmptyState, Input, Notice, SegmentedControl } from '../ui/primitives';
+import { LogFilterBar, NO_FILTERS } from './LogFilterBar';
 import { Back, CopyId, MorePager, ResultBadge, StatusBadge, TYPE_LABEL, subjectOf, useSettled } from './shared';
 
 export function RequestsTab({ env, id, onOpen, onOpenVerification }: { env: ApiEnvironment; id?: string; onOpen: (id?: string) => void; onOpenVerification: (id: string) => void }) {
@@ -16,11 +17,22 @@ function RequestList({ env, onOpen }: { env: ApiEnvironment; onOpen: (id: string
   const [result, setResult] = useState<'all' | 'ok' | 'errors'>('all');
   const [text, setText] = useState('');
   const [page, setPage] = useState(0);
+  const [filters, setFilters] = useState<LogFilters>(NO_FILTERS);
+  // A key belongs to one environment.
+  const [forEnv, setForEnv] = useState(env);
+  if (forEnv !== env) {
+    setForEnv(env);
+    setFilters({ ...filters, key: '', endpoint: '' });
+  }
+  const { key, endpoint, from, to } = filters;
+  const filtered = !!(key || endpoint || from || to);
   const q = useSettled(text);
-  useEffect(() => setPage(0), [env, q, result]);
-  const { data, error, loading, reload } = useLoad(() => developerDetails.requests({ environment: env, result: result === 'all' ? '' : result, q, page }), [env, result, q, page]);
+  useEffect(() => setPage(0), [env, q, result, key, endpoint, from, to]);
+  const { data, error, loading, reload } = useLoad(() => developerDetails.requests({ ...filters, environment: env, result: result === 'all' ? '' : result, q, page }), [env, result, q, page, key, endpoint, from, to]);
+  const { data: recent } = useLoad(() => developerDetails.analytics({ ...NO_FILTERS, environment: env, result: '' }), [env]);
   return (
     <div className="space-y-4">
+      <LogFilterBar env={env} value={filters} endpoints={recent?.endpoints ?? []} onChange={setFilters} />
       <div className="flex flex-col lg:flex-row gap-3 lg:items-center">
         <SegmentedControl label="Filter requests" value={result} onChange={setResult} options={[{ value: 'all', label: 'All' }, { value: 'ok', label: 'Succeeded' }, { value: 'errors', label: 'Errors' }]} />
         <div className="flex-1"><Input leadingIcon={Search} type="search" aria-label="Find a request" placeholder="Request ID, verification ID, error code or status" value={text} onChange={(e) => setText(e.target.value)} /></div>
@@ -29,7 +41,7 @@ function RequestList({ env, onOpen }: { env: ApiEnvironment; onOpen: (id: string
       {!data || error ? (
         <LoadGate error={error} onRetry={reload} />
       ) : data.requests.length === 0 ? (
-        <EmptyState icon={Terminal} title={q || result !== 'all' ? 'No matching requests' : `No ${env} requests yet`} description={q ? 'Search needs the full ID, error code or status.' : 'Calls made with your API keys appear here.'} />
+        <EmptyState icon={Terminal} title={q || filtered || result !== 'all' ? 'No matching requests' : `No ${env} requests yet`} description={q ? 'Search needs the full ID, error code or status.' : 'Calls made with your API keys appear here.'} />
       ) : (
         <Card>
           <ul className="divide-y divide-line -my-2">
@@ -50,7 +62,7 @@ function RequestList({ env, onOpen }: { env: ApiEnvironment; onOpen: (id: string
         </Card>
       )}
       {data && <MorePager page={page} hasMore={data.hasMore} onPage={setPage} />}
-      <p className="text-xs text-ink-faint">Request bodies, files and API keys are never stored in the log.</p>
+      <p className="text-xs text-ink-faint">Request bodies, files and API keys are never stored in the log. Requests stay in it while your account is open.</p>
     </div>
   );
 }
