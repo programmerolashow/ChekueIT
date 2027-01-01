@@ -8,6 +8,7 @@ import { db } from '../server/db.ts';
 import { recordIssuerEvent } from '../server/issuer/engine.ts';
 import { nameMatches } from '../server/org.ts';
 import { linkFingerprint } from '../shared/qrCodes.ts';
+import { logoResponse } from './logoStore.ts';
 
 export const issuersPublic = new Hono();
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -16,6 +17,7 @@ const publicOrg = (r: Record<string, unknown>) => ({
   id: r.id, name: r.display_name || r.name, legalName: r.name, officialDomain: r.official_domain ?? null, category: r.account_category ?? 'business',
   region: r.region ?? null, certificateCheck: r.public_check === true,
   description: r.description ?? null, websiteProved: Boolean(r.website_proved_at) && r.website_proved_domain === r.official_domain,
+  logo: r.logo_id ? `/api/issuers/${encodeURIComponent(String(r.id))}/logo/${r.logo_id}` : null,
 });
 
 issuersPublic.get('/', async (c) => {
@@ -41,6 +43,13 @@ issuersPublic.get('/:id', async (c) => {
   const types = await db()`SELECT DISTINCT COALESCE(approved_document_category, document_category) AS document_category FROM issuer_profiles
     WHERE org_id = ${o.id} AND status <> 'suspended' AND approved_definition IS NOT NULL ORDER BY 1 LIMIT 20`;
   return c.json({ issuer: publicOrg(o), documentTypes: types.map((t) => t.document_category) });
+});
+
+/** Only the approved logo of an organisation that is verified now. The address changes with the logo. */
+issuersPublic.get('/:id/logo/:logoId', async (c) => {
+  const o = await verifiedOrg(c.req.param('id'));
+  const found = o && o.logo_id === c.req.param('logoId') ? await logoResponse(String(o.id), o.logo_id) : null;
+  return found ?? c.json({ error: 'Not found.' }, 404);
 });
 
 issuersPublic.post('/:id/check', async (c) => {

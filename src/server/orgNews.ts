@@ -9,7 +9,7 @@ import { db } from './db.ts';
 import { sendEmail } from './email.ts';
 import { organizationDecisionEmail, type OrgDecisionEmail } from './emailTemplates.ts';
 
-export type OrgNews = OrgDecisionEmail | 'under_review' | 'account_approved' | 'still_suspended';
+export type OrgNews = OrgDecisionEmail | 'under_review' | 'account_approved' | 'still_suspended' | 'logo_approved' | 'logo_refused' | 'logo_taken_down';
 
 const DETAILS: Record<OrgNews, (name: string, reason: string) => string> = {
   account_approved: () => 'ChekueIT approved the organisation account.',
@@ -20,12 +20,15 @@ const DETAILS: Record<OrgNews, (name: string, reason: string) => string> = {
   suspended: (_, r) => `ChekueIT suspended the organisation. Reason: ${r}`,
   still_suspended: (_, r) => `ChekueIT looked at the request and keeps the suspension. Reason: ${r}`,
   revoked: (_, r) => `ChekueIT removed the verified status. Reason: ${r}`,
+  logo_approved: () => 'ChekueIT approved the logo. It is now on the public page.',
+  logo_refused: (_, r) => `ChekueIT did not approve the logo. Reason: ${r}`,
+  logo_taken_down: (_, r) => `ChekueIT took the logo off the public page. Reason: ${r}`,
   profile_approved: (n) => `ChekueIT approved the issuer profile ${n}.`,
   profile_rejected: (n, r) => `ChekueIT did not approve the issuer profile ${n}. Reason: ${r}`,
   profile_suspended: (n, r) => `ChekueIT suspended the issuer profile ${n}. Reason: ${r}`,
 };
 /** These have their own email, or the bell notification is enough. */
-const NO_EMAIL: readonly OrgNews[] = ['under_review', 'account_approved', 'still_suspended'];
+const NO_EMAIL: readonly OrgNews[] = ['under_review', 'account_approved', 'still_suspended', 'logo_approved', 'logo_refused', 'logo_taken_down'];
 
 /** `name` is the organisation, or the issuer profile the decision is about. Failures are logged and never undo the decision. */
 export async function tellOrganisation(i: { orgId: string; news: OrgNews; action: string; target: [type: string, id: string]; name: string; reason: string; appUrl: string }): Promise<void> {

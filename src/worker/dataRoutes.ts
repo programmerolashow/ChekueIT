@@ -824,6 +824,11 @@ export function orgOut(r: Record<string, unknown>) {
     taxId: (r.tax_id as string | null) ?? undefined,
     intendedUses: (r.intended_uses as string[] | null) ?? [],
     publicCheck: r.public_check === true,
+    /** The logo the public sees, and one that waits for ChekueIT. */
+    logoId: (r.logo_id as string | null) ?? undefined,
+    logoWaitingId: (r.logo_waiting_id as string | null) ?? undefined,
+    logoWaitingSinceIso: r.logo_waiting_since ? iso(r.logo_waiting_since) : undefined,
+    logoRefusedReason: (r.logo_refused_reason as string | null) ?? undefined,
     description: (r.description as string | null) ?? undefined,
     /** When the organisation proved that it controls its present official domain. */
     websiteProvedAtIso: r.website_proved_at && r.website_proved_domain === r.official_domain ? iso(r.website_proved_at) : undefined,

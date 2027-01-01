@@ -23,6 +23,11 @@ export interface Org {
   registrationNumber?: string;
   /** Anyone can check a reference number on the public page. */
   publicCheck?: boolean;
+  /** The logo the public sees, and one that waits for ChekueIT. */
+  logoId?: string;
+  logoWaitingId?: string;
+  logoWaitingSinceIso?: string;
+  logoRefusedReason?: string;
   description?: string;
   /** Set while the proof fits the present official domain. */
   websiteProvedAtIso?: string;
@@ -146,6 +151,9 @@ export const orgApi = {
   codes: (o: string, f: { q: string; kind: string; status: string; page: number }) => call<{ codes: QrCodeRow[]; total: number; pageSize: number }>(`${base(o)}/codes?${new URLSearchParams({ q: f.q, kind: f.kind, status: f.status, page: String(f.page) })}`),
   saveCodes: (o: string, b: { kind: 'link' | 'signed'; kid?: string; codes: Array<{ reference: string; fingerprint?: string }> }) => call(`${base(o)}/codes`, 'POST', b),
   withdrawCode: (o: string, id: string, b: { withdrawn: boolean; reason?: string }) => call(`${base(o)}/codes/${encodeURIComponent(id)}`, 'PATCH', b),
+  sendLogo: (o: string, base64: string) => call<{ ok: true }>(`${base(o)}/logo`, 'PUT', { base64 }),
+  removeLogo: (o: string) => call<{ ok: true }>(`${base(o)}/logo`, 'DELETE'),
+  logoPath: (o: string, which: 'live' | 'waiting', id: string) => `/api/data${base(o)}/logo/${which}?v=${id}`,
   websiteProof: (o: string) => call<WebsiteProof>(`${base(o)}/website-proof`),
   checkWebsite: (o: string) => call<WebsiteProof>(`${base(o)}/website-proof`, 'POST'),
   askReinstatement: (o: string, message: string) => call(`${base(o)}/reinstatement`, 'POST', { message }),

@@ -18,6 +18,7 @@ import { linkOrigin } from '../shared/site.ts';
 import crypto from 'node:crypto';
 import { profileOut } from './issuerRoutes.ts';
 import { readEvidence, readPrivateFile } from './evidenceStore.ts';
+import { dropLogos, logoResponse } from './logoStore.ts';
 import { REPORT_CATEGORY_LABEL } from '../types/community.ts';
 import { ACCOUNT_NEWS, tellAccount } from '../server/accountNews.ts';
 import { announceConfirmedScam, deleteAnnouncement, listAnnouncements, notifyUser, sendAnnouncement } from '../server/notifications.ts';
@@ -754,6 +755,7 @@ admin.get('/organizations', can('organisations.read'), async (c) => {
     FROM organizations o LEFT JOIN app_users u ON u.id = o.owner_id
     WHERE (${st}::text IS NULL OR o.verification_status = ${st})
       AND (${c.req.query('reinstatement') !== '1'} OR o.reinstatement_requested_at IS NOT NULL)
+      AND (${c.req.query('logo') !== '1'} OR (o.logo_waiting_id IS NOT NULL AND o.verification_status = 'verified'))
       AND (${ty}::text IS NULL OR o.org_type = ${ty})
       AND (${cat}::text IS NULL OR o.account_category = ${cat})
       AND (${like}::text IS NULL OR lower(o.name) LIKE ${like} OR lower(o.official_domain) LIKE ${like})
@@ -883,6 +885,52 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
     });
   }
   return c.json({ organization: orgOut(updated[0]) });
+});
+
+/** The picture itself: the one on the public page, or the one that waits. */
+admin.get('/organizations/:id/logo/:which', can('organisations.read'), async (c) => {
+  const id = c.req.param('id');
+  const [o] = ID.test(id) ? await db()`SELECT logo_id, logo_waiting_id FROM organizations WHERE id = ${id}` : [];
+  return (await logoResponse(id, c.req.param('which') === 'waiting' ? o?.logo_waiting_id : o?.logo_id)) ?? c.json({ error: 'Not found.' }, 404);
+});
+
+const LOGO_DECISIONS = {
+  approve: { action: 'ORG_LOGO_APPROVE', news: 'logo_approved', title: 'Your logo is approved' },
+  refuse: { action: 'ORG_LOGO_REFUSE', news: 'logo_refused', title: 'Your logo was not approved' },
+  take_down: { action: 'ORG_LOGO_TAKE_DOWN', news: 'logo_taken_down', title: 'Your logo was taken down' },
+} as const;
+
+/** `logoId` is the picture the reviewer had on screen, so one sent since is never approved unseen. */
+admin.post('/organizations/:id/logo', can('organisations.approve'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  const body = await readBody(c);
+  const decision = String(body.decision) as keyof typeof LOGO_DECISIONS;
+  const reason = requireReason(body);
+  if (!ID.test(id)) return c.json({ error: 'Invalid organisation id.' }, 400);
+  if (!Object.hasOwn(LOGO_DECISIONS, decision)) return c.json({ error: 'Choose approve, refuse or take down.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const sql = db();
+  const [o] = await sql`SELECT name, owner_id, logo_id, logo_waiting_id FROM organizations WHERE id = ${id}`;
+  if (!o) return c.json({ error: 'Organisation not found.' }, 404);
+  const { action, news, title } = LOGO_DECISIONS[decision];
+  if (decision === 'approve' && o.owner_id === me.uid) {
+    await adminAudit(c, action, 'organization', id, { reason, result: 'denied', metadata: { why: 'own_organisation' } });
+    return c.json({ error: 'You cannot approve the logo of an organisation you own. Another administrator must review it.' }, 403);
+  }
+  const logoId = str(body.logoId, 40);
+  const change = decision === 'approve'
+    ? sql`UPDATE organizations SET logo_id = logo_waiting_id, logo_waiting_id = NULL, logo_waiting_since = NULL, logo_refused_reason = NULL
+        WHERE id = ${id} AND logo_waiting_id = ${logoId} AND verification_status = 'verified' AND logo_id IS NOT DISTINCT FROM ${o.logo_id}::text RETURNING id`
+    : decision === 'refuse'
+      ? sql`UPDATE organizations SET logo_waiting_id = NULL, logo_waiting_since = NULL, logo_refused_reason = ${reason} WHERE id = ${id} AND logo_waiting_id = ${logoId} RETURNING id`
+      : sql`UPDATE organizations SET logo_id = NULL, logo_refused_reason = ${reason} WHERE id = ${id} AND logo_id = ${logoId} RETURNING id`;
+  const changed = await changeAndAudit(c, change, action, 'organization', id, { reason, metadata: { name: o.name, logo: logoId } });
+  if (!changed.length) return c.json({ error: 'This logo has changed or was already decided. Reload and try again.' }, 409);
+  await dropLogos(id, decision === 'approve' ? o.logo_id : logoId);
+  await later(c, tellOrganisation({ orgId: id, news, action, target: ['organization', id], name: String(o.name), reason, appUrl: linkOrigin(c.req.url) }));
+  if (o.owner_id) await notifyUser(String(o.owner_id), { kind: 'organization', title, body: decision === 'approve' ? 'It is now on your public page.' : `${o.name}: ${reason}`, page: 'organization' });
+  return c.json({ ok: true });
 });
 
 // ─── Organization Upgrade Requests ──────────────────────────────────────────
@@ -2134,6 +2182,10 @@ admin.get('/notifications', async (c) => {
   if (hasPermission(me.adminRole, 'organisations.read')) {
     const [r] = await sql`SELECT count(*)::int AS n FROM organizations WHERE verification_status IN ('pending', 'info_requested')`;
     if (r.n) items.push({ id: 'orgs_pending', tone: 'warning', title: `${r.n} organisation${r.n === 1 ? '' : 's'} awaiting review`, detail: 'Issuer records cannot confirm documents until approved.', tab: 'organisations' });
+  }
+  if (hasPermission(me.adminRole, 'organisations.approve')) {
+    const [r] = await sql`SELECT count(*)::int AS n FROM organizations WHERE logo_waiting_id IS NOT NULL AND verification_status = 'verified'`;
+    if (r.n) items.push({ id: 'org_logos', tone: 'info', title: `${r.n} logo${r.n === 1 ? '' : 's'} to review`, detail: 'The public sees a logo only after approval.', tab: 'organisations' });
   }
   if (hasPermission(me.adminRole, 'org_requests.read')) {
     const [r] = await sql`SELECT count(*)::int AS n FROM organization_applications WHERE status IN ('pending_review', 'under_review')`;
