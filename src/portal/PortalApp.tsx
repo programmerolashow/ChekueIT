@@ -11,6 +11,7 @@ import { setPageMeta } from '../lib/pageMeta';
 import { cx } from '../components/ui/primitives';
 import { ChevronDown } from '../components/ui/icons';
 import { ApiReference } from './ApiReference';
+import { BusinessPage } from './BusinessPage';
 import { DOC_PAGES, DocPage, DevelopersHome } from './docs';
 import { IssuerPage, IssuerSearchPage } from './IssuerPages';
 import { Link } from './Link';
@@ -25,6 +26,7 @@ const PAGES: Record<string, { title: string; description: string; render: () => 
   '/status': { title: 'Status', description: 'Live status of the ChekueIT website, checks and API.', render: () => <StatusPage /> },
   '/developers/pricing': { title: 'Pricing and limits', description: 'ChekueIT API plans, prices and request limits.', render: () => <PricingPage /> },
   '/developers/support': { title: 'Support', description: 'Get help with ChekueIT, its API or your account.', render: () => <SupportPage /> },
+  '/business': { title: 'For organisations', description: 'Check links and documents as a team, and let anyone confirm the certificates, receipts and letters your organisation issues.', render: () => <BusinessPage /> },
   '/issuers': { title: 'Check a certificate', description: 'Check whether a certificate, receipt or letter was really issued by an organisation verified on ChekueIT.', render: () => <IssuerSearchPage /> },
   '/terms': { title: 'Terms of service', description: 'The rules for using ChekueIT, its website, browser extension and API.', render: () => <TermsPage /> },
   '/refund-policy': { title: 'Refund policy', description: 'When you can get your money back for a ChekueIT plan, and how to ask.', render: () => <RefundPage /> },
@@ -138,6 +140,7 @@ function Footer() {
         <Link href="/terms" className="hover:text-ink">Terms</Link>
         <Link href="/refund-policy" className="hover:text-ink">Refunds</Link>
         <Link href="/privacy" className="hover:text-ink">Privacy</Link>
+        <Link href="/business" className="hover:text-ink">For organisations</Link>
         <Link href="/issuers" className="hover:text-ink">Check a certificate</Link>
         <a href="/" className="hover:text-ink">Verify something</a>
       </div>
@@ -200,7 +203,7 @@ export default function PortalApp() {
 
   return (
     <div className="min-h-dvh bg-canvas text-ink flex flex-col">
-      {path === '/issuers' || issuerId ? <PublicBar /> : <TopBar path={path} />}
+      {path === '/issuers' || path === '/business' || issuerId ? <PublicBar /> : <TopBar path={path} />}
       <div className="flex-1">{body}</div>
       <Footer />
     </div>

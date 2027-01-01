@@ -19,6 +19,7 @@ export function linkOrigin(current: string): string {
 /** Public pages that search engines should list. public/sitemap.xml holds the same ones. */
 export const PUBLIC_PATHS = [
   '/',
+  '/business',
   '/issuers',
   '/developers',
   '/developers/pricing',

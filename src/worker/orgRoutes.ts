@@ -11,6 +11,7 @@ import { sendEmail } from '../server/email.ts';
 import { organizationInviteEmail } from '../server/emailTemplates.ts';
 import { notifyUser } from '../server/notifications.ts';
 import { CLOSED_STATUSES, CLOSED_TEXT, LOCKED_FIELDS, LOCKED_STATUSES, REPLY_STATUSES, orgCan, validateRecord, type OrgAction, type OrgRole, type RecordInput } from '../server/org.ts';
+import { securityOverview } from '../server/orgSecurity.ts';
 import { addCodeRoutes } from './orgCodeRoutes.ts';
 import { appUsageFor, usageWindow, userSubject } from '../server/usage.ts';
 import { isReportOf } from '../server/urlAnalyzer.ts';
@@ -499,6 +500,20 @@ orgData.get('/:orgId/activity', async (c) => {
   const rows = await db()`SELECT id, actor_email, action, details, created_at, count(*) OVER()::int AS total FROM audit_logs
     WHERE org_id = ${a.orgId} AND (${activityDays}::int IS NULL OR created_at > now() - make_interval(days => ${activityDays}::int)) ORDER BY created_at DESC, id LIMIT ${PAGE} OFFSET ${page * PAGE}`;
   return c.json({ items: rows.map(activityOut), total: rows[0]?.total ?? 0, pageSize: PAGE, shownDays: activityDays });
+});
+
+/** ?from=YYYY-MM-DD&to=YYYY-MM-DD, both included, at most a year. Without them: the last 30 days. */
+orgData.get('/:orgId/security', async (c) => {
+  const a = await access(c, 'read');
+  if (a instanceof Response) return a;
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const today = Date.now() + 3_600_000; // Lagos
+  const from = c.req.query('from') ?? day(today - 29 * 86_400_000);
+  const to = c.req.query('to') ?? day(today);
+  const real = (s: string) => /^20\d\d-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && day(Date.parse(s)) === s;
+  if (!real(from) || !real(to) || from > to || Date.parse(to) - Date.parse(from) > 365 * 86_400_000) return c.json({ error: 'Choose a start and an end date, at most one year apart.' }, 400);
+  const { activityDays } = await orgLimits(a.orgId);
+  return c.json(await securityOverview(a.orgId, from, to, activityDays));
 });
 
 // ─── Shared checks ──────────────────────────────────────────────────────────

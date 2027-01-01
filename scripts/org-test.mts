@@ -302,6 +302,38 @@ try {
     }
   });
 
+  await t('security overview: only what the team may see, each check once, inside the dates', async () => {
+    const get = (who: any, q = '') => as(who, 'GET', `/security${q}`);
+    const lagos = (ago: number) => new Date(Date.now() + 3_600_000 - ago * 86_400_000).toISOString().slice(0, 10);
+    const all = (d: any) => (['url', 'qr', 'document'] as const).flatMap((k) => Object.values(d.checks[k]) as number[]).reduce((a, b) => a + b, 0);
+    const before = await status(200, get(vic));
+    eq(before.days.length, 30);
+    eq(before.days.reduce((n: number, d: any) => n + d.checks, 0), all(before), 'the days add up to the total');
+    eq(before.team.reduce((n: number, m: any) => n + m.checks, 0), all(before), 'so does the team');
+    const add = (id: string, who: any, status_: string, risk: string, ago: number) => sql`INSERT INTO verifications (id, reference_id, owner_id, org_id, type, subject_title, risk_score, risk_classification, verification_status, summary, report_payload, created_at)
+      VALUES (${id}, 'REF-TEST', ${who.id}, ${org}, 'qr', ${id}, 10, ${risk}, ${status_}, 'x', '{}'::jsonb, now() - make_interval(days => ${ago}))`;
+    await sql`UPDATE organization_members SET share_checks_since = CASE WHEN user_id = ${ana.id} THEN now() - interval '60 days' END WHERE org_id = ${org}`;
+    await add(`ver_s1${run}`, ana, 'HIGH RISK', 'Critical Risk', 0);
+    await add(`ver_s2${run}`, ana, 'UNVERIFIED', 'Low Risk', 40);
+    await add(`ver_s3${run}`, owner, 'SUSPICIOUS', 'Moderate Risk', 0);
+    await sql`INSERT INTO issuer_verification_events (org_id, result, channel) VALUES (${org}, 'signature_valid', 'public'), (${org}, 'tampering_detected', 'app'), (${org}, 'signature_valid', 'test')`;
+    const now = await status(200, get(vic));
+    eq(now.checks.qr.dangerous, 1);
+    eq(now.checks.qr.suspicious, 0, 'the owner does not share');
+    assert.ok(now.flagged.some((f: any) => f.title === `ver_s1${run}` && f.outcome === 'dangerous') && !JSON.stringify(now).includes(`ver_s3${run}`));
+    assert.deepEqual([now.ownDocuments.confirmed - before.ownDocuments.confirmed, now.ownDocuments.problem - before.ownDocuments.problem], [1, 1], 'tests do not count');
+    const older = await status(200, get(vic, `?from=${lagos(45)}&to=${lagos(35)}`));
+    assert.deepEqual([all(older), older.checks.qr.noAnswer, older.days.length], [1, 1, 11]);
+    await sql`UPDATE organization_members SET share_checks_since = now() - interval '60 days' WHERE org_id = ${org} AND user_id = ${ana.id}`;
+    const [item] = await sql`SELECT i.batch_id, i.position FROM link_batch_items i JOIN link_batches b ON b.id = i.batch_id WHERE b.org_id = ${org} AND i.verification_id = ${`ver_m1${run}`}`;
+    const was = all(await status(200, get(vic)));
+    await sql`UPDATE link_batch_items SET verification_id = ${`ver_s1${run}`} WHERE batch_id = ${item!.batch_id} AND position = ${item!.position}`;
+    eq(all(await status(200, get(vic))), was - 1, 'a batch link that is also a shared check is one check');
+    assert.ok(now.events.length > 0 && now.events.every((e: any) => e.actorEmail !== 'ChekueIT'));
+    for (const q of ['?from=2026-02-31&to=2026-03-02', '?from=2026-05-02&to=2026-05-01', '?from=2024-01-01&to=2026-01-01', '?from=x&to=y']) await status(400, get(vic, q));
+    await status(404, get(out));
+  });
+
   await t('suspended: view and export still work, everything else is refused', async () => {
     const issuer = `/api/data/issuer/orgs/${org}`;
     await sql`UPDATE app_users SET developer_enabled = true WHERE id = ${owner.id}`;

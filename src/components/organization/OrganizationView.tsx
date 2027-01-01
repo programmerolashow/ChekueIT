@@ -8,7 +8,7 @@ import { useSection } from '../../lib/router';
 import { orgApi, orgError, type Org } from '../../lib/orgApi';
 import type { UnifiedVerificationRecord } from '../../types/security';
 import { IssuerNetworkPanel } from '../issuer/IssuerNetworkPanel';
-import { AlertCircle, Building2, ClipboardList, Diploma, FileSearch, LayoutDashboard, Link2, Plus, ScrollText, Settings, Users, type IconComponent } from '../ui/icons';
+import { AlertCircle, Building2, ClipboardList, Diploma, FileSearch, LayoutDashboard, Link2, Plus, ScrollText, ShieldCheck, Settings, Users, type IconComponent } from '../ui/icons';
 import { Button, ConfirmDialog, EmptyState, Field, Input, Notice, PageHeader, SegmentedControl, Select, Sheet } from '../ui/primitives';
 import { ActivityTab } from './ActivityTab';
 import { ChecksTab } from './ChecksTab';
@@ -17,9 +17,10 @@ import { HomeTab } from './HomeTab';
 import { LinksTab, type CheckLink } from './LinksTab';
 import { SettingsTab } from './SettingsTab';
 import { LoadGate, ROLE_TEXT } from './shared';
+import { SecurityTab } from './SecurityTab';
 import { TeamTab } from './TeamTab';
 
-export type OrgTab = 'home' | 'documents' | 'recognition' | 'checks' | 'links' | 'team' | 'activity' | 'settings';
+export type OrgTab = 'home' | 'documents' | 'recognition' | 'checks' | 'links' | 'team' | 'security' | 'activity' | 'settings';
 
 const TABS: Record<OrgTab, { label: string; icon: IconComponent }> = {
   home: { label: 'Home', icon: LayoutDashboard },
@@ -28,12 +29,13 @@ const TABS: Record<OrgTab, { label: string; icon: IconComponent }> = {
   checks: { label: 'Checks', icon: ClipboardList },
   links: { label: 'Links', icon: Link2 },
   team: { label: 'Team', icon: Users },
+  security: { label: 'Security', icon: ShieldCheck },
   activity: { label: 'Activity', icon: ScrollText },
   settings: { label: 'Settings', icon: Settings },
 };
 const ORDER: Record<Org['accountCategory'], OrgTab[]> = {
-  institution: ['home', 'documents', 'recognition', 'team', 'checks', 'links', 'activity', 'settings'],
-  business: ['home', 'checks', 'links', 'team', 'documents', 'recognition', 'activity', 'settings'],
+  institution: ['home', 'documents', 'recognition', 'team', 'checks', 'links', 'security', 'activity', 'settings'],
+  business: ['home', 'checks', 'links', 'team', 'documents', 'recognition', 'security', 'activity', 'settings'],
 };
 const LAST_ORG = 'chekueit_last_org_v1';
 
@@ -119,6 +121,7 @@ export function OrganizationView({ uid, canAdd, onCheckLink, onSelectReport }: {
             {tab === 'checks' && <ChecksTab org={org} onOpenReport={onSelectReport} />}
             {tab === 'links' && <LinksTab org={org} batchId={segments[1]} onOpen={(v) => (v ? open('links', v) : open('links'))} onCheckLink={onCheckLink} />}
             {tab === 'team' && <TeamTab org={org} onLeft={() => { open('home'); load(); }} onChanged={load} />}
+            {tab === 'security' && <SecurityTab org={org} />}
             {tab === 'activity' && <ActivityTab org={org} />}
             {tab === 'settings' && <SettingsTab org={org} onChanged={load} />}
           </div>

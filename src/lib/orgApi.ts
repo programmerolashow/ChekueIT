@@ -1,5 +1,6 @@
 /** Client for the organisation workspace (/api/data/org/*). Roles are enforced by the server. */
 import type { LinkCounts } from '../shared/linkBatch';
+import type { SecurityOverview as OrgSecurity } from '../server/orgSecurity';
 import { getAuthToken } from './auth';
 import type { RiskClassification, UnifiedVerificationRecord, VerificationStatus, VerificationType } from '../types/security';
 
@@ -32,6 +33,8 @@ export interface Org {
 }
 
 export interface OrgActivity { id: string; actorEmail: string; action: string; details: string; createdAtIso: string }
+
+export type { OrgSecurity };
 
 export interface OrgHome {
   organization: Org;
@@ -147,6 +150,7 @@ export const orgApi = {
   checkWebsite: (o: string) => call<WebsiteProof>(`${base(o)}/website-proof`, 'POST'),
   askReinstatement: (o: string, message: string) => call(`${base(o)}/reinstatement`, 'POST', { message }),
   activity: (o: string, page: number) => call<{ items: OrgActivity[]; total: number; pageSize: number; shownDays: number | null }>(`${base(o)}/activity${query({ page })}`),
+  security: (o: string, from: string, to: string) => call<OrgSecurity>(`${base(o)}/security${query({ from, to })}`),
   checks: (o: string, q: { page: number; type?: string }) => call<{ sharing: boolean | null; total: number; pageSize: number; checks: SharedCheck[] }>(`${base(o)}/checks${query(q)}`),
   check: (o: string, id: string) => call<{ verification: UnifiedVerificationRecord }>(`${base(o)}/checks/${id}`).then((d) => d.verification),
   setSharing: (o: string, enabled: boolean) => call(`${base(o)}/sharing`, 'PUT', { enabled }),
