@@ -28,7 +28,7 @@ const want = async (status: number, r: Promise<{ status: number; json: any }>) =
 const orgs: string[] = [org];
 
 try {
-  await Promise.all([makeAdmin(boss, 'SUPER_ADMIN'), giveRole(money, 'BILLING_ADMIN'), giveRole(guard, 'SECURITY_ADMIN')]);
+  await Promise.all([makeAdmin(boss, 'SUPER_ADMIN'), makeAdmin(money, 'BILLING_ADMIN'), giveRole(guard, 'SECURITY_ADMIN')]);
   await sql`UPDATE app_users SET account_type = 'developer', developer_enabled = true WHERE id = ${dev.id}`;
   await sql`INSERT INTO organizations (id, name, sector, owner_id, account_category, org_type, verification_status, region)
     VALUES (${org}, ${`Trust Test ${run}`}, 'Education', ${owner.id}, 'institution', 'educational_institution', 'verified', 'Kwara')`;
@@ -219,6 +219,34 @@ try {
     assert.doesNotMatch(items.find((x: any) => x.action === 'ORG_APPROVE').details, /unclear/);
   });
 
+  await t('staff post, update and close an outage on the public status page', async () => {
+    const post = (u: typeof boss, b: unknown) => call(u, 'POST', '/api/admin/status', b);
+    const words = { kind: 'incident', title: `Test outage ${run}`, message: 'Document checks are failing.', impact: 'critical' };
+    await want(403, post(money, words)); // money handles billing only
+    assert.equal((await want(400, post(boss, { ...words, message: 'short' }))).field, 'message');
+    assert.equal((await want(400, post(boss, { ...words, impact: 'none' }))).field, 'impact');
+    const seen = async () => (await want(200, call(null, 'GET', '/api/status'))) as any;
+    const { incident } = await want(201, post(boss, words));
+    let page = await seen();
+    assert.equal(page.overall, 'major_outage');
+    assert.equal(page.incidents.find((i: any) => i.id === incident.id).status, 'open');
+    assert.ok(!JSON.stringify(page).includes('@'), 'no member of staff is named');
+    const change = (b: unknown) => call(boss, 'PATCH', `/api/admin/status/${incident.id}`, b);
+    await want(200, change({ message: 'A fix is being tested.', seenMessage: words.message }));
+    await want(409, change({ message: 'Written over the top.', seenMessage: words.message }));
+    await want(200, change({ message: 'Everything works again.', close: true }));
+    await want(409, change({ message: 'After it was closed.' }));
+    page = await seen();
+    const shown = page.incidents.find((i: any) => i.id === incident.id);
+    assert.deepEqual([shown.status, shown.message, !!shown.resolvedAt], ['resolved', 'Everything works again.', true]);
+    assert.notEqual(page.overall, 'major_outage');
+    const planned = await want(201, post(boss, { kind: 'maintenance', title: `Planned ${run}`, message: 'Short break for an update.', startsAtIso: new Date(Date.now() + 86400_000).toISOString() }));
+    assert.notEqual((await seen()).overall, 'major_outage');
+    assert.ok(Date.parse(planned.incident.startsAtIso) > Date.now());
+    const log = await sql`SELECT action FROM admin_audit_logs WHERE target_id = ${incident.id} ORDER BY created_at`;
+    assert.deepEqual(log.map((l) => l.action), ['STATUS_POST', 'STATUS_UPDATE', 'STATUS_CLOSE']);
+  });
+
   /* ---------------------------------------------------------------- Billing */
   let refund: () => Promise<{ status: string }> = async () => ({ status: 'processed' });
   let answer: Record<string, unknown> | null = null;
@@ -257,6 +285,7 @@ try {
     assert.deepEqual(await heard(`chargeback:trust:${run}`), [], 'not someone suspended');
   });
 } finally {
+  await tidy(() => sql`DELETE FROM status_incidents WHERE title LIKE ${`%${run}`}`);
   await tidy(() => sql`DELETE FROM notifications WHERE dedupe_key LIKE ${`%${run}%`} OR dedupe_key LIKE 'refund_unsaved:%'`);
   await tidy(() => sql`DELETE FROM webhook_endpoints WHERE owner_id = ${dev.id}`);
   await tidy(() => sql`DELETE FROM payments WHERE user_id = ${dev.id}`);

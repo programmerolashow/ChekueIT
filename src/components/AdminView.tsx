@@ -45,6 +45,7 @@ import {
   ChevronDown,
   ChevronRight,
   AlertTriangle,
+  AlertOctagon,
   Bell,
   Building2,
   KeyRound,
@@ -75,6 +76,7 @@ import { RegionsTab } from './admin/RegionsTab';
 import { ExperienceTab } from './admin/ExperienceTab';
 import { ComplaintsTab } from './admin/ComplaintsTab';
 import { DeveloperTab } from './admin/DeveloperTab';
+import { StatusTab } from './admin/StatusTab';
 import { OrgRequestsTab } from './admin/OrgRequestsTab';
 import { RegionalPricesPanel } from './admin/RegionalPricesPanel';
 import { money } from '../shared/currencies';
@@ -102,7 +104,7 @@ import {
 
 /* ------------------------------------------------------------------ Types */
 
-type TabId = 'overview' | 'complaints' | 'developer' | 'regions' | 'users' | 'organisations' | 'requests' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'experience' | 'announcements';
+type TabId = 'overview' | 'complaints' | 'developer' | 'regions' | 'users' | 'organisations' | 'requests' | 'issuers' | 'community' | 'verifications' | 'plans' | 'billing' | 'integrations' | 'audit' | 'settings' | 'security' | 'admins' | 'support' | 'experience' | 'announcements' | 'status';
 
 const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: string | null }> = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard, permission: 'analytics.read' },
@@ -115,6 +117,7 @@ const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: s
   { id: 'issuers', label: 'Issuer profiles', Icon: Checklist, permission: 'organisations.read' },
   { id: 'community', label: 'Community reports', Icon: Users, permission: 'community.read' },
   { id: 'announcements', label: 'Announcements', Icon: Bell, permission: 'announcements.read' },
+  { id: 'status', label: 'Status page', Icon: AlertOctagon, permission: 'status.manage' },
   { id: 'verifications', label: 'Verifications', Icon: ShieldCheck, permission: 'verifications.read' },
   { id: 'plans', label: 'Plans & limits', Icon: Wallet, permission: 'billing.read' },
   { id: 'billing', label: 'Billing', Icon: Chart, permission: 'billing.read' },
@@ -174,6 +177,7 @@ const PERMISSION_INFO: Record<string, { label: string; act?: boolean }> = {
   'user_feedback.manage': { label: 'Export and mark user feedback', act: true },
   'announcements.read': { label: 'Announcements' },
   'announcements.manage': { label: 'Send and remove announcements', act: true },
+  'status.manage': { label: 'Post outages and planned work on the status page', act: true },
 };
 
 const ORG_TYPE_LABEL: Record<string, string> = {
@@ -3063,6 +3067,7 @@ function AdminPanel({
         {tab === 'requests' && <OrgRequestsTab can={can} currentUid={currentUid} />}
         {tab === 'issuers' && <IssuerProfilesTab can={can} ask={setRequest} />}
         {tab === 'community' && <CommunityTab can={can} ask={setRequest} />}
+        {tab === 'status' && <StatusTab />}
         {tab === 'announcements' && <AnnouncementsTab can={can} ask={setRequest} />}
         {tab === 'verifications' && <VerificationsTab can={can} ask={setRequest} />}
         {tab === 'plans' && <PlansTab can={can} ask={setRequest} />}

@@ -49,10 +49,12 @@ statusApp.get('/', async (c) => {
   });
   const known = components.filter((x) => x.status !== 'unknown');
   const worst = known.reduce<Health>((w, x) => (RANK[x.status as Health] > RANK[w] ? (x.status as Health) : w), 'operational');
-  const openIncident = incidents.some((i) => i.status === 'open' && i.kind === 'incident');
+  const open = incidents.filter((i) => i.status === 'open' && i.kind === 'incident');
+  const openIncident = open.length > 0;
+  const outage = worst === 'down' || open.some((i) => i.impact === 'critical');
   c.header('Cache-Control', 'public, max-age=60');
   return c.json({
-    overall: known.length === 0 ? 'unknown' : worst === 'down' ? 'major_outage' : worst === 'degraded' || openIncident ? 'degraded' : 'operational',
+    overall: outage ? 'major_outage' : known.length === 0 && !openIncident ? 'unknown' : worst === 'degraded' || openIncident ? 'degraded' : 'operational',
     generatedAt: new Date().toISOString(),
     components,
     incidents: incidents.map((i) => ({

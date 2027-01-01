@@ -10,7 +10,7 @@
 | A payment with the wrong amount, a dispute, a refund that failed | At once (`src/server/billing`, `billingRoutes.ts`) | Super Admin and Billing Admin: bell and email |
 | The site or the database does not answer at all | GitHub checks from outside about every 30 minutes (`.github/workflows/uptime.yml`, runs from `main`) | GitHub emails the person who last changed the schedule |
 
-Public status page: https://chekueit.digital/status. Error details: Cloudflare, Workers, `chekueit`, Logs.
+Public status page: https://chekueit.digital/status. Tell people about an outage there: Administration, Status page (Super Admin, Admin and Security Admin). Error details: Cloudflare, Workers, `chekueit`, Logs.
 
 ## Undo a bad release
 

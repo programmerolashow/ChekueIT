@@ -107,7 +107,7 @@ export function StatusPage() {
             <h2 className="text-[15px] font-semibold text-ink">{i.title}</h2>
           </div>
           <p className="text-[14px] text-ink-muted mt-2 whitespace-pre-line">{i.message}</p>
-          <p className="text-xs text-ink-faint mt-2">Since {new Date(i.startsAt).toLocaleString()}</p>
+          <p className="text-xs text-ink-faint mt-2">{new Date(i.startsAt).getTime() > Date.now() ? <>Starts {new Date(i.startsAt).toLocaleString()}</> : <>Since {new Date(i.startsAt).toLocaleString()}</>}</p>
         </div>
       ))}
 

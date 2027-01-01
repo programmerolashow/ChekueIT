@@ -38,6 +38,7 @@ import { allProviders, billingProvider } from '../server/billing/providers.ts';
 import type { BillingProvider } from '../server/billing/types.ts';
 import { paymentOut, settleByReference } from '../server/billing/service.ts';
 import { invoiceOut } from './billingRoutes.ts';
+import { statusAdminRoutes } from './statusAdminRoutes.ts';
 import { tellOrganisation, type OrgNews } from '../server/orgNews.ts';
 import { complaintAdminRoutes, developerQueueRoutes } from './adminComplaintRoutes.ts';
 import { regionalPricingRoutes } from './regionalPricingRoutes.ts';
@@ -1541,6 +1542,7 @@ const PAY_ID = /^pay_[a-f0-9]{24}$/;
 
 admin.route('/complaints', complaintAdminRoutes({ can, readBody, requireReason, adminAudit }));
 admin.route('/developer-queue', developerQueueRoutes({ can, readBody, requireReason, adminAudit }));
+admin.route('/status', statusAdminRoutes({ can, readBody, requireReason, adminAudit }));
 admin.route('/billing/regional', regionalPricingRoutes({ can, readBody, requireReason, adminAudit }));
 
 admin.get('/billing/overview', can('billing.read'), async (c) => {
