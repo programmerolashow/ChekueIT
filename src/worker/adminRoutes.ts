@@ -38,6 +38,7 @@ import { allProviders, billingProvider } from '../server/billing/providers.ts';
 import type { BillingProvider } from '../server/billing/types.ts';
 import { paymentOut, settleByReference } from '../server/billing/service.ts';
 import { invoiceOut } from './billingRoutes.ts';
+import { tellOrganisation, type OrgNews } from '../server/orgNews.ts';
 import { complaintAdminRoutes, developerQueueRoutes } from './adminComplaintRoutes.ts';
 import { regionalPricingRoutes } from './regionalPricingRoutes.ts';
 import { ORG_TYPES, optionalAuth, orgOut, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
@@ -94,6 +95,15 @@ async function adminAudit(
             ${action.slice(0, 100)}, ${targetType.slice(0, 60)}, ${targetId.slice(0, 128) || '-'},
             ${opts.reason ? opts.reason.slice(0, 1000) : null}, ${JSON.stringify(opts.metadata ?? {})}::jsonb,
             ${clientIp(c)}, ${opts.result ?? 'success'})`;
+}
+
+/** Runs after the answer is sent when it can; local tools have no execution context and wait. */
+async function later(c: Context, work: Promise<unknown>): Promise<void> {
+  try {
+    c.executionCtx.waitUntil(work);
+  } catch {
+    await work;
+  }
 }
 
 /** Any admin role; non-admins get 404 so the surface is not advertised. */
@@ -781,6 +791,7 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
     reason,
     metadata: { name: o.name, orgType: o.org_type, from: o.verification_status, to: decision.to },
   });
+  await later(c, tellOrganisation({ orgId: id, news: decision.to as OrgNews, action, target: ['organization', id], name: String(o.name), reason, appUrl: linkOrigin(c.req.url) }));
   const told: Partial<Record<string, string>> = {
     under_review: 'is now under review',
     verified: 'is verified',
@@ -926,15 +937,11 @@ admin.post('/organization-requests/:id/decision', can('organisations.review'), a
     reason: message || null,
     metadata: { reference: a.reference, name: a.legal_name, from: a.status, to: decision.to, ...(orgId ? { orgId, verified } : {}) },
   });
-  const tell = tellApplicant({
+  if (orgId) await later(c, tellOrganisation({ orgId, news: 'account_approved', action, target: ['organization', orgId], name: String(a.legal_name), reason: '', appUrl: linkOrigin(c.req.url) }));
+  await later(c, tellApplicant({
     uid: String(a.user_id), to: String(a.applicant_email), name: String(a.full_name), event: decision.to, reference: String(a.reference),
     legalName: String(a.legal_name), message: message || null, version: Number(a.version) + 1, appUrl: linkOrigin(c.req.url),
-  });
-  try {
-    c.executionCtx.waitUntil(tell);
-  } catch {
-    await tell; // no execution context (local tooling)
-  }
+  }));
   return c.json({ request: (await requestDetail(id))!.request });
 });
 
@@ -1032,6 +1039,7 @@ admin.post('/issuer-profiles/:id/review', can('organisations.review'), async (c)
     reason,
     metadata: { name: p.name, orgId: p.org_id, from: p.status, to: decision.to, version: updated[0].approved_version },
   });
+  await later(c, tellOrganisation({ orgId: String(p.org_id), news: `profile_${decision.to}` as OrgNews, action, target: ['issuerProfile', id], name: String(p.name), reason, appUrl: linkOrigin(c.req.url) }));
   if (p.owner_id) {
     await notifyUser(String(p.owner_id), {
       kind: 'organization',

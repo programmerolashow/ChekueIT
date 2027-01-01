@@ -173,6 +173,28 @@ export function organizationApplicationEmail(i: { event: ApplicationEmailEvent; 
   return render(t.subject, `Hi ${i.name.trim() || 'there'},`, t.blocks, `Application reference: ${i.reference}. We never ask for your password by email.`);
 }
 
+export type OrgDecisionEmail = 'verified' | 'rejected' | 'info_requested' | 'suspended' | 'revoked' | 'profile_approved' | 'profile_rejected' | 'profile_suspended';
+
+/** To an organisation's owner. `name` is the organisation, or the issuer profile decided about. */
+export function organizationDecisionEmail(i: { event: OrgDecisionEmail; recipient: string; name: string; reason: string; appUrl: string }): RenderedEmail {
+  const text: Record<OrgDecisionEmail, { subject: string; body: string; why?: boolean }> = {
+    verified: { subject: 'Your organisation is verified', body: `${i.name} is verified on ChekueIT. People who check a document you registered now see that it comes from a verified organisation.` },
+    rejected: { subject: 'Your organisation was not verified', body: `We could not verify ${i.name}. The reason:`, why: true },
+    info_requested: { subject: 'Your organisation needs more information', body: `Before we can decide on ${i.name}, we need something more from you:`, why: true },
+    suspended: { subject: 'Your organisation was suspended', body: `${i.name} is suspended. Its documents are no longer shown as verified, and your team can only view and export. The reason:`, why: true },
+    revoked: { subject: 'Your organisation is no longer verified', body: `${i.name} has lost its verified status. Its documents are no longer shown as verified, and your team can only view and export. The reason:`, why: true },
+    profile_approved: { subject: 'Your issuer profile is approved', body: `${i.name} is approved and can now be used to verify your documents.` },
+    profile_rejected: { subject: 'Your issuer profile was not approved', body: `We could not approve ${i.name}. The reason:`, why: true },
+    profile_suspended: { subject: 'Your issuer profile was suspended', body: `${i.name} is suspended and no longer verifies your documents. The reason:`, why: true },
+  };
+  const t = text[i.event];
+  return render(t.subject, `Hi ${i.recipient.trim() || 'there'},`, [
+    { kind: 'p', text: t.body },
+    ...(t.why ? [{ kind: 'p' as const, text: i.reason }] : []),
+    { kind: 'button', label: 'Open your organisation', href: `${i.appUrl.replace(/\/+$/, '')}/#/organization` },
+  ], 'You get this because you own this organisation on ChekueIT. We never ask for your password by email.');
+}
+
 export type ComplaintEmailEvent = 'received' | 'under_review' | 'message' | 'needs_reply' | 'resolved' | 'closed';
 
 /** To the person who complained. Never carries the message itself: complaints can be private, and email is not. */

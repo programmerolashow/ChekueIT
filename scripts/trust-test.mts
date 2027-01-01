@@ -200,6 +200,25 @@ try {
     await assert.rejects(decide(row as any, 'approve', boss.id, null, true), /it is suspended/);
   });
 
+  await t('staff decisions are in the organisation\'s activity, without naming who decided', async () => {
+    const judged = `org_judged${run}`;
+    orgs.push(judged);
+    await sql`INSERT INTO organizations (id, name, sector, owner_id, account_category, org_type, verification_status) VALUES (${judged}, ${`Judged ${run}`}, 'Trade', ${owner.id}, 'business', 'business', 'pending')`;
+    await sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${judged}, ${owner.id}, 'o@example.com', 'owner')`;
+    const review = async (decision: string) => {
+      const { organization } = await want(200, call(boss, 'GET', `/api/admin/organizations/${judged}`));
+      return want(200, call(boss, 'POST', `/api/admin/organizations/${judged}/review`, { decision, reason: 'Papers were unclear', updatedAtIso: organization.updatedAtIso }));
+    };
+    for (const d of ['start_review', 'request_info', 'approve', 'suspend', 'reactivate', 'revoke']) await review(d);
+    const rows = async () => sql`SELECT action, actor_email, details FROM audit_logs WHERE org_id = ${judged} ORDER BY created_at`;
+    for (let i = 0; i < 40 && (await rows()).length < 6; i++) await new Promise((r) => setTimeout(r, 100));
+    const { items } = await want(200, call(owner, 'GET', `/api/data/org/${judged}/activity`));
+    assert.deepEqual(items.map((x: any) => x.action).sort(), ['ORG_APPROVE', 'ORG_REACTIVATE', 'ORG_REQUEST_INFO', 'ORG_REVOKE', 'ORG_START_REVIEW', 'ORG_SUSPEND']);
+    assert.ok(items.every((x: any) => x.actorEmail === 'ChekueIT'), 'the member of staff is not named');
+    assert.match(items.find((x: any) => x.action === 'ORG_SUSPEND').details, /Papers were unclear/);
+    assert.doesNotMatch(items.find((x: any) => x.action === 'ORG_APPROVE').details, /unclear/);
+  });
+
   /* ---------------------------------------------------------------- Billing */
   let refund: () => Promise<{ status: string }> = async () => ({ status: 'processed' });
   let answer: Record<string, unknown> | null = null;
@@ -243,6 +262,7 @@ try {
   await tidy(() => sql`DELETE FROM payments WHERE user_id = ${dev.id}`);
   await tidy(() => sql`DELETE FROM api_verifications WHERE owner_id = ANY(${[dev.id, many.id, few.id, applicant.id]})`);
   await tidy(() => sql`DELETE FROM api_keys WHERE owner_id = ${dev.id}`);
+  await tidy(() => sql`DELETE FROM audit_logs WHERE org_id = ANY(${orgs})`);
   await tidy(() => sql`DELETE FROM organizations WHERE id = ANY(${orgs})`);
 }
 await finish();
