@@ -9,7 +9,7 @@ coverage/
 !.env.cloudflare.example
 .dev.vars
 .wrangler/
-
+CHEKUEIT_AGENT_RULES
 # Local planning notes, never pushed
 /NEXT_UP.md
 
