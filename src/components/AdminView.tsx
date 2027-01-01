@@ -901,12 +901,13 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
   const { data, error, loading, reload } = useLoad(async () => {
     const cat = category !== 'all' ? `&category=${category}` : '';
     if (filter === 'queue') {
-      const [p, u, i] = await Promise.all([
+      const [p, u, i, s] = await Promise.all([
         adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=pending&limit=100${cat}`),
         adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=under_review&limit=100${cat}`),
         adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=info_requested&limit=100${cat}`),
+        adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?reinstatement=1&limit=100${cat}`),
       ]);
-      const all = [...p.organizations, ...u.organizations, ...i.organizations];
+      const all = [...p.organizations, ...u.organizations, ...i.organizations, ...s.organizations];
       return { organizations: all, total: all.length, limit: 200, offset: 0 };
     }
     return adminApi<{ organizations: AdminOrg[]; total: number; limit: number; offset: number }>(
@@ -947,6 +948,8 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
       out.push(<Button key="s" size="sm" variant="ghost" onClick={() => decide(o, 'suspend', 'Suspend', 'danger')}>Suspend</Button>);
     if (o.verificationStatus === 'suspended' && can('organisations.approve'))
       out.push(<Button key="re" size="sm" onClick={() => decide(o, 'reactivate', 'Reactivate')}>Reactivate</Button>);
+    if (o.reinstatementRequestedAtIso && can('organisations.approve'))
+      out.push(<Button key="ks" size="sm" variant="ghost" onClick={() => decide(o, 'keep_suspended', 'Keep suspended', 'danger')}>Keep suspended</Button>);
     if (['verified', 'suspended'].includes(o.verificationStatus) && can('organisations.approve'))
       out.push(<Button key="rv" size="sm" variant="ghost" onClick={() => decide(o, 'revoke', 'Revoke issuer approval', 'danger')}>Revoke</Button>);
     return out;
@@ -996,6 +999,7 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <Badge>{o.accountCategory === 'institution' ? 'Institution' : 'Business'}</Badge>
+                  {o.reinstatementRequestedAtIso && <Badge tone="elevated">Asks to lift the suspension</Badge>}
                 </div>
                 <dl className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[13px]">
                   <Row k="Type" v={o.legalForm ? optLabel(LEGAL_FORMS, o.legalForm) : ORG_TYPE_LABEL[o.orgType] ?? o.orgType} />

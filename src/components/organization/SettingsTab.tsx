@@ -19,7 +19,7 @@ const FIELDS: Array<{ key: keyof Org & string; label: string; max: number; type?
 export function SettingsTab({ org, onChanged }: { org: Org; onChanged: () => void }) {
   const { data, error, reload } = useLoad(() => orgApi.settings(org.id), [org.id]);
   const [form, setForm] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState<'save' | 'reply' | 'public' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'reply' | 'public' | 'lift' | null>(null);
   const [problem, setProblem] = useState<{ field?: string; text: string } | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [message, setMessage] = useState('');
@@ -67,6 +67,23 @@ export function SettingsTab({ org, onChanged }: { org: Org; onChanged: () => voi
     }
   };
 
+  const askToLift = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy('lift');
+    setProblem(null);
+    try {
+      await orgApi.askReinstatement(org.id, message);
+      setMessage('');
+      setSaved('Request sent. ChekueIT will look at it and tell you the decision.');
+      reload();
+      onChanged();
+    } catch (err) {
+      setProblem({ text: orgError(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const togglePublic = async () => {
     setBusy('public');
     setProblem(null);
@@ -95,6 +112,15 @@ export function SettingsTab({ org, onChanged }: { org: Org; onChanged: () => voi
               <Textarea id="org-reply" rows={4} required minLength={10} maxLength={2000} value={message} onChange={(e) => setMessage(e.target.value)} />
             </Field>
             <Button type="submit" variant="primary" icon={Send} loading={busy === 'reply'}>Send and ask for another review</Button>
+          </form>
+        )}
+        {o.reinstatementRequestedAtIso && <Notice tone="neutral" className="mt-4">You asked ChekueIT on {dayTime(o.reinstatementRequestedAtIso)} to lift the suspension. It stays until we decide.</Notice>}
+        {data.canAskReinstatement && (
+          <form onSubmit={askToLift} className="mt-4 space-y-3">
+            <Field label="Ask for the suspension to be lifted" htmlFor="org-lift" hint="Explain what went wrong and what you changed.">
+              <Textarea id="org-lift" rows={4} required minLength={20} maxLength={2000} value={message} onChange={(e) => setMessage(e.target.value)} />
+            </Field>
+            <Button type="submit" variant="primary" icon={Send} loading={busy === 'lift'}>Send request</Button>
           </form>
         )}
         {data.replies.length > 0 && (

@@ -31,6 +31,7 @@ export const SECTIONS: Array<[string, string]> = [
   ['organisation_review_replies', 'SELECT org_id, message, created_at FROM organization_review_replies WHERE author_id = $1 ORDER BY id'],
   ['organisation_invitations_received', 'SELECT org_id, email, member_role, status, created_at, expires_at, responded_at FROM organization_invites WHERE lower(email) = (SELECT lower(email) FROM app_users WHERE id = $1) ORDER BY created_at'],
   ['organisation_invitations_sent', 'SELECT org_id, email, member_role, status, created_at, expires_at, responded_at FROM organization_invites WHERE invited_by = $1 ORDER BY created_at'],
+  ['organisation_transfers', 'SELECT org_id, CASE WHEN from_user = $1 THEN \'offered\' ELSE \'received\' END AS side, status, created_at, expires_at, responded_at FROM organization_transfers WHERE from_user = $1 OR to_user = $1 ORDER BY created_at'],
   ['link_batches', own('link_batches', 'created_by')],
   ['shared_links', 'SELECT s.id, s.reference_id, s.type, s.subject_title, s.created_at FROM shared_reports s JOIN verifications v ON v.reference_id = s.reference_id WHERE v.owner_id = $1 ORDER BY s.created_at'],
   ['agreement_analyses', own('agreement_analyses', 'owner_id')],
@@ -159,6 +160,7 @@ export async function deleteAccount(uid: string, email: string): Promise<void> {
     // Organisations they belonged to or applied for.
     sql`DELETE FROM organization_applications WHERE user_id = ${uid}`,
     sql`DELETE FROM organization_representatives WHERE user_id = ${uid}`,
+    sql`DELETE FROM organization_transfers WHERE from_user = ${uid} OR to_user = ${uid}`,
     sql`DELETE FROM organization_members WHERE user_id = ${uid}`,
     // Invitations to them and from them: those name other people, who never had a say in it.
     sql`DELETE FROM email_log WHERE dedupe_key IN (SELECT 'org_invite:' || id FROM organization_invites WHERE invited_by = ${uid})`,

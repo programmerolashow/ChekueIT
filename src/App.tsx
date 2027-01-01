@@ -679,7 +679,7 @@ export default function App() {
             )}
 
             {activePage === 'organization' && (
-              <OrganizationView canAdd={role !== 'user'} onCheckLink={handleCheckLink} onSelectReport={handleSelectReport} />
+              <OrganizationView uid={authUser?.uid ?? ''} canAdd={role !== 'user'} onCheckLink={handleCheckLink} onSelectReport={handleSelectReport} />
             )}
 
             {activePage === 'integrations' && (

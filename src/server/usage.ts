@@ -124,7 +124,7 @@ export async function teamPlanFor(uid: string): Promise<TeamPlan | null> {
     FROM organization_members m
     JOIN organizations o ON o.id = m.org_id
     JOIN api_plans p ON p.id = effective_plan_id(o.owner_id) AND p.audience = 'organization'
-    WHERE m.user_id = ${uid} AND m.member_role <> 'owner'
+    WHERE m.user_id = ${uid} AND m.member_role <> 'owner' AND m.suspended_at IS NULL
       AND o.verification_status NOT IN ('rejected', 'suspended', 'revoked')
       AND NOT EXISTS (SELECT 1 FROM organizations mine WHERE mine.owner_id = ${uid})
     ORDER BY m.added_at, o.id LIMIT 1`;

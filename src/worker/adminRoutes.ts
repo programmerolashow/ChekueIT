@@ -694,10 +694,11 @@ admin.get('/organizations', can('organisations.read'), async (c) => {
            count(*) OVER() AS total
     FROM organizations o LEFT JOIN app_users u ON u.id = o.owner_id
     WHERE (${st}::text IS NULL OR o.verification_status = ${st})
+      AND (${c.req.query('reinstatement') !== '1'} OR o.reinstatement_requested_at IS NOT NULL)
       AND (${ty}::text IS NULL OR o.org_type = ${ty})
       AND (${cat}::text IS NULL OR o.account_category = ${cat})
       AND (${like}::text IS NULL OR lower(o.name) LIKE ${like} OR lower(o.official_domain) LIKE ${like})
-    ORDER BY (o.verification_status IN ('pending', 'under_review', 'info_requested')) DESC, o.created_at DESC
+    ORDER BY (o.verification_status IN ('pending', 'under_review', 'info_requested') OR o.reinstatement_requested_at IS NOT NULL) DESC, o.created_at DESC
     LIMIT ${limit} OFFSET ${offset}`;
   return c.json({
     organizations: rows.map((r) => ({
@@ -719,7 +720,7 @@ admin.get('/organizations/:id', can('organisations.read'), async (c) => {
   const [o] = await sql`SELECT o.*, u.email AS owner_email FROM organizations o LEFT JOIN app_users u ON u.id = o.owner_id WHERE o.id = ${id}`;
   if (!o) return c.json({ error: 'Organisation not found.' }, 404);
   const [members, records, history, reps, inst, replies] = await Promise.all([
-    sql`SELECT user_id, email, member_role, added_at FROM organization_members WHERE org_id = ${id} ORDER BY added_at`,
+    sql`SELECT user_id, email, member_role, added_at, suspended_at FROM organization_members WHERE org_id = ${id} ORDER BY added_at`,
     sql`SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'revoked')::int AS revoked FROM authoritative_records WHERE org_id = ${id}`,
     sql`SELECT action, actor_email, actor_role, reason, metadata, result, created_at FROM admin_audit_logs
         WHERE target_type = 'organization' AND target_id = ${id} ORDER BY created_at DESC LIMIT 20`,
@@ -729,7 +730,7 @@ admin.get('/organizations/:id', can('organisations.read'), async (c) => {
   ]);
   return c.json({
     organization: { ...orgOut(o), ownerEmail: o.owner_email ?? null },
-    members: members.map((m) => ({ userId: m.user_id, email: m.email, memberRole: m.member_role, addedAtIso: iso(m.added_at) })),
+    members: members.map((m) => ({ userId: m.user_id, email: m.email, memberRole: m.member_role, addedAtIso: iso(m.added_at), pausedAtIso: iso(m.suspended_at) })),
     records: records[0],
     replies: replies.map((r) => ({ id: String(r.id), message: r.message, createdAtIso: iso(r.created_at) })),
     reviewHistory: history.map((h) => ({ ...h, createdAtIso: iso(h.created_at), created_at: undefined })),
@@ -754,6 +755,8 @@ const DECISIONS: Record<string, { to: (typeof ORG_STATUSES)[number]; from: reado
   request_info: { to: 'info_requested', from: ['pending', 'under_review'], permission: 'organisations.review' },
   suspend: { to: 'suspended', from: ['verified'], permission: 'organisations.approve' },
   reactivate: { to: 'verified', from: ['suspended'], permission: 'organisations.approve' },
+  // The answer "no" to an organisation that asked for its suspension to be lifted.
+  keep_suspended: { to: 'suspended', from: ['suspended'], permission: 'organisations.approve' },
   // Revoking ends issuer status for good: profiles, keys and records stop counting.
   revoke: { to: 'revoked', from: ['verified', 'suspended'], permission: 'organisations.approve' },
 };
@@ -768,7 +771,7 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
   if (!decision) return c.json({ error: 'Choose a valid decision: approve, reject, request more information, suspend or reactivate.' }, 400);
   if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
   const sql = db();
-  const [o] = await sql`SELECT id, name, org_type, account_category, verification_status, owner_id, updated_at FROM organizations WHERE id = ${id}`;
+  const [o] = await sql`SELECT id, name, org_type, account_category, verification_status, owner_id, updated_at, reinstatement_requested_at FROM organizations WHERE id = ${id}`;
   if (!o) return c.json({ error: 'Organisation not found.' }, 404);
   const action = `ORG_${String(body.decision).toUpperCase()}`;
   const needed: Permission[] = [decision.permission];
@@ -786,26 +789,28 @@ admin.post('/organizations/:id/review', can('organisations.review'), async (c) =
   if (!decision.from.includes(String(o.verification_status))) {
     return c.json({ error: `Cannot ${String(body.decision).replace('_', ' ')} an organisation that is ${o.verification_status}.` }, 409);
   }
+  const keep = body.decision === 'keep_suspended';
+  if (keep && !o.reinstatement_requested_at) return c.json({ error: 'This organisation did not ask for its suspension to be lifted.' }, 409);
   // An approval covers the details the reviewer had on screen, not ones edited since.
   if (decision.to === 'verified' && body.updatedAtIso !== iso(o.updated_at)) {
     return c.json({ error: 'This organisation was changed by someone else. Reload and try again.' }, 409);
   }
   // Conditional update: a concurrent review cannot be silently overwritten.
   const updated = await changeAndAudit(c, sql`
-    UPDATE organizations SET verification_status = ${decision.to}, review_reason = ${reason}, reviewed_by = ${me.uid}, reviewed_at = now()
-    WHERE id = ${id} AND verification_status = ${o.verification_status}
+    UPDATE organizations SET verification_status = ${decision.to}, reinstatement_requested_at = NULL, review_reason = ${reason}, reviewed_by = ${me.uid}, reviewed_at = now()
+    WHERE id = ${id} AND verification_status = ${o.verification_status} AND (${!keep} OR reinstatement_requested_at IS NOT NULL)
       AND (${decision.to !== 'verified'} OR date_trunc('milliseconds', updated_at) = ${iso(o.updated_at)}::timestamptz) RETURNING id`, action, 'organization', id, {
     reason,
     metadata: { name: o.name, orgType: o.org_type, from: o.verification_status, to: decision.to },
   });
   if (!updated.length) return c.json({ error: 'This organisation was changed by someone else. Reload and try again.' }, 409);
-  await later(c, tellOrganisation({ orgId: id, news: decision.to as OrgNews, action, target: ['organization', id], name: String(o.name), reason, appUrl: linkOrigin(c.req.url) }));
+  await later(c, tellOrganisation({ orgId: id, news: keep ? 'still_suspended' : (decision.to as OrgNews), action, target: ['organization', id], name: String(o.name), reason, appUrl: linkOrigin(c.req.url) }));
   const told: Partial<Record<string, string>> = {
     under_review: 'is now under review',
     verified: 'is verified',
     rejected: 'was not verified',
     info_requested: 'needs more information',
-    suspended: 'was suspended',
+    suspended: keep ? 'stays suspended' : 'was suspended',
     revoked: 'is no longer verified',
   };
   if (o.owner_id) {

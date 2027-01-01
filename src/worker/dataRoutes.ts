@@ -141,7 +141,7 @@ async function permittedOrgId(caller: Caller, raw: unknown, roles = ['owner', 'a
   if (!orgId || !ID.test(orgId)) return null;
   const sql = db();
   const rows = await sql`SELECT 1 FROM organization_members m JOIN organizations o ON o.id = m.org_id
-    WHERE m.org_id = ${orgId} AND m.user_id = ${caller.uid} AND m.member_role = ANY(${roles}) AND NOT o.verification_status = ANY(${CLOSED_STATUSES})`;
+    WHERE m.org_id = ${orgId} AND m.user_id = ${caller.uid} AND m.suspended_at IS NULL AND m.member_role = ANY(${roles}) AND NOT o.verification_status = ANY(${CLOSED_STATUSES})`;
   return rows.length ? orgId : null;
 }
 
@@ -621,7 +621,7 @@ data.patch('/me', requireUser, async (c) => {
   if (body.orgId !== undefined) {
     orgId = str(body.orgId, 128);
     if (orgId) {
-      const ok = await sql`SELECT 1 FROM organization_members WHERE org_id = ${orgId} AND user_id = ${me.uid}`;
+      const ok = await sql`SELECT 1 FROM organization_members WHERE org_id = ${orgId} AND user_id = ${me.uid} AND suspended_at IS NULL`;
       if (!ok.length) return c.json({ error: 'You are not a member of that organization.' }, 403);
     }
     changed.push('orgId');
@@ -824,6 +824,8 @@ export function orgOut(r: Record<string, unknown>) {
     taxId: (r.tax_id as string | null) ?? undefined,
     intendedUses: (r.intended_uses as string[] | null) ?? [],
     publicCheck: r.public_check === true,
+    /** The owner asked ChekueIT to lift the suspension and waits for an answer. */
+    reinstatementRequestedAtIso: r.reinstatement_requested_at ? iso(r.reinstatement_requested_at) : undefined,
   };
 }
 
@@ -833,10 +835,13 @@ data.get('/organizations', requireUser, requireFeature('organization'), async (c
   // Organisations the caller owns or belongs to; admins review everyone's in the Administration panel.
   const rows = await sql`
     SELECT o.*, CASE WHEN o.owner_id = ${me.uid} THEN 'owner' ELSE m.member_role END AS my_role
-    FROM organizations o LEFT JOIN organization_members m ON m.org_id = o.id AND m.user_id = ${me.uid}
+    FROM organizations o LEFT JOIN organization_members m ON m.org_id = o.id AND m.user_id = ${me.uid} AND m.suspended_at IS NULL
     WHERE o.owner_id = ${me.uid} OR m.user_id IS NOT NULL
     ORDER BY (o.owner_id = ${me.uid}) DESC, o.created_at DESC LIMIT 25`;
-  return c.json({ organizations: rows.map((r) => ({ ...orgOut(r), role: r.my_role })) });
+  // Teams that paused this person: only the name, so they know why it is gone and can leave.
+  const paused = await sql`SELECT o.id, COALESCE(o.display_name, o.name) AS name FROM organization_members m JOIN organizations o ON o.id = m.org_id
+    WHERE m.user_id = ${me.uid} AND m.suspended_at IS NOT NULL ORDER BY m.suspended_at DESC LIMIT 25`;
+  return c.json({ organizations: rows.map((r) => ({ ...orgOut(r), role: r.my_role })), paused });
 });
 
 data.post('/organizations', requireUser, requireFeature('organization'), async (c) => {

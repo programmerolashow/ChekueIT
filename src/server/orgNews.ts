@@ -9,7 +9,7 @@ import { db } from './db.ts';
 import { sendEmail } from './email.ts';
 import { organizationDecisionEmail, type OrgDecisionEmail } from './emailTemplates.ts';
 
-export type OrgNews = OrgDecisionEmail | 'under_review' | 'account_approved';
+export type OrgNews = OrgDecisionEmail | 'under_review' | 'account_approved' | 'still_suspended';
 
 const DETAILS: Record<OrgNews, (name: string, reason: string) => string> = {
   account_approved: () => 'ChekueIT approved the organisation account.',
@@ -18,13 +18,14 @@ const DETAILS: Record<OrgNews, (name: string, reason: string) => string> = {
   rejected: (_, r) => `ChekueIT did not verify the organisation. Reason: ${r}`,
   info_requested: (_, r) => `ChekueIT asked for more information: ${r}`,
   suspended: (_, r) => `ChekueIT suspended the organisation. Reason: ${r}`,
+  still_suspended: (_, r) => `ChekueIT looked at the request and keeps the suspension. Reason: ${r}`,
   revoked: (_, r) => `ChekueIT removed the verified status. Reason: ${r}`,
   profile_approved: (n) => `ChekueIT approved the issuer profile ${n}.`,
   profile_rejected: (n, r) => `ChekueIT did not approve the issuer profile ${n}. Reason: ${r}`,
   profile_suspended: (n, r) => `ChekueIT suspended the issuer profile ${n}. Reason: ${r}`,
 };
-/** These have their own email, or need none. */
-const NO_EMAIL: readonly OrgNews[] = ['under_review', 'account_approved'];
+/** These have their own email, or the bell notification is enough. */
+const NO_EMAIL: readonly OrgNews[] = ['under_review', 'account_approved', 'still_suspended'];
 
 /** `name` is the organisation, or the issuer profile the decision is about. Failures are logged and never undo the decision. */
 export async function tellOrganisation(i: { orgId: string; news: OrgNews; action: string; target: [type: string, id: string]; name: string; reason: string; appUrl: string }): Promise<void> {

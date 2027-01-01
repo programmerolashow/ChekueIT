@@ -22,6 +22,8 @@ export interface Org {
   registrationNumber?: string;
   /** Anyone can check a reference number on the public page. */
   publicCheck?: boolean;
+  /** Waiting for ChekueIT to decide on lifting the suspension. */
+  reinstatementRequestedAtIso?: string;
   createdAtIso: string;
   role: OrgRole;
 }
@@ -41,7 +43,9 @@ export interface OrgTeam {
   role: OrgRole;
   myUserId: string;
   limit: number;
-  members: Array<{ userId: string; email: string; name: string | null; role: OrgRole; addedAtIso: string; sharesChecks: boolean; checksUsed: number | null }>;
+  members: Array<{ userId: string; email: string; name: string | null; role: OrgRole; addedAtIso: string; sharesChecks: boolean; pausedAtIso: string | null; checksUsed: number | null }>;
+  /** The open offer to hand the organisation over. */
+  transfer: { toUserId: string; expiresAtIso: string } | null;
   checks: { shared: boolean; planName: string; used: number; limit: number | null; resetsAtIso: string };
   invites: Array<{ id: string; email: string; role: OrgRole; createdAtIso: string; expiresAtIso: string }>;
 }
@@ -108,6 +112,8 @@ export interface RecordFilter { q?: string; status?: string; category?: string }
 
 export const orgApi = {
   mine: () => call<{ organizations: Org[] }>('/organizations').then((d) => d.organizations),
+  /** Organisations that are open to me, and teams that paused my access. */
+  all: () => call<{ organizations: Org[]; paused: Array<{ id: string; name: string }> }>('/organizations'),
   create: (b: { name: string; officialDomain: string; sector: string; orgType: string; website?: string; contactEmail?: string }) =>
     call<{ organization: Org }>('/organizations', 'POST', b).then((d) => d.organization),
   invites: () => call<{ invites: MyInvite[] }>('/org/invites').then((d) => d.invites),
@@ -117,11 +123,16 @@ export const orgApi = {
   invite: (o: string, b: { email: string; role: string }) => call<{ id: string; emailSent: boolean }>(`${base(o)}/invites`, 'POST', b),
   cancelInvite: (o: string, id: string) => call(`${base(o)}/invites/${id}`, 'DELETE'),
   setRole: (o: string, uid: string, role: string) => call(`${base(o)}/members/${encodeURIComponent(uid)}`, 'PATCH', { role }),
+  setPaused: (o: string, uid: string, paused: boolean) => call(`${base(o)}/members/${encodeURIComponent(uid)}`, 'PATCH', { paused }),
+  offerTransfer: (o: string, b: { userId: string; confirmName: string }) => call(`${base(o)}/transfer`, 'POST', b),
+  withdrawTransfer: (o: string) => call(`${base(o)}/transfer`, 'DELETE'),
+  answerTransfer: (o: string, answer: 'accept' | 'decline') => call(`${base(o)}/transfer/${answer}`, 'POST'),
   removeMember: (o: string, uid: string) => call(`${base(o)}/members/${encodeURIComponent(uid)}`, 'DELETE'),
-  settings: (o: string) => call<{ organization: Org; lockedFields: string[]; canReply: boolean; replies: Array<{ id: string; message: string; createdAtIso: string }> }>(`${base(o)}/settings`),
+  settings: (o: string) => call<{ organization: Org; lockedFields: string[]; canReply: boolean; canAskReinstatement: boolean; replies: Array<{ id: string; message: string; createdAtIso: string }> }>(`${base(o)}/settings`),
   saveSettings: (o: string, b: Record<string, string>) => call<{ organization: Org }>(`${base(o)}/settings`, 'PATCH', b),
   setPublicCheck: (o: string, enabled: boolean) => call(`${base(o)}/public-check`, 'PUT', { enabled }),
   replyToReviewer: (o: string, message: string) => call(`${base(o)}/review-reply`, 'POST', { message }),
+  askReinstatement: (o: string, message: string) => call(`${base(o)}/reinstatement`, 'POST', { message }),
   activity: (o: string, page: number) => call<{ items: OrgActivity[]; total: number; pageSize: number; shownDays: number | null }>(`${base(o)}/activity${query({ page })}`),
   checks: (o: string, q: { page: number; type?: string }) => call<{ sharing: boolean | null; total: number; pageSize: number; checks: SharedCheck[] }>(`${base(o)}/checks${query(q)}`),
   check: (o: string, id: string) => call<{ verification: UnifiedVerificationRecord }>(`${base(o)}/checks/${id}`).then((d) => d.verification),

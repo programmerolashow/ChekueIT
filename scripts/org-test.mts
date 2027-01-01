@@ -3,7 +3,7 @@
  * (npm run test:org). Uses the database in .env; removes what it creates.
  */
 import assert from 'node:assert/strict';
-import { call, fetchRaw, finish, run, sql, t, user, users, type User } from './lib/worker-harness.mts';
+import { call, fetchRaw, finish, makeAdmin, run, sql, t, user, users, type User } from './lib/worker-harness.mts';
 import { csvCell, parseCsv, toCsv } from '../src/shared/csv.ts';
 import { certificateLink, loadSigner } from '../src/lib/issuerCodes.ts';
 import { isRealDate, nameMatches, orgCan, validateRecord } from '../src/server/org.ts';
@@ -293,6 +293,97 @@ try {
     await status(200, as(hers, 'DELETE', `/members/${hers.id}`));
     await sql`DELETE FROM organization_invites WHERE org_id = ${org} AND email = ${`test-out-${run}@example.com`}`;
     await sql`UPDATE organizations SET verification_status = 'verified' WHERE id = ${org}`;
+  });
+
+  await t('suspension: the owner can ask once, staff answer, a removed approval is final', async () => {
+    const boss = await user('boss');
+    await makeAdmin(boss, 'ADMIN');
+    const ask = (u: User, message = 'We removed the forged certificates and changed our keys.') => as(u, 'POST', '/reinstatement', { message });
+    const review = (decision: string, updatedAtIso?: string) => call(boss, 'POST', `/api/admin/organizations/${org}/review`, { decision, reason: 'Checked by the team', updatedAtIso });
+    const settings = () => status(200, as(owner, 'GET', '/settings'));
+    await status(409, ask(owner)); // not suspended
+    await sql`UPDATE organizations SET verification_status = 'suspended' WHERE id = ${org}`;
+    eq((await settings()).canAskReinstatement, true);
+    await status(403, ask(ana));
+    await status(404, ask(out));
+    await status(400, ask(owner, 'Please'));
+    await status(409, review('keep_suspended')); // nobody asked yet
+    await status(200, ask(owner));
+    await status(409, ask(owner));
+    const s = await settings();
+    assert.deepEqual([s.canAskReinstatement, s.organization.verificationStatus, !!s.organization.reinstatementRequestedAtIso], [false, 'suspended', true]);
+    await status(403, as(owner, 'POST', '/records', rec(9))); // asking changes nothing by itself
+    const waiting = await status(200, call(boss, 'GET', '/api/admin/organizations?reinstatement=1&limit=100'));
+    eq(waiting.organizations.some((o: any) => o.id === org), true);
+    await status(200, review('keep_suspended'));
+    const no = await settings();
+    assert.deepEqual([no.canAskReinstatement, no.organization.verificationStatus, no.organization.reinstatementRequestedAtIso], [true, 'suspended', undefined]);
+    await status(200, ask(owner));
+    const [o] = await sql`SELECT updated_at FROM organizations WHERE id = ${org}`;
+    await status(200, review('reactivate', new Date(o.updated_at).toISOString()));
+    const yes = await settings();
+    assert.deepEqual([yes.organization.verificationStatus, yes.organization.reinstatementRequestedAtIso], ['verified', undefined]);
+    await sql`UPDATE organizations SET verification_status = 'revoked' WHERE id = ${org}`;
+    await status(409, ask(owner));
+    await sql`UPDATE organizations SET verification_status = 'verified' WHERE id = ${org}`;
+  });
+
+  await t('a paused member is an outsider until the owner lets them back in', async () => {
+    await sql`UPDATE app_users SET developer_enabled = true WHERE id = ${ana.id}`;
+    const key = await status(200, call(ana, 'POST', '/api/data/api-keys', { name: 'Ana org key', environment: 'test', orgId: org }));
+    const api = () => fetchRaw(null, 'GET', '/api/v1/verifications', undefined, { authorization: `Bearer ${key.rawSecret}` });
+    eq((await api()).status, 200);
+    const pause = (u: User, who: User, paused: boolean) => as(u, 'PATCH', `/members/${who.id}`, { paused });
+    await status(403, pause(ana, vic, true));
+    await status(409, pause(owner, owner, true));
+    await status(200, pause(owner, ana, true));
+    await Promise.all(['/home', '/records', '/team', '/settings', '/activity', '/checks', '/batches'].map((p) => status(404, as(ana, 'GET', p))));
+    await status(404, as(ana, 'POST', '/records', rec(8)));
+    await status(404, call(ana, 'GET', `/api/data/issuer/orgs/${org}`));
+    const mine = await status(200, call(ana, 'GET', '/api/data/organizations'));
+    assert.deepEqual([mine.organizations.length, mine.paused.map((o: any) => Object.keys(o).sort())], [0, [['id', 'name']]]);
+    eq((await call(ana, 'POST', '/api/data/api-keys', { name: 'Another', environment: 'test', orgId: org })).status, 403);
+    eq((await api()).status, 401, 'their organisation key stops');
+    await status(200, as(ana, 'PUT', '/sharing', { enabled: false })); // about the person: still allowed
+    const row = (await status(200, as(owner, 'GET', '/team'))).members.find((m: any) => m.userId === ana.id);
+    assert.deepEqual([!!row.pausedAtIso, row.role], [true, 'analyst']);
+    await status(200, pause(owner, ana, false));
+    await status(200, as(ana, 'GET', '/home'));
+    eq((await api()).status, 200);
+    await status(200, call(ana, 'POST', `/api/data/api-keys/${key.record.id}/revoke`));
+  });
+
+  await t('ownership moves only when the new owner accepts, and there is always one owner', async () => {
+    const offer = (u: User, to: User, confirmName = 'Test College') => as(u, 'POST', '/transfer', { userId: to.id, confirmName });
+    const owners = async () => (await sql`SELECT m.user_id, o.owner_id FROM organization_members m JOIN organizations o ON o.id = m.org_id WHERE m.org_id = ${org} AND m.member_role = 'owner'`).map((r) => [r.user_id, r.owner_id]);
+    const name = (await status(200, as(owner, 'GET', '/settings'))).organization;
+    const typed = name.displayName || name.name;
+    await status(403, offer(ana, vic, typed));
+    await status(400, offer(owner, ana, 'Wrong'));
+    await status(409, offer(owner, out, typed)); // not in the team
+    await status(201, offer(owner, ana, typed));
+    await status(409, offer(owner, vic, typed)); // one at a time
+    assert.deepEqual(await owners(), [[owner.id, owner.id]]);
+    await status(404, as(vic, 'POST', '/transfer/accept'));
+    await status(404, as(out, 'POST', '/transfer/accept'));
+    await status(200, as(ana, 'POST', '/transfer/decline'));
+    await status(404, as(ana, 'POST', '/transfer/accept'));
+    await status(201, offer(owner, ana, typed));
+    await status(200, as(owner, 'DELETE', '/transfer'));
+    await status(404, as(ana, 'POST', '/transfer/accept'));
+    await status(201, offer(owner, ana, typed));
+    await sql`UPDATE organization_transfers SET expires_at = now() - interval '1 minute' WHERE org_id = ${org} AND status = 'pending'`;
+    await status(404, as(ana, 'POST', '/transfer/accept'));
+    await status(201, offer(owner, ana, typed)); // an expired offer does not block a new one
+    eq((await status(200, as(ana, 'GET', '/team'))).transfer.toUserId, ana.id);
+    await status(200, as(ana, 'POST', '/transfer/accept'));
+    assert.deepEqual(await owners(), [[ana.id, ana.id]]);
+    await status(403, as(owner, 'PATCH', '/settings', { sector: 'Mine' }));
+    eq((await status(200, as(owner, 'GET', '/team'))).role, 'analyst');
+    // And back, so the checks below keep their owner.
+    await status(201, offer(ana, owner, typed));
+    await status(200, as(owner, 'POST', '/transfer/accept'));
+    assert.deepEqual(await owners(), [[owner.id, owner.id]]);
   });
 
   await t('team: role change, removal, leaving, owner protected', async () => {

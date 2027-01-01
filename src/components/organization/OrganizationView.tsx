@@ -9,7 +9,7 @@ import { orgApi, orgError, type Org } from '../../lib/orgApi';
 import type { UnifiedVerificationRecord } from '../../types/security';
 import { IssuerNetworkPanel } from '../issuer/IssuerNetworkPanel';
 import { AlertCircle, Building2, ClipboardList, Diploma, FileSearch, LayoutDashboard, Link2, Plus, ScrollText, Settings, Users, type IconComponent } from '../ui/icons';
-import { Button, EmptyState, Field, Input, Notice, PageHeader, SegmentedControl, Select, Sheet } from '../ui/primitives';
+import { Button, ConfirmDialog, EmptyState, Field, Input, Notice, PageHeader, SegmentedControl, Select, Sheet } from '../ui/primitives';
 import { ActivityTab } from './ActivityTab';
 import { ChecksTab } from './ChecksTab';
 import { DocumentsTab } from './DocumentsTab';
@@ -37,9 +37,12 @@ const ORDER: Record<Org['accountCategory'], OrgTab[]> = {
 };
 const LAST_ORG = 'chekueit_last_org_v1';
 
-export function OrganizationView({ canAdd, onCheckLink, onSelectReport }: { /** Only accounts approved as an organisation add more of them. */ canAdd: boolean; onCheckLink: CheckLink; onSelectReport: (r: UnifiedVerificationRecord) => void }) {
+export function OrganizationView({ uid, canAdd, onCheckLink, onSelectReport }: { uid: string; /** Only accounts approved as an organisation add more of them. */ canAdd: boolean; onCheckLink: CheckLink; onSelectReport: (r: UnifiedVerificationRecord) => void }) {
   const [segments, open] = useSection('organization');
   const [orgs, setOrgs] = useState<Org[] | null>(null);
+  const [paused, setPaused] = useState<Array<{ id: string; name: string }>>([]);
+  const [leaving, setLeaving] = useState<{ id: string; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState(() => {
     try {
@@ -52,7 +55,7 @@ export function OrganizationView({ canAdd, onCheckLink, onSelectReport }: { /** 
 
   const load = useCallback(() => {
     setError(null);
-    orgApi.mine().then(setOrgs).catch((e: unknown) => setError(orgError(e)));
+    orgApi.all().then((d) => { setOrgs(d.organizations); setPaused(d.paused); }).catch((e: unknown) => setError(orgError(e)));
   }, []);
   useEffect(load, [load]);
 
@@ -92,6 +95,11 @@ export function OrganizationView({ canAdd, onCheckLink, onSelectReport }: { /** 
           )
         }
       />
+      {paused.map((p) => (
+        <Notice key={p.id} tone="neutral" icon={AlertCircle} action={<Button size="sm" onClick={() => setLeaving(p)}>Leave</Button>}>
+          Your access to {p.name} is paused. Its owner can open it again.
+        </Notice>
+      ))}
       {error && orgs && <Notice tone="critical" icon={AlertCircle}>{error}</Notice>}
       {!orgs ? (
         <LoadGate error={error} onRetry={load} />
@@ -99,7 +107,10 @@ export function OrganizationView({ canAdd, onCheckLink, onSelectReport }: { /** 
         <EmptyState icon={Building2} title="No organisation yet" description="Add your business or institution. ChekueIT reviews it before its documents can be confirmed." action={add} />
       ) : (
         <>
-          {closed && <Notice tone="critical" icon={AlertCircle}>This organisation is suspended. You can still view and export its records, but not change anything. Contact support to have it reviewed.</Notice>}
+          {closed && <Notice tone="critical" icon={AlertCircle}>
+            <span>This organisation is suspended. You can still view and export its records, but not change anything.</span>{' '}
+            {org.verificationStatus === 'suspended' && <span>Its owner can ask ChekueIT in Settings to lift the suspension.</span>}
+          </Notice>}
           <SegmentedControl<OrgTab> label="Organisation sections" value={tab} onChange={(t) => open(t)} options={ORDER[org.accountCategory].map((t) => ({ value: t, ...TABS[t] }))} />
           <div key={org.id}>
             {tab === 'home' && <HomeTab org={org} onOpen={(t) => open(t)} />}
@@ -107,12 +118,32 @@ export function OrganizationView({ canAdd, onCheckLink, onSelectReport }: { /** 
             {tab === 'recognition' && <IssuerNetworkPanel orgId={org.id} section={segments[1]} onSection={(v) => open('recognition', v)} />}
             {tab === 'checks' && <ChecksTab org={org} onOpenReport={onSelectReport} />}
             {tab === 'links' && <LinksTab org={org} batchId={segments[1]} onOpen={(v) => (v ? open('links', v) : open('links'))} onCheckLink={onCheckLink} />}
-            {tab === 'team' && <TeamTab org={org} onLeft={() => { open('home'); load(); }} />}
+            {tab === 'team' && <TeamTab org={org} onLeft={() => { open('home'); load(); }} onChanged={load} />}
             {tab === 'activity' && <ActivityTab org={org} />}
             {tab === 'settings' && <SettingsTab org={org} onChanged={load} />}
           </div>
         </>
       )}
+      <ConfirmDialog
+        open={leaving !== null}
+        title={`Leave ${leaving?.name}?`}
+        description="The owner can invite you again."
+        confirmLabel="Leave"
+        busy={busy}
+        onCancel={() => setLeaving(null)}
+        onConfirm={async () => {
+          setBusy(true);
+          try {
+            await orgApi.removeMember(leaving!.id, uid);
+            load();
+          } catch (e) {
+            setError(orgError(e));
+          } finally {
+            setBusy(false);
+            setLeaving(null);
+          }
+        }}
+      />
       <AddOrganization open={creating} onClose={() => setCreating(false)} onAdded={(o) => { setCreating(false); setSelected(o.id); load(); open('home'); }} />
     </div>
   );

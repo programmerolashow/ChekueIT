@@ -105,6 +105,7 @@ export interface AdminOrg {
   recordCount: number;
   createdAtIso: string;
   updatedAtIso?: string;
+  reinstatementRequestedAtIso?: string;
 }
 
 export interface AdminVerification {
