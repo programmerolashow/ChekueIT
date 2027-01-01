@@ -21,7 +21,7 @@ const notices = async (u: User) => (await sql`SELECT body FROM notifications WHE
 
 const security = (u: User, hex: string, daysOld: number) => sql`
   INSERT INTO security_assessments (id, user_id, kind, subject, level, risk_score, report, created_at)
-  VALUES (${`nsa_${hex.repeat(20)}`}, ${u.id}, 'wifi', 'Test', 'low', 1, '{}'::jsonb, now() - make_interval(days => ${daysOld}::int, hours => 1))`;
+  VALUES (${`nsa_${hex.repeat(12)}${u.id.slice(0, 8)}`}, ${u.id}, 'wifi', 'Test', 'low', 1, '{}'::jsonb, now() - make_interval(days => ${daysOld}::int, hours => 1))`;
 
 await Promise.all([
   security(a, 'a', 5), security(a, 'b', 45),
