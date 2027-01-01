@@ -19,6 +19,8 @@ import { VerificationsTab } from './developer/VerificationsTab';
 import { WebhookPage } from './developer/WebhookPage';
 import type { UserRole } from '../types/security';
 import { linkOrigin } from '../shared/site';
+import { currentLanguage } from '../i18n';
+import { languageOf } from '../shared/languages';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -628,6 +630,9 @@ function KeysTab({ uid, env, onUseInPlayground }: { uid: string; env: ApiEnviron
   );
 }
 
+/** T1 is Cloudflare's code for Tor. */
+const placeName = (code: string) => (code === 'T1' ? 'Tor' : (new Intl.DisplayNames([languageOf(currentLanguage()).locale, 'en'], { type: 'region' }).of(code) ?? code));
+
 function KeyCard({ k, onRotate, onRevoke }: { k: DevApiKey; onRotate?: () => void; onRevoke?: () => void }) {
   const expired = k.expiresAtIso ? new Date(k.expiresAtIso).getTime() < Date.now() : false;
   return (
@@ -692,6 +697,19 @@ function KeyCard({ k, onRotate, onRevoke }: { k: DevApiKey; onRotate?: () => voi
           </dd>
         </div>
       </dl>
+      {!!k.places?.length && (
+        <div className="text-[13px]">
+          <p className="text-ink-faint text-xs">Used from</p>
+          <ul className="mt-1 space-y-0.5">
+            {k.places.map((p) => (
+              <li key={p.country} className="flex flex-wrap gap-x-2 text-ink">
+                <span>{placeName(p.country)}</span>
+                <span className="text-ink-faint wrap-anywhere">{relativeTime(p.lastSeenAtIso)}{p.lastIp ? ` · ${p.lastIp}` : ''}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {(k.appName || k.ownerEmail) && (
         <p className="text-xs text-ink-faint">
           {k.appName && <>App: {k.appName}</>}

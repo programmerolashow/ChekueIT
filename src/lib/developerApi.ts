@@ -21,6 +21,8 @@ export interface DevApiKey {
   status: 'active' | 'revoked';
   usageCount: number;
   requests30d?: number;
+  /** Countries the key was used from, latest first. */
+  places?: Array<{ country: string; lastIp: string | null; lastSeenAtIso: string; requests: number }>;
   expiresAtIso: string | null;
   revokedAtIso: string | null;
   rotatedFrom: string | null;

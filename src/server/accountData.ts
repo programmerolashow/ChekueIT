@@ -56,6 +56,7 @@ export const SECTIONS: Array<[string, string]> = [
   ['developer_alert_settings', own('developer_alert_prefs', 'user_id', 'updated_at')],
   ['developer_alerts_sent', own('developer_alert_log', 'user_id')],
   ['api_keys', own('api_keys', 'owner_id')],
+  ['api_key_countries', 'SELECT p.key_id, p.country, p.requests, p.last_ip, p.first_seen_at, p.last_seen_at FROM api_key_places p JOIN api_keys k ON k.id = p.key_id WHERE k.owner_id = $1 ORDER BY p.first_seen_at'],
   ['webhook_endpoints', own('webhook_endpoints', 'owner_id')],
   ['browser_guard_devices', own('extension_devices', 'user_id')],
   ['emails_sent', own('email_log', 'user_id')],

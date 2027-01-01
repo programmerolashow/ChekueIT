@@ -30,7 +30,7 @@ import {
 } from '../server/apiPlatform.ts';
 import { documentResult, issuerCodeResult, urlResult, type PublicResult } from '../server/apiResults.ts';
 import { db } from '../server/db.ts';
-import { alertQuota } from '../server/developerAlerts.ts';
+import { alertQuota, notePlace } from '../server/developerAlerts.ts';
 import { analyzeDocument } from '../server/documentAnalyzer.ts';
 import { checkSignedCode, isSignedQrPayload, recordDocumentCheck } from '../server/issuer/engine.ts';
 import { lookupAuthoritativeHash, sniffDocumentType, type DocumentMime, pdfPageCount } from '../server/documentPipeline.ts';
@@ -134,6 +134,9 @@ v1.use('*', async (c, next) => {
   );
   if (key) {
     background(c, sql`UPDATE api_keys SET usage_count = usage_count + 1, last_used_at = now() WHERE id = ${key.id}`);
+    // On Cloudflare the country comes with the request and cannot be sent by the caller; the header is for tests.
+    const cf = (c.req.raw as { cf?: { country?: string } }).cf;
+    background(c, notePlace(key, cf ? cf.country : c.req.header('cf-ipcountry'), clientIp(c)));
   }
 });
 

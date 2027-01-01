@@ -893,6 +893,8 @@ function keyOut(r: Record<string, unknown>) {
     scopes: r.scopes ?? [],
     status: r.status,
     usageCount: Number(r.usage_count),
+    /** Countries the key was used from, latest first. */
+    places: (r.places as unknown[] | null) ?? [],
     requests30d: r.requests_30d !== undefined ? Number(r.requests_30d) : undefined,
     expiresAtIso: r.expires_at ? iso(r.expires_at) : null,
     revokedAtIso: r.revoked_at ? iso(r.revoked_at) : null,
@@ -917,7 +919,9 @@ data.get('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   const sql = db();
   const rows = await sql`
     SELECT k.*, u.email AS owner_email,
-           (SELECT count(*) FROM api_requests r WHERE r.key_id = k.id AND r.created_at > now() - interval '30 days') AS requests_30d
+           (SELECT count(*) FROM api_requests r WHERE r.key_id = k.id AND r.created_at > now() - interval '30 days') AS requests_30d,
+           (SELECT json_agg(json_build_object('country', p.country, 'lastIp', p.last_ip, 'lastSeenAtIso', p.last_seen_at, 'requests', p.requests) ORDER BY p.last_seen_at DESC)
+              FROM api_key_places p WHERE p.key_id = k.id) AS places
     FROM api_keys k JOIN app_users u ON u.id = k.owner_id
     WHERE k.owner_id = ${me.uid} OR k.org_id IN (
       SELECT org_id FROM organization_members WHERE user_id = ${me.uid} AND member_role = 'owner')

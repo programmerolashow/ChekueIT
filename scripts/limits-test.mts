@@ -61,6 +61,29 @@ await t('the last place in a team goes to one person', async () => {
   }
 });
 
+await t('a key used from a new country is told to its owner, once', async () => {
+  const roam = await user('roam');
+  await sql`UPDATE app_users SET account_type = 'developer', developer_enabled = true WHERE id = ${roam.id}`;
+  const made = (await call(roam, 'POST', '/api/data/api-keys', { name: 'Roaming', environment: 'test' })).json;
+  const from = async (country: string, ip: string) => assert.equal((await fetchRaw({ id: '', token: made.rawSecret }, 'GET', '/api/v1/usage', undefined, { 'cf-ipcountry': country, 'cf-connecting-ip': ip })).status, 200);
+  const places = async () => Number((await sql`SELECT COALESCE(sum(requests), 0)::int AS n FROM api_key_places WHERE key_id = ${made.record.id}`)[0].n);
+  const warned = async () => (await sql`SELECT body FROM notifications WHERE user_id = ${roam.id} AND dedupe_key LIKE ${`dev_key_place:${made.record.id}:%`}`).map((r) => String(r.body));
+  await from('NG', '203.0.113.1');
+  assert.equal(await settled(places, 1), 1);
+  await from('NG', '203.0.113.2'); // another address at home is nothing new
+  await from('XX', '203.0.113.3'); // unknown
+  assert.equal(await settled(places, 2), 2);
+  assert.deepEqual(await warned(), []);
+  await from('BR', '198.51.100.7');
+  assert.equal(await settled(async () => (await warned()).length, 1), 1);
+  assert.match((await warned())[0]!, /Roaming .* was used from Brazil for the first time/);
+  await from('BR', '198.51.100.8');
+  assert.equal(await settled(places, 4), 4);
+  assert.equal((await warned()).length, 1, 'told once');
+  const { keys } = (await call(roam, 'GET', '/api/data/api-keys')).json;
+  assert.deepEqual(keys[0].places.map((p: { country: string; lastIp: string }) => [p.country, p.lastIp]), [['BR', '198.51.100.8'], ['NG', '203.0.113.2']]);
+});
+
 /* A made-up payment company: it accepts every signature and says what we tell it to. */
 let answer: Record<string, unknown> | null = null;
 let slow: Promise<void> | null = null;
