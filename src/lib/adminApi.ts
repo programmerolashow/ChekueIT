@@ -107,6 +107,8 @@ export interface AdminOrg {
   createdAtIso: string;
   updatedAtIso?: string;
   reinstatementRequestedAtIso?: string;
+  description?: string;
+  websiteProvedAtIso?: string;
 }
 
 export interface AdminVerification {

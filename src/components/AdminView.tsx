@@ -1102,6 +1102,8 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
                   <Row k="Owner" v={<span className="wrap-anywhere">{o.ownerEmail ?? '—'}</span>} />
                   <Row k="Contact" v={<span className="wrap-anywhere">{o.contactEmail ?? '—'}</span>} />
                   <Row k="Website" v={<span className="wrap-anywhere">{o.website ?? '—'}</span>} />
+                  <Row k="Controls the official domain" v={o.websiteProvedAtIso ? `Proved ${when(o.websiteProvedAtIso)}` : 'Not proved'} />
+                  {o.description && <Row k="In their own words" v={<span className="wrap-anywhere">{o.description}</span>} />}
                   <Row k="Members / records" v={`${o.memberCount} / ${o.recordCount}`} />
                   <Row k="Submitted" v={when(o.createdAtIso)} />
                   <Row k="Reviewed" v={when(o.reviewedAtIso)} />

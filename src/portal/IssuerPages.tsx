@@ -9,9 +9,10 @@ import { Badge, Button, Card, CardHeader, EmptyState, Field, Input, Notice, Skel
 import { hideFromSearch, setPageMeta } from '../lib/pageMeta';
 import { Link } from './Link';
 
-interface Issuer { id: string; name: string; legalName: string; officialDomain: string | null; category: 'business' | 'institution'; region: string | null; certificateCheck: boolean }
+interface Issuer { id: string; name: string; legalName: string; officialDomain: string | null; category: 'business' | 'institution'; region: string | null; certificateCheck: boolean; description: string | null; websiteProved: boolean }
 type CheckResult =
   | { result: 'not_found' }
+  | { result: 'code_withdrawn'; withdrawnOn: string }
   | { result: 'active' | 'revoked'; documentType: string; issuedDate: string; revokedOn: string | null; nameMatch: boolean | null };
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
@@ -115,10 +116,11 @@ export function IssuerPage({ id }: { id: string }) {
         <h1 className="text-2xl font-semibold text-ink mt-3 wrap-anywhere">{o.name}</h1>
         {o.legalName !== o.name && <p className="text-sm text-ink-muted mt-1 wrap-anywhere">{o.legalName}</p>}
         <dl className="mt-4 grid gap-3 sm:grid-cols-2 text-sm">
-          {o.officialDomain && <div><dt className="text-xs text-ink-faint">Official website</dt><dd className="text-ink wrap-anywhere">{o.officialDomain}</dd></div>}
+          {o.officialDomain && <div><dt className="text-xs text-ink-faint">Official website</dt><dd className="text-ink wrap-anywhere">{o.officialDomain}</dd>{o.websiteProved && <dd className="text-xs text-ink-muted">The organisation proved that it controls this website.</dd>}</div>}
           {o.region && <div><dt className="text-xs text-ink-faint">Location</dt><dd className="text-ink">{o.region}</dd></div>}
           {data.documentTypes.length > 0 && <div className="sm:col-span-2"><dt className="text-xs text-ink-faint">Documents ChekueIT recognises</dt><dd className="text-ink wrap-anywhere">{data.documentTypes.join(', ')}</dd></div>}
         </dl>
+        {o.description && <div className="mt-4 text-sm"><p className="text-xs text-ink-faint">In the organisation’s own words, not checked by ChekueIT</p><p className="text-ink mt-0.5 whitespace-pre-line wrap-anywhere">{o.description}</p></div>}
         <p className="text-xs text-ink-faint mt-4">This confirms who the organisation is. It does not confirm any single document.</p>
       </Card>
       {o.certificateCheck ? (
@@ -185,6 +187,8 @@ function CheckForm({ issuer }: { issuer: Issuer }) {
 function Answer({ issuer, reference, r }: { issuer: Issuer; reference: string; r: CheckResult }) {
   if (r.result === 'not_found')
     return <Notice tone="elevated"><strong>Not found.</strong> {issuer.name} has no document registered with reference {reference}. Check for typing mistakes, then ask the issuer.</Notice>;
+  if (r.result === 'code_withdrawn')
+    return <Notice tone="critical"><strong>Withdrawn.</strong> {issuer.name} took back the code for reference {reference} on {r.withdrawnOn}. Do not rely on it. Ask the issuer.</Notice>;
   if (r.result === 'revoked')
     return <Notice tone="critical"><strong>No longer valid.</strong> {issuer.name} issued this {r.documentType} and later revoked it{r.revokedOn ? ` on ${r.revokedOn}` : ''}.</Notice>;
   const facts = `${r.documentType}, issued ${r.issuedDate}, reference ${reference}.`;

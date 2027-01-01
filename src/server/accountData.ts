@@ -31,6 +31,7 @@ export const SECTIONS: Array<[string, string]> = [
   ['organisation_review_replies', 'SELECT org_id, message, created_at FROM organization_review_replies WHERE author_id = $1 ORDER BY id'],
   ['organisation_invitations_received', 'SELECT org_id, email, member_role, status, created_at, expires_at, responded_at FROM organization_invites WHERE lower(email) = (SELECT lower(email) FROM app_users WHERE id = $1) ORDER BY created_at'],
   ['organisation_invitations_sent', 'SELECT org_id, email, member_role, status, created_at, expires_at, responded_at FROM organization_invites WHERE invited_by = $1 ORDER BY created_at'],
+  ['organisation_qr_codes', 'SELECT org_id, kind, reference, created_at, withdrawn_at, CASE WHEN withdrawn_by = $1 THEN withdraw_reason END AS withdraw_reason FROM organization_qr_codes WHERE created_by = $1 OR withdrawn_by = $1 ORDER BY created_at'],
   ['organisation_transfers', 'SELECT org_id, CASE WHEN from_user = $1 THEN \'offered\' ELSE \'received\' END AS side, status, created_at, expires_at, responded_at FROM organization_transfers WHERE from_user = $1 OR to_user = $1 ORDER BY created_at'],
   ['link_batches', own('link_batches', 'created_by')],
   ['shared_links', 'SELECT s.id, s.reference_id, s.type, s.subject_title, s.created_at FROM shared_reports s JOIN verifications v ON v.reference_id = s.reference_id WHERE v.owner_id = $1 ORDER BY s.created_at'],

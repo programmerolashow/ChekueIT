@@ -258,6 +258,50 @@ try {
     eq(certificateLink('https://x.test', 'org_1', 'A/1 #2'), 'https://x.test/issuers/org_1#ref=A%2F1%20%232');
   });
 
+  await t('website proof: only the right record counts, no answer changes nothing, a lost record undoes it', async () => {
+    const real = globalThis.fetch;
+    let reply: () => Response = () => new Response('', { status: 500 });
+    const asked: string[] = [];
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input?.url ?? input);
+      if (!url.startsWith('https://cloudflare-dns.com/') || !url.includes('type=TXT')) return real(input, init);
+      asked.push(new URL(url).searchParams.get('name')!);
+      return reply();
+    }) as typeof fetch;
+    const txt = (...values: string[]) => () => Response.json({ Status: 0, Answer: values.map((data) => ({ type: 16, data })) });
+    try {
+      const p = await status(200, as(owner, 'GET', '/website-proof'));
+      assert.deepEqual([p.recordName, p.provedAtIso], [`_chekueit.${p.domain}`, null]);
+      await status(403, as(ana, 'GET', '/website-proof'));
+      const proved = async () => Boolean((await status(200, as(owner, 'GET', '/settings'))).organization.websiteProvedAtIso);
+      reply = () => Response.json({ Status: 3 });
+      await status(409, as(owner, 'POST', '/website-proof'));
+      reply = txt('"chekueit-site=somebody-else"', '"v=spf1 -all"');
+      await status(409, as(owner, 'POST', '/website-proof'));
+      eq(await proved(), false);
+      reply = txt('"v=spf1 -all"', `"${p.recordValue.slice(0, 20)}" "${p.recordValue.slice(20)}"`);
+      assert.ok((await status(200, as(owner, 'POST', '/website-proof'))).provedAtIso);
+      eq(asked.at(-1), p.recordName);
+      eq(await proved(), true);
+      reply = () => new Response('', { status: 502 });
+      await status(503, as(owner, 'POST', '/website-proof'));
+      eq(await proved(), true, 'no answer is not a missing record');
+      await sql`UPDATE organizations SET official_domain = 'moved.example' WHERE id = ${org}`;
+      eq(await proved(), false, 'the proof was for the old domain');
+      await sql`UPDATE organizations SET official_domain = ${p.domain} WHERE id = ${org}`;
+      reply = () => Response.json({ Status: 0, Answer: [] });
+      await status(409, as(owner, 'POST', '/website-proof'));
+      eq(await proved(), false);
+      const words = `We teach ${run}.`;
+      eq((await status(200, as(owner, 'PATCH', '/settings', { description: words }))).organization.description, words, 'the description can change after the review');
+      eq((await status(200, call(null, 'GET', `/api/issuers/${org}`))).issuer.description, words);
+      const shown = JSON.stringify((await status(200, call(null, 'GET', `/api/issuers/${org}`))));
+      assert.ok(!shown.includes(p.recordValue.split('=')[1]));
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
   await t('suspended: view and export still work, everything else is refused', async () => {
     const issuer = `/api/data/issuer/orgs/${org}`;
     await sql`UPDATE app_users SET developer_enabled = true WHERE id = ${owner.id}`;

@@ -22,6 +22,9 @@ export interface Org {
   registrationNumber?: string;
   /** Anyone can check a reference number on the public page. */
   publicCheck?: boolean;
+  description?: string;
+  /** Set while the proof fits the present official domain. */
+  websiteProvedAtIso?: string;
   /** Waiting for ChekueIT to decide on lifting the suspension. */
   reinstatementRequestedAtIso?: string;
   createdAtIso: string;
@@ -51,6 +54,11 @@ export interface OrgTeam {
 }
 
 export interface MyInvite { id: string; role: OrgRole; organizationName: string; organizationVerified: boolean; invitedBy: string | null; expiresAtIso: string }
+
+export interface QrCodeRow {
+  id: string; kind: 'link' | 'signed'; reference: string; kid: string | null; createdAtIso: string; createdBy: string | null; withdrawnAtIso: string | null; withdrawReason: string | null;
+}
+export interface WebsiteProof { domain: string | null; recordName: string | null; recordValue: string | null; provedAtIso: string | null }
 
 export interface IssuedRecord {
   id: string;
@@ -132,6 +140,11 @@ export const orgApi = {
   saveSettings: (o: string, b: Record<string, string>) => call<{ organization: Org }>(`${base(o)}/settings`, 'PATCH', b),
   setPublicCheck: (o: string, enabled: boolean) => call(`${base(o)}/public-check`, 'PUT', { enabled }),
   replyToReviewer: (o: string, message: string) => call(`${base(o)}/review-reply`, 'POST', { message }),
+  codes: (o: string, f: { q: string; kind: string; status: string; page: number }) => call<{ codes: QrCodeRow[]; total: number; pageSize: number }>(`${base(o)}/codes?${new URLSearchParams({ q: f.q, kind: f.kind, status: f.status, page: String(f.page) })}`),
+  saveCodes: (o: string, b: { kind: 'link' | 'signed'; kid?: string; codes: Array<{ reference: string; fingerprint?: string }> }) => call(`${base(o)}/codes`, 'POST', b),
+  withdrawCode: (o: string, id: string, b: { withdrawn: boolean; reason?: string }) => call(`${base(o)}/codes/${encodeURIComponent(id)}`, 'PATCH', b),
+  websiteProof: (o: string) => call<WebsiteProof>(`${base(o)}/website-proof`),
+  checkWebsite: (o: string) => call<WebsiteProof>(`${base(o)}/website-proof`, 'POST'),
   askReinstatement: (o: string, message: string) => call(`${base(o)}/reinstatement`, 'POST', { message }),
   activity: (o: string, page: number) => call<{ items: OrgActivity[]; total: number; pageSize: number; shownDays: number | null }>(`${base(o)}/activity${query({ page })}`),
   checks: (o: string, q: { page: number; type?: string }) => call<{ sharing: boolean | null; total: number; pageSize: number; checks: SharedCheck[] }>(`${base(o)}/checks${query(q)}`),

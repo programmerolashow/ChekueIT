@@ -824,6 +824,9 @@ export function orgOut(r: Record<string, unknown>) {
     taxId: (r.tax_id as string | null) ?? undefined,
     intendedUses: (r.intended_uses as string[] | null) ?? [],
     publicCheck: r.public_check === true,
+    description: (r.description as string | null) ?? undefined,
+    /** When the organisation proved that it controls its present official domain. */
+    websiteProvedAtIso: r.website_proved_at && r.website_proved_domain === r.official_domain ? iso(r.website_proved_at) : undefined,
     /** The owner asked ChekueIT to lift the suspension and waits for an answer. */
     reinstatementRequestedAtIso: r.reinstatement_requested_at ? iso(r.reinstatement_requested_at) : undefined,
   };

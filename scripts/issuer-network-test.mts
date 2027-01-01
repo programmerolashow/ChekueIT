@@ -74,6 +74,51 @@ try {
   const types = async () => (await want(200, call(null, 'GET', `/api/issuers/${org}`))).documentTypes;
   const review = async (p: any, decision: string) => (await want(200, call(boss, 'POST', `/api/admin/issuer-profiles/${p.id}/review`, { decision, reason, updatedAtIso: p.updatedAtIso }))).profile;
   let profile: any;
+  await t('a withdrawn code fails wherever it is checked, and works again when it is brought back', async () => {
+    const { linkFingerprint, signedFingerprint } = await import('../src/shared/qrCodes.ts');
+    const codes = `/api/data/org/${org}/codes`;
+    const ref = `WD-${run}`;
+    const text = await code({ ref, name: 'Ada Obi' });
+    const other = await code({ ref, name: 'Bola Ade' });
+    const status = async (payload: string) => (await want(200, call(null, 'POST', '/api/analyze/issuer-code', { payload }))).result.status;
+    await want(409, call(owner, 'POST', codes, { kind: 'signed', kid: 'not-ours', codes: [{ reference: ref, fingerprint: await signedFingerprint(text) }] }));
+    await want(400, call(owner, 'POST', codes, { kind: 'signed', kid, codes: [{ reference: ref }] }));
+    await want(201, call(owner, 'POST', codes, { kind: 'signed', kid, codes: [{ reference: ref, fingerprint: await signedFingerprint(text) }, { reference: ref, fingerprint: await signedFingerprint(other) }] }));
+    await want(201, call(owner, 'POST', codes, { kind: 'link', codes: [{ reference: ref }, { reference: ref.toLowerCase() }] }));
+    const list = async (q: string) => (await want(200, call(owner, 'GET', `${codes}?${q}`))).codes as Array<{ id: string; kind: string }>;
+    assert.equal((await list(`q=${ref}`)).length, 3, 'the same link reference is one code');
+    assert.equal((await list(`q=${ref}&kind=link`)).length, 1);
+    assert.ok(!JSON.stringify(await sql`SELECT * FROM organization_qr_codes WHERE org_id = ${org}`).includes('Ada'), 'the name inside is not kept');
+    const [row] = await sql`SELECT id FROM organization_qr_codes WHERE org_id = ${org} AND fingerprint = ${await signedFingerprint(text)}`;
+    const set = (id: unknown, b: object, u = owner) => call(u, 'PATCH', `${codes}/${id}`, b);
+    assert.equal(await status(text), 'valid');
+    await want(400, set(row!.id, { withdrawn: true }));
+    assert.ok([403, 404].includes((await set(row!.id, { withdrawn: true, reason: 'Not mine' }, dev)).status));
+    await want(200, set(row!.id, { withdrawn: true, reason: 'Printed by mistake' }));
+    assert.equal(await status(text), 'revoked_document');
+    assert.equal(await status(other), 'valid', 'only that code');
+    // The last character of a signature carries unused bits: another spelling of the same signature is the same code.
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const spelled = text.slice(0, -1) + alphabet[alphabet.indexOf(text.at(-1)!) ^ 1];
+    assert.notEqual(await status(spelled), 'valid');
+    await want(200, set(row!.id, { withdrawn: false }));
+    assert.equal(await status(text), 'valid');
+    // Link codes: the public page.
+    await sql`UPDATE organizations SET public_check = true WHERE id = ${org}`;
+    await issue(ref, 'Ada Obi', 'active');
+    const ask = () => want(200, call(null, 'POST', `/api/issuers/${org}/check`, { reference: ` ${ref.toLowerCase()} ` }));
+    assert.equal((await ask()).result, 'active');
+    const [link] = await sql`SELECT id FROM organization_qr_codes WHERE org_id = ${org} AND fingerprint = ${await linkFingerprint(ref)}`;
+    await want(200, set(link!.id, { withdrawn: true, reason: 'Printed by mistake' }));
+    const answer = await ask();
+    assert.deepEqual([answer.result, Object.keys(answer).sort()], ['code_withdrawn', ['result', 'withdrawnOn']], 'the reason stays with the team');
+    assert.equal((await want(409, call(owner, 'POST', codes, { kind: 'link', codes: [{ reference: ref }] }))).code, 'withdrawn');
+    assert.equal((await list(`q=${ref}&status=withdrawn`)).length, 1);
+    await want(200, set(link!.id, { withdrawn: false }));
+    assert.equal((await ask()).result, 'active');
+    await sql`UPDATE organizations SET public_check = false WHERE id = ${org}`;
+    await sql`DELETE FROM authoritative_records WHERE org_id = ${org} AND reference_number = ${ref}`;
+  });
   await t('an approved profile stays live, unchanged, while a draft is edited, sent and turned down', async () => {
     profile = (await want(200, call(owner, 'POST', `${at}/profiles`, draft()))).profile;
     assert.deepEqual([profile.isLive, await types()], [false, []]);

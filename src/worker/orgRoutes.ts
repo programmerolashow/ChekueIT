@@ -11,6 +11,7 @@ import { sendEmail } from '../server/email.ts';
 import { organizationInviteEmail } from '../server/emailTemplates.ts';
 import { notifyUser } from '../server/notifications.ts';
 import { CLOSED_STATUSES, CLOSED_TEXT, LOCKED_FIELDS, LOCKED_STATUSES, REPLY_STATUSES, orgCan, validateRecord, type OrgAction, type OrgRole, type RecordInput } from '../server/org.ts';
+import { addCodeRoutes } from './orgCodeRoutes.ts';
 import { appUsageFor, usageWindow, userSubject } from '../server/usage.ts';
 import { isReportOf } from '../server/urlAnalyzer.ts';
 import { toCsv } from '../shared/csv.ts';
@@ -74,6 +75,8 @@ async function access(c: Context<DataEnv>, action: OrgAction): Promise<Access | 
   // Everyone is a viewer then, so the pages offer nothing that would be refused.
   return { orgId, role: closed ? 'viewer' : a.role, status: a.status!, name: a.name!, me };
 }
+
+addCodeRoutes(orgData, { access, orgAudit });
 
 // ─── Invites addressed to me ────────────────────────────────────────────────
 
@@ -421,6 +424,7 @@ orgData.patch('/:orgId/settings', async (c) => {
     contactEmail: pick('contactEmail', 254).toLowerCase(),
     region: pick('region', 80),
     address: pick('address', 300),
+    description: pick('description', 600),
   };
   const bad = (field: string, error: string) => c.json({ error, field }, 400);
   if (LOCKED_STATUSES.includes(a.status)) {
@@ -441,7 +445,7 @@ orgData.patch('/:orgId/settings', async (c) => {
   // The status condition stops an edit from landing after an approval it was not reviewed for.
   const rows = await sql`UPDATE organizations SET name = ${v.name}, display_name = ${v.displayName || null}, official_domain = ${v.officialDomain || null},
       website = ${v.website || null}, registration_number = ${v.registrationNumber || null}, sector = ${v.sector}, contact_email = ${v.contactEmail || null},
-      region = ${v.region || null}, address = ${v.address || null}, updated_at = now()
+      region = ${v.region || null}, address = ${v.address || null}, description = ${v.description || null}, updated_at = now()
     WHERE id = ${a.orgId} AND verification_status = ${a.status} RETURNING *`;
   if (!rows.length) return c.json({ error: 'The review status just changed. Reload and try again.' }, 409);
   await orgAudit(a.me, a.orgId, 'ORG_DETAILS_UPDATED', 'organization', a.orgId, `Changed: ${changed.join(', ')}.`);
