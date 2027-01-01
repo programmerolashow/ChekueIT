@@ -13,6 +13,7 @@ import { notifyUser } from '../server/notifications.ts';
 import { CLOSED_STATUSES, CLOSED_TEXT, LOCKED_FIELDS, LOCKED_STATUSES, REPLY_STATUSES, orgCan, validateRecord, type OrgAction, type OrgRole, type RecordInput } from '../server/org.ts';
 import { securityOverview } from '../server/orgSecurity.ts';
 import { addCodeRoutes } from './orgCodeRoutes.ts';
+import { addLogoRoutes } from './orgLogoRoutes.ts';
 import { appUsageFor, usageWindow, userSubject } from '../server/usage.ts';
 import { isReportOf } from '../server/urlAnalyzer.ts';
 import { toCsv } from '../shared/csv.ts';
@@ -78,6 +79,7 @@ async function access(c: Context<DataEnv>, action: OrgAction): Promise<Access | 
 }
 
 addCodeRoutes(orgData, { access, orgAudit });
+addLogoRoutes(orgData, { access, orgAudit });
 
 // ─── Invites addressed to me ────────────────────────────────────────────────
 

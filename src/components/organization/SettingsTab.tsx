@@ -1,6 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { toLogo } from '../../lib/logoImage';
 import { OrgApiError, orgApi, orgError, type Org, type WebsiteProof } from '../../lib/orgApi';
 import { AlertCircle, CheckCircle2, Lock, RefreshCw, Send } from '../ui/icons';
+import { LOGO_BOX } from '../../shared/logo';
+import { PrivateImage } from '../ui/PrivateImage';
 import { Badge, Button, Card, CardHeader, Field, Input, Notice, Textarea } from '../ui/primitives';
 import { LoadGate, STATUS_TEXT, StatusBadge, dayTime, useLoad } from './shared';
 
@@ -60,6 +63,58 @@ function WebsiteProofCard({ org, onChanged }: { org: Org; onChanged: () => void 
           </div>
         </>
       )}
+    </Card>
+  );
+}
+
+/** The logo on the public page. ChekueIT approves each one first. */
+function LogoCard({ org, onChanged }: { org: Org; onChanged: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<'send' | 'remove' | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const run = async (what: 'send' | 'remove', work: () => Promise<unknown>) => {
+    setBusy(what);
+    setProblem(null);
+    try {
+      await work();
+      onChanged();
+    } catch (e) {
+      setProblem(orgError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const send = (file: File | undefined) => {
+    if (input.current) input.current.value = ''; // the same file can be chosen again
+    if (file) void run('send', async () => orgApi.sendLogo(org.id, await toLogo(file)));
+  };
+  return (
+    <Card>
+      <CardHeader title="Logo" description="Shown on your public page and in the search for organisations. ChekueIT approves each logo first." />
+      {(org.logoId || org.logoWaitingId) && (
+        <ul className="mt-4 flex flex-wrap gap-6">
+          {org.logoId && (
+            <li className="flex items-center gap-3">
+              <PrivateImage path={orgApi.logoPath(org.id, 'live', org.logoId)} alt="Your logo" className={LOGO_BOX} />
+              <Badge tone="low" icon={CheckCircle2}>On your public page</Badge>
+            </li>
+          )}
+          {org.logoWaitingId && (
+            <li className="flex items-center gap-3">
+              <PrivateImage path={orgApi.logoPath(org.id, 'waiting', org.logoWaitingId)} alt="The logo you sent" className={LOGO_BOX} />
+              <Badge>Waiting for approval</Badge>
+            </li>
+          )}
+        </ul>
+      )}
+      {org.logoRefusedReason && <Notice tone="elevated" icon={AlertCircle} className="mt-4">ChekueIT: {org.logoRefusedReason}</Notice>}
+      {problem && <Notice tone="critical" icon={AlertCircle} className="mt-4">{problem}</Notice>}
+      <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" aria-label="Choose a logo" onChange={(e) => send(e.target.files?.[0])} />
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button size="sm" loading={busy === 'send'} disabled={busy !== null} onClick={() => input.current?.click()}>{org.logoId || org.logoWaitingId ? 'Choose another logo' : 'Choose a logo'}</Button>
+        {(org.logoId || org.logoWaitingId) && <Button size="sm" variant="ghost" loading={busy === 'remove'} disabled={busy !== null} onClick={() => void run('remove', () => orgApi.removeLogo(org.id))}>Remove</Button>}
+        <span className="text-[13px] text-ink-muted">PNG, JPEG or WebP, at least 64 pixels. Use only a logo that is yours.</span>
+      </div>
     </Card>
   );
 }
@@ -195,6 +250,7 @@ export function SettingsTab({ org, onChanged }: { org: Org; onChanged: () => voi
           {canEdit && <Button size="sm" variant={o.publicCheck ? 'secondary' : 'primary'} loading={busy === 'public'} onClick={() => void togglePublic()}>{o.publicCheck ? 'Turn off' : 'Turn on'}</Button>}
         </div>
       </Card>
+      {canEdit && o.verificationStatus === 'verified' && <LogoCard org={o} onChanged={() => { reload(); onChanged(); }} />}
       {canEdit && <WebsiteProofCard org={o} onChanged={onChanged} />}
       <Card>
         <CardHeader title="Details" description={canEdit ? undefined : 'Only the owner can change these.'} />

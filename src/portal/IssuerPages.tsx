@@ -7,9 +7,10 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Building2, Search, ShieldCheck } from '../components/ui/icons';
 import { Badge, Button, Card, CardHeader, EmptyState, Field, Input, Notice, Skeleton } from '../components/ui/primitives';
 import { hideFromSearch, setPageMeta } from '../lib/pageMeta';
+import { LOGO_BOX } from '../shared/logo';
 import { Link } from './Link';
 
-interface Issuer { id: string; name: string; legalName: string; officialDomain: string | null; category: 'business' | 'institution'; region: string | null; certificateCheck: boolean; description: string | null; websiteProved: boolean }
+interface Issuer { id: string; name: string; legalName: string; officialDomain: string | null; category: 'business' | 'institution'; region: string | null; certificateCheck: boolean; description: string | null; websiteProved: boolean; logo: string | null }
 type CheckResult =
   | { result: 'not_found' }
   | { result: 'code_withdrawn'; withdrawnOn: string }
@@ -66,6 +67,7 @@ export function IssuerSearchPage() {
             {found.map((o) => (
               <li key={o.id}>
                 <Link href={`/issuers/${o.id}`} className="py-3 flex items-center gap-3 hover:text-brand">
+                  {o.logo && <img src={o.logo} alt="" loading="lazy" className="size-10 shrink-0 rounded-xl border border-line bg-white object-contain p-1" />}
                   <span className="min-w-0 flex-1"><span className="block text-sm font-medium wrap-anywhere">{o.name}</span><span className="block text-xs text-ink-muted wrap-anywhere">{[o.officialDomain, o.region].filter(Boolean).join(' · ')}</span></span>
                   <ArrowRight className="size-4 shrink-0" />
                 </Link>
@@ -113,8 +115,13 @@ export function IssuerPage({ id }: { id: string }) {
     <main className={shell}>
       <Card>
         <Badge tone="low" icon={ShieldCheck}>Verified by ChekueIT</Badge>
-        <h1 className="text-2xl font-semibold text-ink mt-3 wrap-anywhere">{o.name}</h1>
-        {o.legalName !== o.name && <p className="text-sm text-ink-muted mt-1 wrap-anywhere">{o.legalName}</p>}
+        <div className="mt-3 flex items-center gap-4">
+          {o.logo && <img src={o.logo} alt={`Logo of ${o.name}`} className={LOGO_BOX} />}
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold text-ink wrap-anywhere">{o.name}</h1>
+            {o.legalName !== o.name && <p className="text-sm text-ink-muted mt-1 wrap-anywhere">{o.legalName}</p>}
+          </div>
+        </div>
         <dl className="mt-4 grid gap-3 sm:grid-cols-2 text-sm">
           {o.officialDomain && <div><dt className="text-xs text-ink-faint">Official website</dt><dd className="text-ink wrap-anywhere">{o.officialDomain}</dd>{o.websiteProved && <dd className="text-xs text-ink-muted">The organisation proved that it controls this website.</dd>}</div>}
           {o.region && <div><dt className="text-xs text-ink-faint">Location</dt><dd className="text-ink">{o.region}</dd></div>}

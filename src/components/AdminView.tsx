@@ -104,6 +104,8 @@ import {
   riskTone,
   type Tone,
 } from './ui/primitives';
+import { PrivateImage } from './ui/PrivateImage';
+import { LOGO_BOX } from '../shared/logo';
 
 /* ------------------------------------------------------------------ Types */
 
@@ -1034,13 +1036,14 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
   const { data, error, loading, reload } = useLoad(async () => {
     const cat = category !== 'all' ? `&category=${category}` : '';
     if (filter === 'queue') {
-      const [p, u, i, s] = await Promise.all([
+      const [p, u, i, s, l] = await Promise.all([
         adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=pending&limit=100${cat}`),
         adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=under_review&limit=100${cat}`),
         adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?status=info_requested&limit=100${cat}`),
         adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?reinstatement=1&limit=100${cat}`),
+        adminApi<{ organizations: AdminOrg[]; total: number }>(`/organizations?logo=1&limit=100${cat}`),
       ]);
-      const all = [...p.organizations, ...u.organizations, ...i.organizations, ...s.organizations];
+      const all = [...p.organizations, ...u.organizations, ...i.organizations, ...s.organizations, ...l.organizations];
       return { organizations: all, total: all.length, limit: 200, offset: 0 };
     }
     return adminApi<{ organizations: AdminOrg[]; total: number; limit: number; offset: number }>(
@@ -1062,6 +1065,19 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
       customerSees: true,
       run: async (reason, staffNote) => {
         await adminApi(`/organizations/${o.id}/review`, { method: 'POST', body: { decision, reason, staffNote, updatedAtIso: o.updatedAtIso } });
+        reload();
+      },
+    });
+
+  const decideLogo = (o: AdminOrg, decision: 'approve' | 'refuse' | 'take_down', label: string) =>
+    ask({
+      title: `${label}: ${o.name}`,
+      description: decision === 'approve' ? 'Check that the logo belongs to this organisation and does not look like somebody else’s. Everyone can see it afterwards.' : undefined,
+      confirmLabel: label,
+      tone: decision === 'approve' ? 'primary' : 'danger',
+      customerSees: true,
+      run: async (reason, staffNote) => {
+        await adminApi(`/organizations/${o.id}/logo`, { method: 'POST', body: { decision, logoId: decision === 'take_down' ? o.logoId : o.logoWaitingId, reason, staffNote } });
         reload();
       },
     });
@@ -1150,6 +1166,29 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
                   <Row k="Reviewed" v={when(o.reviewedAtIso)} />
                 </dl>
                 {o.reviewReason && <p className="mt-3 text-[13px] text-ink-muted wrap-anywhere">Last decision: {o.reviewReason}</p>}
+                {(o.logoId || o.logoWaitingId) && (
+                  <ul className="mt-4 space-y-3">
+                    {o.logoWaitingId && (
+                      <li className="flex flex-wrap items-center gap-3">
+                        <PrivateImage asAdmin path={`/api/admin/organizations/${o.id}/logo/waiting?v=${o.logoWaitingId}`} alt={`New logo of ${o.name}`} className={LOGO_BOX} />
+                        <Badge tone="elevated">New logo to review</Badge>
+                        {can('organisations.approve') && o.verificationStatus === 'verified' && (
+                          <>
+                            <Button size="sm" onClick={() => decideLogo(o, 'approve', 'Approve logo')}>Approve logo</Button>
+                            <Button size="sm" variant="ghost" onClick={() => decideLogo(o, 'refuse', 'Refuse logo')}>Refuse logo</Button>
+                          </>
+                        )}
+                      </li>
+                    )}
+                    {o.logoId && (
+                      <li className="flex flex-wrap items-center gap-3">
+                        <PrivateImage asAdmin path={`/api/admin/organizations/${o.id}/logo/live?v=${o.logoId}`} alt={`Logo of ${o.name}`} className={LOGO_BOX} />
+                        <Badge>Logo on the public page</Badge>
+                        {can('organisations.approve') && <Button size="sm" variant="ghost" onClick={() => decideLogo(o, 'take_down', 'Take logo down')}>Take logo down</Button>}
+                      </li>
+                    )}
+                  </ul>
+                )}
                 <OrgApplication org={o} />
                 {actionsFor(o).length > 0 && <div className="mt-4 flex flex-wrap gap-2">{actionsFor(o)}</div>}
               </Card>

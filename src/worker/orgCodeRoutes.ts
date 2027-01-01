@@ -11,7 +11,7 @@ const PAGE = 50;
 const MAX_CODES = 1000;
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 
-interface Tools {
+export interface Tools {
   access: (c: Context<DataEnv>, action: OrgAction) => Promise<{ orgId: string; role: string; status: string; me: Caller } | Response>;
   orgAudit: (me: Caller, orgId: string, action: string, targetType: string, targetId: string, details: string) => Promise<void>;
 }

@@ -10,6 +10,7 @@ ChekueIT holds no security or privacy certificate, and this page does not claim 
 | Account, organisation and team details | Neon Postgres, Frankfurt | While the account is open |
 | Reports, agreement analyses, security checks | Neon | As long as the plan shows them, at least 90 days, or the period the person chose. Deleted hourly after a notice (`src/server/retention.ts`) |
 | Uploaded files | Not stored. A queued API file waits in the database until its job starts | Minutes |
+| Organisation logos | Cloudflare R2, private bucket. Public only after staff approve it and while the organisation is verified | Until replaced, refused or removed |
 | Screenshots in community reports | Cloudflare R2, private bucket | Until the report or account is deleted |
 | Registered documents | Neon: reference, recipient name, dates, file fingerprint. Never the file | While the organisation exists |
 | QR codes an organisation made | Neon: reference and fingerprint. Never the names inside a signed code | While the organisation exists |

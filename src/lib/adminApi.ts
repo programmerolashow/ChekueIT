@@ -109,6 +109,11 @@ export interface AdminOrg {
   reinstatementRequestedAtIso?: string;
   description?: string;
   websiteProvedAtIso?: string;
+  /** The logo the public sees, and one that waits for ChekueIT. */
+  logoId?: string;
+  logoWaitingId?: string;
+  logoWaitingSinceIso?: string;
+  logoRefusedReason?: string;
 }
 
 export interface AdminVerification {
