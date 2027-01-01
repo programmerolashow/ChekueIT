@@ -98,19 +98,26 @@ orgData.post('/invites/:id/:answer{accept|decline}', async (c) => {
   const me = c.get('caller')!;
   const accept = c.req.param('answer') === 'accept';
   const sql = db();
+  const full = () => c.json({ error: 'This team is full on its current plan. Ask the owner to upgrade or make room.', code: 'plan_limit' }, 409);
+  let seats = 0;
   if (accept) {
     // The plan may have changed since the invite was sent.
     const [i] = await sql`SELECT i.org_id, o.verification_status, (SELECT count(*)::int FROM organization_members m WHERE m.org_id = i.org_id) AS members
       FROM organization_invites i JOIN organizations o ON o.id = i.org_id WHERE i.id = ${c.req.param('id')} AND i.email = ${me.email} AND i.status = 'pending'`;
     if (i && CLOSED_STATUSES.includes(String(i.verification_status))) return c.json({ error: 'This organisation is suspended, so nobody can join it now.', code: 'org_suspended' }, 409);
-    if (i && Number(i.members) >= (await orgLimits(String(i.org_id))).members) return c.json({ error: 'This team is full on its current plan. Ask the owner to upgrade or make room.', code: 'plan_limit' }, 409);
+    if (i) seats = (await orgLimits(String(i.org_id))).members;
+    if (i && Number(i.members) >= seats) return full();
   }
   // One statement: the invite is used once, and membership appears only with it.
   const rows = accept
-    ? await sql`
+    ? (await sql.transaction([
+        // Two people taking the last place wait for each other here.
+        sql`SELECT pg_advisory_xact_lock(hashtextextended('org-team:' || org_id, 0)) FROM organization_invites WHERE id = ${c.req.param('id')} AND email = ${me.email}`,
+        sql`
         WITH used AS (
-          UPDATE organization_invites SET status = 'accepted', responded_at = now()
+          UPDATE organization_invites i SET status = 'accepted', responded_at = now()
           WHERE id = ${c.req.param('id')} AND email = ${me.email} AND status = 'pending' AND expires_at > now()
+            AND (SELECT count(*) FROM organization_members m WHERE m.org_id = i.org_id) < ${seats}
           RETURNING org_id, member_role, invited_by),
         joined AS (
           INSERT INTO organization_members (org_id, user_id, email, member_role)
@@ -118,13 +125,17 @@ orgData.post('/invites/:id/:answer{accept|decline}', async (c) => {
           ON CONFLICT (org_id, user_id) DO NOTHING RETURNING org_id),
         linked AS (
           UPDATE app_users SET org_id = (SELECT org_id FROM used) WHERE id = ${me.uid} AND org_id IS NULL AND EXISTS (SELECT 1 FROM used) RETURNING id)
-        SELECT u.org_id, u.member_role, u.invited_by, o.name FROM used u JOIN organizations o ON o.id = u.org_id`
+        SELECT u.org_id, u.member_role, u.invited_by, o.name FROM used u JOIN organizations o ON o.id = u.org_id`,
+      ]))[1]!
     : await sql`
         UPDATE organization_invites i SET status = 'declined', responded_at = now() FROM organizations o
         WHERE i.id = ${c.req.param('id')} AND i.email = ${me.email} AND i.status = 'pending' AND o.id = i.org_id
         RETURNING i.org_id, i.member_role, i.invited_by, o.name`;
   const r = rows[0];
-  if (!r) return c.json({ error: 'This invite has expired or was already used.' }, 404);
+  if (!r) {
+    const [open] = accept ? await sql`SELECT 1 FROM organization_invites WHERE id = ${c.req.param('id')} AND email = ${me.email} AND status = 'pending' AND expires_at > now()` : [];
+    return open ? full() : c.json({ error: 'This invite has expired or was already used.' }, 404);
+  }
   const did = accept ? 'joined' : 'declined to join';
   await orgAudit(me, String(r.org_id), accept ? 'ORG_MEMBER_JOINED' : 'ORG_INVITE_DECLINED', 'organization', String(r.org_id), `${me.email} ${did} as ${r.member_role}.`);
   await notifyUser(String(r.invited_by), { kind: 'organization', title: `Invite ${accept ? 'accepted' : 'declined'}`, body: `${me.email} ${did} ${r.name}.`, page: 'organization' });
@@ -214,15 +225,23 @@ orgData.post('/:orgId/invites', async (c) => {
     (SELECT count(*)::int FROM organization_invites WHERE org_id = ${a.orgId} AND created_at > now() - interval '1 day') AS today`;
   if (n.member) return c.json({ error: 'This person is already in the team.', field: 'email' }, 409);
   const limits = await orgLimits(a.orgId);
-  if (n.seats >= limits.members) return c.json({ error: `The ${limits.planName} plan allows ${limits.members} people in a team, including pending invites. Upgrade to add more.`, code: 'plan_limit' }, 409);
+  const full = () => c.json({ error: `The ${limits.planName} plan allows ${limits.members} people in a team, including pending invites. Upgrade to add more.`, code: 'plan_limit' }, 409);
+  if (n.seats >= limits.members) return full();
   // Each invite can send an email, so a day's total is capped.
   if (n.today >= MAX_TEAM) return c.json({ error: 'Too many invites today. Try again tomorrow.' }, 429);
   const id = newId('inv');
-  const [, made] = await sql.transaction([
+  // Counted again behind one lock, so several invites at once cannot pass the limits above.
+  const [, , made, [room]] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended('org-team:' || ${a.orgId}, 0))`,
     sql`UPDATE organization_invites SET status = 'cancelled', responded_at = now() WHERE org_id = ${a.orgId} AND email = ${email} AND status = 'pending' AND expires_at <= now()`,
-    sql`INSERT INTO organization_invites (id, org_id, email, member_role, invited_by) VALUES (${id}, ${a.orgId}, ${email}, ${role}, ${a.me.uid})
+    sql`INSERT INTO organization_invites (id, org_id, email, member_role, invited_by)
+        SELECT ${id}, ${a.orgId}, ${email}, ${role}, ${a.me.uid}
+        WHERE (SELECT count(*) FROM organization_members WHERE org_id = ${a.orgId}) + (SELECT count(*) FROM organization_invites WHERE org_id = ${a.orgId} AND status = 'pending' AND expires_at > now()) < ${limits.members}
+          AND (SELECT count(*) FROM organization_invites WHERE org_id = ${a.orgId} AND created_at > now() - interval '1 day') < ${MAX_TEAM}
         ON CONFLICT (org_id, email) WHERE status = 'pending' DO NOTHING RETURNING id`,
+    sql`SELECT EXISTS (SELECT 1 FROM organization_invites WHERE org_id = ${a.orgId} AND email = ${email} AND status = 'pending') AS invited`,
   ]);
+  if (!made.length && !room!.invited) return full();
   if (!made.length) return c.json({ error: 'This person already has a pending invite.', field: 'email' }, 409);
   await orgAudit(a.me, a.orgId, 'ORG_MEMBER_INVITED', 'organization', a.orgId, `Invited ${email} as ${role}.`);
   const mail = await sendEmail({

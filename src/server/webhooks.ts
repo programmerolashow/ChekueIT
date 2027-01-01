@@ -69,6 +69,27 @@ export function decryptSecret(enc: string): string {
   return Buffer.concat([decipher.update(data.subarray(0, data.length - 16)), decipher.final()]).toString('utf8');
 }
 
+/**
+ * Adds an endpoint if the plan still has room, counted and saved in one step:
+ * several requests at once cannot pass the limit. Null when it is full.
+ */
+export async function addWebhook(
+  w: { ownerId: string; orgId: string | null; environment: string; url: string; description: string | null; events: string[] },
+  max: number
+): Promise<{ row: Record<string, unknown>; secret: string } | null> {
+  const sql = db();
+  const secret = newWebhookSecret();
+  const id = `whk_${crypto.randomBytes(12).toString('hex')}`;
+  const [, rows] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`webhooks:${w.ownerId}`}, 0))`,
+    sql`INSERT INTO webhook_endpoints (id, owner_id, org_id, environment, url, description, events, secret_encrypted, secret_prefix)
+        SELECT ${id}, ${w.ownerId}, ${w.orgId}, ${w.environment}, ${w.url}, ${w.description}, ${w.events}::text[], ${encryptSecret(secret)}, ${secret.slice(0, 12)}
+        WHERE (SELECT count(*) FROM webhook_endpoints WHERE owner_id = ${w.ownerId}) < ${max}
+        RETURNING *`,
+  ]);
+  return rows![0] ? { row: rows![0], secret } : null;
+}
+
 export function newWebhookSecret(): string {
   return `whsec_${crypto.randomBytes(24).toString('base64url')}`;
 }

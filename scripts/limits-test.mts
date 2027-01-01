@@ -24,6 +24,43 @@ const settled = async (count: () => Promise<number>, want: number) => {
 };
 const told = async (like: string) => Number((await sql`SELECT count(*)::int AS n FROM notifications WHERE user_id = ${boss.id} AND dedupe_key LIKE ${like}`)[0].n);
 
+await t('several requests at once cannot pass the limit on keys and webhooks', async () => {
+  const rush = await user('rush');
+  await sql`UPDATE app_users SET account_type = 'developer', developer_enabled = true WHERE id = ${rush.id}`;
+  await sql`INSERT INTO api_accounts (user_id, plan_id) VALUES (${rush.id}, 'developer_plus')`;
+  const [plan] = await sql`SELECT max_keys, max_webhooks FROM api_plans WHERE id = 'developer_plus'`;
+  const many = async (path: string, body: unknown) => (await Promise.all(Array.from({ length: 8 }, () => call(rush, 'POST', path, body)))).map((r) => r.status);
+  const keys = await many('/api/data/api-keys', { name: 'Rush', environment: 'test' });
+  const hooks = await many('/api/data/developer/webhooks', { url: 'https://example.com/hook', events: ['verification.completed'] });
+  assert.deepEqual([...new Set([...keys, ...hooks])].sort(), [200, 409]);
+  const [n] = await sql`SELECT (SELECT count(*)::int FROM api_keys WHERE owner_id = ${rush.id}) AS keys, (SELECT count(*)::int FROM webhook_endpoints WHERE owner_id = ${rush.id}) AS hooks`;
+  assert.deepEqual([n!.keys, n!.hooks], [plan!.max_keys, plan!.max_webhooks]);
+  // A full account can still replace a key.
+  const [first] = await sql`SELECT id FROM api_keys WHERE owner_id = ${rush.id} LIMIT 1`;
+  assert.equal((await call(rush, 'POST', `/api/data/api-keys/${first!.id}/rotate`)).status, 200);
+});
+await t('the last place in a team goes to one person', async () => {
+  const [owner, ada, ben] = await Promise.all([user('teamowner'), user('teamada'), user('teamben')]);
+  const org = `org_lim${run}`;
+  await sql`INSERT INTO organizations (id, name, official_domain, sector, owner_id, verification_status) VALUES (${org}, 'Limits Team', 'limits.example', 'Education', ${owner.id}, 'pending')`;
+  try {
+    await sql`INSERT INTO organization_members (org_id, user_id, email, member_role) VALUES (${org}, ${owner.id}, ${`test-teamowner-${run}@example.com`}, 'owner')`;
+    // The free plan has two places: the owner and one more.
+    const sent = await Promise.all(Array.from({ length: 5 }, (_, i) => call(owner, 'POST', `/api/data/org/${org}/invites`, { email: `guest${i}-${run}@example.com`, role: 'viewer' })));
+    assert.deepEqual(sent.map((r) => r.status).sort(), [201, 409, 409, 409, 409]);
+    await sql`DELETE FROM organization_invites WHERE org_id = ${org}`;
+    const invites = [ada, ben].map((u, i) => ({ u, id: `inv_${crypto.randomBytes(8).toString('hex')}`, email: `test-${i ? 'teamben' : 'teamada'}-${run}@example.com` }));
+    for (const v of invites) await sql`INSERT INTO organization_invites (id, org_id, email, member_role, invited_by) VALUES (${v.id}, ${org}, ${v.email}, 'viewer', ${owner.id})`;
+    const joined = await Promise.all(invites.map((v) => call(v.u, 'POST', `/api/data/org/invites/${v.id}/accept`)));
+    assert.deepEqual(joined.map((r) => r.status).sort(), [200, 409]);
+    assert.equal(joined.find((r) => r.status === 409)!.json.code, 'plan_limit');
+    assert.equal((await sql`SELECT 1 FROM organization_invites WHERE org_id = ${org} AND status = 'pending'`).length, 1, 'the other invitation is not used up');
+  } finally {
+    await sql`DELETE FROM audit_logs WHERE org_id = ${org}`;
+    await sql`DELETE FROM organizations WHERE id = ${org}`;
+  }
+});
+
 /* A made-up payment company: it accepts every signature and says what we tell it to. */
 let answer: Record<string, unknown> | null = null;
 let slow: Promise<void> | null = null;

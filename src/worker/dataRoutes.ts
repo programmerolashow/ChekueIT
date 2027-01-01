@@ -17,7 +17,7 @@ import {
   planFor,
   type ApiEnvironment,
 } from '../server/apiPlatform.ts';
-import { EVENT_DESCRIPTIONS, WEBHOOK_EVENTS, deliver, encryptSecret, enqueueEvent, newWebhookSecret, validateWebhookUrl } from '../server/webhooks.ts';
+import { EVENT_DESCRIPTIONS, WEBHOOK_EVENTS, addWebhook, deliver, encryptSecret, enqueueEvent, newWebhookSecret, validateWebhookUrl } from '../server/webhooks.ts';
 import { hasGlobalDataAccess, isAdminRole, permissionsFor, type AdminRole } from '../server/rbac.ts';
 import { featuresFor, type Feature } from '../server/entitlements.ts';
 import { ORG_TYPE_FOR_INSTITUTION, validateOnboarding } from '../server/onboarding.ts';
@@ -927,19 +927,26 @@ data.get('/api-keys', requireUser, requireFeature('developer'), async (c) => {
 
 async function issueKey(
   me: Caller,
-  opts: { name: string; appName: string | null; environment: ApiEnvironment; scopes: string[]; orgId: string | null; expiresAt: string | null; rotatedFrom: string | null }
+  opts: { name: string; appName: string | null; environment: ApiEnvironment; scopes: string[]; orgId: string | null; expiresAt: string | null; rotatedFrom: string | null },
+  /** Active keys the plan allows. A rotation replaces a key, so it is not counted. */
+  max: number | null = null
 ) {
   const { secret, prefix, hash } = generateApiKey(opts.environment);
   const id = makeId('key');
   const sql = db();
   // The old key ends in the same statement, so two rotations at once make one new key.
-  const [row] = await sql`
+  // Counted and saved behind one lock, so several requests at once cannot pass the limit.
+  const [, [row]] = await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtextextended('api-keys:' || ${me.uid}, 0))`,
+    sql`
     WITH old AS (UPDATE api_keys SET status = 'revoked', revoked_at = now() WHERE id = ${opts.rotatedFrom}::text AND status = 'active' RETURNING id)
     INSERT INTO api_keys (id, owner_id, org_id, name, app_name, key_prefix, key_hash, environment, scopes, expires_at, rotated_from, created_by)
     SELECT ${id}, ${me.uid}, ${opts.orgId}, ${opts.name}, ${opts.appName}, ${prefix}, ${hash}, ${opts.environment}, ${opts.scopes}::text[],
            ${opts.expiresAt}::timestamptz, ${opts.rotatedFrom}, ${me.uid}
-    WHERE ${opts.rotatedFrom}::text IS NULL OR EXISTS (SELECT 1 FROM old)
-    RETURNING *`;
+    WHERE EXISTS (SELECT 1 FROM old) OR (${opts.rotatedFrom}::text IS NULL
+      AND (SELECT count(*) FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active') < ${max ?? 0}::int)
+    RETURNING *`,
+  ]);
   return row ? { row, secret } : null;
 }
 
@@ -964,13 +971,13 @@ data.post('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   if (b.orgId && !orgId) return c.json({ error: 'Only the owner or an analyst of an organisation that is not suspended can do this.' }, 403);
   const sql = db();
   const plan = await planFor(me.uid);
-  const [{ n }] = await sql`SELECT count(*)::int AS n FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active'`;
   if (plan.maxKeys === 0) return c.json({ error: `The ${plan.name} plan has no API keys. Choose a developer or organisation plan to use the API.`, code: 'plan_limit' }, 409);
   if (environment === 'live' && plan.liveMonthlyQuota === 0) return c.json({ error: `The ${plan.name} plan is for testing only. Create a sandbox key, or upgrade for live keys.`, code: 'plan_limit' }, 409);
-  if (n >= plan.maxKeys) return c.json({ error: `Your plan allows ${plan.maxKeys} active key${plan.maxKeys === 1 ? '' : 's'}. Revoke one first, or upgrade.` }, 409);
   const access = await sql`SELECT access FROM api_accounts WHERE user_id = ${me.uid}`;
   if (access[0]?.access === 'suspended') return c.json({ error: 'API access is suspended for this account.' }, 403);
-  const { row, secret } = (await issueKey(me, { name, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null }))!;
+  const issued = await issueKey(me, { name, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null }, plan.maxKeys);
+  if (!issued) return c.json({ error: `Your plan allows ${plan.maxKeys} active key${plan.maxKeys === 1 ? '' : 's'}. Revoke one first, or upgrade.` }, 409);
+  const { row, secret } = issued;
   await audit(me, 'API_KEY_CREATED', 'apiKey', String(row.id), `Issued ${environment} API key "${name}" (${row.key_prefix}...) with scopes ${scopes.join(', ')}.`);
   return c.json({ record: keyOut(row), rawSecret: secret });
 });
@@ -1132,18 +1139,11 @@ data.post('/developer/webhooks', requireUser, requireFeature('developer'), async
   const events = Array.isArray(b.events) ? [...new Set(b.events.map(String))] : [];
   if (!events.length || events.some((e) => !(WEBHOOK_EVENTS as readonly string[]).includes(e))) return c.json({ error: 'Choose at least one event.' }, 400);
   const environment: ApiEnvironment = b.environment === 'live' ? 'live' : 'test';
-  const sql = db();
   const plan = await planFor(me.uid);
-  const [{ n }] = await sql`SELECT count(*)::int AS n FROM webhook_endpoints WHERE owner_id = ${me.uid}`;
-  if (n >= plan.maxWebhooks) return c.json({ error: plan.maxWebhooks === 0 ? `The ${plan.name} plan has no webhooks. Upgrade to add one.` : `Your plan allows ${plan.maxWebhooks} webhook endpoint${plan.maxWebhooks === 1 ? '' : 's'}.` }, 409);
-  const secret = newWebhookSecret();
-  const id = `whk_${crypto.randomBytes(12).toString('hex')}`;
-  const [row] = await sql`
-    INSERT INTO webhook_endpoints (id, owner_id, environment, url, description, events, secret_encrypted, secret_prefix)
-    VALUES (${id}, ${me.uid}, ${environment}, ${check.url}, ${str(b.description, 200) || null}, ${events}, ${encryptSecret(secret)}, ${secret.slice(0, 12)})
-    RETURNING *`;
-  await audit(me, 'WEBHOOK_CREATED', 'webhook', id, `Added ${environment} webhook ${check.url.slice(0, 200)}.`);
-  return c.json({ endpoint: webhookOut(row), secret });
+  const added = await addWebhook({ ownerId: me.uid, orgId: null, environment, url: check.url, description: str(b.description, 200) || null, events }, plan.maxWebhooks);
+  if (!added) return c.json({ error: plan.maxWebhooks === 0 ? `The ${plan.name} plan has no webhooks. Upgrade to add one.` : `Your plan allows ${plan.maxWebhooks} webhook endpoint${plan.maxWebhooks === 1 ? '' : 's'}.` }, 409);
+  await audit(me, 'WEBHOOK_CREATED', 'webhook', String(added.row.id), `Added ${environment} webhook ${check.url.slice(0, 200)}.`);
+  return c.json({ endpoint: webhookOut(added.row), secret: added.secret });
 });
 
 data.post('/developer/webhooks/:id/enable', requireUser, requireFeature('developer'), async (c) => {

@@ -43,9 +43,8 @@ import { analyzeUrl } from '../server/urlAnalyzer.ts';
 import {
   WEBHOOK_EVENTS,
   deliver,
-  encryptSecret,
+  addWebhook,
   enqueueEvent,
-  newWebhookSecret,
   validateWebhookUrl,
   type WebhookEvent,
 } from '../server/webhooks.ts';
@@ -937,18 +936,10 @@ v1.post('/webhooks', scope('webhooks:manage'), async (c) => {
   }
   const description = optString(body.description, 'description', 200) ?? null;
   const plan = await planFor(key.ownerId);
-  const sql = db();
-  const [{ n }] = await sql`SELECT count(*)::int AS n FROM webhook_endpoints WHERE owner_id = ${key.ownerId}`;
-  if (n >= plan.maxWebhooks) throw new ApiError('LIMIT_REACHED', `Your plan allows ${plan.maxWebhooks} webhook endpoints.`);
-  const secret = newWebhookSecret();
-  const id = `whk_${sha256Hex(secret + Date.now()).slice(0, 24)}`;
-  const [row] = await sql`
-    INSERT INTO webhook_endpoints (id, owner_id, org_id, environment, url, description, events, secret_encrypted, secret_prefix)
-    VALUES (${id}, ${key.ownerId}, ${key.orgId}, ${key.environment}, ${check.url}, ${description}, ${events},
-            ${encryptSecret(secret)}, ${secret.slice(0, 12)})
-    RETURNING *`;
+  const added = await addWebhook({ ownerId: key.ownerId, orgId: key.orgId, environment: key.environment, url: check.url, description, events }, plan.maxWebhooks);
+  if (!added) throw new ApiError('LIMIT_REACHED', `Your plan allows ${plan.maxWebhooks} webhook endpoints.`);
   // The signing secret is shown once.
-  return ok(c, { ...endpointOut(row), secret }, 201);
+  return ok(c, { ...endpointOut(added.row), secret: added.secret }, 201);
 });
 
 v1.get('/webhooks', scope('webhooks:manage'), async (c) => {
