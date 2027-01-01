@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { db } from '../src/server/db.ts';
 import { flutterwave } from '../src/server/billing/flutterwave.ts';
-import { churn30d, revenueFigures } from '../src/server/billing/figures.ts';
+import { churn, last30Rows, revenueFigures } from '../src/server/billing/figures.ts';
 import { paystack } from '../src/server/billing/paystack.ts';
 import { setBillingProvidersForTests } from '../src/server/billing/providers.ts';
 import type { BillingProvider, ProviderTransaction } from '../src/server/billing/types.ts';
@@ -124,6 +124,23 @@ try {
         byMonth: [{ month: d.m_first, gross: 10750, payments: 1 }, { month: d.m_earlier, gross: 10750, payments: 1 }, { month: d.m_now, gross: 16125, payments: 2 }],
       });
     }),
+    t('the last 30 days are split by kind, audience and company, with refunds on their own day', async () => {
+      const p = await person('split');
+      const currency = `Y${[0, 1].map(() => String.fromCharCode(65 + crypto.randomInt(26))).join('')}`;
+      const add = async (purpose: string, plan: string, daysAgo: number, total = 10750) => {
+        const id = `pay_${crypto.randomBytes(12).toString('hex')}`;
+        await sql`INSERT INTO payments (id, user_id, reference, purpose, plan_id, billing_interval, price_kobo, subtotal_kobo, vat_rate, vat_kobo, total_kobo, currency, status, paid_at)
+          VALUES (${id}, ${p.id}, ${`ref_${id}`}, ${purpose}, ${plan}, 'monthly', ${total}, ${total}, 0, 0, ${total}, ${currency}, 'success', now() - make_interval(days => ${daysAgo}))`;
+        return id;
+      };
+      await Promise.all([add('new', 'personal_plus', 1), add('renewal', 'personal_plus', 2), add('renewal', 'personal_plus', 3), add('renewal', 'personal_plus', 31)]);
+      const old = await add('new', 'personal_plus', 45); // paid before the period, refunded in it
+      await sql`UPDATE payments SET refunded_kobo = 750, status = 'partially_refunded' WHERE id = ${old}`;
+      assert.deepEqual((await last30Rows()).filter((r) => r.currency === currency), [
+        { currency, purpose: 'new', audience: 'personal', provider: 'paystack', received: 10750, refunded: 750, payments: 1 },
+        { currency, purpose: 'renewal', audience: 'personal', provider: 'paystack', received: 21500, refunded: 0, payments: 2 },
+      ]);
+    }),
     t('churn counts who left, not who came back or only just joined', async () => {
       const [stays, leaves, returns, goes, joins] = await Promise.all(['stays', 'leaves', 'returns', 'goes', 'joins'].map((x) => subscribed(`churn_${x}`)));
       const sub = async (p: P) => String((await sql`SELECT id FROM subscriptions WHERE user_id = ${p.id}`)[0].id);
@@ -133,8 +150,8 @@ try {
       const set = (p: P, status: string) => sql`UPDATE subscriptions SET status = ${status} WHERE user_id = ${p.id}`;
       await Promise.all([set(leaves!, 'expired'), set(returns!, 'expired'), set(joins!, 'cancelled'), sql`DELETE FROM subscriptions WHERE user_id = ${goes!.id}`]);
       await set(returns!, 'active');
-      assert.deepEqual(await churn30d(all), { from: 4, lost: 2, percent: 50 });
-      assert.deepEqual(await churn30d([all[4]!]), { from: 0, lost: 0, percent: null });
+      assert.deepEqual(await churn(30, all), { from: 4, lost: 2, percent: 50 });
+      assert.deepEqual(await churn(30, [all[4]!]), { from: 0, lost: 0, percent: null });
     }),
     t('one renewal paid by hand and by card at the same moment counts once', async () => {
       const p = await subscribed('twice');
@@ -218,6 +235,11 @@ try {
       const ref = String((await last(p)).reference);
       given.set(ref, 107_500);
       assert.equal(await syncRefunds(ref, 'paystack'), 'refund_recorded');
+      const told = async () => (await sql`SELECT body FROM notifications WHERE user_id = ${p.id} AND dedupe_key LIKE 'account_news:refunded:%'`).map((n) => String(n.body));
+      assert.equal((await told()).length, 1);
+      assert.ok((await told())[0]!.includes(ref), 'the customer is told which payment');
+      await syncRefunds(ref, 'paystack');
+      assert.equal((await told()).length, 1, 'hearing it again is not news');
       assert.equal((await last(p)).status, 'partially_refunded');
       assert.ok(Math.abs((await credit()) - 100_000) < 1_000, `half: ${await credit()}`);
       given.set(ref, 215_000);

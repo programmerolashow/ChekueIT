@@ -24,6 +24,7 @@ const post = <T,>(path: string, body: unknown = {}) => adminApi<T>(path, { metho
 
 export const staffComplaintsApi = {
   list: (q: Record<string, string | number>) => adminApi<{ complaints: StaffComplaintRow[]; total: number; limit: number; offset: number; counts: ComplaintCounts }>(`${BASE}?${query(q)}`),
+  responseTimes: (days: string) => adminApi<{ received: number; answered: number; answeredWithinDay: number; resolved: number; unanswered: number; firstReplyMinutes: number | null; resolutionMinutes: number | null; oldestUnansweredMinutes: number | null }>(`${BASE}/response-times?days=${days}`),
   people: () => adminApi<{ people: StaffPerson[] }>(`${BASE}/people`),
   get: (id: string) => adminApi<Staff>(`${BASE}/${id}`),
   message: (id: string, message: string, ask: boolean) => post<Staff>(`${BASE}/${id}/messages`, { message, ask }),

@@ -50,6 +50,7 @@ export interface AdminOverview {
   verifications: { byType: Record<string, number>; byStatus: Record<string, number>; highRisk: number };
   trend: Array<{ day: string; verifications: number; signups: number }>;
   apiKeys: { active: number; usage: number };
+  growth: { active_orgs_30d: number; new_orgs_30d: number; developers: number; new_developers_30d: number; accounts_with_key: number; accounts_calling_30d: number };
   feedback: { new: number; total: number };
   admins: Record<string, number>;
   providers: Array<{ id: string; name: string; configured: boolean }>;

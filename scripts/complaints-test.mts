@@ -55,6 +55,23 @@ try {
     assert.deepEqual(got.map((r) => r.status), [404, 200, 404, 401]);
     assert.ok([...files.keys()].every((k) => k.startsWith('complaints/cmp_')));
   });
+  await t('response times: the median of the answered, the unanswered apart, and each role its own category', async () => {
+    const before = await ok(sam, 'GET', `${STAFF}/response-times?days=7`);
+    const secBefore = await ok(sec, 'GET', `${STAFF}/response-times?days=7`);
+    const { responseTimes } = await import('../src/server/complaints.ts');
+    // Its own category makes the figures its own: nothing else in this run is a privacy complaint yet.
+    const made = await Promise.all([0, 1, 2].map(() => send(bea, { category: 'security_privacy' })));
+    await sql`UPDATE complaints SET created_at = now() - interval '5 days' WHERE id = ANY(${made}::text[])`;
+    await Promise.all(made.slice(0, 2).map((c, i) => sql`INSERT INTO complaint_messages (complaint_id, from_staff, body, created_at) VALUES (${c}, true, 'Hello', now() - interval '5 days' + make_interval(hours => ${i ? 30 : 2}))`));
+    const after = await ok(sec, 'GET', `${STAFF}/response-times?days=7`);
+    assert.deepEqual(['received', 'answered', 'answeredWithinDay', 'unanswered'].map((k) => after[k] - secBefore[k]), [3, 2, 1, 1]);
+    assert.ok(after.oldestUnansweredMinutes >= 5 * 1440 - 1);
+    if (!secBefore.answered) assert.equal(after.firstReplyMinutes, 16 * 60);
+    assert.equal((await ok(sam, 'GET', `${STAFF}/response-times?days=7`)).received - before.received >= 3, true);
+    assert.equal((await ok(bill, 'GET', `${STAFF}/response-times?days=7`)).received, (await responseTimes({ uid: bill.id, role: 'BILLING_ADMIN' }, 7)).received);
+    assert.equal((await call(bea, 'GET', `${STAFF}/response-times`)).status, 404);
+    await sql`DELETE FROM complaints WHERE id = ANY(${made}::text[])`;
+  });
   await t('another customer cannot see, answer, confirm or reopen it', async () => {
     assert.deepEqual(await statuses(bea, [['GET', `${MINE}/${id}`], ['POST', `${MINE}/${id}/messages`, { message: 'hello' }], ['POST', `${MINE}/${id}/files`, { base64: PNG }], ['POST', `${MINE}/${id}/confirm`], ['POST', `${MINE}/${id}/reopen`, { message: 'hello' }]]), [404, 404, 404, 404, 404]);
     assert.ok(!(await ok(bea, 'GET', MINE)).complaints.some((c: { id: string }) => c.id === id));

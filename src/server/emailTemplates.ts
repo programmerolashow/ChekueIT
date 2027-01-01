@@ -223,6 +223,14 @@ export function complaintStaffEmail(i: { title: string; body: string; page: stri
   ], 'You get this because you handle complaints for ChekueIT.');
 }
 
+/** Staff changed something about an account or its plan (accountNews.ts). */
+export function accountNewsEmail(i: { name: string; title: string; body: string; appUrl: string }): RenderedEmail {
+  return render(i.title, `Hi ${i.name.trim() || 'there'},`, [
+    { kind: 'p', text: i.body },
+    { kind: 'button', label: 'Open ChekueIT', href: `${i.appUrl.replace(/\/+$/, '')}/` },
+  ], 'If you think this is a mistake, reply to this email. We never ask for your password by email.');
+}
+
 export function developerAlertEmail(input: { title: string; body: string; appUrl: string }): RenderedEmail {
   return render(input.title, 'Hello,', [
     { kind: 'p', text: input.body },

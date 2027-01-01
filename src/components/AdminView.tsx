@@ -80,6 +80,8 @@ import { StatusTab } from './admin/StatusTab';
 import { OrgRequestsTab } from './admin/OrgRequestsTab';
 import { RegionalPricesPanel } from './admin/RegionalPricesPanel';
 import { money } from '../shared/currencies';
+import { ROLE_LABEL } from '../shared/adminRoles';
+import { COMPLAINT_STATUS } from '../shared/complaints';
 import { LoadState, Pager, Toggle, useLoad, when } from './admin/shared';
 import { printInvoice, type BillingPayment, type InvoiceResponse } from '../lib/billingApi';
 import {
@@ -88,6 +90,7 @@ import {
   Card,
   CardHeader,
   cx,
+  DateInput,
   EmptyState,
   Field,
   Input,
@@ -131,13 +134,6 @@ const TABS: Array<{ id: TabId; label: string; Icon: IconComponent; permission: s
   { id: 'experience', label: 'User feedback', Icon: Star, permission: 'user_feedback.read' },
 ];
 
-const ROLE_LABEL: Record<AdminRole, string> = {
-  SUPER_ADMIN: 'Super admin',
-  ADMIN: 'Admin',
-  SECURITY_ADMIN: 'Security admin',
-  SUPPORT_ADMIN: 'Support admin',
-  BILLING_ADMIN: 'Billing admin',
-};
 const ROLE_SUMMARY: Record<Exclude<AdminRole, 'SUPER_ADMIN'>, string> = {
   ADMIN: 'Runs accounts and organisations: reviews upgrade requests, suspends users, answers complaints and escalates them to the Super admin.',
   SECURITY_ADMIN: 'Handles threats: decides community reports, opens report contents and manages threat providers. Sees security and privacy complaints.',
@@ -413,6 +409,12 @@ function OverviewTab({ can, onOpen }: { can: (p: string) => boolean; onOpen: (ta
         <Stat label="Verifications" value={verifTotal} sub={`${data.verifications.highRisk} high risk`} />
         <Stat label="Awaiting review" value={data.organisations.awaitingReview} sub="Organisations" />
       </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat label="Active organisations (30 days)" value={data.growth.active_orgs_30d} sub={`${data.growth.new_orgs_30d} new in 30 days`} />
+        <Stat label="Developer accounts" value={data.growth.developers} sub={`${data.growth.new_developers_30d} new in 30 days`} />
+        <Stat label="Accounts with an API key" value={data.growth.accounts_with_key} />
+        <Stat label="Accounts using the live API (30 days)" value={data.growth.accounts_calling_30d} sub="At least one answered request" />
+      </div>
       <TrendChart data={data.trend} />
       <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
         <Breakdown title="Verifications by type" rows={entries(data.verifications.byType, { document: 'Documents', qr: 'QR codes', url: 'Links' })} />
@@ -459,7 +461,7 @@ function UsersTab({ can, currentUid, ask }: { can: (p: string) => boolean; curre
   const suspend = (u: AdminUser) =>
     ask({
       title: `Suspend ${u.email}?`,
-      description: 'They are signed out everywhere and every request they make is refused until reactivated.',
+      description: 'They are signed out everywhere and every request they make is refused until reactivated. We tell them by email, with your reason.',
       confirmLabel: 'Suspend account',
       tone: 'danger',
       run: async (reason) => {
@@ -641,6 +643,12 @@ interface UserDetail {
     expectedUsage: string;
   } | null;
   sessions: { active: number; lastLoginIso: string | null } | null;
+  /** The rest is null when this administrator's role may not see it. */
+  subscription: Array<{ id: string; planName: string; audience: AdminPlan['audience']; status: AdminSubscription['status']; interval: 'monthly' | 'yearly'; provider: string; currentPeriodEndIso: string | null; cancelAtPeriodEnd: boolean; suspendedReason: string | null }> | null;
+  payments: Array<{ id: string; reference: string; provider: string; status: BillingPayment['status']; totalKobo: number; refundedKobo: number; currency: string; createdAtIso: string | null }> | null;
+  complaints: Array<{ id: string; reference: string; subject: string; category: string; status: string; createdAtIso: string | null }> | null;
+  staffActions: Array<{ id: string; action: string; actorEmail: string; reason: string | null; result: string; createdAtIso: string | null }> | null;
+  activity: Array<{ id: string; action: string; details: string; createdAtIso: string | null }> | null;
 }
 
 function UserDetailSheet({
@@ -700,6 +708,91 @@ function UserDetailSheet({
             <Row k="Phone" v={u.phone ? `${u.phone}${u.phoneSource === 'google' ? ' (from Google)' : ' (entered by user)'}` : '—'} />
             <Row k="Setup completed" v={u.adminRole === 'SUPER_ADMIN' || u.adminRole === 'ADMIN' ? 'Not required (administrator)' : when(u.onboardingCompletedAtIso)} />
           </dl>
+          {detail.subscription && (
+            <div>
+              <p className="font-medium text-ink mb-2">Subscription</p>
+              {detail.subscription.length === 0 && <p className="text-ink-muted">Never subscribed.</p>}
+              {detail.subscription.map((s) => (
+                <div key={s.id} className="flex justify-between gap-3">
+                  <span className="min-w-0">
+                    <span className="block">{s.planName} · {s.interval === 'yearly' ? 'Yearly' : 'Monthly'}</span>
+                    <span className="block text-xs text-ink-faint">{s.cancelAtPeriodEnd ? 'Ends' : 'Paid until'} {when(s.currentPeriodEndIso)}</span>
+                    {s.suspendedReason && <span className="block text-xs text-ink-faint wrap-anywhere">{s.suspendedReason}</span>}
+                  </span>
+                  <Badge tone={SUB_STATUS[s.status].tone}>{SUB_STATUS[s.status].label}</Badge>
+                </div>
+              ))}
+            </div>
+          )}
+          {detail.payments && detail.payments.length > 0 && (
+            <div>
+              <p className="font-medium text-ink mb-2">Latest payments</p>
+              <ul className="space-y-1.5">
+                {detail.payments.map((p) => (
+                  <li key={p.id} className="flex justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block tabular-nums">{money(p.totalKobo, p.currency)}{p.refundedKobo > 0 && ` · ${money(p.refundedKobo, p.currency)} refunded`}</span>
+                      <span className="block text-xs text-ink-faint wrap-anywhere">{p.reference} · {when(p.createdAtIso)}</span>
+                    </span>
+                    <Badge tone={PAY_STATUS[p.status].tone}>{PAY_STATUS[p.status].label}</Badge>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {detail.complaints && (
+            <div>
+              <p className="font-medium text-ink mb-2">Complaints</p>
+              {detail.complaints.length === 0 ? (
+                <p className="text-ink-muted">None.</p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {detail.complaints.map((x) => {
+                    const st = COMPLAINT_STATUS[x.status as keyof typeof COMPLAINT_STATUS];
+                    return (
+                      <li key={x.id} className="flex justify-between gap-3">
+                        <span className="min-w-0">
+                          <a href={`#/admin/complaints/${x.id}`} className="block truncate text-brand hover:underline">{x.subject}</a>
+                          <span className="block text-xs text-ink-faint">{x.reference} · {when(x.createdAtIso)}</span>
+                        </span>
+                        <Badge tone={st?.tone ?? 'neutral'}>{st?.label ?? x.status}</Badge>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+          {detail.staffActions && (
+            <div>
+              <p className="font-medium text-ink mb-2">What staff did on this account</p>
+              {detail.staffActions.length === 0 ? (
+                <p className="text-ink-muted">Nothing.</p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {detail.staffActions.map((a) => (
+                    <li key={a.id}>
+                      <span className="block">{humanizeCode(a.action)}{a.result !== 'success' && <> <Badge tone="elevated">{humanizeCode(a.result)}</Badge></>}</span>
+                      <span className="block text-xs text-ink-faint wrap-anywhere">{a.actorEmail} · {when(a.createdAtIso)}{a.reason && ` · ${a.reason}`}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {detail.activity && detail.activity.length > 0 && (
+            <div>
+              <p className="font-medium text-ink mb-2">What this person did</p>
+              <ul className="space-y-1.5">
+                {detail.activity.map((a) => (
+                  <li key={a.id}>
+                    <span className="block wrap-anywhere">{a.details || humanizeCode(a.action)}</span>
+                    <span className="block text-xs text-ink-faint">{when(a.createdAtIso)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div>
             <p className="font-medium text-ink mb-2">Emails</p>
             {detail.emails.length === 0 ? (
@@ -1596,20 +1689,33 @@ function IntegrationsTab({ can }: { can: (p: string) => boolean }) {
 type LogRow = Omit<AdminAuditLog, 'actorRole' | 'reason' | 'metadata' | 'ip' | 'result'> &
   Partial<Pick<AdminAuditLog, 'actorRole' | 'reason' | 'metadata' | 'ip' | 'result'>> & { details?: string };
 
+const NO_AUDIT_FILTERS = { by: '', about: '', action: '', from: '', to: '' };
+
 function AuditTab() {
   const [source, setSource] = useState<'admin' | 'activity'>('admin');
   const [result, setResult] = useState<'all' | 'success' | 'denied' | 'failed'>('all');
   const [offset, setOffset] = useState(0);
+  const [typed, setTyped] = useState(NO_AUDIT_FILTERS);
+  const [f, setF] = useState(NO_AUDIT_FILTERS);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setOffset(0);
+      setF(typed);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  const set = (part: Partial<typeof typed>) => setTyped((x) => ({ ...x, ...part }));
+  const filters = Object.entries(f).filter(([, v]) => v.trim()).map(([k, v]) => `&${k}=${encodeURIComponent(v.trim())}`).join('');
   const { data, error, loading, reload } = useLoad<{ logs: LogRow[]; total: number; limit: number; offset: number }>(
     () =>
       source === 'admin'
         ? adminApi<{ logs: AdminAuditLog[]; total: number; limit: number; offset: number }>(
-            `/audit-logs?limit=25&offset=${offset}${result !== 'all' ? `&result=${result}` : ''}`
+            `/audit-logs?limit=25&offset=${offset}${result !== 'all' ? `&result=${result}` : ''}${filters}`
           )
         : adminApi<{ logs: Array<{ id: string; actorEmail: string; action: string; targetType: string; targetId: string; details: string; createdAtIso: string | null }>; total: number; limit: number; offset: number }>(
-            `/activity?limit=25&offset=${offset}`
+            `/activity?limit=25&offset=${offset}${filters}`
           ),
-    [source, result, offset]
+    [source, result, offset, filters]
   );
   const resultTone: Record<string, Tone> = { success: 'low', denied: 'critical', failed: 'elevated' };
   return (
@@ -1644,12 +1750,20 @@ function AuditTab() {
           </Select>
         )}
       </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Field label="Done by" htmlFor="au-by"><Input id="au-by" placeholder="Email" value={typed.by} onChange={(e) => set({ by: e.target.value })} /></Field>
+        <Field label="About" htmlFor="au-about"><Input id="au-about" placeholder="Email or ID" value={typed.about} onChange={(e) => set({ about: e.target.value })} /></Field>
+        <Field label="Action" htmlFor="au-action"><Input id="au-action" placeholder="For example suspend" value={typed.action} onChange={(e) => set({ action: e.target.value })} /></Field>
+        <Field label="From" htmlFor="au-from"><DateInput id="au-from" value={typed.from} max={typed.to || undefined} onChange={(e) => set({ from: e.target.value })} /></Field>
+        <Field label="To" htmlFor="au-to"><DateInput id="au-to" value={typed.to} min={typed.from || undefined} onChange={(e) => set({ to: e.target.value })} /></Field>
+        {Object.values(typed).some(Boolean) && <div className="col-span-full"><Button size="sm" variant="ghost" onClick={() => setTyped(NO_AUDIT_FILTERS)}>Clear filters</Button></div>}
+      </div>
       {source === 'admin' && <p className="text-xs text-ink-faint mt-3">Append-only: entries cannot be edited or deleted, even by a super admin.</p>}
       <div className="mt-3">
         {!data ? (
           <LoadState loading={loading} error={error} onRetry={reload} />
         ) : data.logs.length === 0 ? (
-          <EmptyState icon={ScrollText} title="No entries yet" />
+          <EmptyState icon={ScrollText} title={filters || result !== 'all' ? 'No entries match' : 'No entries yet'} />
         ) : (
           <>
             <ul className="divide-y divide-line">
@@ -2273,6 +2387,52 @@ interface AdminBillingOverview {
   conversionPercent: number;
   /** percent is null when nobody was paying 30 days ago. */
   churn30d: { from: number; lost: number; percent: number | null };
+  churn90d: { from: number; lost: number; percent: number | null };
+  /** received is before refunds; refunded is what went back in the same 30 days. */
+  last30Rows: Last30Row[];
+}
+interface Last30Row {
+  currency: string;
+  purpose: 'new' | 'upgrade' | 'renewal';
+  audience: AdminPlan['audience'];
+  provider: string;
+  received: number;
+  refunded: number;
+  payments: number;
+}
+
+const PURPOSE_LABEL: Record<Last30Row['purpose'], string> = { new: 'New subscriptions', upgrade: 'Upgrades', renewal: 'Renewals' };
+
+/** The same 30 days cut three ways. One line per currency: they are never added up. */
+function Last30Card({ data }: { data: AdminBillingOverview }) {
+  const [by, setBy] = useState<'purpose' | 'audience' | 'provider'>('purpose');
+  const label = (r: Last30Row) => (by === 'purpose' ? PURPOSE_LABEL[r.purpose] : by === 'audience' ? AUDIENCE_LABEL[r.audience] : (data.providers.find((p) => p.id === r.provider)?.name ?? r.provider));
+  const lines = new Map<string, { label: string; currency: string; received: number; refunded: number; payments: number }>();
+  for (const r of data.last30Rows) {
+    const key = `${r.currency}:${r[by]}`;
+    const line = lines.get(key) ?? { label: label(r), currency: r.currency, received: 0, refunded: 0, payments: 0 };
+    lines.set(key, { ...line, received: line.received + r.received, refunded: line.refunded + r.refunded, payments: line.payments + r.payments });
+  }
+  return (
+    <Card>
+      <CardHeader title="The last 30 days" description="Received incl. VAT, and refunds made in the same days. What payment companies keep as their fee is not taken off." />
+      <div className="mt-3">
+        <SegmentedControl label="Split by" value={by} onChange={setBy} options={[{ value: 'purpose', label: 'New or renewed' }, { value: 'audience', label: 'Audience' }, { value: 'provider', label: 'Payment company' }]} />
+      </div>
+      {lines.size === 0 ? (
+        <p className="text-[13px] text-ink-muted mt-3">No payments in the last 30 days.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-line text-[13px]">
+          {[...lines].map(([key, l]) => (
+            <li key={key} className="py-2 flex flex-col sm:flex-row sm:justify-between gap-1">
+              <span>{l.label} <span className="text-ink-faint">({l.payments})</span></span>
+              <span className="tabular-nums text-ink-muted">{money(l.received, l.currency)}{l.refunded !== 0 && ` · ${money(l.refunded, l.currency)} refunded`}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
 }
 
 interface AdminSubscription {
@@ -2350,12 +2510,14 @@ function BillingOverviewPanel() {
       ) : null}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat label="Monthly recurring revenue" value={ngn(r.mrrKobo)} sub="Active plans not set to cancel, before VAT" />
+        <Stat label="Annual recurring revenue" value={ngn(r.mrrKobo * 12)} sub="Monthly recurring revenue × 12" />
         <Stat label="Collected this month" value={ngn(r.grossThisMonthKobo)} sub={`${ngn(r.gross30dKobo)} in the last 30 days`} />
         <Stat label="Collected all time" value={ngn(r.grossAllKobo)} sub={`${ngn(r.vatAllKobo)} VAT · ${ngn(r.refundedAllKobo)} refunded`} />
         <Stat label="Paying accounts" value={data.payingAccounts} sub={`${data.conversionPercent}% of ${data.accounts} accounts`} />
         <Stat label="Past due" value={data.subscriptions.pastDue} sub="In their grace period" />
         <Stat label="Ending" value={data.subscriptions.cancelling} sub="Cancelled, active until period end" />
         <Stat label="Churn (30 days)" value={data.churn30d.percent === null ? '—' : `${data.churn30d.percent}%`} sub={data.churn30d.from ? `${data.churn30d.lost} of ${data.churn30d.from} who paid 30 days ago left` : 'Nobody was paying 30 days ago'} />
+        <Stat label="Kept (90 days)" value={data.churn90d.percent === null ? '—' : `${Math.round((100 - data.churn90d.percent) * 10) / 10}%`} sub={data.churn90d.from ? `${data.churn90d.from - data.churn90d.lost} of ${data.churn90d.from} who paid 90 days ago still pay` : 'Nobody was paying 90 days ago'} />
         <Stat label="Failed payments (30 days)" value={data.payments.failed30d} sub={`${data.payments.abandoned30d} checkouts not completed`} />
       </div>
       {r.otherCurrencies.length > 0 && (
@@ -2371,6 +2533,7 @@ function BillingOverviewPanel() {
           </ul>
         </Card>
       )}
+      <Last30Card data={data} />
       <div className="grid md:grid-cols-2 gap-3">
         <Card>
           <CardHeader title="Collected by month" description="Naira received less refunds made that month, incl. VAT. The last 12 months, Lagos time." />

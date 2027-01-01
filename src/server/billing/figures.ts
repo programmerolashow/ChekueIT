@@ -57,17 +57,45 @@ export async function revenueFigures(): Promise<CurrencyFigures[]> {
   }));
 }
 
+export interface Last30Row {
+  currency: string;
+  purpose: 'new' | 'upgrade' | 'renewal';
+  audience: string;
+  provider: string;
+  /** Received in the last 30 days, incl. VAT, before refunds. */
+  received: number;
+  /** Sent back in the last 30 days, whenever the payment was. */
+  refunded: number;
+  payments: number;
+}
+
+/** The last 30 days split every way the page shows it; the page adds up one way at a time. */
+export async function last30Rows(): Promise<Last30Row[]> {
+  const rows = await db()`
+    SELECT f.currency, f.purpose, pl.audience, f.provider, sum(f.received)::bigint AS received, sum(f.refunded)::bigint AS refunded, sum(f.payment)::int AS payments
+    FROM (
+      SELECT currency, purpose, plan_id, provider, total_kobo AS received, 0 AS refunded, 1 AS payment FROM payments
+        WHERE status IN ('success', 'partially_refunded', 'refunded') AND paid_at >= now() - interval '30 days'
+      UNION ALL SELECT p.currency, p.purpose, p.plan_id, p.provider, 0, r.amount_kobo, 0 FROM payment_refunds r JOIN payments p ON p.id = r.payment_id
+        WHERE r.created_at >= now() - interval '30 days') f
+    JOIN api_plans pl ON pl.id = f.plan_id GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4`;
+  return rows.map((r) => ({
+    currency: String(r.currency), purpose: r.purpose as Last30Row['purpose'], audience: String(r.audience), provider: String(r.provider),
+    received: Number(r.received), refunded: Number(r.refunded), payments: Number(r.payments),
+  }));
+}
+
 /**
- * Of the subscriptions that were paying 30 days ago, how many are not paying
+ * Of the subscriptions that were paying `days` ago, how many are not paying
  * now. Somebody who left and came back is not lost, and somebody who joined and
  * left within the period was never in the group. `only` limits it, for tests.
  */
-export async function churn30d(only: string[] | null = null): Promise<{ from: number; lost: number; percent: number | null }> {
+export async function churn(days: number, only: string[] | null = null): Promise<{ from: number; lost: number; percent: number | null }> {
   const [r] = await db()`
     WITH s AS (
       SELECT DISTINCT subscription_id AS id FROM subscription_changes WHERE ${only}::text[] IS NULL OR subscription_id = ANY(${only}::text[])),
     states AS (
-      SELECT (SELECT status FROM subscription_changes c WHERE c.subscription_id = s.id AND c.created_at <= now() - interval '30 days' ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS before,
+      SELECT (SELECT status FROM subscription_changes c WHERE c.subscription_id = s.id AND c.created_at <= now() - make_interval(days => ${days}) ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS before,
              (SELECT status FROM subscription_changes c WHERE c.subscription_id = s.id ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS after FROM s)
     SELECT count(*)::int AS n, count(*) FILTER (WHERE after NOT IN ('active', 'past_due'))::int AS lost FROM states WHERE before IN ('active', 'past_due')`;
   const [from, lost] = [Number(r!.n), Number(r!.lost)];

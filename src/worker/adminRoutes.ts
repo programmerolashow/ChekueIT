@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import { profileOut } from './issuerRoutes.ts';
 import { readEvidence, readPrivateFile } from './evidenceStore.ts';
 import { REPORT_CATEGORY_LABEL } from '../types/community.ts';
+import { ACCOUNT_NEWS, tellAccount } from '../server/accountNews.ts';
 import { announceConfirmedScam, deleteAnnouncement, listAnnouncements, notifyUser, sendAnnouncement } from '../server/notifications.ts';
 import { CORROBORATION_THRESHOLD, redactPII } from '../server/community/indicators.ts';
 import { ProfileValidationError, validateDefinition } from '../server/issuer/profile.ts';
@@ -27,6 +28,7 @@ import { db } from '../server/db.ts';
 import { DELETED_LIKE } from '../server/accountData.ts';
 import { languageOf } from '../shared/languages.ts';
 import { probeProviderHealth } from '../server/providerProbe.ts';
+import { ROLE_LABEL } from '../shared/adminRoles.ts';
 import { ADMIN_ROLES, hasPermission, complaintScope, isAdminRole, permissionsFor, type Permission } from '../server/rbac.ts';
 import { DEFAULT_SETTINGS, SETTING_META, getSettings, invalidateSettingsCache, validateSetting } from '../server/settings.ts';
 import { getProviderHealthStatus } from '../server/threatIntel.ts';
@@ -36,9 +38,9 @@ import { appUsageFor } from '../server/usage.ts';
 import { tellAdmins } from '../server/billing/pricing.ts';
 import { allProviders, billingProvider } from '../server/billing/providers.ts';
 import type { BillingProvider } from '../server/billing/types.ts';
-import { paymentOut, settleByReference } from '../server/billing/service.ts';
+import { paymentOut, settleByReference, tellRefunded } from '../server/billing/service.ts';
 import { invoiceOut } from './billingRoutes.ts';
-import { churn30d, revenueFigures } from '../server/billing/figures.ts';
+import { churn, last30Rows, revenueFigures } from '../server/billing/figures.ts';
 import { auditEntry, auditedChange, type AuditEntry, type Outcome } from '../server/adminAudit.ts';
 import { statusAdminRoutes } from './statusAdminRoutes.ts';
 import { tellOrganisation, type OrgNews } from '../server/orgNews.ts';
@@ -350,7 +352,7 @@ admin.get('/me', (c) => {
 
 admin.get('/overview', can('analytics.read'), async (c) => {
   const sql = db();
-  const [users, orgsByStatus, orgsByType, verifByType, verifByStatus, trend, keys, feedback, admins, pendingOrgs] = await Promise.all([
+  const [users, orgsByStatus, orgsByType, verifByType, verifByStatus, trend, keys, feedback, admins, pendingOrgs, [growth]] = await Promise.all([
     sql`SELECT count(*)::int AS total,
                count(*) FILTER (WHERE status = 'suspended')::int AS suspended,
                count(*) FILTER (WHERE created_at > now() - interval '7 days')::int AS new_7d,
@@ -369,6 +371,15 @@ admin.get('/overview', can('analytics.read'), async (c) => {
     sql`SELECT count(*) FILTER (WHERE status = 'new')::int AS new, count(*)::int AS total FROM feedback`,
     sql`SELECT role AS key, count(*)::int AS n FROM admin_roles GROUP BY 1`,
     sql`SELECT count(*)::int AS n FROM organizations WHERE verification_status IN ('pending', 'info_requested')`,
+    sql`SELECT
+      (SELECT count(*)::int FROM organizations o WHERE EXISTS (SELECT 1 FROM verifications v WHERE v.org_id = o.id AND v.created_at > now() - interval '30 days')
+        OR EXISTS (SELECT 1 FROM audit_logs a WHERE a.org_id = o.id AND a.created_at > now() - interval '30 days' AND a.actor_id <> 'chekueit')
+        OR EXISTS (SELECT 1 FROM api_requests r WHERE r.org_id = o.id AND r.created_at > now() - interval '30 days')) AS active_orgs_30d,
+      (SELECT count(*)::int FROM organizations WHERE created_at > now() - interval '30 days') AS new_orgs_30d,
+      (SELECT count(*)::int FROM app_users WHERE account_type = 'developer' AND email NOT LIKE ${DELETED_LIKE}) AS developers,
+      (SELECT count(*)::int FROM app_users WHERE account_type = 'developer' AND email NOT LIKE ${DELETED_LIKE} AND created_at > now() - interval '30 days') AS new_developers_30d,
+      (SELECT count(DISTINCT owner_id)::int FROM api_keys WHERE status = 'active') AS accounts_with_key,
+      (SELECT count(DISTINCT owner_id)::int FROM api_requests WHERE environment = 'live' AND status_code < 400 AND created_at > now() - interval '30 days') AS accounts_calling_30d`,
   ]);
   const toMap = (rows: Record<string, unknown>[]) => Object.fromEntries(rows.map((r) => [String(r.key), Number(r.n)]));
   const highRisk = await sql`SELECT count(*)::int AS n FROM verifications WHERE verification_status = 'HIGH RISK' OR risk_score >= 70`;
@@ -378,6 +389,7 @@ admin.get('/overview', can('analytics.read'), async (c) => {
     verifications: { byType: toMap(verifByType), byStatus: toMap(verifByStatus), highRisk: highRisk[0].n },
     trend,
     apiKeys: keys[0],
+    growth,
     feedback: feedback[0],
     admins: toMap(admins),
     providers: getProviderHealthStatus().map((p) => ({ id: p.id, name: p.name, configured: p.configured })),
@@ -488,13 +500,21 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     SELECT u.*, ar.role AS admin_role, (SELECT count(*) FROM verifications v WHERE v.owner_id = u.id) AS verification_count
     FROM app_users u LEFT JOIN admin_roles ar ON ar.user_id = u.id WHERE u.id = ${id}`;
   if (!u) return c.json({ error: 'User not found.' }, 404);
-  const [orgs, recent, keys, devProfile, emails, usage] = await Promise.all([
+  const may = permissionsFor(c.get('caller')!.adminRole);
+  const scope = complaintScope(c.get('caller')!.adminRole);
+  const [billing, logs, tickets] = [may.includes('billing.read'), may.includes('audit_logs.read'), may.includes('complaints.read')];
+  const [orgs, recent, keys, devProfile, emails, usage, subs, payments, complaints, staffActions, activity] = await Promise.all([
     sql`SELECT o.id, o.name, o.verification_status, m.member_role FROM organization_members m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = ${id}`,
     sql`SELECT id, reference_id, type, verification_status, risk_score, created_at FROM verifications WHERE owner_id = ${id} ORDER BY created_at DESC LIMIT 10`,
     sql`SELECT count(*) FILTER (WHERE status = 'active')::int AS active, (SELECT access FROM api_accounts WHERE user_id = ${id}) AS access FROM api_keys WHERE owner_id = ${id}`,
     sql`SELECT developer_type, primary_role, primary_technology, intents, project_name, website_url, repository_url, expected_usage FROM developer_profiles WHERE user_id = ${id}`,
     sql`SELECT kind, subject, status, error, attempts, updated_at FROM email_log WHERE user_id = ${id} ORDER BY created_at DESC LIMIT 10`,
     appUsageFor(id),
+    billing ? sql`SELECT s.id, s.status, s.billing_interval, s.current_period_end, s.cancel_at_period_end, s.suspended_reason, s.provider, p.name, p.audience FROM subscriptions s JOIN api_plans p ON p.id = s.plan_id WHERE s.user_id = ${id}` : [],
+    billing ? sql`SELECT id, reference, provider, status, total_kobo, refunded_kobo, currency, created_at FROM payments WHERE user_id = ${id} ORDER BY created_at DESC LIMIT 5` : [],
+    tickets ? sql`SELECT id, reference, subject, category, status, created_at FROM complaints WHERE user_id = ${id} AND (${scope}::text[] IS NULL OR category = ANY(${scope}::text[])) ORDER BY created_at DESC LIMIT 10` : [],
+    logs ? sql`SELECT id, action, actor_email, reason, result, created_at FROM admin_audit_logs WHERE target_type = 'user' AND target_id = ${id} ORDER BY created_at DESC LIMIT 10` : [],
+    logs ? sql`SELECT id, action, details, created_at FROM audit_logs WHERE actor_id = ${id} ORDER BY created_at DESC LIMIT 10` : [],
   ]);
   // Session data lives in Neon Auth; tolerate its absence (e.g. schema change).
   let sessions: { active: number; lastLoginIso: string | null } | null = null;
@@ -532,6 +552,15 @@ admin.get('/users/:id', can('users.read'), async (c) => {
         }
       : null,
     sessions,
+    // null: this administrator's role may not see that part.
+    subscription: !billing ? null : subs.map((s) => ({
+      id: s.id, planName: s.name, audience: s.audience, status: s.status, interval: s.billing_interval, provider: s.provider,
+      currentPeriodEndIso: iso(s.current_period_end), cancelAtPeriodEnd: s.cancel_at_period_end, suspendedReason: s.suspended_reason ?? null,
+    })),
+    payments: !billing ? null : payments.map((p) => ({ id: p.id, reference: p.reference, provider: p.provider, status: p.status, totalKobo: Number(p.total_kobo), refundedKobo: Number(p.refunded_kobo), currency: p.currency, createdAtIso: iso(p.created_at) })),
+    complaints: !tickets ? null : complaints.map((x) => ({ id: x.id, reference: x.reference, subject: x.subject, category: x.category, status: x.status, createdAtIso: iso(x.created_at) })),
+    staffActions: !logs ? null : staffActions.map((a) => ({ id: a.id, action: a.action, actorEmail: a.actor_email, reason: a.reason ?? null, result: a.result, createdAtIso: iso(a.created_at) })),
+    activity: !logs ? null : activity.map((a) => ({ id: a.id, action: a.action, details: a.details, createdAtIso: iso(a.created_at) })),
   });
 });
 
@@ -583,6 +612,7 @@ admin.post('/users/:id/suspend', can('users.suspend'), async (c) => {
     'USER_SUSPEND', 'user', id, { reason, metadata: { email: target.email, previousStatus: target.status } });
   const revoked = await revokeSessions(id);
   if (revoked) await adminAudit(c, 'USER_SESSIONS_REVOKE', 'user', id, { reason, metadata: { sessionsRevoked: revoked } });
+  if (target.status !== 'suspended') await later(c, tellAccount(id, 'suspended', ACCOUNT_NEWS.suspended(reason), linkOrigin(c.req.url)));
   return c.json({ ok: true, sessionsRevoked: revoked });
 });
 
@@ -647,9 +677,11 @@ admin.post('/users/:id/reactivate', can('users.suspend'), async (c) => {
   const refused = await refuseAdminTarget(c, 'USER_REACTIVATE', id, reason);
   if (refused) return refused;
   const sql = db();
+  const [before] = await sql`SELECT status FROM app_users WHERE id = ${id}`;
   const rows = await changeAndAudit(c, sql`UPDATE app_users SET status = 'active', suspended_reason = NULL, updated_at = now() WHERE id = ${id} AND email NOT LIKE ${DELETED_LIKE} RETURNING email`,
     'USER_REACTIVATE', 'user', id, { reason, fromRow: { email: 'email' } });
   if (!rows.length) return c.json({ error: 'User not found.' }, 404);
+  if (before?.status === 'suspended') await later(c, tellAccount(id, 'restored', ACCOUNT_NEWS.restored(), linkOrigin(c.req.url)));
   return c.json({ ok: true });
 });
 
@@ -1332,13 +1364,32 @@ admin.post('/verifications/:id/content', can('verifications.read_content'), asyn
 
 // ─── Audit & activity ───────────────────────────────────────────────────────
 
+/** Who did it, what it was about (an id, a kind or a person's email), which action, and which days (Lagos time). */
+function auditFilters(c: Context) {
+  const like = (v: string | undefined) => {
+    const s = str(v, 120).toLowerCase();
+    return s ? `%${s.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
+  };
+  const day = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
+  // Codes are written USER_SUSPEND, people search for "user suspend".
+  const action = like(c.req.query('action')?.trim().replace(/\s+/g, '_'));
+  const [by, about, from, to] = [like(c.req.query('by')), like(c.req.query('about')), day(c.req.query('from')), day(c.req.query('to'))];
+  const sql = db();
+  return sql`(${by}::text IS NULL OR lower(actor_email) LIKE ${by})
+    AND (${about}::text IS NULL OR lower(target_id) LIKE ${about} OR lower(target_type) LIKE ${about}
+      OR target_id IN (SELECT id FROM app_users WHERE lower(email) LIKE ${about}))
+    AND (${action}::text IS NULL OR lower(action) LIKE ${action})
+    AND (${from}::text IS NULL OR created_at >= ${from}::date::timestamp AT TIME ZONE 'Africa/Lagos')
+    AND (${to}::text IS NULL OR created_at < (${to}::date + 1)::timestamp AT TIME ZONE 'Africa/Lagos')`;
+}
+
 admin.get('/audit-logs', can('audit_logs.read'), async (c) => {
   const { limit, offset } = page(c);
   const result = ['success', 'denied', 'failed'].includes(c.req.query('result') ?? '') ? c.req.query('result')! : null;
   const sql = db();
   const rows = await sql`
     SELECT *, count(*) OVER() AS total FROM admin_audit_logs
-    WHERE (${result}::text IS NULL OR result = ${result})
+    WHERE (${result}::text IS NULL OR result = ${result}) AND ${auditFilters(c)}
     ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
   return c.json({
     logs: rows.map((r) => ({
@@ -1365,7 +1416,7 @@ admin.get('/activity', can('audit_logs.read'), async (c) => {
   const { offset } = page(c);
   const limit = Math.min(Math.max(Number(c.req.query('limit')) || 25, 1), 250); // the Audit log page loads 250
   const sql = db();
-  const rows = await sql`SELECT *, count(*) OVER() AS total FROM audit_logs ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
+  const rows = await sql`SELECT *, count(*) OVER() AS total FROM audit_logs WHERE ${auditFilters(c)} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
   return c.json({
     logs: rows.map((r) => ({
       id: r.id,
@@ -1551,9 +1602,11 @@ admin.route('/billing/regional', regionalPricingRoutes({ can, readBody, requireR
 admin.get('/billing/overview', can('billing.read'), async (c) => {
   const sql = db();
   // One line per currency: amounts in different currencies are never added up.
-  const [figures, churn, [subs], byPlan, recurring] = await Promise.all([
+  const [figures, lost30, lost90, last30, [subs], byPlan, recurring] = await Promise.all([
     revenueFigures(),
-    churn30d(),
+    churn(30),
+    churn(90),
+    last30Rows(),
     sql`
       SELECT
         count(*) FILTER (WHERE s.status = 'active')::int AS active,
@@ -1609,7 +1662,10 @@ admin.get('/billing/overview', can('billing.read'), async (c) => {
     accounts: subs.accounts,
     payingAccounts: paying,
     conversionPercent: subs.accounts ? Math.round((paying / subs.accounts) * 1000) / 10 : 0,
-    churn30d: churn,
+    churn30d: lost30,
+    churn90d: lost90,
+    /** The last 30 days by kind of payment, audience and payment company, per currency. */
+    last30Rows: last30,
   });
 });
 
@@ -1742,6 +1798,7 @@ admin.post('/billing/payments/:id/refund', can('billing.manage'), async (c) => {
         WHERE user_id = ${p.user_id} AND status IN ('active', 'past_due') AND current_period_end = ${p.period_end} RETURNING id`;
       ended = rows.length > 0;
     }
+    if (r.status !== 'pending_approval') await later(c, tellRefunded(p, Number(p.total_kobo)));
     await adminAudit(c, 'PAYMENT_REFUND', 'payment', id, { reason, metadata: { reference: p.reference, amountKobo: Number(p.total_kobo), currency: p.currency, providerStatus: r.status, subscriptionEnded: ended } });
     return c.json({ ok: true, providerStatus: r.status, subscriptionEnded: ended });
   } catch (err) {
@@ -1762,6 +1819,7 @@ admin.post('/billing/subscriptions/:id/suspend', can('billing.manage'), async (c
     UPDATE subscriptions SET status = 'suspended', suspended_reason = ${reason.slice(0, 500)}, updated_at = now()
     WHERE id = ${id} AND status IN ('active', 'past_due') RETURNING user_id, status`, 'SUBSCRIPTION_SUSPEND', 'subscription', id, { reason, fromRow: { userId: 'user_id' } });
   if (!s) return c.json({ error: 'Only an active or past-due subscription can be suspended.' }, 409);
+  await later(c, tellAccount(String(s.user_id), 'plan_suspended', ACCOUNT_NEWS.plan_suspended(reason), linkOrigin(c.req.url)));
   return c.json({ ok: true });
 });
 
@@ -1779,6 +1837,8 @@ admin.post('/billing/subscriptions/:id/unsuspend', can('billing.manage'), async 
       suspended_reason = NULL, updated_at = now()
     WHERE id = ${id} AND status = 'suspended' RETURNING user_id, status`, 'SUBSCRIPTION_UNSUSPEND', 'subscription', id, { reason, fromRow: { userId: 'user_id', status: 'status' } });
   if (!s) return c.json({ error: 'That subscription is not suspended.' }, 409);
+  const news = s.status === 'active' ? 'plan_restored' : 'plan_ended';
+  await later(c, tellAccount(String(s.user_id), news, ACCOUNT_NEWS[news](), linkOrigin(c.req.url)));
   return c.json({ ok: true, status: s.status });
 });
 
@@ -1837,6 +1897,7 @@ admin.put('/admins/:userId', can('admins.manage'), async (c) => {
     await adminAudit(c, 'ADMIN_ROLE_SET', 'user', userId, { reason, result: 'failed', metadata: { role, error: String((err as Error).message).slice(0, 200) } });
     return c.json({ error: 'This change would leave the platform without a Super admin.' }, 409);
   }
+  if (target.role !== role) await later(c, tellAccount(userId, 'role_given', ACCOUNT_NEWS.role_given(ROLE_LABEL[role]), linkOrigin(c.req.url)));
   return c.json({ ok: true });
 });
 
@@ -1864,6 +1925,7 @@ admin.delete('/admins/:userId', can('admins.manage'), async (c) => {
     await adminAudit(c, 'ADMIN_ROLE_REMOVE', 'user', userId, { reason, result: 'failed', metadata: { error: String((err as Error).message).slice(0, 200) } });
     return c.json({ error: 'This change would leave the platform without a Super admin.' }, 409);
   }
+  await later(c, tellAccount(userId, 'role_removed', ACCOUNT_NEWS.role_removed(), linkOrigin(c.req.url)));
   return c.json({ ok: true });
 });
 

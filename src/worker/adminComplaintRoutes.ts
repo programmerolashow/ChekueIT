@@ -10,7 +10,7 @@
 import { Hono, type Context } from 'hono';
 import {
   acceptDevTicket, addNote, assignComplaint, ComplaintError, devNote, devProgress, devTicket, escalate, FILE_ID, fileForStaff, isSupportAction, listComplaints, listDevTickets,
-  recallEscalation, requireInScope, returnToSupport, staffComplaint, staffPeople, supportAction, supportMessage, updateComplaint, type Staff,
+  recallEscalation, requireInScope, responseTimes, returnToSupport, staffComplaint, staffPeople, supportAction, supportMessage, updateComplaint, type Staff,
 } from '../server/complaints.ts';
 import type { AdminTools } from './adminRoutes.ts';
 import { laterOf, storeComplaintFile } from './complaintRoutes.ts';
@@ -33,6 +33,7 @@ export function complaintAdminRoutes({ can, readBody, adminAudit }: AdminTools) 
     const q = c.req.query();
     return c.json(await listComplaints(who(c), { queue: q.queue, category: q.category, priority: q.priority, assignee: q.assignee, q: q.q, ...paging(c) }));
   });
+  app.get('/response-times', can('complaints.read'), async (c) => c.json(await responseTimes(who(c), [7, 30, 90].includes(Number(c.req.query('days'))) ? Number(c.req.query('days')) : 30)));
   app.get('/people', can('complaints.manage'), async (c) => c.json({ people: await staffPeople() }));
   app.get('/:id', can('complaints.read'), async (c) => shown(c, c.req.param('id')));
 
