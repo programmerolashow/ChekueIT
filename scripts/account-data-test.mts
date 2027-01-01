@@ -3,6 +3,7 @@
  * accounts (npm run test:account-data). Uses the database in .env.
  */
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { call, fetchRaw, files, finish, makeAdmin, run, sql, t, user, type User } from './lib/worker-harness.mts';
 
 const [ann, bob, boss, staff, viewer] = await Promise.all(['ann', 'bob', 'boss', 'staff', 'viewer'].map(user)) as [User, User, User, User, User];
@@ -29,6 +30,20 @@ const pay = (id: string, status: string) => sql`
   INSERT INTO payments (id, user_id, reference, purpose, plan_id, billing_interval, price_kobo, subtotal_kobo, vat_rate, vat_kobo, total_kobo, status)
   VALUES (${id}, ${ann.id}, ${`ref_${id}`}, 'new', ${plan}, 'monthly', 1000, 1000, 0, 0, 1000, ${status})`;
 await pay(payId('a'), 'success');
+const guest = `test-guest-${run}@example.com`;
+const hex = (n: number) => crypto.randomBytes(n / 2).toString('hex');
+const hook = `whk_${hex(24)}`;
+const invite = `inv_${hex(16)}`;
+await sql`INSERT INTO api_requests (id, owner_id, environment, method, endpoint, status_code, duration_ms, ip) VALUES (${`req_${run}`}, ${ann.id}, 'test', 'GET', '/v1/usage', 200, 5, '203.0.113.9')`;
+await sql`INSERT INTO developer_alert_prefs (user_id, quota_email) VALUES (${ann.id}, false)`;
+await sql`INSERT INTO usage_events (id, subject, user_id, channel, kind, period, status) VALUES (${`use_${hex(24)}`}, ${`user:${ann.id}`}, ${ann.id}, 'app', 'url', '2027-01', 'counted')`;
+await sql`INSERT INTO organization_invites (id, org_id, email, member_role, invited_by) VALUES (${invite}, ${org}, ${guest}, 'viewer', ${ann.id})`;
+await sql`INSERT INTO audit_logs (id, actor_id, actor_email, action, target_type, target_id, details, org_id) VALUES
+  (${`aud_a${run}`}, ${ann.id}, ${annEmail}, 'ORG_MEMBER_INVITED', 'organization', ${org}, ${`Invited ${guest} as viewer.`}, ${org}),
+  (${`aud_b${run}`}, ${boss.id}, ${`test-boss-${run}@example.com`}, 'ORG_MEMBER_INVITED', 'organization', ${org}, ${`Invited ${annEmail} as analyst.`}, ${org})`;
+await sql`INSERT INTO email_log (id, dedupe_key, user_id, kind, to_email, subject, status) VALUES (${`eml_${run}`}, ${`test:${run}`}, NULL, 'org_invite', ${annEmail}, 'Invitation', 'sent'), (${`eml_g${run}`}, ${`org_invite:${invite}`}, NULL, 'org_invite', ${guest}, 'Invitation', 'sent')`;
+await sql`INSERT INTO webhook_endpoints (id, owner_id, environment, url, events, secret_encrypted, secret_prefix) VALUES (${hook}, ${ann.id}, 'test', 'https://example.com/hook', ARRAY['verification.completed'], 'x', 'whsec_x')`;
+await sql`INSERT INTO webhook_deliveries (id, endpoint_id, owner_id, event, payload, status) VALUES (${`evt_${hex(24)}`}, ${hook}, ${ann.id}, 'verification.completed', '{}'::jsonb, 'succeeded')`;
 
 await t('the download holds the person\'s data, no one else\'s, and no secrets', async () => {
   const res = await fetchRaw(ann, 'GET', '/api/data/me/export');
@@ -42,6 +57,33 @@ await t('the download holds the person\'s data, no one else\'s, and no secrets',
   assert.equal(d.payments.length, 1);
   assert.ok(!text.includes(bob.id) && !text.includes('google-secret-id') && !text.includes(key));
   for (const name of ['key_hash', 'token_hash', 'secret_encrypted', 'authorization_enc', 'moderator_note', 'storage_key']) assert.ok(!text.includes(`"${name}"`), name);
+});
+await t('the download has the API, webhook, alert and organisation records too', async () => {
+  const d = JSON.parse(await (await fetchRaw(ann, 'GET', '/api/data/me/export')).text());
+  assert.equal(d.api_requests[0].ip, '203.0.113.9');
+  assert.equal(d.webhook_deliveries[0].event, 'verification.completed');
+  assert.equal(d.developer_alert_settings[0].quota_email, false);
+  assert.equal(d.usage.length, 1);
+  assert.deepEqual(d.organisation_invitations_sent.map((i: { email: string }) => i.email), [guest]);
+  assert.equal(d.shared_links.length, 1);
+});
+await t('every table that names a person is in the download, or left out for a reason', async () => {
+  // Only what is not the person's own data: staff work, records of an organisation, and codes that live for minutes.
+  const LEFT_OUT: Record<string, string> = {
+    admin_attention_seen: 'staff', admin_audit_logs: 'staff', admin_credentials: 'staff', admin_roles: 'staff', admin_sessions: 'staff',
+    community_indicators: 'staff review', organization_application_notes: 'staff notes', complaint_notes: 'staff notes', complaint_escalations: 'staff',
+    complaint_events: 'staff history of a complaint', system_settings: 'staff', status_incidents: 'staff',
+    authoritative_records: 'organisation', issuer_profiles: 'organisation', issuer_signing_keys: 'organisation',
+    extension_link_codes: 'hashed codes that expire in minutes',
+  };
+  const { PAGED, SECTIONS } = await import('../src/server/accountData.ts'); // here, so the harness has set everything up
+  const named = await sql`
+    SELECT DISTINCT table_name AS t FROM information_schema.columns
+    WHERE table_schema = 'public' AND column_name IN ('user_id', 'owner_id', 'submitter_id', 'reporter_id', 'author_id', 'actor_id', 'invited_by')
+    UNION SELECT c.conrelid::regclass::text FROM pg_constraint c WHERE c.contype = 'f' AND c.confrelid = 'app_users'::regclass`;
+  const queries = [...SECTIONS.map(([, q]) => q), ...PAGED.map(([, table]) => `FROM ${table} `)].join('\n');
+  const missing = named.map((r) => String(r.t)).filter((x) => !LEFT_OUT[x] && !new RegExp(`(FROM|JOIN) ${x}\\b`).test(queries));
+  assert.deepEqual(missing, []);
 });
 await t('nobody signed out can download or delete', async () => {
   assert.equal((await call(null, 'GET', '/api/data/me/export')).status, 401);
@@ -91,6 +133,11 @@ await t('deleting removes what is personal and keeps what must stay', async () =
   assert.equal((await sql`SELECT 1 FROM payments WHERE user_id = ${ann.id}`).length, 1, 'payments stay');
   assert.equal((await sql`SELECT 1 FROM organization_members WHERE user_id = ${ann.id}`).length, 0);
   assert.equal((await sql`SELECT 1 FROM neon_auth."user" WHERE id::text = ${ann.id}`).length, 0, 'the sign-in is gone');
+  // The people they invited are not named any more, nor are they in what others did.
+  assert.equal((await sql`SELECT 1 FROM organization_invites WHERE email = ${guest}`).length, 0);
+  assert.equal((await sql`SELECT 1 FROM email_log WHERE to_email = ${guest}`).length, 0);
+  const notes = await sql`SELECT details FROM audit_logs WHERE org_id = ${org} AND action = 'ORG_MEMBER_INVITED' ORDER BY id`;
+  assert.deepEqual(notes.map((n) => n.details), ['Invited [removed] as viewer.', 'Invited [removed] as analyst.']);
   // No column of any table still holds the email.
   for (const [table, column] of [['audit_logs', 'actor_email'], ['email_log', 'to_email'], ['feedback', 'contact_email'], ['organization_members', 'email']]) {
     assert.equal((await sql.query(`SELECT 1 FROM ${table} WHERE ${column} = $1`, [annEmail])).length, 0, `${table}.${column}`);
@@ -109,5 +156,6 @@ await t('staff no longer see a deleted account, and cannot reopen it', async () 
 await sql`DELETE FROM verifications WHERE id = ${`ver_org_${tag}`}`;
 await sql`DELETE FROM community_reports WHERE reporter_id = ${ann.id}`;
 await sql`DELETE FROM payments WHERE user_id = ${ann.id}`;
+await sql`DELETE FROM audit_logs WHERE org_id = ${org}`;
 await sql`DELETE FROM organizations WHERE id = ${org}`;
 await finish();
