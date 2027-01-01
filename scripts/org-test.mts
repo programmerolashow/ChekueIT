@@ -173,7 +173,7 @@ try {
 
   await t('shared checks: only after opting in, only newer ones', async () => {
     const add = (id: string) => sql`INSERT INTO verifications (id, reference_id, owner_id, org_id, type, subject_title, risk_score, risk_classification, verification_status, summary, report_payload)
-      VALUES (${id}, 'REF-TEST', ${ana.id}, ${org}, 'url', 'example.com', 80, 'Critical Risk', 'HIGH RISK', 'x', '{}'::jsonb)`;
+      VALUES (${id}, 'REF-TEST', ${ana.id}, ${org}, 'url', 'example.com', 80, 'Critical Risk', 'HIGH RISK', 'x', '{"inputUrl":"https://example.com/"}'::jsonb)`;
     await add(`ver_a${run}`);
     eq((await status(200, as(owner, 'GET', '/checks'))).total, 0);
     await status(404, as(owner, 'GET', `/checks/ver_a${run}`));
@@ -193,10 +193,25 @@ try {
     const { id } = await status(201, as(ana, 'POST', '/batches', { urls: ['https://example.com', 'https://example.com', 'https://b.example'] }));
     eq((await status(200, as(vic, 'GET', `/batches/${id}`))).items.length, 2);
     await status(409, as(owner, 'PATCH', `/batches/${id}/items/1`, { verificationId: `ver_b${run}` }));
+    eq((await status(409, as(ana, 'PATCH', `/batches/${id}/items/2`, { verificationId: `ver_b${run}` }))).code, 'other_link');
     await status(200, as(ana, 'PATCH', `/batches/${id}/items/1`, { verificationId: `ver_b${run}`, riskScore: 1 }));
     await status(200, as(ana, 'PATCH', `/batches/${id}/items/2`, { error: 'Timed out' }));
     const b = (await status(200, as(owner, 'GET', '/batches'))).batches[0];
-    assert.deepEqual([b.total, b.done, b.failed, b.risky], [2, 1, 1, 1]);
+    assert.deepEqual(b.counts, { dangerous: 1, suspicious: 0, safe: 0, noAnswer: 0, failed: 1, waiting: 0 });
+  });
+  await t('batches: a check without an answer is never counted as a good one', async () => {
+    const links = ['a.example', 'https://b.example/x?y=1', 'HTTPS://C.example', 'https://d.example', 'https://e.example', 'https://f.example'];
+    const { id } = await status(201, as(ana, 'POST', '/batches', { urls: links }));
+    const results = [['SAFE INDICATORS', 'Low Risk', 'https://a.example/'], ['SUSPICIOUS', 'Moderate Risk', 'https://b.example/x?y=1'], ['HIGH RISK', 'Critical Risk', 'https://c.example/'], ['UNVERIFIED', 'Low Risk', 'https://d.example/']];
+    for (const [n, [verdict, risk, inputUrl]] of results.entries()) {
+      const v = `ver_m${n}${run}`;
+      await sql`INSERT INTO verifications (id, reference_id, owner_id, type, subject_title, risk_score, risk_classification, verification_status, summary, report_payload)
+        VALUES (${v}, 'REF-TEST', ${ana.id}, 'url', 'x', 10, ${risk}, ${verdict}, 'x', ${JSON.stringify({ inputUrl })}::jsonb)`;
+      await status(200, as(ana, 'PATCH', `/batches/${id}/items/${n + 1}`, { verificationId: v }));
+    }
+    await status(200, as(ana, 'PATCH', `/batches/${id}/items/5`, { error: 'Timed out' }));
+    const b = (await status(200, as(owner, 'GET', '/batches'))).batches.find((x: any) => x.id === id);
+    assert.deepEqual(b.counts, { dangerous: 1, suspicious: 1, safe: 1, noAnswer: 1, failed: 1, waiting: 1 });
   });
 
   await t('public page and certificate check: verified only, off by default, never a name', async () => {

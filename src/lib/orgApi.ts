@@ -1,4 +1,5 @@
 /** Client for the organisation workspace (/api/data/org/*). Roles are enforced by the server. */
+import type { LinkCounts } from '../shared/linkBatch';
 import { getAuthToken } from './auth';
 import type { RiskClassification, UnifiedVerificationRecord, VerificationStatus, VerificationType } from '../types/security';
 
@@ -69,7 +70,7 @@ export interface SharedCheck {
   verificationStatus: VerificationStatus; checkedBy: string; createdAtIso: string;
 }
 
-export interface LinkBatch { id: string; name: string; createdBy: string | null; mine: boolean; createdAtIso: string; total: number; done: number; failed: number; risky: number }
+export interface LinkBatch { id: string; name: string; createdBy: string | null; mine: boolean; createdAtIso: string; counts: LinkCounts }
 export interface LinkBatchItem {
   position: number; url: string; status: 'queued' | 'done' | 'failed'; verificationStatus: VerificationStatus | null; riskScore: number | null;
   riskClassification: RiskClassification | null; error: string | null;

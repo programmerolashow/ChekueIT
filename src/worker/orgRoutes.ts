@@ -12,7 +12,9 @@ import { organizationInviteEmail } from '../server/emailTemplates.ts';
 import { notifyUser } from '../server/notifications.ts';
 import { CLOSED_STATUSES, CLOSED_TEXT, LOCKED_FIELDS, LOCKED_STATUSES, REPLY_STATUSES, orgCan, validateRecord, type OrgAction, type OrgRole, type RecordInput } from '../server/org.ts';
 import { appUsageFor, usageWindow, userSubject } from '../server/usage.ts';
+import { isReportOf } from '../server/urlAnalyzer.ts';
 import { toCsv } from '../shared/csv.ts';
+import { countLinks } from '../shared/linkBatch.ts';
 import { optionalAuth, orgOut, requireUser, verificationOut, type Caller, type DataEnv } from './dataRoutes.ts';
 import { orgRole } from './issuerRoutes.ts';
 
@@ -585,14 +587,15 @@ orgData.get('/:orgId/batches', async (c) => {
   const a = await access(c, 'read');
   if (a instanceof Response) return a;
   const rows = await db()`
-    SELECT b.id, b.name, b.created_at, b.created_by, u.email, count(i.*)::int AS total, count(*) FILTER (WHERE i.status = 'done')::int AS done,
-      count(*) FILTER (WHERE i.status = 'failed')::int AS failed, count(*) FILTER (WHERE i.risk_classification IN ('High Risk', 'Critical Risk'))::int AS risky
-    FROM link_batches b LEFT JOIN link_batch_items i ON i.batch_id = b.id LEFT JOIN app_users u ON u.id = b.created_by
-    WHERE b.org_id = ${a.orgId} GROUP BY b.id, u.email ORDER BY b.created_at DESC LIMIT 100`;
+    SELECT b.id, b.name, b.created_at, b.created_by, u.email,
+      (SELECT json_agg(g) FROM (SELECT status, verification_status AS "verificationStatus", risk_classification AS "riskClassification", count(*)::int AS n
+        FROM link_batch_items WHERE batch_id = b.id GROUP BY 1, 2, 3) g) AS results
+    FROM link_batches b LEFT JOIN app_users u ON u.id = b.created_by
+    WHERE b.org_id = ${a.orgId} ORDER BY b.created_at DESC LIMIT 100`;
   return c.json({
     role: a.role,
     limit: MAX_BATCH,
-    batches: rows.map((r) => ({ id: r.id, name: r.name, createdBy: r.email, mine: r.created_by === a.me.uid, createdAtIso: iso(r.created_at), total: r.total, done: r.done, failed: r.failed, risky: r.risky })),
+    batches: rows.map((r) => ({ id: r.id, name: r.name, createdBy: r.email, mine: r.created_by === a.me.uid, createdAtIso: iso(r.created_at), counts: countLinks(r.results ?? []) })),
   });
 });
 
@@ -641,6 +644,11 @@ orgData.patch('/:orgId/batches/:id/items/:position', async (c) => {
   if (!Number.isInteger(position)) return c.json({ error: 'Invalid item.' }, 400);
   const verificationId = str(b.verificationId, 128);
   const sql = db();
+  if (verificationId) {
+    const [x] = await sql`SELECT i.url, v.report_payload->>'inputUrl' AS checked FROM link_batch_items i JOIN link_batches b ON b.id = i.batch_id, verifications v
+      WHERE i.batch_id = ${c.req.param('id')} AND i.position = ${position} AND b.org_id = ${a.orgId} AND b.created_by = ${a.me.uid} AND v.id = ${verificationId} AND v.owner_id = ${a.me.uid}`;
+    if (x && !isReportOf(String(x.url), x.checked)) return c.json({ error: 'This result is about a different link.', code: 'other_link' }, 409);
+  }
   const rows = verificationId
     ? await sql`UPDATE link_batch_items i SET status = 'done', verification_id = v.id, verification_status = v.verification_status, risk_score = v.risk_score,
           risk_classification = v.risk_classification, error = NULL, finished_at = now()

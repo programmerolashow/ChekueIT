@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { UsageLimitError } from '../../lib/analysisApi';
 import { downloadBlob, orgApi, orgError, type LinkBatchItem, type Org } from '../../lib/orgApi';
 import { toCsv } from '../../shared/csv';
+import { countLinks, type LinkCounts } from '../../shared/linkBatch';
 import type { UnifiedVerificationRecord } from '../../types/security';
 import { RiskScorePill, VerificationStatusBadge } from '../StatusBadge';
 import { AlertCircle, ArrowLeft, Download, Layers, Plus } from '../ui/icons';
@@ -13,6 +14,19 @@ export type CheckLink = (url: string) => Promise<UnifiedVerificationRecord>;
 
 export function LinksTab({ org, batchId, onOpen, onCheckLink }: { org: Org; batchId?: string; onOpen: (id?: string) => void; onCheckLink: CheckLink }) {
   return batchId ? <Batch key={batchId} org={org} id={batchId} onBack={() => onOpen()} onCheckLink={onCheckLink} /> : <BatchList org={org} onOpen={onOpen} />;
+}
+
+function Counts({ counts: c }: { counts: LinkCounts }) {
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {c.dangerous > 0 && <Badge tone="critical">{c.dangerous} high risk</Badge>}
+      {c.suspicious > 0 && <Badge tone="elevated">{c.suspicious} suspicious</Badge>}
+      {c.safe > 0 && <Badge tone="low">{c.safe} with safe indicators</Badge>}
+      {c.noAnswer > 0 && <Badge>{c.noAnswer} without an answer</Badge>}
+      {c.failed > 0 && <Badge tone="elevated">{c.failed} failed</Badge>}
+      {c.waiting > 0 && <Badge tone="moderate">{c.waiting} not checked</Badge>}
+    </span>
+  );
 }
 
 function BatchList({ org, onOpen }: { org: Org; onOpen: (id: string) => void }) {
@@ -47,22 +61,17 @@ function BatchList({ org, onOpen }: { org: Org; onOpen: (id: string) => void }) 
         <EmptyState icon={Layers} title="No batches yet" description="Paste a list of links to check them together." />
       ) : (
         <ul className="mt-3 divide-y divide-line">
-          {data.batches.map((b) => {
-            const left = b.total - b.done - b.failed;
-            return (
+          {data.batches.map((b) => (
               <li key={b.id}>
                 <button type="button" onClick={() => onOpen(b.id)} className="w-full py-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-start hover:bg-sunken">
                   <span className="min-w-0 flex-1 basis-56">
                     <span className="block text-sm font-medium text-ink wrap-anywhere">{b.name}</span>
                     <span className="block text-xs text-ink-muted wrap-anywhere">{b.createdBy ?? 'Former member'} · {dayTime(b.createdAtIso)}</span>
                   </span>
-                  {b.risky > 0 && <Badge tone="critical">{b.risky} high risk</Badge>}
-                  {b.failed > 0 && <Badge tone="elevated">{b.failed} failed</Badge>}
-                  <Badge tone={left ? 'moderate' : 'low'}>{left ? `${left} not checked` : `${b.done} checked`}</Badge>
+                  <Counts counts={b.counts} />
                 </button>
               </li>
-            );
-          })}
+          ))}
         </ul>
       )}
       <Sheet open={creating} onClose={() => setCreating(false)} title="New link batch" description="Each link uses one of your monthly checks.">
@@ -157,6 +166,7 @@ function Batch({ org, id, onBack, onCheckLink }: { org: Org; id: string; onBack:
           <div className="h-1.5 rounded-full bg-sunken overflow-hidden"><div className="h-full bg-brand rounded-full transition-[width]" style={{ width: `${((items.length - todo.length) / items.length) * 100}%` }} /></div>
           <p className="text-xs text-ink-muted mt-2">{items.length - todo.length} of {items.length} checked{running ? '. Keep this page open until it finishes.' : ''}</p>
         </div>
+        <div className="mt-3"><Counts counts={countLinks(items)} /></div>
         {!running && todo.length > 0 && data.batch.mine && (
           <Button className="mt-3" variant="primary" size="sm" onClick={() => void run(todo)}>
             {todo.some((i) => i.status === 'queued') ? 'Continue' : 'Retry failed'} ({todo.length})
