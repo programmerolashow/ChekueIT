@@ -146,6 +146,7 @@ const PERMISSION_INFO: Record<string, { label: string; act?: boolean }> = {
   'users.read': { label: 'Users' },
   'users.update': { label: 'Give developer access', act: true },
   'users.suspend': { label: 'Suspend users', act: true },
+  'users.hold': { label: 'Keep a request log for a legal matter', act: true },
   'organisations.read': { label: 'Organisations and issuer profiles' },
   'organisations.review': { label: 'Review organisations and upgrade requests', act: true },
   'organisations.approve': { label: 'Approve organisations', act: true },
@@ -205,16 +206,20 @@ interface ReasonRequest {
   confirmLabel: string;
   tone?: 'danger' | 'primary';
   minLength?: number;
-  run: (reason: string) => Promise<void>;
+  /** The customer gets the reason, so what is only for staff has its own field. */
+  customerSees?: boolean;
+  run: (reason: string, staffNote: string) => Promise<void>;
 }
 
 /** Every sensitive action asks for a reason, which the server stores in the audit trail. */
 function ReasonDialog({ request, onClose }: { request: ReasonRequest | null; onClose: () => void }) {
   const [reason, setReason] = useState('');
+  const [staffNote, setStaffNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setReason('');
+    setStaffNote('');
     setError(null);
     setBusy(false);
   }, [request]);
@@ -224,7 +229,7 @@ function ReasonDialog({ request, onClose }: { request: ReasonRequest | null; onC
     setBusy(true);
     setError(null);
     try {
-      await request.run(reason.trim());
+      await request.run(reason.trim(), staffNote.trim());
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Action failed.');
@@ -257,9 +262,17 @@ function ReasonDialog({ request, onClose }: { request: ReasonRequest | null; onC
     >
       <div className="space-y-4">
         {request.description && <div className="text-sm text-ink-muted leading-6">{request.description}</div>}
-        <Field label="Reason" hint={`Recorded in the admin audit trail. At least ${min} characters.`}>
-          <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} autoFocus />
+        <Field
+          label={request.customerSees ? 'Reason, shown to the customer' : 'Reason'}
+          hint={request.customerSees ? `Say clearly what happened and what they can do. At least ${min} characters.` : `Recorded in the admin audit trail. At least ${min} characters.`}
+        >
+          <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={request.customerSees ? 500 : 1000} autoFocus />
         </Field>
+        {request.customerSees && (
+          <Field label="Note for staff only (optional)" hint="Never sent to the customer. Put evidence, names of other people and how you found out here.">
+            <Textarea rows={3} value={staffNote} onChange={(e) => setStaffNote(e.target.value)} maxLength={1000} />
+          </Field>
+        )}
         {error && <Notice tone="critical" icon={AlertCircle}>{error}</Notice>}
       </div>
     </Sheet>
@@ -464,8 +477,9 @@ function UsersTab({ can, currentUid, ask }: { can: (p: string) => boolean; curre
       description: 'They are signed out everywhere and every request they make is refused until reactivated. We tell them by email, with your reason.',
       confirmLabel: 'Suspend account',
       tone: 'danger',
-      run: async (reason) => {
-        await adminApi(`/users/${u.id}/suspend`, { method: 'POST', body: { reason } });
+      customerSees: true,
+      run: async (reason, staffNote) => {
+        await adminApi(`/users/${u.id}/suspend`, { method: 'POST', body: { reason, staffNote } });
         reload();
       },
     });
@@ -629,7 +643,7 @@ interface UserDetail {
   user: AdminUser;
   organisations: Array<{ id: string; name: string; verificationStatus: AdminOrg['verificationStatus']; memberRole: string }>;
   recentVerifications: Array<{ id: string; referenceId: string; type: string; verificationStatus: string; riskScore: number; createdAtIso: string | null }>;
-  activeApiKeys: number; apiSuspended: boolean;
+  activeApiKeys: number; apiSuspended: boolean; legalHoldAtIso: string | null;
   usage: AdminUsage;
   emails: Array<{ kind: string; subject: string; status: 'sending' | 'sent' | 'failed' | 'skipped'; error: string | null; attempts: number; updatedAtIso: string | null }>;
   developerProfile: {
@@ -647,7 +661,7 @@ interface UserDetail {
   subscription: Array<{ id: string; planName: string; audience: AdminPlan['audience']; status: AdminSubscription['status']; interval: 'monthly' | 'yearly'; provider: string; currentPeriodEndIso: string | null; cancelAtPeriodEnd: boolean; suspendedReason: string | null }> | null;
   payments: Array<{ id: string; reference: string; provider: string; status: BillingPayment['status']; totalKobo: number; refundedKobo: number; currency: string; createdAtIso: string | null }> | null;
   complaints: Array<{ id: string; reference: string; subject: string; category: string; status: string; createdAtIso: string | null }> | null;
-  staffActions: Array<{ id: string; action: string; actorEmail: string; reason: string | null; result: string; createdAtIso: string | null }> | null;
+  staffActions: Array<{ id: string; action: string; actorEmail: string; reason: string | null; staffNote: string | null; result: string; createdAtIso: string | null }> | null;
   activity: Array<{ id: string; action: string; details: string; createdAtIso: string | null }> | null;
 }
 
@@ -774,6 +788,7 @@ function UserDetailSheet({
                     <li key={a.id}>
                       <span className="block">{humanizeCode(a.action)}{a.result !== 'success' && <> <Badge tone="elevated">{humanizeCode(a.result)}</Badge></>}</span>
                       <span className="block text-xs text-ink-faint wrap-anywhere">{a.actorEmail} · {when(a.createdAtIso)}{a.reason && ` · ${a.reason}`}</span>
+                      {a.staffNote && <span className="block text-xs text-ink-faint wrap-anywhere">Staff only: {a.staffNote}</span>}
                     </li>
                   ))}
                 </ul>
@@ -914,8 +929,9 @@ function UserDetailSheet({
                         : 'Their API keys are refused at once and they cannot switch this back on. The rest of the account keeps working. They are told the reason.',
                       confirmLabel: detail.apiSuspended ? 'Restore' : 'Suspend',
                       tone: detail.apiSuspended ? 'primary' : 'danger',
-                      run: async (reason) => {
-                        await adminApi(`/users/${u.id}/api-access`, { method: 'POST', body: { suspended: !detail.apiSuspended, reason } });
+                      customerSees: !detail.apiSuspended,
+                      run: async (reason, staffNote) => {
+                        await adminApi(`/users/${u.id}/api-access`, { method: 'POST', body: { suspended: !detail.apiSuspended, reason, staffNote } });
                         load();
                         onChanged();
                       },
@@ -924,6 +940,30 @@ function UserDetailSheet({
                 >
                   {detail.apiSuspended ? 'Restore API access' : 'Suspend API access'}
                 </Button>
+              )}
+              {can('users.hold') && (
+                <div className="space-y-2">
+                  {detail.legalHoldAtIso && <Notice tone="neutral" icon={AlertCircle}>Their API request log is kept for a legal matter since {when(detail.legalHoldAtIso)}.</Notice>}
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      ask({
+                        title: detail.legalHoldAtIso ? 'Stop keeping the API request log?' : 'Keep the API request log for a legal matter?',
+                        description: detail.legalHoldAtIso
+                          ? 'The usual rules apply again: entries older than 13 months are deleted within the hour. If the account was deleted, its whole log goes now.'
+                          : 'The log is then kept after 13 months, and even if they delete their account. Nothing else is kept longer. They are not told. Use this only when a law, a court or a dispute requires it.',
+                        confirmLabel: detail.legalHoldAtIso ? 'Stop keeping it' : 'Keep the log',
+                        tone: detail.legalHoldAtIso ? 'danger' : 'primary',
+                        run: async (reason) => {
+                          await adminApi(`/users/${u.id}/legal-hold`, { method: 'POST', body: { hold: !detail.legalHoldAtIso, reason } });
+                          load();
+                        },
+                      })
+                    }
+                  >
+                    {detail.legalHoldAtIso ? 'Stop keeping the request log' : 'Keep the request log'}
+                  </Button>
+                </div>
               )}
               {can('billing.manage') && <UserPlanControl userId={u.id} email={u.email} current={detail.usage.planId} ask={ask} onSaved={load} />}
               {can('admins.manage') && u.adminRole !== 'SUPER_ADMIN' && (
@@ -1019,8 +1059,9 @@ function OrganisationsTab({ can, ask }: { can: (p: string) => boolean; ask: (r: 
           : undefined,
       confirmLabel: label,
       tone,
-      run: async (reason) => {
-        await adminApi(`/organizations/${o.id}/review`, { method: 'POST', body: { decision, reason, updatedAtIso: o.updatedAtIso } });
+      customerSees: true,
+      run: async (reason, staffNote) => {
+        await adminApi(`/organizations/${o.id}/review`, { method: 'POST', body: { decision, reason, staffNote, updatedAtIso: o.updatedAtIso } });
         reload();
       },
     });
@@ -1152,8 +1193,9 @@ function IssuerProfilesTab({ can, ask }: { can: (p: string) => boolean; ask: (r:
           : undefined,
       confirmLabel: label,
       tone,
-      run: async (reason) => {
-        await adminIssuerApi.review(p.id, decision, reason, p.updatedAtIso);
+      customerSees: true,
+      run: async (reason, staffNote) => {
+        await adminIssuerApi.review(p.id, decision, reason, p.updatedAtIso, staffNote);
         reload();
       },
     });
@@ -1784,9 +1826,10 @@ function AuditTab() {
                       {source === 'admin' && a.ip ? ` · ${a.ip}` : ''}
                     </p>
                     {source === 'admin' && a.reason && <p className="text-ink mt-1 wrap-anywhere">“{a.reason}”</p>}
+                    {source === 'admin' && typeof a.metadata?.staffNote === 'string' && <p className="text-ink-muted mt-1 wrap-anywhere">Staff only: {a.metadata.staffNote}</p>}
                     {source === 'activity' && <p className="text-ink mt-1 wrap-anywhere">{l.details}</p>}
-                    {source === 'admin' && a.metadata && Object.keys(a.metadata).length > 0 && (
-                      <p className="text-xs text-ink-faint mt-1 font-mono wrap-anywhere">{JSON.stringify(a.metadata)}</p>
+                    {source === 'admin' && a.metadata && Object.keys(a.metadata).some((k) => k !== 'staffNote') && (
+                      <p className="text-xs text-ink-faint mt-1 font-mono wrap-anywhere">{JSON.stringify({ ...a.metadata, staffNote: undefined })}</p>
                     )}
                   </li>
                 );
@@ -2370,10 +2413,13 @@ interface AdminBillingOverview {
     grossThisMonthKobo: number;
     gross30dKobo: number;
     refundedAllKobo: number;
+    /** Kept by the payment companies, as far as they said; feesUnknown counts the payments where they did not. */
+    feesAllKobo: number;
+    feesUnknown: number;
     mrrKobo: number;
     byMonth: Array<{ month: string; grossKobo: number; payments: number }>;
     /** The figures above are naira. Other currencies are listed one by one, never added up. */
-    otherCurrencies: Array<{ currency: string; gross: number; month: number; last30: number; refunded: number; vat: number; mrr: number }>;
+    otherCurrencies: Array<{ currency: string; gross: number; month: number; last30: number; refunded: number; vat: number; net: number; fees: number; feesUnknown: number; mrr: number }>;
   };
   payments: { paid30d: number; failed30d: number; abandoned30d: number };
   subscriptions: {
@@ -2400,6 +2446,8 @@ interface Last30Row {
   provider: string;
   received: number;
   refunded: number;
+  fees: number;
+  feesUnknown: number;
   payments: number;
 }
 
@@ -2409,15 +2457,15 @@ const PURPOSE_LABEL: Record<Last30Row['purpose'], string> = { new: 'New subscrip
 function Last30Card({ data }: { data: AdminBillingOverview }) {
   const [by, setBy] = useState<'purpose' | 'audience' | 'provider'>('purpose');
   const label = (r: Last30Row) => (by === 'purpose' ? PURPOSE_LABEL[r.purpose] : by === 'audience' ? AUDIENCE_LABEL[r.audience] : (data.providers.find((p) => p.id === r.provider)?.name ?? r.provider));
-  const lines = new Map<string, { label: string; currency: string; received: number; refunded: number; payments: number }>();
+  const lines = new Map<string, { label: string; currency: string; received: number; refunded: number; fees: number; feesUnknown: number; payments: number }>();
   for (const r of data.last30Rows) {
     const key = `${r.currency}:${r[by]}`;
-    const line = lines.get(key) ?? { label: label(r), currency: r.currency, received: 0, refunded: 0, payments: 0 };
-    lines.set(key, { ...line, received: line.received + r.received, refunded: line.refunded + r.refunded, payments: line.payments + r.payments });
+    const line = lines.get(key) ?? { label: label(r), currency: r.currency, received: 0, refunded: 0, fees: 0, feesUnknown: 0, payments: 0 };
+    lines.set(key, { ...line, received: line.received + r.received, refunded: line.refunded + r.refunded, fees: line.fees + r.fees, feesUnknown: line.feesUnknown + r.feesUnknown, payments: line.payments + r.payments });
   }
   return (
     <Card>
-      <CardHeader title="The last 30 days" description="Received incl. VAT, and refunds made in the same days. What payment companies keep as their fee is not taken off." />
+      <CardHeader title="The last 30 days" description="Received incl. VAT, and refunds made in the same days. Fees are what payment companies kept of these payments. They are not taken off." />
       <div className="mt-3">
         <SegmentedControl label="Split by" value={by} onChange={setBy} options={[{ value: 'purpose', label: 'New or renewed' }, { value: 'audience', label: 'Audience' }, { value: 'provider', label: 'Payment company' }]} />
       </div>
@@ -2428,7 +2476,7 @@ function Last30Card({ data }: { data: AdminBillingOverview }) {
           {[...lines].map(([key, l]) => (
             <li key={key} className="py-2 flex flex-col sm:flex-row sm:justify-between gap-1">
               <span>{l.label} <span className="text-ink-faint">({l.payments})</span></span>
-              <span className="tabular-nums text-ink-muted">{money(l.received, l.currency)}{l.refunded !== 0 && ` · ${money(l.refunded, l.currency)} refunded`}</span>
+              <span className="tabular-nums text-ink-muted">{money(l.received, l.currency)}{l.refunded !== 0 && ` · ${money(l.refunded, l.currency)} refunded`}{l.payments > l.feesUnknown && ` · ${money(l.fees, l.currency)} fees`}{l.feesUnknown > 0 && ` · fee not known for ${l.feesUnknown}`}</span>
             </li>
           ))}
         </ul>
@@ -2515,6 +2563,7 @@ function BillingOverviewPanel() {
         <Stat label="Annual recurring revenue" value={ngn(r.mrrKobo * 12)} sub="Monthly recurring revenue × 12" />
         <Stat label="Collected this month" value={ngn(r.grossThisMonthKobo)} sub={`${ngn(r.gross30dKobo)} in the last 30 days`} />
         <Stat label="Collected all time" value={ngn(r.grossAllKobo)} sub={`${ngn(r.vatAllKobo)} VAT · ${ngn(r.refundedAllKobo)} refunded`} />
+        <Stat label="Left after VAT and fees" value={ngn(r.netOfVatAllKobo - r.feesAllKobo)} sub={r.feesUnknown ? `${ngn(r.feesAllKobo)} fees · not known for ${r.feesUnknown} payments` : `${ngn(r.feesAllKobo)} kept by payment companies`} />
         <Stat label="Paying accounts" value={data.payingAccounts} sub={`${data.conversionPercent}% of ${data.accounts} accounts`} />
         <Stat label="Past due" value={data.subscriptions.pastDue} sub="In their grace period" />
         <Stat label="Ending" value={data.subscriptions.cancelling} sub="Cancelled, active until period end" />
@@ -2529,7 +2578,7 @@ function BillingOverviewPanel() {
             {r.otherCurrencies.map((o) => (
               <li key={o.currency} className="py-2 flex flex-col sm:flex-row sm:justify-between gap-1">
                 <span className="font-medium text-ink">{o.currency}</span>
-                <span className="tabular-nums text-ink-muted">{`${money(o.mrr, o.currency)} recurring a month · ${money(o.last30, o.currency)} in 30 days · ${money(o.gross, o.currency)} all time · ${money(o.refunded, o.currency)} refunded`}</span>
+                <span className="tabular-nums text-ink-muted">{`${money(o.mrr, o.currency)} recurring a month · ${money(o.last30, o.currency)} in 30 days · ${money(o.gross, o.currency)} all time · ${money(o.refunded, o.currency)} refunded · ${money(o.fees, o.currency)} fees`}{o.feesUnknown > 0 && ` · fee not known for ${o.feesUnknown}`}</span>
               </li>
             ))}
           </ul>
@@ -2587,8 +2636,9 @@ function SubscriptionsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r
       description: 'They lose the paid plan straight away and it will not renew until you restore it. No money is refunded by this action.',
       confirmLabel: 'Suspend plan',
       tone: 'danger',
-      run: async (reason) => {
-        await adminApi(`/billing/subscriptions/${s.id}/suspend`, { method: 'POST', body: { reason } });
+      customerSees: true,
+      run: async (reason, staffNote) => {
+        await adminApi(`/billing/subscriptions/${s.id}/suspend`, { method: 'POST', body: { reason, staffNote } });
         reload();
       },
     });
@@ -2727,7 +2777,7 @@ function PaymentsPanel({ can, ask }: { can: (p: string) => boolean; ask: (r: Rea
                     <span className="text-ink-muted truncate">{p.email}</span>
                   </div>
                   <div className="text-ink-muted mt-0.5">
-                    {p.planName} {p.interval} · {p.purpose}{p.initiatedBy === 'system' ? ' (automatic)' : ''} · {when(p.paidAtIso ?? p.createdAtIso)} · {money(p.subtotalKobo, p.currency)} + {money(p.vatKobo, p.currency)} VAT
+                    {p.planName} {p.interval} · {p.purpose}{p.initiatedBy === 'system' ? ' (automatic)' : ''} · {when(p.paidAtIso ?? p.createdAtIso)} · {money(p.subtotalKobo, p.currency)} + {money(p.vatKobo, p.currency)} VAT{typeof p.feeKobo === 'number' ? ` · ${money(p.feeKobo, p.currency)} fee` : ''}
                     {p.creditKobo > 0 ? ` · ${money(p.creditKobo, p.currency)} credit` : ''} · {providerName(p)} <code className="text-ink-faint">{p.reference}</code>
                     {p.failureReason ? ` · ${p.failureReason}` : ''}
                   </div>

@@ -13,7 +13,7 @@ const database = [
   // Suites in one inner list share prices or due subscriptions, so they run one after another.
   ['pricing', 'paddle', 'flutterwave', 'billing', 'billing-rules'],
   ['guard-api'], ['admin-access'], ['i18n'], ['limits'], ['trust'], ['issuer-network'], ['access-control'], ['webhook-delivery'], ['plans'], ['usage'], ['developer'], ['security-api'],
-  ['account-data'], ['acceptance'], ['notifications'], ['org'], ['org-requests'], ['complaints'], ['experience'], ['retention'], ['phone'], ['integrations'],
+  ['account-data'], ['acceptance'], ['staff-notes'], ['notifications'], ['org'], ['org-requests'], ['complaints'], ['experience'], ['retention'], ['phone'], ['integrations'],
   ['ops-alerts'], ['resend-webhook'], ['veryfi-webhook'],
 ];
 const which = process.argv[2] ?? 'all';

@@ -77,7 +77,7 @@ export type PaddleTx = {
   billed_at?: string | null;
   created_at?: string;
   billing_period?: { starts_at: string; ends_at: string } | null;
-  details?: { totals?: { total?: string; tax?: string } | null } | null;
+  details?: { totals?: { total?: string; tax?: string; fee?: string | null } | null } | null;
   payments?: Array<{
     status: string;
     error_code?: string | null;
@@ -98,6 +98,7 @@ export function paddleTx(d: PaddleTx, reference: string): ProviderTransaction {
     amountKobo: Number(d.details?.totals?.total ?? NaN),
     taxKobo: Number(d.details?.totals?.tax ?? NaN),
     currency: d.currency_code,
+    feeKobo: d.details?.totals?.fee ? Number(d.details.totals.fee) : null,
     channel: last?.method_details?.type ?? null,
     gatewayResponse: taken ? null : (last?.error_code ?? null),
     paidAtIso: taken?.captured_at ?? d.billed_at ?? null,

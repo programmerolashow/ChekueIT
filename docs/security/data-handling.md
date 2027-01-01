@@ -13,8 +13,8 @@ ChekueIT holds no security or privacy certificate, and this page does not claim 
 | Screenshots in community reports | Cloudflare R2, private bucket | Until the report or account is deleted |
 | Registered documents | Neon: reference, recipient name, dates, file fingerprint. Never the file | While the organisation exists |
 | QR codes an organisation made | Neon: reference and fingerprint. Never the names inside a signed code | While the organisation exists |
-| API requests | Neon: endpoint, result, time. Never bodies, files or keys | While the account is open |
-| Payments and invoices | Neon. Full card numbers never reach us | As long as tax law requires |
+| API requests | Neon: endpoint, result, time, IP address. Never bodies, files or keys | 13 months, then deleted hourly (`deleteOldRequestLogs`). Sooner with the account. Longer only under a legal hold, which the Super admin sets with a reason |
+| Payments and invoices | Neon, with the billing details the customer entered. Full card numbers never reach us. The database refuses changes to issued invoices and to the amounts of received payments | As long as tax law requires |
 | Administrator actions | Neon, append-only | No limit |
 
 ## Who else receives something

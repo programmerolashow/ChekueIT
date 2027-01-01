@@ -12,6 +12,10 @@ export interface CurrencyFigures {
   net: number;
   vat: number;
   refunded: number;
+  /** What the payment companies kept of it, as far as they said. They keep it after a refund too. */
+  fees: number;
+  /** Payments whose fee is not known. */
+  feesUnknown: number;
   /** Received in the period less refunds made in the period, whenever the payment was. */
   month: number;
   last30: number;
@@ -37,6 +41,8 @@ export async function revenueFigures(): Promise<CurrencyFigures[]> {
         -- A part refund gives back its share of the VAT.
         COALESCE(sum(round(vat_kobo::numeric * (total_kobo - refunded_kobo) / total_kobo)) FILTER (WHERE kept), 0)::bigint AS vat,
         COALESCE(sum(refunded_kobo), 0)::bigint AS refunded,
+        COALESCE(sum(fee_kobo) FILTER (WHERE kept), 0)::bigint AS fees,
+        count(*) FILTER (WHERE kept AND fee_kobo IS NULL)::int AS fees_unknown,
         count(*) FILTER (WHERE kept AND paid_at >= now() - interval '30 days')::int AS paid_30d,
         count(*) FILTER (WHERE status = 'failed' AND created_at >= now() - interval '30 days')::int AS failed_30d,
         count(*) FILTER (WHERE status = 'abandoned' AND created_at >= now() - interval '30 days')::int AS abandoned_30d
@@ -51,7 +57,7 @@ export async function revenueFigures(): Promise<CurrencyFigures[]> {
       GROUP BY 1, 2 ORDER BY 1, 2`,
   ]);
   return totals.map((t) => ({
-    currency: String(t.currency), gross: Number(t.gross), vat: Number(t.vat), net: Number(t.gross) - Number(t.vat), refunded: Number(t.refunded),
+    currency: String(t.currency), gross: Number(t.gross), vat: Number(t.vat), net: Number(t.gross) - Number(t.vat), refunded: Number(t.refunded), fees: Number(t.fees), feesUnknown: Number(t.fees_unknown),
     month: Number(t.month), last30: Number(t.last30), paid30d: Number(t.paid_30d), failed30d: Number(t.failed_30d), abandoned30d: Number(t.abandoned_30d),
     byMonth: months.filter((m) => m.currency === t.currency).map((m) => ({ month: String(m.month), gross: Number(m.gross), payments: Number(m.payments) })),
   }));
@@ -66,22 +72,25 @@ export interface Last30Row {
   received: number;
   /** Sent back in the last 30 days, whenever the payment was. */
   refunded: number;
+  /** Kept by the company, of the payments received in these days. */
+  fees: number;
+  feesUnknown: number;
   payments: number;
 }
 
 /** The last 30 days split every way the page shows it; the page adds up one way at a time. */
 export async function last30Rows(): Promise<Last30Row[]> {
   const rows = await db()`
-    SELECT f.currency, f.purpose, pl.audience, f.provider, sum(f.received)::bigint AS received, sum(f.refunded)::bigint AS refunded, sum(f.payment)::int AS payments
+    SELECT f.currency, f.purpose, pl.audience, f.provider, sum(f.received)::bigint AS received, sum(f.refunded)::bigint AS refunded, sum(f.fee)::bigint AS fees, sum(f.unknown)::int AS fees_unknown, sum(f.payment)::int AS payments
     FROM (
-      SELECT currency, purpose, plan_id, provider, total_kobo AS received, 0 AS refunded, 1 AS payment FROM payments
+      SELECT currency, purpose, plan_id, provider, total_kobo AS received, 0 AS refunded, COALESCE(fee_kobo, 0) AS fee, (fee_kobo IS NULL)::int AS unknown, 1 AS payment FROM payments
         WHERE status IN ('success', 'partially_refunded', 'refunded') AND paid_at >= now() - interval '30 days'
-      UNION ALL SELECT p.currency, p.purpose, p.plan_id, p.provider, 0, r.amount_kobo, 0 FROM payment_refunds r JOIN payments p ON p.id = r.payment_id
+      UNION ALL SELECT p.currency, p.purpose, p.plan_id, p.provider, 0, r.amount_kobo, 0, 0, 0 FROM payment_refunds r JOIN payments p ON p.id = r.payment_id
         WHERE r.created_at >= now() - interval '30 days') f
     JOIN api_plans pl ON pl.id = f.plan_id GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4`;
   return rows.map((r) => ({
     currency: String(r.currency), purpose: r.purpose as Last30Row['purpose'], audience: String(r.audience), provider: String(r.provider),
-    received: Number(r.received), refunded: Number(r.refunded), payments: Number(r.payments),
+    received: Number(r.received), refunded: Number(r.refunded), fees: Number(r.fees), feesUnknown: Number(r.fees_unknown), payments: Number(r.payments),
   }));
 }
 

@@ -130,6 +130,8 @@ export interface BillingPayment {
   createdAtIso: string;
   email?: string;
   userId?: string;
+  /** What the payment company kept. Only for staff; null when it did not say. */
+  feeKobo?: number | null;
 }
 
 export interface Invoice {
@@ -137,6 +139,9 @@ export interface Invoice {
   number: string;
   billToName: string;
   billToEmail: string;
+  /** As they were when the invoice was issued. */
+  billToAddress: string | null;
+  billToTaxId: string | null;
   description: string;
   currency: string;
   priceKobo: number;
@@ -158,6 +163,8 @@ export interface Invoice {
   issuedAtIso: string | null;
   paidAtIso: string | null;
 }
+
+export interface BillingDetails { name: string; address: string; taxId: string }
 
 export interface InvoiceResponse {
   invoice: Invoice;
@@ -189,6 +196,8 @@ export const billingApi = {
   resume: () => call<{ ok: true }>('/resume', { method: 'POST', body: {} }),
   undoChange: () => call<{ ok: true }>('/undo-change', { method: 'POST', body: {} }),
   payments: () => call<{ payments: BillingPayment[] }>('/payments'),
+  details: () => call<{ details: BillingDetails }>('/details'),
+  saveDetails: (d: BillingDetails) => call<{ details: BillingDetails }>('/details', { method: 'PUT', body: d }),
   invoice: (id: string) => call<InvoiceResponse>(`/invoices/${encodeURIComponent(id)}`),
 };
 
@@ -219,7 +228,7 @@ table{width:100%;border-collapse:collapse;margin-top:24px}td,th{padding:10px 0;b
 <div><h1>${esc(seller.name)}</h1><div class="muted">Verify Before You Trust</div>${seller.supportEmail ? `<div class="muted">${esc(seller.supportEmail)}</div>` : ''}</div>
 <div style="text-align:right"><div style="font-size:18px;font-weight:bold">Invoice</div><div>${esc(i.number)}</div>
 <div class="badge" style="margin-top:6px">${i.refundedKobo >= i.totalKobo ? 'REFUNDED' : 'PAID'}</div></div></div>
-<div class="grid"><div><div class="muted">Billed to</div>${esc(i.billToName)}<br>${esc(i.billToEmail)}</div>
+<div class="grid"><div><div class="muted">Billed to</div>${esc(i.billToName)}<br>${i.billToAddress ? `${esc(i.billToAddress).replaceAll('\n', '<br>')}<br>` : ''}${esc(i.billToEmail)}${i.billToTaxId ? `<br>Tax number: ${esc(i.billToTaxId)}` : ''}</div>
 <div style="text-align:right"><div class="muted">Issued</div>${esc(longDate(i.issuedAtIso))}<div class="muted" style="margin-top:6px">Paid</div>${esc(longDate(i.paidAtIso))}${i.channel ? ` by ${esc(i.channel)}` : ''}</div></div>
 <table><thead><tr><th>Description</th><th class="r">Amount</th></tr></thead><tbody>${rows}
 <tr><td class="r">Subtotal</td><td class="r">${amount(i.subtotalKobo)}</td></tr>

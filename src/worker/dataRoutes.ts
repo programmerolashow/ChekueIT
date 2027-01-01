@@ -52,7 +52,7 @@ export type Caller = {
   /** Customer capabilities (entitlements.ts); enforced by requireFeature. */
   features: Feature[];
 };
-export type DataEnv = { Variables: { authUser?: AuthUser; caller?: Caller } };
+export type DataEnv = { Variables: { authUser?: AuthUser; caller?: Caller; /** What staff wrote for each other with a decision. */ staffNote?: string } };
 
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const SHARE_ID = /^[a-zA-Z0-9_-]{16,128}$/;

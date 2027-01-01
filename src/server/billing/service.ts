@@ -558,6 +558,35 @@ export type SettleOutcome = 'settled' | 'already_settled' | 'failed' | 'pending'
 /** How long after it was opened a checkout may still be paid. After that its price and credit are out of date. */
 const CHECKOUT_HOURS = 24;
 
+/** The fee the company named, or null. Never a guess: a fee that cannot be right is left out. */
+const feeOf = (tx: ProviderTransaction): number | null =>
+  typeof tx.feeKobo === 'number' && Number.isInteger(tx.feeKobo) && tx.feeKobo >= 0 && tx.feeKobo <= tx.amountKobo ? tx.feeKobo : null;
+
+/** Companies may name their fee a little later than the payment: asked again once a day, for 90 days. */
+export async function fillFees(onlyUsers: string[] | null = null): Promise<number> {
+  const sql = db();
+  const rows = await sql`
+    UPDATE payments SET fee_checked_at = now() WHERE id IN (
+      SELECT id FROM payments
+      WHERE status IN ('success', 'partially_refunded', 'refunded') AND fee_kobo IS NULL AND paid_at > now() - interval '90 days'
+        AND (fee_checked_at IS NULL OR fee_checked_at < now() - interval '1 day') AND (${onlyUsers}::text[] IS NULL OR user_id = ANY(${onlyUsers}::text[]))
+      ORDER BY fee_checked_at NULLS FIRST LIMIT 5 FOR UPDATE SKIP LOCKED)
+    RETURNING id, reference, provider, provider_ref, currency, total_kobo`;
+  let filled = 0;
+  for (const p of rows) {
+    try {
+      const company = billingProvider(p.provider);
+      if (!company.configured()) continue;
+      const tx = await company.verify(String(p.reference), (p.provider_ref as string | null) ?? undefined);
+      const fee = tx && tx.currency === p.currency && tx.amountKobo === Number(p.total_kobo) ? feeOf(tx) : null;
+      if (fee !== null) filled += (await sql`UPDATE payments SET fee_kobo = ${fee} WHERE id = ${p.id} AND fee_kobo IS NULL RETURNING 1`).length;
+    } catch (err) {
+      console.error('[billing] fee check failed:', err instanceof Error ? err.message : err);
+    }
+  }
+  return filled;
+}
+
 /**
  * Confirms a payment with the company that took it and, the first time it succeeds, applies it
  * (subscription + invoice) in one transaction. Safe to call any number of
@@ -646,7 +675,7 @@ export async function settleByReference(reference: string, known?: ProviderTrans
           END AS reason
           FROM payments p JOIN app_users u ON u.id = p.user_id LEFT JOIN subscriptions s ON s.user_id = p.user_id WHERE p.id = ${pay.id})
         UPDATE payments SET status = 'success', paid_at = ${paidAt}, channel = ${tx.channel}, gateway_response = ${tx.gatewayResponse},
-          vat_kobo = ${Number(pay.vat_kobo)}, vat_rate = ${Number(pay.vat_rate)}, total_kobo = ${Number(pay.total_kobo)},
+          fee_kobo = ${feeOf(tx)}, fee_checked_at = now(), vat_kobo = ${Number(pay.vat_kobo)}, vat_rate = ${Number(pay.vat_rate)}, total_kobo = ${Number(pay.total_kobo)},
           failure_reason = 'Not applied: ' || held.reason,
           period_start = CASE WHEN held.reason IS NULL THEN ${periodStart.toISOString()}::timestamptz END,
           period_end = CASE WHEN held.reason IS NULL THEN ${periodEnd.toISOString()}::timestamptz END, updated_at = ${stamp}
@@ -676,11 +705,11 @@ export async function settleByReference(reference: string, known?: ProviderTrans
           customer_code = COALESCE(EXCLUDED.customer_code, subscriptions.customer_code),
           updated_at = now()`,
     sql`INSERT INTO invoices (id, number, payment_id, user_id, bill_to_name, bill_to_email, description, price_kobo, credit_kobo,
-          subtotal_kobo, vat_rate, vat_kobo, total_kobo, period_start, period_end, currency)
+          subtotal_kobo, vat_rate, vat_kobo, total_kobo, period_start, period_end, currency, bill_to_address, bill_to_tax_id)
         SELECT ${newId('inv')}, 'CHK-' || to_char(now() AT TIME ZONE 'Africa/Lagos', 'YYYY') || '-' || nextval('invoice_number_seq'),
-          p.id, p.user_id, COALESCE(NULLIF(trim(concat_ws(' ', u.first_name, u.last_name)), ''), u.display_name), u.email, ${description},
-          p.price_kobo, p.credit_kobo, p.subtotal_kobo, p.vat_rate, p.vat_kobo, p.total_kobo, p.period_start, p.period_end, p.currency
-        FROM payments p JOIN app_users u ON u.id = p.user_id
+          p.id, p.user_id, COALESCE(NULLIF(b.name, ''), NULLIF(trim(concat_ws(' ', u.first_name, u.last_name)), ''), u.display_name), u.email, ${description},
+          p.price_kobo, p.credit_kobo, p.subtotal_kobo, p.vat_rate, p.vat_kobo, p.total_kobo, p.period_start, p.period_end, p.currency, NULLIF(b.address, ''), NULLIF(b.tax_id, '')
+        FROM payments p JOIN app_users u ON u.id = p.user_id LEFT JOIN billing_details b ON b.user_id = p.user_id
         WHERE p.id = ${pay.id} AND p.updated_at = ${stamp} AND p.failure_reason IS NULL
         ON CONFLICT (payment_id) DO NOTHING`,
     sql`SELECT i.number, (p.updated_at = ${stamp}) AS mine, p.failure_reason FROM payments p LEFT JOIN invoices i ON i.payment_id = p.id WHERE p.id = ${pay.id}`,
@@ -1138,6 +1167,9 @@ export async function runBillingCycle(): Promise<Record<string, number>> {
       OR created_at < now() - CASE WHEN initiated_by = 'user' THEN interval '25 hours' ELSE interval '14 days' END)
     RETURNING id`;
   if (stale.length) counts.abandoned = stale.length;
+
+  const fees = await fillFees();
+  if (fees) counts.fees_added = fees;
 
   // 6. Refunds, once a day.
   const at = new Date();
