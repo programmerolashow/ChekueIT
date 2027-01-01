@@ -38,6 +38,7 @@ import { allProviders, billingProvider } from '../server/billing/providers.ts';
 import type { BillingProvider } from '../server/billing/types.ts';
 import { paymentOut, settleByReference } from '../server/billing/service.ts';
 import { invoiceOut } from './billingRoutes.ts';
+import { churn30d, revenueFigures } from '../server/billing/figures.ts';
 import { statusAdminRoutes } from './statusAdminRoutes.ts';
 import { tellOrganisation, type OrgNews } from '../server/orgNews.ts';
 import { complaintAdminRoutes, developerQueueRoutes } from './adminComplaintRoutes.ts';
@@ -1548,36 +1549,20 @@ admin.route('/billing/regional', regionalPricingRoutes({ can, readBody, requireR
 admin.get('/billing/overview', can('billing.read'), async (c) => {
   const sql = db();
   // One line per currency: amounts in different currencies are never added up.
-  const [moneyRows, [subs], monthly, byPlan, recurring] = await Promise.all([
-    sql`
-      SELECT currency,
-        COALESCE(sum(total_kobo - refunded_kobo) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded')), 0)::bigint AS gross_all,
-        COALESCE(sum(subtotal_kobo - LEAST(refunded_kobo, subtotal_kobo)) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded')), 0)::bigint AS net_all,
-        COALESCE(sum(vat_kobo) FILTER (WHERE status IN ('success', 'partially_refunded')), 0)::bigint AS vat_all,
-        COALESCE(sum(total_kobo - refunded_kobo) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded') AND paid_at >= date_trunc('month', now() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos'), 0)::bigint AS gross_month,
-        COALESCE(sum(total_kobo - refunded_kobo) FILTER (WHERE status IN ('success', 'partially_refunded', 'refunded') AND paid_at >= now() - interval '30 days'), 0)::bigint AS gross_30d,
-        COALESCE(sum(refunded_kobo), 0)::bigint AS refunded_all,
-        count(*) FILTER (WHERE status = 'success' AND paid_at >= now() - interval '30 days')::int AS paid_30d,
-        count(*) FILTER (WHERE status = 'failed' AND created_at >= now() - interval '30 days')::int AS failed_30d,
-        count(*) FILTER (WHERE status = 'abandoned' AND created_at >= now() - interval '30 days')::int AS abandoned_30d
-      FROM payments GROUP BY currency ORDER BY currency`,
+  const [figures, churn, [subs], byPlan, recurring] = await Promise.all([
+    revenueFigures(),
+    churn30d(),
     sql`
       SELECT
         count(*) FILTER (WHERE s.status = 'active')::int AS active,
         count(*) FILTER (WHERE s.status = 'past_due')::int AS past_due,
         count(*) FILTER (WHERE s.status = 'active' AND s.cancel_at_period_end)::int AS cancelling,
         count(*) FILTER (WHERE s.status = 'suspended')::int AS suspended,
-        count(*) FILTER (WHERE s.status IN ('cancelled', 'expired') AND s.ended_at >= now() - interval '30 days')::int AS ended_30d,
         count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND p.audience = 'personal')::int AS personal,
         count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND p.audience = 'organization')::int AS organization,
         count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND p.audience = 'developer')::int AS developer,
-        (SELECT count(*) FROM app_users)::int AS accounts
+        (SELECT count(*) FROM app_users WHERE email NOT LIKE ${DELETED_LIKE})::int AS accounts
       FROM subscriptions s JOIN api_plans p ON p.id = s.plan_id`,
-    sql`
-      SELECT to_char(date_trunc('month', paid_at AT TIME ZONE 'Africa/Lagos'), 'YYYY-MM') AS month,
-             sum(total_kobo - refunded_kobo)::bigint AS gross, count(*)::int AS payments
-      FROM payments WHERE status IN ('success', 'partially_refunded', 'refunded') AND currency = 'NGN' AND paid_at >= now() - interval '12 months'
-      GROUP BY 1 ORDER BY 1`,
     sql`
       SELECT p.id, p.name, p.audience, count(s.*) FILTER (WHERE s.status IN ('active', 'past_due'))::int AS subscribers
       FROM api_plans p LEFT JOIN subscriptions s ON s.plan_id = p.id
@@ -1589,12 +1574,12 @@ admin.get('/billing/overview', can('billing.read'), async (c) => {
       WHERE s.status IN ('active', 'past_due') AND NOT s.cancel_at_period_end GROUP BY 1`,
   ]);
   const inCurrency = (currency: string) => {
-    const m = moneyRows.find((r) => r.currency === currency) ?? {};
-    return { gross: Number(m.gross_all ?? 0), net: Number(m.net_all ?? 0), vat: Number(m.vat_all ?? 0), month: Number(m.gross_month ?? 0), last30: Number(m.gross_30d ?? 0), refunded: Number(m.refunded_all ?? 0), mrr: Number(recurring.find((r) => r.currency === currency)?.mrr ?? 0) };
+    const m = figures.find((r) => r.currency === currency);
+    return { gross: m?.gross ?? 0, net: m?.net ?? 0, vat: m?.vat ?? 0, month: m?.month ?? 0, last30: m?.last30 ?? 0, refunded: m?.refunded ?? 0, mrr: Number(recurring.find((r) => r.currency === currency)?.mrr ?? 0) };
   };
-  const count = (key: string) => moneyRows.reduce((n, r) => n + Number(r[key]), 0);
+  const count = (key: 'paid30d' | 'failed30d' | 'abandoned30d') => figures.reduce((n, r) => n + r[key], 0);
   const naira = inCurrency('NGN');
-  const others = [...new Set([...moneyRows, ...recurring].map((r) => String(r.currency)))].filter((x) => x !== 'NGN').sort();
+  const others = [...new Set([...figures, ...recurring].map((r) => String(r.currency)))].filter((x) => x !== 'NGN').sort();
   const paying = subs.active + subs.past_due;
   return c.json({
     providers: allProviders().map((p) => ({ id: p.id, name: p.name, configured: p.configured(), mode: p.mode() })),
@@ -1606,24 +1591,23 @@ admin.get('/billing/overview', can('billing.read'), async (c) => {
       gross30dKobo: naira.last30,
       refundedAllKobo: naira.refunded,
       mrrKobo: naira.mrr,
-      byMonth: monthly.map((m) => ({ month: String(m.month), grossKobo: Number(m.gross), payments: Number(m.payments) })),
+      byMonth: (figures.find((r) => r.currency === 'NGN')?.byMonth ?? []).map((m) => ({ month: m.month, grossKobo: m.gross, payments: m.payments })),
       /** Everything above is naira. The rest, each on its own. */
       otherCurrencies: others.map((currency) => ({ currency, ...inCurrency(currency) })),
     },
-    payments: { paid30d: count('paid_30d'), failed30d: count('failed_30d'), abandoned30d: count('abandoned_30d') },
+    payments: { paid30d: count('paid30d'), failed30d: count('failed30d'), abandoned30d: count('abandoned30d') },
     subscriptions: {
       active: subs.active,
       pastDue: subs.past_due,
       cancelling: subs.cancelling,
       suspended: subs.suspended,
-      ended30d: subs.ended_30d,
       byAudience: { personal: subs.personal, organization: subs.organization, developer: subs.developer },
       byPlan: byPlan.map((p) => ({ id: String(p.id), name: String(p.name), audience: String(p.audience), subscribers: Number(p.subscribers) })),
     },
     accounts: subs.accounts,
     payingAccounts: paying,
     conversionPercent: subs.accounts ? Math.round((paying / subs.accounts) * 1000) / 10 : 0,
-    churn30dPercent: paying + subs.ended_30d ? Math.round((subs.ended_30d / (paying + subs.ended_30d)) * 1000) / 10 : 0,
+    churn30d: churn,
   });
 });
 

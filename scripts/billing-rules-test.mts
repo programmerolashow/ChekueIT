@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { db } from '../src/server/db.ts';
 import { flutterwave } from '../src/server/billing/flutterwave.ts';
+import { churn30d, revenueFigures } from '../src/server/billing/figures.ts';
 import { paystack } from '../src/server/billing/paystack.ts';
 import { setBillingProvidersForTests } from '../src/server/billing/providers.ts';
 import type { BillingProvider, ProviderTransaction } from '../src/server/billing/types.ts';
@@ -65,6 +66,7 @@ const fake: BillingProvider = {
 setBillingProvidersForTests({ paystack: fake });
 
 const ids: string[] = [];
+const subIds: string[] = [];
 async function person(tag: string) {
   const id = `test_rules_${run}_${tag}`;
   const email = `rules-${run}-${tag}@example.com`;
@@ -94,6 +96,46 @@ const heldNotice = async (p: P) => Number((await sql`SELECT count(*)::int AS n F
 
 try {
   await Promise.all([
+    t('the revenue figures give the known answers for a fixed set of payments', async () => {
+      const p = await person('figures');
+      const currency = `Z${[0, 1].map(() => String.fromCharCode(65 + crypto.randomInt(26))).join('')}`; // nobody else pays in it
+      const [d] = await sql`SELECT edge - interval '1 minute' AS before, edge + interval '1 minute' AS after, now() - interval '2 months' AS earlier, now() AS now,
+          to_char(edge AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') AS m_first, to_char((now() - interval '2 months') AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') AS m_earlier, to_char(now() AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') AS m_now
+        FROM (SELECT (date_trunc('month', now() AT TIME ZONE 'Africa/Lagos') - interval '11 months') AT TIME ZONE 'Africa/Lagos' AS edge) e`;
+      const add = async (paidAt: unknown, status = 'success') => {
+        const id = `pay_${crypto.randomBytes(12).toString('hex')}`;
+        await sql`INSERT INTO payments (id, user_id, reference, purpose, plan_id, billing_interval, price_kobo, subtotal_kobo, vat_rate, vat_kobo, total_kobo, currency, status, paid_at)
+          VALUES (${id}, ${p.id}, ${`ref_${id}`}, 'new', 'personal_plus', 'monthly', 10000, 10000, 7.5, 750, 10750, ${currency}, ${status}, ${paidAt})`;
+        return id;
+      };
+      const back = (id: string, n: number) => sql`UPDATE payments SET refunded_kobo = ${n}, status = CASE WHEN ${n}::int = 0 THEN 'success' WHEN ${n}::int = total_kobo THEN 'refunded' ELSE 'partially_refunded' END WHERE id = ${id}`;
+      await add(d.before); // the month before the 12 shown
+      await add(d.after); // the first minute of the first month shown
+      const earlier = await add(d.earlier);
+      const undone = await add(d.now);
+      await add(d.now);
+      await add(null, 'failed');
+      await back(earlier, 5375); // half, now, for a payment of two months ago
+      await back(undone, 10750);
+      await back(undone, 0); // the refund failed after all
+      const r = (await revenueFigures()).find((x) => x.currency === currency)!;
+      assert.deepEqual(r, {
+        currency, gross: 48375, vat: 3375, net: 45000, refunded: 5375, month: 16125, last30: 16125, paid30d: 2, failed30d: 1, abandoned30d: 0,
+        byMonth: [{ month: d.m_first, gross: 10750, payments: 1 }, { month: d.m_earlier, gross: 10750, payments: 1 }, { month: d.m_now, gross: 16125, payments: 2 }],
+      });
+    }),
+    t('churn counts who left, not who came back or only just joined', async () => {
+      const [stays, leaves, returns, goes, joins] = await Promise.all(['stays', 'leaves', 'returns', 'goes', 'joins'].map((x) => subscribed(`churn_${x}`)));
+      const sub = async (p: P) => String((await sql`SELECT id FROM subscriptions WHERE user_id = ${p.id}`)[0].id);
+      const all = await Promise.all([stays, leaves, returns, goes, joins].map((p) => sub(p!)));
+      subIds.push(...all);
+      await sql`UPDATE subscription_changes SET created_at = now() - interval '40 days' WHERE subscription_id = ANY(${all.slice(0, 4)}::text[])`;
+      const set = (p: P, status: string) => sql`UPDATE subscriptions SET status = ${status} WHERE user_id = ${p.id}`;
+      await Promise.all([set(leaves!, 'expired'), set(returns!, 'expired'), set(joins!, 'cancelled'), sql`DELETE FROM subscriptions WHERE user_id = ${goes!.id}`]);
+      await set(returns!, 'active');
+      assert.deepEqual(await churn30d(all), { from: 4, lost: 2, percent: 50 });
+      assert.deepEqual(await churn30d([all[4]!]), { from: 0, lost: 0, percent: null });
+    }),
     t('one renewal paid by hand and by card at the same moment counts once', async () => {
       const p = await subscribed('twice');
       await overdue(p);
@@ -290,6 +332,7 @@ try {
   setBillingProvidersForTests({});
   await sql`DELETE FROM notifications WHERE dedupe_key IN (SELECT 'payment_held:' || id FROM payments WHERE user_id = ANY(${ids}::text[])) OR dedupe_key LIKE ANY(SELECT 'payment_held:' || id || ':%' FROM payments WHERE user_id = ANY(${ids}::text[]))`;
   await sql`DELETE FROM app_users WHERE id = ANY(${ids}::text[])`;
+  await sql`DELETE FROM subscription_changes WHERE subscription_id = ANY(${subIds}::text[])`;
 }
 console.log(failed ? `\n${failed} test(s) failed` : '\nall money rules hold');
 process.exit(failed ? 1 : 0);

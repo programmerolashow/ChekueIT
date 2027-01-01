@@ -2261,14 +2261,14 @@ interface AdminBillingOverview {
     pastDue: number;
     cancelling: number;
     suspended: number;
-    ended30d: number;
     byAudience: { personal: number; organization: number; developer: number };
     byPlan: Array<{ id: string; name: string; audience: AdminPlan['audience']; subscribers: number }>;
   };
   accounts: number;
   payingAccounts: number;
   conversionPercent: number;
-  churn30dPercent: number;
+  /** percent is null when nobody was paying 30 days ago. */
+  churn30d: { from: number; lost: number; percent: number | null };
 }
 
 interface AdminSubscription {
@@ -2351,7 +2351,7 @@ function BillingOverviewPanel() {
         <Stat label="Paying accounts" value={data.payingAccounts} sub={`${data.conversionPercent}% of ${data.accounts} accounts`} />
         <Stat label="Past due" value={data.subscriptions.pastDue} sub="In their grace period" />
         <Stat label="Ending" value={data.subscriptions.cancelling} sub="Cancelled, active until period end" />
-        <Stat label="Churn (30 days)" value={`${data.churn30dPercent}%`} sub={`${data.subscriptions.ended30d} plans ended`} />
+        <Stat label="Churn (30 days)" value={data.churn30d.percent === null ? '—' : `${data.churn30d.percent}%`} sub={data.churn30d.from ? `${data.churn30d.lost} of ${data.churn30d.from} who paid 30 days ago left` : 'Nobody was paying 30 days ago'} />
         <Stat label="Failed payments (30 days)" value={data.payments.failed30d} sub={`${data.payments.abandoned30d} checkouts not completed`} />
       </div>
       {r.otherCurrencies.length > 0 && (
@@ -2369,7 +2369,7 @@ function BillingOverviewPanel() {
       )}
       <div className="grid md:grid-cols-2 gap-3">
         <Card>
-          <CardHeader title="Collected by month" description="Successful naira payments less refunds, incl. VAT." />
+          <CardHeader title="Collected by month" description="Naira received less refunds made that month, incl. VAT. The last 12 months, Lagos time." />
           {r.byMonth.length === 0 ? (
             <p className="text-[13px] text-ink-muted mt-3">No payments yet.</p>
           ) : (
@@ -2377,7 +2377,7 @@ function BillingOverviewPanel() {
               {r.byMonth.map((m) => (
                 <li key={m.month} className="text-[13px]">
                   <div className="flex justify-between"><span>{m.month}</span><span className="tabular-nums">{ngn(m.grossKobo)} · {m.payments} payments</span></div>
-                  <div className="mt-1 h-1.5 rounded-full bg-sunken overflow-hidden"><div className="h-full bg-brand rounded-full" style={{ width: `${Math.round((m.grossKobo / maxMonth) * 100)}%` }} /></div>
+                  <div className="mt-1 h-1.5 rounded-full bg-sunken overflow-hidden"><div className="h-full bg-brand rounded-full" style={{ width: `${Math.max(0, Math.round((m.grossKobo / maxMonth) * 100))}%` }} /></div>
                 </li>
               ))}
             </ul>
