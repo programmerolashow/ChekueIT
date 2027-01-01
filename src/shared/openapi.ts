@@ -353,7 +353,7 @@ export const openApiSpec = {
         tags: ['Results'],
         operationId: 'getVerification',
         summary: 'Get a verification',
-        description: 'Jobs still queued or processing past their time limit (5 min, documents 15 min) are reported as failed with VERIFICATION_TIMEOUT.',
+        description: 'Jobs that do not finish in 5 minutes are reported as failed with VERIFICATION_TIMEOUT. Documents get 15 minutes once they start, and can wait up to 60 minutes for their turn.',
         'x-required-scope': 'verifications:read',
         parameters: [{ $ref: '#/components/parameters/VerificationId' }],
         responses: {

@@ -354,7 +354,7 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
           <li>
             Poll <C>GET /v1/verifications/{'{id}'}</C> or subscribe to <C>verification.completed</C> / <C>verification.failed</C>.
           </li>
-          <li>Jobs not finished after 5 minutes (documents: 15) are marked failed with VERIFICATION_TIMEOUT.</li>
+          <li>Jobs not finished after 5 minutes are marked failed with VERIFICATION_TIMEOUT. Documents get 15 minutes once they start, and can wait up to 60 minutes for their turn when many arrive at once.</li>
         </UL>
         <H2 id="idempotency">Idempotency-Key</H2>
         <P>
@@ -483,6 +483,8 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
             ['Webhook endpoints', '0 (from the Plus plan up)'],
             ['QR image size', '4 megapixels'],
             ['Request body', '20 MB'],
+            ['Requests from one internet address', '1,000 a minute, all keys together'],
+            ['Requests with a wrong key', '20 a minute from one internet address'],
           ]}
         />
         <P>Your current numbers are in the dashboard and at <C>GET /v1/usage</C> and <C>GET /v1/account</C>.</P>

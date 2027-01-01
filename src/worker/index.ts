@@ -73,6 +73,10 @@ export interface Env {
   ANALYSIS_LIMITER: RateLimit;
   /** 120 requests / 60 s per client IP (health, config, providers). */
   API_LIMITER: RateLimit;
+  /** 1,000 requests / 60 s per client IP (developer API; each key also has its plan's limit). */
+  DEVELOPER_API_LIMITER: RateLimit;
+  /** 20 requests / 60 s per client IP with a key that does not exist (see publicApi.ts). */
+  WRONG_KEY_LIMITER: RateLimit;
 }
 
 type AppEnv = { Bindings: Env; Variables: { authUser?: AuthUser } };
@@ -134,7 +138,7 @@ function apiRefusal(c: Context<AppEnv>, code: 'RATE_LIMIT_EXCEEDED' | 'FILE_TOO_
   return c.json({ success: false, error: { code, message }, meta: { request_id: id, timestamp: new Date().toISOString(), environment: null } }, ERROR_STATUS[code]);
 }
 
-function limit(binding: 'ANALYSIS_LIMITER' | 'API_LIMITER', message?: string, refuse?: typeof apiRefusal): MiddlewareHandler<AppEnv> {
+function limit(binding: 'ANALYSIS_LIMITER' | 'API_LIMITER' | 'DEVELOPER_API_LIMITER', message?: string, refuse?: typeof apiRefusal): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const limiter = c.env[binding];
     if (limiter) {
@@ -776,8 +780,9 @@ app.post('/share', analysisLimit, bodyLimit, async (c) => {
 });
 
 // Public developer API v1 (API-key auth, usage logging, quotas). Per-IP
-// ceiling blunts key guessing; per-key limits come from the plan.
-app.use('/v1/*', limit('API_LIMITER', undefined, apiRefusal), limitBody({ maxSize: MAX_JSON_BYTES, onError: (c) => apiRefusal(c as Context<AppEnv>, 'FILE_TOO_LARGE', 'The request body is larger than 20 MB.') }));
+// ceiling is above every plan; wrong keys have their own strict one, and
+// per-key limits come from the plan.
+app.use('/v1/*', limit('DEVELOPER_API_LIMITER', undefined, apiRefusal), limitBody({ maxSize: MAX_JSON_BYTES, onError: (c) => apiRefusal(c as Context<AppEnv>, 'FILE_TOO_LARGE', 'The request body is larger than 20 MB.') }));
 app.route('/v1', v1);
 
 app.notFound((c) => c.json({ error: 'Not found' }, 404));

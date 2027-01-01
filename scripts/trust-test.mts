@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { call, fetchRaw, finish, giveRole, makeAdmin, run, sql, t, tidy, user } from './lib/worker-harness.mts';
 
 const worker = (await import('../src/worker/index.ts')).default;
@@ -14,7 +15,7 @@ const { tellAdministrators } = await import('../src/server/opsAlerts.ts');
 const { failTimedOutJobs, processQueuedJobs } = await import('../src/worker/publicApi.ts');
 
 const reason = 'Automated test';
-const [boss, money, guard, owner, dev, applicant] = await Promise.all(['boss', 'money', 'guard', 'owner', 'dev', 'applicant'].map(user));
+const [boss, money, guard, owner, dev, applicant, many, few] = await Promise.all(['boss', 'money', 'guard', 'owner', 'dev', 'applicant', 'many', 'few'].map(user));
 const org = `org_trust${run}`;
 const hash = () => crypto.randomBytes(32).toString('hex');
 const id = (p: string, n = 12) => `${p}_${crypto.randomBytes(n).toString('hex')}`;
@@ -46,7 +47,7 @@ try {
 
   await t('a job that times out loses its file, and the developer is told', async () => {
     await sql`INSERT INTO webhook_endpoints (id, owner_id, environment, url, events, secret_encrypted, secret_prefix) VALUES (${id('whk')}, ${dev.id}, 'test', 'https://example.com/hook', ARRAY['verification.failed'], 'x', 'x')`;
-    const [read, swept, fresh] = [await job('document', 'queued', '20 minutes', null), await job('document', 'queued', '20 minutes', null), await job('document', 'queued', '2 minutes', null)];
+    const [read, swept, fresh] = [await job('document', 'queued', '70 minutes', null), await job('document', 'queued', '70 minutes', null), await job('document', 'queued', '30 minutes', null)];
     const r = (await (await api(secret, 'GET', `/verifications/${read}`)).json()) as any;
     assert.equal(r.data.status, 'failed');
     assert.equal(await files(read), 0);
@@ -75,7 +76,7 @@ try {
       return r.data.id as string;
     };
     const late = await send();
-    await sql`UPDATE api_verifications SET created_at = now() - interval '20 minutes' WHERE id = ${late}`;
+    await sql`UPDATE api_verifications SET created_at = now() - interval '70 minutes' WHERE id = ${late}`;
     await failTimedOutJobs(late);
     assert.equal(await used(late), false, 'timed out');
     const broken = await send();
@@ -86,6 +87,41 @@ try {
     const fine = (await (await api(secret, 'POST', '/issuers/verify-document', { sha256: hash() })).json()) as any;
     assert.equal(fine.data.status, 'completed');
     assert.equal(await logged(fine.data.id), true);
+  });
+  await t('a large batch does not hold up another account, and every document runs once', async () => {
+    const wait = (who: string, n: number, age: string) => sql.transaction([
+      sql`INSERT INTO api_verifications (id, key_id, owner_id, environment, type, status, created_at)
+        SELECT 'ver_' || substr(md5(${who} || g), 1, 24), ${record.id}, ${who}, 'test', 'document', 'queued', now() - ${age}::interval + g * interval '1 second' FROM generate_series(1, ${n}::int) g`,
+      // Not a real document, so nothing is sent to the AI.
+      sql`INSERT INTO api_job_inputs (verification_id, file_base64, file_name) SELECT id, 'eHh4', 'x.pdf' FROM api_verifications WHERE owner_id = ${who} AND status = 'queued'`,
+    ]);
+    const ended = async (who: string) => Number((await sql`SELECT count(*)::int AS n FROM api_verifications WHERE owner_id = ${who} AND status = 'failed' AND error_code = 'UNSUPPORTED_FILE_TYPE'`)[0].n);
+    await sql`DELETE FROM api_job_inputs WHERE verification_id IN (SELECT id FROM api_verifications WHERE owner_id = ${dev.id})`;
+    await wait(many.id, 18, '20 minutes');
+    await wait(few.id, 3, '1 minute');
+    assert.equal(await processQueuedJobs(6), 6);
+    assert.equal(await ended(few.id), 3, 'the small account is not behind the large one');
+    assert.equal(await ended(many.id), 3);
+    const [a, b] = await Promise.all([processQueuedJobs(20), processQueuedJobs(20)]);
+    assert.equal(a + b, 15, 'two runs at once share the work');
+    assert.equal(await ended(many.id), 18);
+    await wait(applicant.id, 1, '1 minute');
+    assert.equal(await processQueuedJobs(20, 0), 0, 'nothing starts after the time is up');
+  });
+  await t('the limit per address is above every plan; repeated wrong keys are stopped', async () => {
+    const config = fs.readFileSync('wrangler.jsonc', 'utf8');
+    const allowed = Number(/"DEVELOPER_API_LIMITER".*?"limit": (\d+), "period": 60/.exec(config)?.[1]);
+    const [{ most }] = await sql`SELECT max(rate_per_minute)::int AS most FROM api_plans`;
+    assert.ok(allowed > most, `${allowed} against ${most}`);
+    let left = 2;
+    const env = { WRONG_KEY_LIMITER: { limit: async () => ({ success: left-- > 0 }) } };
+    const go = (key: string) => (worker.fetch as any)(new Request('http://localhost/api/v1/account', { headers: { authorization: `Bearer ${key}` } }), env, { waitUntil: () => undefined }) as Promise<Response>;
+    const wrong = `chk_live_${crypto.randomBytes(24).toString('hex')}`;
+    assert.deepEqual([(await go(wrong)).status, (await go('nonsense')).status], [401, 401]);
+    const stopped = await go(wrong);
+    assert.equal(stopped.status, 429);
+    assert.equal(stopped.headers.get('retry-after'), '60');
+    assert.equal((await go(secret)).status, 200, 'a good key is not affected');
   });
   await t('staff can suspend API access, and the user cannot undo it', async () => {
     const plan = async () => (await sql`SELECT effective_plan_id(${dev.id}) AS p`)[0].p;
@@ -107,7 +143,7 @@ try {
     assert.equal((await sql`SELECT count(*)::int AS n FROM notifications WHERE user_id = ${dev.id} AND title LIKE 'Your API access was %'`)[0].n, 2);
   });
   await t('refusals in front of the API have the same shape as its own errors', async () => {
-    const busy = { API_LIMITER: { limit: async () => ({ success: false }) } };
+    const busy = { DEVELOPER_API_LIMITER: { limit: async () => ({ success: false }) } };
     const go = (env: unknown, init: RequestInit) => (worker.fetch as any)(new Request('http://localhost/api/v1/account', init), env, { waitUntil: () => undefined }) as Promise<Response>;
     const many = await go(busy, {});
     const big = await go({}, { method: 'POST', headers: { 'content-length': String(21 * 1024 * 1024) }, body: 'x' });
@@ -205,7 +241,7 @@ try {
   await tidy(() => sql`DELETE FROM notifications WHERE dedupe_key LIKE ${`%${run}%`} OR dedupe_key LIKE 'refund_unsaved:%'`);
   await tidy(() => sql`DELETE FROM webhook_endpoints WHERE owner_id = ${dev.id}`);
   await tidy(() => sql`DELETE FROM payments WHERE user_id = ${dev.id}`);
-  await tidy(() => sql`DELETE FROM api_verifications WHERE owner_id = ${dev.id}`);
+  await tidy(() => sql`DELETE FROM api_verifications WHERE owner_id = ANY(${[dev.id, many.id, few.id, applicant.id]})`);
   await tidy(() => sql`DELETE FROM api_keys WHERE owner_id = ${dev.id}`);
   await tidy(() => sql`DELETE FROM organizations WHERE id = ANY(${orgs})`);
 }
