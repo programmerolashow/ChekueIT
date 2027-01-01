@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { ChekueIT, ChekueITError } from '../sdks/js/src/index.ts';
+import crypto from 'node:crypto';
+import { ChekueIT, ChekueITError, verifyWebhookSignature } from '../sdks/js/src/index.ts';
 
 const KEY = `chk_test_${'a'.repeat(48)}`;
 const seen: string[] = [];
@@ -42,14 +43,30 @@ await js.verifyDocument(new Uint8Array([1]), { metadata });
 await js.verifyQr({ image: new Uint8Array([1]) }, { metadata });
 await js.verifyIssuerDocument({ file: new Uint8Array([1]) }, { metadata, async: true });
 sentWell('JavaScript');
+// A webhook signed with the new secret, then the old one: both must pass, nothing else.
+const now = Math.floor(Date.now() / 1000);
+const sign = (secret: string, time = now) => crypto.createHmac('sha256', secret).update(`${time}.{}`).digest('hex');
+const HEADERS: Array<[string, boolean]> = [
+  [`t=${now},v1=${sign('mine')}`, true],
+  [`t=${now},v1=${sign('mine')},v1=${sign('old')}`, true],
+  [`t=${now},v1=${sign('new')},v1=${sign('mine')}`, true],
+  [`t=${now},v1=${sign('new')},v1=${sign('old')}`, false],
+  [`t=${now - 3600},v1=${sign('mine', now - 3600)}`, false],
+  [`t=${now},v1=é`, false],
+  [`t=${now}`, false],
+  ['', false],
+];
+for (const [header, good] of HEADERS) assert.equal(await verifyWebhookSignature('{}', header, 'mine'), good, `JavaScript signature: ${header}`);
 console.log('ok   JavaScript SDK');
 
 const py = `
 import sys, json
 sys.dont_write_bytecode = True
 sys.path.insert(0, 'sdks/python')
-from chekueit import ChekueIT, ChekueITError
+from chekueit import ChekueIT, ChekueITError, verify_webhook_signature
 key, root, expect = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+for header, good in json.loads(sys.argv[4]):
+    assert verify_webhook_signature(b'{}', header, 'mine') is good, header
 for path, code in expect.items():
     try:
         ChekueIT(key, base_url=root + path).account()
@@ -62,7 +79,7 @@ c.verify_document(b'x', metadata=m)
 c.verify_qr(image=b'x', metadata=m)
 c.verify_issuer_document(file=b'x', metadata=m, async_=True)
 `;
-const p = spawn(process.platform === 'win32' ? 'python' : 'python3', ['-c', py, KEY, at(''), JSON.stringify(EXPECT)], { stdio: ['ignore', 'inherit', 'inherit'] });
+const p = spawn(process.platform === 'win32' ? 'python' : 'python3', ['-c', py, KEY, at(''), JSON.stringify(EXPECT), JSON.stringify(HEADERS)], { stdio: ['ignore', 'inherit', 'inherit'] });
 seen.length = 0;
 const code = await new Promise((r) => p.once('close', r));
 assert.equal(code, 0, 'the Python part failed');

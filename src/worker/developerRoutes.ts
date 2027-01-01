@@ -3,15 +3,16 @@
  * verifications, one webhook endpoint and alert settings. Every query is
  * limited to the caller's own rows; someone else's id answers 404.
  */
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { db } from '../server/db.ts';
+import { API_TERMS_VERSION } from '../shared/apiTerms.ts';
 import { alertPrefs, DEFAULT_ALERTS, saveAlertPrefs, type AlertPrefs } from '../server/developerAlerts.ts';
 import { encryptSecret, newWebhookSecret, validateWebhookUrl, WEBHOOK_EVENTS, EVENT_DESCRIPTIONS } from '../server/webhooks.ts';
 import { audit, deliveryOut, optionalAuth, requireFeature, requireUser, webhookOut, type DataEnv } from './dataRoutes.ts';
 
 export const developerData = new Hono<DataEnv>();
 // Listed one by one: other /developer/* routes live in dataRoutes.ts.
-for (const p of ['/requests', '/requests/*', '/verifications', '/verifications/*', '/webhooks/:id', '/webhooks/:id/roll-secret', '/deliveries/:id', '/alerts']) {
+for (const p of ['/checklist', '/analytics', '/requests', '/requests/*', '/verifications', '/verifications/*', '/webhooks/:id', '/webhooks/:id/roll-secret', '/deliveries/:id', '/alerts']) {
   developerData.use(p, optionalAuth, requireUser, requireFeature('developer'));
 }
 
@@ -34,16 +35,80 @@ const verificationRow = (r: Record<string, unknown>) => ({
   errorCode: r.error_code ?? null, keyPrefix: r.key_prefix ?? null, createdAtIso: iso(r.created_at), completedAtIso: iso(r.completed_at),
 });
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const day = (v: string | undefined) => (v && DAY.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v) ? v : null);
+
+/** Key, endpoint and dates (UTC, both included) of a log view. Null for a date that does not exist. */
+function logFilter(c: Context<DataEnv>) {
+  const [from, to] = [c.req.query('from'), c.req.query('to')];
+  if ((from && !day(from)) || (to && !day(to)) || (from && to && from > to)) return null;
+  const key = c.req.query('key') || null;
+  const endpoint = c.req.query('endpoint') || null;
+  const where = db()`(${key}::text IS NULL OR r.key_id = ${key}) AND (${endpoint}::text IS NULL OR r.endpoint = ${endpoint})
+    AND (${from || null}::text IS NULL OR r.created_at >= (${from || null}::date)::timestamp AT TIME ZONE 'UTC')
+    AND (${to || null}::text IS NULL OR r.created_at < (${to || null}::date + 1)::timestamp AT TIME ZONE 'UTC')`;
+  return { from: from || null, to: to || null, where };
+}
+
+/** Getting started, worked out from what really happened, never from a box someone ticked. */
+developerData.get('/checklist', async (c) => {
+  const uid = c.get('caller')!.uid;
+  const [r] = await db()`SELECT
+    EXISTS (SELECT 1 FROM developer_profiles WHERE user_id = ${uid}) AS profile,
+    EXISTS (SELECT 1 FROM api_terms_acceptances WHERE user_id = ${uid} AND version = ${API_TERMS_VERSION}) AS terms,
+    EXISTS (SELECT 1 FROM api_keys WHERE owner_id = ${uid}) AS key,
+    EXISTS (SELECT 1 FROM api_requests WHERE owner_id = ${uid} AND status_code BETWEEN 200 AND 299) AS request,
+    EXISTS (SELECT 1 FROM webhook_deliveries WHERE owner_id = ${uid} AND status = 'succeeded') AS webhook,
+    EXISTS (SELECT 1 FROM api_requests WHERE owner_id = ${uid} AND environment = 'live' AND status_code BETWEEN 200 AND 299) AS live`;
+  return c.json({ steps: r });
+});
+
+const MAX_DAYS = 92;
+/** Traffic, speed and errors for a period, with the same filters as the log. */
+developerData.get('/analytics', async (c) => {
+  const uid = c.get('caller')!.uid;
+  const env = envOf(c.req.query('environment'));
+  const today = new Date().toISOString().slice(0, 10);
+  const to = c.req.query('to') || today;
+  const from = c.req.query('from') || (day(to) ? new Date(Date.parse(to) - 29 * 86400_000).toISOString().slice(0, 10) : '');
+  if (!day(from) || !day(to) || from > to) return c.json({ error: 'Choose a valid start and end date.' }, 400);
+  if ((Date.parse(to) - Date.parse(from)) / 86400_000 >= MAX_DAYS) return c.json({ error: `Choose at most ${MAX_DAYS} days.` }, 400);
+  const key = c.req.query('key') || null;
+  const endpoint = c.req.query('endpoint') || null;
+  const result = oneOf(c.req.query('result'), ['ok', 'errors', 'limited']);
+  const sql = db();
+  const period = sql`r.owner_id = ${uid} AND r.environment = ${env} AND r.status_code <> 102
+    AND r.created_at >= (${from}::date)::timestamp AT TIME ZONE 'UTC' AND r.created_at < (${to}::date + 1)::timestamp AT TIME ZONE 'UTC'`;
+  const where = sql`${period} AND (${key}::text IS NULL OR r.key_id = ${key}) AND (${endpoint}::text IS NULL OR r.endpoint = ${endpoint})
+    AND (${result}::text IS NULL OR CASE ${result} WHEN 'ok' THEN r.status_code < 400 WHEN 'errors' THEN r.status_code >= 400 ELSE r.status_code = 429 END)`;
+  const counts = sql`count(*)::int AS requests, count(*) FILTER (WHERE r.status_code >= 400)::int AS failed`;
+  const p95 = sql`round(percentile_cont(0.95) WITHIN GROUP (ORDER BY r.duration_ms))::int AS p95`;
+  const [[totals], daily, byEndpoint, byKey, errors, choices] = await Promise.all([
+    sql`SELECT ${counts}, count(*) FILTER (WHERE r.status_code = 429)::int AS limited, round(percentile_cont(0.5) WITHIN GROUP (ORDER BY r.duration_ms))::int AS p50, ${p95},
+          round(percentile_cont(0.99) WITHIN GROUP (ORDER BY r.duration_ms))::int AS p99 FROM api_requests r WHERE ${where}`,
+    sql`SELECT to_char(d, 'YYYY-MM-DD') AS day, COALESCE(x.requests, 0) AS requests, COALESCE(x.failed, 0) AS failed
+        FROM generate_series(${from}::date::timestamp, ${to}::date::timestamp, interval '1 day') d
+        LEFT JOIN (SELECT (r.created_at AT TIME ZONE 'UTC')::date AS day, ${counts} FROM api_requests r WHERE ${where} GROUP BY 1) x ON x.day = d::date ORDER BY d`,
+    sql`SELECT r.endpoint, ${counts}, ${p95} FROM api_requests r WHERE ${where} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20`,
+    sql`SELECT r.key_id AS "keyId", k.name, ${counts}, ${p95} FROM api_requests r LEFT JOIN api_keys k ON k.id = r.key_id WHERE ${where} GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 20`,
+    sql`SELECT COALESCE(r.error_code, 'HTTP_' || r.status_code) AS code, count(*)::int AS n FROM api_requests r WHERE ${where} AND r.status_code >= 400 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10`,
+    sql`SELECT DISTINCT r.endpoint FROM api_requests r WHERE ${period} ORDER BY 1 LIMIT 50`,
+  ]);
+  return c.json({ from, to, totals, daily, byEndpoint, byKey, errors, endpoints: choices.map((x) => x.endpoint) });
+});
+
 developerData.get('/requests', async (c) => {
   const uid = c.get('caller')!.uid;
   const env = envOf(c.req.query('environment'));
   const result = oneOf(c.req.query('result'), ['ok', 'errors']);
   const q = (c.req.query('q') ?? '').trim().slice(0, 80);
+  const only = logFilter(c);
+  if (!only) return c.json({ error: 'Choose a valid start and end date.' }, 400);
   const page = pageOf(c.req.query('page'));
   // One more than a page tells us whether there is another; counting a large log on every view would be slow.
   const rows = await db()`
     SELECT r.*, k.key_prefix, k.name AS key_name FROM api_requests r LEFT JOIN api_keys k ON k.id = r.key_id
-    WHERE r.owner_id = ${uid} AND r.environment = ${env} AND r.status_code <> 102
+    WHERE r.owner_id = ${uid} AND r.environment = ${env} AND r.status_code <> 102 AND ${only.where}
       AND (${result}::text IS NULL OR (${result} = 'ok') = (r.status_code < 400))
       AND (${q} = '' OR r.id = ${q} OR r.verification_id = ${q} OR lower(r.error_code) = lower(${q}) OR r.status_code::text = ${q})
     ORDER BY r.created_at DESC, r.id LIMIT ${PAGE + 1} OFFSET ${page * PAGE}`;
@@ -132,21 +197,29 @@ developerData.patch('/webhooks/:id', async (c) => {
   return c.json({ endpoint: webhookOut(row) });
 });
 
-/** The old secret stops working at once: deliveries are signed with one secret only. */
+/** Hours the replaced secret keeps working: events are signed with both until then. */
+const OVERLAP_HOURS = 24;
+/** With { overlap: true } the old secret works for another day; otherwise it stops at once. */
 developerData.post('/webhooks/:id/roll-secret', async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const secret = newWebhookSecret();
-  const [row] = await db()`UPDATE webhook_endpoints SET secret_encrypted = ${encryptSecret(secret)}, secret_prefix = ${secret.slice(0, 12)}, updated_at = now()
+  const overlap = ((await c.req.json().catch(() => null)) as { overlap?: unknown } | null)?.overlap === true;
+  const [row] = await db()`UPDATE webhook_endpoints SET
+      previous_secret_encrypted = CASE WHEN ${overlap} THEN secret_encrypted END,
+      previous_secret_expires_at = CASE WHEN ${overlap} THEN now() + make_interval(hours => ${OVERLAP_HOURS}) END,
+      secret_encrypted = ${encryptSecret(secret)}, secret_prefix = ${secret.slice(0, 12)}, updated_at = now()
     WHERE id = ${id} AND owner_id = ${me.uid} RETURNING *`;
   if (!row) return c.json({ error: 'Webhook endpoint not found.' }, 404);
-  await audit(me, 'WEBHOOK_SECRET_REPLACED', 'webhook', id, `Replaced the signing secret of ${String(row.url).slice(0, 200)}.`);
+  await audit(me, 'WEBHOOK_SECRET_REPLACED', 'webhook', id, 
+    overlap ? `Replaced the signing secret of ${String(row.url).slice(0, 200)}. The old one works for ${OVERLAP_HOURS} more hours.` : `Replaced the signing secret of ${String(row.url).slice(0, 200)}.`);
   return c.json({ endpoint: webhookOut(row), secret });
 });
 
 developerData.get('/deliveries/:id', async (c) => {
   const [d] = await db()`SELECT * FROM webhook_deliveries WHERE id = ${c.req.param('id')} AND owner_id = ${c.get('caller')!.uid}`;
-  return d ? c.json({ delivery: deliveryOut(d), payload: d.payload }) : c.json({ error: 'Delivery not found.' }, 404);
+  const attempts = d ? await db()`SELECT attempt, status_code AS "statusCode", error, duration_ms AS "durationMs", created_at AS "atIso" FROM webhook_attempts WHERE delivery_id = ${d.id} ORDER BY id DESC LIMIT 50` : [];
+  return d ? c.json({ delivery: deliveryOut(d), payload: d.payload, attempts }) : c.json({ error: 'Delivery not found.' }, 404);
 });
 
 developerData.get('/alerts', async (c) => c.json({ alerts: await alertPrefs(c.get('caller')!.uid) }));

@@ -34,7 +34,7 @@ const PAGES: Record<string, { title: string; description: string; render: () => 
 const SECTIONS: Array<{ title: string; slugs: string[] }> = [
   { title: 'Getting started', slugs: ['quickstart', 'authentication', 'environments'] },
   { title: 'Building', slugs: ['api-reference', 'webhooks', 'async-and-idempotency', 'errors', 'rate-limits'] },
-  { title: 'Resources', slugs: ['security', 'sdks', 'guides', 'changelog'] },
+  { title: 'Resources', slugs: ['security', 'sdks', 'guides', 'versioning', 'changelog'] },
 ];
 
 function TopBar({ path }: { path: string }) {

@@ -213,27 +213,31 @@ const verifySignatureNode = `import crypto from "node:crypto";
 
 // rawBody: the exact request body string (do not re-serialise parsed JSON)
 export function verifyChekueitSignature(rawBody, header, secret, toleranceSec = 300) {
-  const parts = Object.fromEntries((header ?? "").split(",").map((p) => p.split("=")));
-  const t = Number(parts.t);
+  const parts = (header ?? "").split(",").map((p) => p.split("="));
+  const t = Number(parts.find(([k]) => k === "t")?.[1]);
   if (!t || Math.abs(Date.now() / 1000 - t) > toleranceSec) return false;
   const expected = crypto.createHmac("sha256", secret).update(\`\${t}.\${rawBody}\`).digest("hex");
   const a = Buffer.from(expected);
-  const b = Buffer.from(parts.v1 ?? "");
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  // Two v1 values for a day after you replace the secret: either may match.
+  return parts.some(([k, v]) => {
+    const b = Buffer.from(k === "v1" ? v ?? "" : "");
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  });
 }`;
 
 const verifySignaturePython = `import hashlib, hmac, time
 
 def verify_chekueit_signature(raw_body: bytes, header: str, secret: str, tolerance: int = 300) -> bool:
-    parts = dict(p.split("=", 1) for p in (header or "").split(",") if "=" in p)
+    parts = [p.split("=", 1) for p in (header or "").split(",") if "=" in p]
     try:
-        t = int(parts.get("t", "0"))
+        t = int(next((v for k, v in parts if k == "t"), "0"))
     except ValueError:
         return False
     if not t or abs(time.time() - t) > tolerance:
         return False
     expected = hmac.new(secret.encode(), f"{t}.".encode() + raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, parts.get("v1", ""))`;
+    # Two v1 values for a day after you replace the secret: either may match.
+    return any(hmac.compare_digest(expected.encode(), v.encode()) for k, v in parts if k == "v1")`;
 
 export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode }> = {
   // Rendered by ApiReference; listed here for the sidebar and page title.
@@ -407,12 +411,18 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
           keyed with your endpoint secret. Compute it over the raw body, compare in constant time, and reject old timestamps.
         </P>
         <CodeTabs samples={{ 'Node.js': verifySignatureNode, Python: verifySignaturePython }} />
+        <H2>Replace the secret</H2>
+        <P>
+          Open the endpoint in the dashboard and choose “Replace secret”. You can stop the old secret at once, or let both work for 24 hours. During those hours the header has
+          two <C>v1</C> values, one for each secret, and your code should accept either. Checks copied from this page or our SDK source before January 2027 read only
+          one value: update them first.
+        </P>
         <H2>Delivery and retries</H2>
         <UL>
           <li>Respond with any 2xx within 10 seconds. Redirects are not followed.</li>
           <li>Failed attempts are retried after 1 min, 5 min, 30 min, 2 h, 6 h and 12 h (7 attempts in total).</li>
           <li>After 15 consecutive failures the endpoint is disabled; re-enable it in the dashboard.</li>
-          <li>Failed deliveries can be retried manually from the dashboard delivery history.</li>
+          <li>Failed deliveries can be retried manually from the dashboard delivery history, which shows every attempt with its answer and time.</li>
           <li>
             Deliveries can repeat: de-duplicate with the <C>ChekueIT-Delivery</C> header (equal to the event <C>id</C>).
           </li>
@@ -504,7 +514,7 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
           <li>Queued async files are deleted when the job starts.</li>
           <li>URL analysis never fetches private, loopback or reserved network addresses; webhook targets are checked the same way.</li>
           <li>Tenant isolation: a key sees only its owner’s (or organisation’s) data, in its own environment.</li>
-          <li>Request logs never contain request bodies, files or keys.</li>
+          <li>Request logs never contain request bodies, files or keys. They are kept while your account is open and deleted with it.</li>
         </UL>
         <H2>What you should do</H2>
         <UL>
@@ -513,6 +523,33 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
           <li>Rotate keys regularly and when people leave; set an expiry.</li>
           <li>Verify every webhook signature and reject stale timestamps.</li>
           <li>Treat results as risk assessments, not guarantees: act on <C>limitations</C>.</li>
+        </UL>
+      </>
+    ),
+  },
+
+  versioning: {
+    title: 'Versions and deprecation',
+    render: () => (
+      <>
+        <H1 lead="What can change in the API, and how long you have to adapt.">Versions and deprecation</H1>
+        <H2>Changes that do not break your code</H2>
+        <P>These can arrive at any time in v1, so ignore fields and values you do not know:</P>
+        <UL>
+          <li>new endpoints, optional request fields, response fields and headers;</li>
+          <li>new webhook event types, which you receive only after you subscribe to them;</li>
+          <li>new error codes, always with a fitting HTTP status.</li>
+        </UL>
+        <H2>Changes that break your code</H2>
+        <P>
+          Removing or renaming a field or endpoint, changing what a value means, or making an optional field required needs a new version, such as <C>/v2</C>. The old
+          version keeps working for at least 12 months after we announce its end.
+        </P>
+        <H2>How we tell you</H2>
+        <UL>
+          <li>The <Link className="text-brand underline" href="/developers/docs/changelog">changelog</Link> lists every change to the public API.</li>
+          <li>A deprecated endpoint answers with a <C>Deprecation</C> header. Log it, so that you notice in time.</li>
+          <li>Security problems may force a faster change. We then explain why in the changelog.</li>
         </UL>
       </>
     ),
@@ -580,6 +617,14 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
     render: () => (
       <>
         <H1 lead="Changes to the public API. The current version is sent in the ChekueIT-Version header.">Changelog</H1>
+        <H2>January 2027</H2>
+        <UL>
+          <li>
+            Webhooks: after you replace a secret, the old one can keep working for 24 hours. <C>ChekueIT-Signature</C> then has two <C>v1</C> values.
+          </li>
+          <li>Dashboard: usage with response times and filters, a note on each key, and every webhook attempt.</li>
+          <li>You accept the API terms once, before you create a new key. Existing keys keep working.</li>
+        </UL>
         <H2>{API_VERSION_DATE}</H2>
         <UL>
           <li>Versioned API v1: URL, QR (payload or image), document and issuer-record verification.</li>

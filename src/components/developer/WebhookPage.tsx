@@ -25,6 +25,7 @@ export function WebhookPage({ id, onBack, onSecret }: { id: string; onBack: () =
   const [message, setMessage] = useState<{ tone: 'low' | 'critical'; text: string } | null>(null);
   const [opened, setOpened] = useState<DevDelivery | null>(null);
   const [replacing, setReplacing] = useState(false);
+  const [overlap, setOverlap] = useState(true);
 
   const run = async (key: string, fn: () => Promise<{ tone: 'low' | 'critical'; text: string } | void>) => {
     setBusy(key);
@@ -53,7 +54,7 @@ export function WebhookPage({ id, onBack, onSecret }: { id: string; onBack: () =
         <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Fact label="Endpoint ID"><CopyId id={e.id} /></Fact>
           <Fact label="Environment">{e.environment === 'live' ? 'Live' : 'Test'}</Fact>
-          <Fact label="Signing secret"><span className="font-mono text-xs">{e.secretPrefix}…</span></Fact>
+          <Fact label="Signing secret"><span className="font-mono text-xs">{e.secretPrefix}…</span>{e.oldSecretUntilIso && <span className="block text-xs text-ink-muted">The old secret works until {dayTime(e.oldSecretUntilIso)}</span>}</Fact>
           <Fact label="Added">{dayTime(e.createdAtIso)}</Fact>
         </dl>
         <div className="mt-5 flex flex-wrap gap-2">
@@ -98,11 +99,20 @@ export function WebhookPage({ id, onBack, onSecret }: { id: string; onBack: () =
       <ConfirmDialog
         open={replacing}
         title="Replace the signing secret?"
-        description="The current secret stops working straight away. Your endpoint will reject events until you give it the new one."
+        description={
+          <span className="block space-y-3">
+            <span className="block">You will see the new secret once.</span>
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-brand)]" checked={overlap} onChange={(ev) => setOverlap(ev.target.checked)} />
+              <span>Let the current secret work for 24 more hours. Your code must accept either of two signatures, as in our current examples.</span>
+            </label>
+            {!overlap && <span className="block">The current secret stops working straight away. Your endpoint will reject events until you give it the new one.</span>}
+          </span>
+        }
         confirmLabel="Replace secret"
         busy={busy === 'secret'}
         onCancel={() => setReplacing(false)}
-        onConfirm={() => void run('secret', async () => onSecret((await developerDetails.rollSecret(id)).secret)).then(() => setReplacing(false))}
+        onConfirm={() => void run('secret', async () => onSecret((await developerDetails.rollSecret(id, overlap)).secret)).then(() => setReplacing(false))}
       />
     </div>
   );
@@ -170,6 +180,21 @@ function DeliveryBody({ d }: { d: DevDelivery }) {
         <div className="col-span-2"><Fact label="Event ID"><CopyId id={d.id} /></Fact></div>
       </dl>
       {d.lastError && <Notice tone="elevated" className="mt-4">{d.lastError}</Notice>}
+      {!!data?.attempts.length && (
+        <>
+          <h3 className="text-sm font-semibold text-ink mt-5">Every attempt</h3>
+          <ol className="mt-2 divide-y divide-line text-[13px]">
+            {data.attempts.map((a) => (
+              <li key={a.atIso} className="py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Badge tone={a.error ? 'critical' : 'low'}>{a.statusCode !== null ? `HTTP ${a.statusCode}` : 'No answer'}</Badge>
+                <span className="text-ink">{dayTime(a.atIso)}</span>
+                <span className="text-ink-muted tabular-nums">{a.durationMs} ms</span>
+                {a.error && <span className="basis-full text-xs text-ink-muted wrap-anywhere">{a.error}</span>}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
       <h3 className="text-sm font-semibold text-ink mt-5">Payload</h3>
       {data ? <Json value={data.payload} /> : <div className="mt-3"><LoadGate error={error} onRetry={reload} rows={2} /></div>}
     </div>

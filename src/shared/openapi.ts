@@ -530,6 +530,7 @@ export const openApiSpec = {
         description:
           'POST with JSON body. Headers: `ChekueIT-Event` (event type), `ChekueIT-Delivery` (event id, use it to de-duplicate), ' +
           '`ChekueIT-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>" with your endpoint secret>`. ' +
+          'For 24 hours after a secret is replaced there can be two `v1` values: accept either. ' +
           'Answer 2xx within 10 s. Failed deliveries are retried after 1 min, 5 min, 30 min, 2 h, 6 h and 12 h (7 attempts); ' +
           'an endpoint is disabled after 15 consecutive failures. Redirects are not followed.',
         requestBody: { content: json(ref('Event')) },

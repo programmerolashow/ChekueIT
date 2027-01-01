@@ -57,6 +57,7 @@ export const SECTIONS: Array<[string, string]> = [
   ['developer_alerts_sent', own('developer_alert_log', 'user_id')],
   ['api_keys', own('api_keys', 'owner_id')],
   ['api_key_countries', 'SELECT p.key_id, p.country, p.requests, p.last_ip, p.first_seen_at, p.last_seen_at FROM api_key_places p JOIN api_keys k ON k.id = p.key_id WHERE k.owner_id = $1 ORDER BY p.first_seen_at'],
+  ['api_terms_accepted', own('api_terms_acceptances', 'user_id', 'accepted_at')],
   ['webhook_endpoints', own('webhook_endpoints', 'owner_id')],
   ['browser_guard_devices', own('extension_devices', 'user_id')],
   ['emails_sent', own('email_log', 'user_id')],
@@ -152,6 +153,7 @@ export async function deleteAccount(uid: string, email: string): Promise<void> {
     sql`DELETE FROM developer_alert_log WHERE user_id = ${uid}`,
     sql`DELETE FROM developer_alert_prefs WHERE user_id = ${uid}`,
     sql`DELETE FROM developer_profiles WHERE user_id = ${uid}`,
+    sql`DELETE FROM api_terms_acceptances WHERE user_id = ${uid}`,
     sql`DELETE FROM extension_devices WHERE user_id = ${uid}`,
     sql`DELETE FROM extension_link_codes WHERE user_id = ${uid}`,
     // Organisations they belonged to or applied for.

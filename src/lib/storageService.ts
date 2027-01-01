@@ -255,19 +255,6 @@ export async function deleteVerificationFromFirestore(id: string): Promise<void>
   await api(`/verifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-export async function createDeveloperApiKey(params: {
-  ownerUid: string;
-  ownerEmail: string;
-  orgId?: string;
-  name: string;
-}): Promise<{ record: ApiKeyDoc; rawSecret: string }> {
-  // The secret is generated server-side and returned once; only its hash is stored.
-  return api<{ record: ApiKeyDoc; rawSecret: string }>('/api-keys', {
-    method: 'POST',
-    body: { name: params.name, orgId: params.orgId },
-  });
-}
-
 export async function fetchDeveloperApiKeys(_uid: string, _role: UserRole): Promise<ApiKeyDoc[]> {
   const { keys } = await api<{ keys: ApiKeyDoc[] }>('/api-keys');
   return keys;

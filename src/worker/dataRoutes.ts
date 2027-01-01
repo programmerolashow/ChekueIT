@@ -3,6 +3,7 @@
  * authenticates the Neon Auth JWT and enforces, server-side, the ownership
  * rules firestore.rules used to enforce. The browser never talks to Postgres.
  */
+import { API_TERMS_VERSION } from '../shared/apiTerms.ts';
 import crypto from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { db } from '../server/db.ts';
@@ -888,6 +889,7 @@ function keyOut(r: Record<string, unknown>) {
     orgId: r.org_id || undefined,
     name: r.name,
     appName: r.app_name ?? null,
+    description: r.description ?? null,
     keyPrefix: r.key_prefix,
     environment: r.environment,
     scopes: r.scopes ?? [],
@@ -926,12 +928,15 @@ data.get('/api-keys', requireUser, requireFeature('developer'), async (c) => {
     WHERE k.owner_id = ${me.uid} OR k.org_id IN (
       SELECT org_id FROM organization_members WHERE user_id = ${me.uid} AND member_role = 'owner')
     ORDER BY k.created_at DESC LIMIT 200`;
-  return c.json({ keys: rows.map(keyOut), scopes: API_SCOPES.map((s) => ({ id: s, description: SCOPE_DESCRIPTIONS[s] })) });
+  return c.json({ keys: rows.map(keyOut), scopes: API_SCOPES.map((s) => ({ id: s, description: SCOPE_DESCRIPTIONS[s] })), termsAccepted: await acceptedApiTerms(me.uid) });
 });
+
+const acceptedApiTerms = async (uid: string) =>
+  (await db()`SELECT 1 FROM api_terms_acceptances WHERE user_id = ${uid} AND version = ${API_TERMS_VERSION}`).length > 0;
 
 async function issueKey(
   me: Caller,
-  opts: { name: string; appName: string | null; environment: ApiEnvironment; scopes: string[]; orgId: string | null; expiresAt: string | null; rotatedFrom: string | null },
+  opts: { name: string; description: string | null; appName: string | null; environment: ApiEnvironment; scopes: string[]; orgId: string | null; expiresAt: string | null; rotatedFrom: string | null },
   /** Active keys the plan allows. A rotation replaces a key, so it is not counted. */
   max: number | null = null
 ) {
@@ -944,9 +949,9 @@ async function issueKey(
     sql`SELECT pg_advisory_xact_lock(hashtextextended('api-keys:' || ${me.uid}, 0))`,
     sql`
     WITH old AS (UPDATE api_keys SET status = 'revoked', revoked_at = now() WHERE id = ${opts.rotatedFrom}::text AND status = 'active' RETURNING id)
-    INSERT INTO api_keys (id, owner_id, org_id, name, app_name, key_prefix, key_hash, environment, scopes, expires_at, rotated_from, created_by)
+    INSERT INTO api_keys (id, owner_id, org_id, name, app_name, key_prefix, key_hash, environment, scopes, expires_at, rotated_from, created_by, description)
     SELECT ${id}, ${me.uid}, ${opts.orgId}, ${opts.name}, ${opts.appName}, ${prefix}, ${hash}, ${opts.environment}, ${opts.scopes}::text[],
-           ${opts.expiresAt}::timestamptz, ${opts.rotatedFrom}, ${me.uid}
+           ${opts.expiresAt}::timestamptz, ${opts.rotatedFrom}, ${me.uid}, ${opts.description}
     WHERE EXISTS (SELECT 1 FROM old) OR (${opts.rotatedFrom}::text IS NULL
       AND (SELECT count(*) FROM api_keys WHERE owner_id = ${me.uid} AND status = 'active') < ${max ?? 0}::int)
     RETURNING *`,
@@ -974,16 +979,33 @@ data.post('/api-keys', requireUser, requireFeature('developer'), async (c) => {
   const orgId = await permittedOrgId(me, b.orgId, KEY_ROLES);
   if (b.orgId && !orgId) return c.json({ error: 'Only the owner or an analyst of an organisation that is not suspended can do this.' }, 403);
   const sql = db();
+  if (b.acceptTerms === true) await sql`INSERT INTO api_terms_acceptances (user_id, version) VALUES (${me.uid}, ${API_TERMS_VERSION}) ON CONFLICT DO NOTHING`;
+  else if (!(await acceptedApiTerms(me.uid))) return c.json({ error: 'Accept the API terms before you create a key.', code: 'api_terms' }, 409);
   const plan = await planFor(me.uid);
   if (plan.maxKeys === 0) return c.json({ error: `The ${plan.name} plan has no API keys. Choose a developer or organisation plan to use the API.`, code: 'plan_limit' }, 409);
   if (environment === 'live' && plan.liveMonthlyQuota === 0) return c.json({ error: `The ${plan.name} plan is for testing only. Create a sandbox key, or upgrade for live keys.`, code: 'plan_limit' }, 409);
   const access = await sql`SELECT access FROM api_accounts WHERE user_id = ${me.uid}`;
   if (access[0]?.access === 'suspended') return c.json({ error: 'API access is suspended for this account.' }, 403);
-  const issued = await issueKey(me, { name, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null }, plan.maxKeys);
+  const issued = await issueKey(me, { name, description: str(b.description, 200) || null, appName, environment, scopes, orgId, expiresAt, rotatedFrom: null }, plan.maxKeys);
   if (!issued) return c.json({ error: `Your plan allows ${plan.maxKeys} active key${plan.maxKeys === 1 ? '' : 's'}. Revoke one first, or upgrade.` }, 409);
   const { row, secret } = issued;
   await audit(me, 'API_KEY_CREATED', 'apiKey', String(row.id), `Issued ${environment} API key "${name}" (${row.key_prefix}...) with scopes ${scopes.join(', ')}.`);
   return c.json({ record: keyOut(row), rawSecret: secret });
+});
+
+/** The name and note only: permissions and the end date of a key never change. */
+data.patch('/api-keys/:id', requireUser, requireFeature('developer'), async (c) => {
+  const me = c.get('caller')!;
+  const id = c.req.param('id');
+  if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const name = str(b.name, 100);
+  if (!len(name, 2, 100)) return c.json({ error: 'Key name must be 2-100 characters.' }, 400);
+  const old = await manageableKey(me, id);
+  if (!old) return c.json({ error: 'Not found.' }, 404);
+  const [row] = await db()`UPDATE api_keys SET name = ${name}, description = ${str(b.description, 200) || null} WHERE id = ${id} RETURNING *`;
+  await audit(me, 'API_KEY_RENAMED', 'apiKey', id, `Changed the name or note of API key "${old.name}" (${old.key_prefix}...), now "${name}".`);
+  return c.json({ record: keyOut(row) });
 });
 
 /** The same end date, or, for a key that has already ended, the same length of time again. */
@@ -1003,6 +1025,7 @@ data.post('/api-keys/:id/rotate', requireUser, requireFeature('developer'), asyn
   if (!old || old.status !== 'active') return c.json({ error: 'Active key not found.' }, 404);
   const issued = await issueKey(me, {
     name: String(old.name),
+    description: (old.description as string | null) ?? null,
     appName: (old.app_name as string | null) ?? null,
     environment: old.environment as ApiEnvironment,
     scopes: (old.scopes as string[]) ?? [],
@@ -1115,6 +1138,8 @@ export function webhookOut(r: Record<string, unknown>) {
     status: r.status,
     disabledReason: r.disabled_reason ?? null,
     secretPrefix: r.secret_prefix,
+    /** Set while the secret before this one still works. */
+    oldSecretUntilIso: r.previous_secret_expires_at && new Date(r.previous_secret_expires_at as string) > new Date() ? iso(r.previous_secret_expires_at) : null,
     createdAtIso: iso(r.created_at),
   };
 }
