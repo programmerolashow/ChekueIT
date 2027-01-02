@@ -51,7 +51,7 @@ The list in the code decides; this is a summary.
 ## Programs
 
 - API keys are stored as SHA-256 hashes and shown once. Each key has its own scopes, environment and optional expiry.
-- A developer's keys work only after they connect a GitHub or GitLab account (`docs/developer-identity.md`). An administrator who may suspend users can ask for it again.
+- A Developer account gets no developer pages, and its keys do not work, until a GitHub or GitLab account is connected (`docs/developer-identity.md`). The Worker checks this on every request. An administrator who may suspend users can ask for it again.
 - A key sees only the data of its owner or organisation, in its own environment.
 - Browser Guard connects with its own key, which the person can end at any time.
 - Webhooks from payment companies, Resend and Veryfi are accepted only with a valid signature.

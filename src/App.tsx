@@ -32,11 +32,13 @@ import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import { PhoneOverlay } from './components/onboarding/PhoneOverlay';
 import { RegionOverlay } from './components/onboarding/RegionOverlay';
 import { DeveloperIdentityOverlay } from './components/onboarding/DeveloperIdentityOverlay';
-import { identityAsked } from './lib/identityPrompt';
+import { identityReturn } from './lib/identityReturn';
 import { NAV, canSee } from './components/shell/nav';
 import { NotificationBell } from './components/shell/NotificationBell';
 import { SharedReportPage } from './components/SharedReportPage';
-import { Button } from './components/ui/primitives';
+import { Button, Notice } from './components/ui/primitives';
+import { CheckCircle2 } from './components/ui/icons';
+import { providerNames } from './components/developer/IdentityTab';
 import { BottomTabBar, LogoMark, MoreSheet, ScanSheet, Sidebar, TopBar } from './components/shell/Shell';
 import { sectionHref, useHashRoute } from './lib/router';
 import { requestDocumentAnalysis, requestUrlAnalysis, waitingOutMinuteLimit } from './lib/analysisApi';
@@ -278,7 +280,6 @@ export default function App() {
     if (authUser && profile) {
       try {
         sessionStorage.removeItem(`chekueit_login_logged_${authUser.uid}`);
-        identityAsked.clear(authUser.uid);
         await writeAuditLog({
           actorUid: authUser.uid,
           actorEmail: profile.email,
@@ -471,7 +472,6 @@ export default function App() {
     setAccountTypeChangeOpen(false);
     // Chosen at sign-up, but an administrator approves it: the application comes next.
     if ((accountType === 'business' || accountType === 'institution') && next.accountType !== accountType) window.location.hash = sectionHref('settings', 'organization');
-    else if (accountType === 'developer' && next.developerVerified === false) window.location.hash = sectionHref('integrations', 'identity');
     else setActivePage(accountType === 'developer' ? 'integrations' : accountType === 'business' || accountType === 'institution' ? 'organization' : 'dashboard', { replace: true });
     if (authUser) {
       try {
@@ -486,9 +486,24 @@ export default function App() {
   const regionRequired = !onboardingRequired && profile?.regionConfirmed === false;
   const phoneRequired = !onboardingRequired && profile?.onboarding?.phoneRequired === true;
 
-  /** Developers who are not verified yet are asked once each time they open ChekueIT, after the questions above. */
-  const askDeveloperIdentity = !onboardingRequired && !regionRequired && !phoneRequired && !accountTypeChangeOpen && profile?.developerVerified === false && profile.features?.includes('developer') === true;
-  const [developerPromptOpen, setDeveloperPromptOpen] = useState(false);
+  /** A Developer account without GitHub or GitLab goes no further. Staff can still reach Administration. */
+  const isStaff = features.includes('admin');
+  const identityRequired =
+    !onboardingRequired && !regionRequired && !phoneRequired && !accountTypeChangeOpen && profile?.accountType === 'developer' && profile.developerVerified === false && !(isStaff && activePage === 'admin');
+  const [identityNotice, setIdentityNotice] = useState(false);
+  // Back from GitHub or GitLab: continue where the person was.
+  const returned = useRef(false);
+  useEffect(() => {
+    if (!profile || !identityReturn || returned.current) return;
+    returned.current = true;
+    if (onboardingRequired) return; // the setup picks it up itself
+    if (identityReturn.setup && profile.accountType !== 'developer') setAccountTypeChangeOpen(true);
+    // Started from the Identity section: that section says it itself.
+    else if (identityReturn.result === 'connected' && profile.developerVerified && identityReturn.to !== sectionHref('integrations', 'identity')) {
+      setIdentityNotice(true);
+      window.location.replace(identityReturn.to);
+    }
+  }, [profile, onboardingRequired]);
 
   const handlePhoneDone = async (next: UserProfileDoc) => {
     setProfile(next);
@@ -544,7 +559,7 @@ export default function App() {
   return (
     <>
     {/* While setup is required the app behind the overlay is inert: no clicks, focus or screen-reader access. */}
-    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || regionRequired || phoneRequired || accountTypeChangeOpen || developerPromptOpen}>
+    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || regionRequired || phoneRequired || accountTypeChangeOpen || identityRequired}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-full focus:bg-brand focus:text-brand-ink"
@@ -608,6 +623,12 @@ export default function App() {
           className="flex-1 w-full max-w-7xl mx-auto px-4 pt-4 pb-28 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8 lg:pb-12 focus:outline-none print:p-0 print:max-w-none"
         >
           <ErrorBoundary resetKey={activePage}>
+            {identityNotice && (
+              <Notice tone="low" icon={CheckCircle2} className="mb-4" action={<Button size="sm" variant="ghost" onClick={() => setIdentityNotice(false)}>Close</Button>}>
+                <strong className="block font-semibold">Developer identity verified!</strong>
+                {`Your ${providerNames(profile?.developerIdentity?.providers)} account has been successfully connected.`}
+              </Notice>
+            )}
             {activePage === 'dashboard' && profile && profile.languageChosen === false && !onboardingRequired && (
               <div className="mb-4">
                 <LanguagePrompt onDone={(code) => setProfile((p) => p && { ...p, preferredLanguage: code, languageChosen: true })} />
@@ -696,6 +717,7 @@ export default function App() {
                 email={profile?.email || authUser?.email || null}
                 role={role}
                 onSignIn={handleSignIn}
+                onVerifiedChange={(developerVerified) => setProfile((p) => p && { ...p, developerVerified })}
               />
             )}
 
@@ -790,7 +812,7 @@ export default function App() {
           <FeedbackPrompt
             page={activePage}
             activity={records.length}
-            busy={developerPromptOpen || rating.open || feedbackOpen || accountTypeChangeOpen || riskAlerts.length > 0 || bulkJobs.some((j) => j.status === 'running')}
+            busy={identityRequired || rating.open || feedbackOpen || accountTypeChangeOpen || riskAlerts.length > 0 || bulkJobs.some((j) => j.status === 'running')}
             chatOpen={sentryOpen}
             onGiveFeedback={giveFeedback}
           />
@@ -813,12 +835,13 @@ export default function App() {
         onSignOut={handleSignOut}
       />
     )}
-    {authUser && askDeveloperIdentity && <DeveloperIdentityOverlay key={authUser.uid} uid={authUser.uid} onOpenChange={setDeveloperPromptOpen} />}
+    {identityRequired && <DeveloperIdentityOverlay result={identityReturn?.result} onAdministration={isStaff ? () => setActivePage('admin') : undefined} onSignOut={handleSignOut} />}
     {profile && phoneRequired && !regionRequired && <PhoneOverlay email={profile.email} country={profile.country} onDone={handlePhoneDone} onSignOut={handleSignOut} />}
     {profile && !phoneRequired && !regionRequired && (onboardingRequired || accountTypeChangeOpen) && (
       <OnboardingOverlay
         profile={profile}
         mode={onboardingRequired ? 'required' : 'change'}
+        identityResult={onboardingRequired || identityReturn?.setup ? identityReturn?.result : undefined}
         onDone={handleOnboardingDone}
         onCancel={() => setAccountTypeChangeOpen(false)}
         onApply={() => {

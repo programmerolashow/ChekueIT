@@ -63,6 +63,8 @@ export async function user(name: string): Promise<User> {
 }
 
 const ctx = { waitUntil: () => undefined, passThroughOnException: () => undefined, props: {} };
+/** A request as a browser would send it. */
+export const fetchWorker = (r: Request) => (worker.fetch as unknown as (r: Request, e: unknown, c: unknown) => Promise<Response>)(r, {}, ctx);
 export async function fetchRaw(u: User | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return (worker.fetch as unknown as (r: Request, e: unknown, c: unknown) => Promise<Response>)(
     new Request(`http://localhost${path}`, {

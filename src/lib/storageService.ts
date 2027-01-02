@@ -26,6 +26,8 @@ export interface UserProfileDoc {
   developerEnabled?: boolean;
   /** False until a GitHub or GitLab account is connected (or the account does not need one). */
   developerVerified?: boolean;
+  /** GitHub and GitLab accounts really connected. */
+  developerIdentity?: { verified: boolean; providers: string[] };
   /** personal | developer | business | institution; null until onboarding is done. */
   accountType?: string | null;
   /** Server-decided onboarding state; `required` is false for ADMIN / SUPER_ADMIN. */
