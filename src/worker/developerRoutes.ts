@@ -8,12 +8,12 @@ import { db } from '../server/db.ts';
 import { API_TERMS_VERSION } from '../shared/apiTerms.ts';
 import { alertPrefs, DEFAULT_ALERTS, saveAlertPrefs, type AlertPrefs } from '../server/developerAlerts.ts';
 import { encryptSecret, newWebhookSecret, validateWebhookUrl, WEBHOOK_EVENTS, EVENT_DESCRIPTIONS } from '../server/webhooks.ts';
-import { audit, deliveryOut, optionalAuth, requireDeveloperIdentity, requireFeature, requireUser, webhookOut, type DataEnv } from './dataRoutes.ts';
+import { audit, deliveryOut, optionalAuth, requireDeveloper, requireUser, webhookOut, type DataEnv } from './dataRoutes.ts';
 
 export const developerData = new Hono<DataEnv>();
 // Listed one by one: other /developer/* routes live in dataRoutes.ts.
 for (const p of ['/checklist', '/analytics', '/requests', '/requests/*', '/verifications', '/verifications/*', '/webhooks/:id', '/webhooks/:id/roll-secret', '/deliveries/:id', '/alerts']) {
-  developerData.use(p, optionalAuth, requireUser, requireFeature('developer'));
+  developerData.use(p, optionalAuth, requireUser, requireDeveloper);
 }
 
 const PAGE = 50;
@@ -182,7 +182,7 @@ developerData.get('/webhooks/:id', async (c) => {
   });
 });
 
-developerData.patch('/webhooks/:id', requireDeveloperIdentity, async (c) => {
+developerData.patch('/webhooks/:id', async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
@@ -202,7 +202,7 @@ developerData.patch('/webhooks/:id', requireDeveloperIdentity, async (c) => {
 /** Hours the replaced secret keeps working: events are signed with both until then. */
 const OVERLAP_HOURS = 24;
 /** With { overlap: true } the old secret works for another day; otherwise it stops at once. */
-developerData.post('/webhooks/:id/roll-secret', requireDeveloperIdentity, async (c) => {
+developerData.post('/webhooks/:id/roll-secret', async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const secret = newWebhookSecret();

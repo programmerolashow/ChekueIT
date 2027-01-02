@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { developerIdentity, type DevIdentity, type IdentityProvider, type IdentityStatus } from '../../lib/developerApi';
 import { day } from '../organization/shared';
-import { AlertTriangle, ArrowRight, ArrowUpRight, CheckCircle2, GitHubMark, GitLabMark } from '../ui/icons';
+import { AlertTriangle, ArrowUpRight, CheckCircle2, GitHubMark, GitLabMark } from '../ui/icons';
 import { Badge, Button, Card, CardHeader, ConfirmDialog, Notice, type Tone } from '../ui/primitives';
 import { useConnect } from './useConnect';
 
@@ -10,6 +10,9 @@ export const PROVIDERS: Array<{ id: IdentityProvider; name: string; Icon: typeof
   { id: 'github', name: 'GitHub', Icon: GitHubMark },
   { id: 'gitlab', name: 'GitLab', Icon: GitLabMark },
 ];
+
+/** "GitHub", or "GitHub, GitLab". */
+export const providerNames = (ids: string[] = []) => PROVIDERS.filter((p) => ids.includes(p.id)).map((p) => p.name).join(', ');
 
 export const IDENTITY_STATUS: Record<IdentityStatus, { label: string; text: string; tone: Tone }> = {
   not_started: { label: 'Not connected', text: 'Connect GitHub or GitLab to create API keys and webhooks. One of them is enough.', tone: 'neutral' },
@@ -21,7 +24,7 @@ export const IDENTITY_STATUS: Record<IdentityStatus, { label: string; text: stri
 };
 
 /** How the visit to GitHub or GitLab ended, from the address the server sent the browser to. */
-const RESULT: Record<string, { text: string; tone: 'low' | 'neutral' | 'elevated' | 'critical' }> = {
+export const RESULT: Record<string, { text: string; tone: 'low' | 'neutral' | 'elevated' | 'critical' }> = {
   connected: { text: 'Your account is connected and your developer identity is verified.', tone: 'low' },
   cancelled: { text: 'You cancelled. Nothing was connected.', tone: 'neutral' },
   expired: { text: 'This verification link has expired or was already used. Start again.', tone: 'elevated' },
@@ -32,7 +35,7 @@ const RESULT: Record<string, { text: string; tone: 'low' | 'neutral' | 'elevated
   provider_error: { text: 'The provider did not answer as expected. Wait a moment and try again.', tone: 'critical' },
 };
 
-export function IdentityTab({ identity, result, onChanged, onLater }: { identity: DevIdentity; result?: string; onChanged: (next: DevIdentity) => void; onLater: () => void }) {
+export function IdentityTab({ identity, result, onChanged }: { identity: DevIdentity; result?: string; onChanged: (next: DevIdentity) => void }) {
   const { busy, setBusy, error, setError, connect } = useConnect();
   const [removing, setRemoving] = useState<IdentityProvider | null>(null);
   const [changed, setChanged] = useState(false);
@@ -103,11 +106,6 @@ export function IdentityTab({ identity, result, onChanged, onLater }: { identity
       <p className="mt-4 text-[13px] leading-5 text-ink-muted">
         We read your public profile only: username, name, picture, profile link and public email address. Your source code and private repositories are not accessed, and we do not keep access to your account.
       </p>
-      {!identity.allowed && (
-        <div className="mt-4">
-          <Button size="sm" variant="ghost" iconRight={ArrowRight} onClick={onLater}>Do this later</Button>
-        </div>
-      )}
       <ConfirmDialog
         open={removing !== null}
         title={`Disconnect ${nameOf(removing)}?`}

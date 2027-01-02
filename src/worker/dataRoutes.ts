@@ -51,8 +51,10 @@ export type Caller = {
   adminRole: AdminRole | null;
   /** Customer capabilities (entitlements.ts); enforced by requireFeature. */
   features: Feature[];
-  /** May create keys and webhooks: a GitHub or GitLab identity, an approved organisation, or a platform administrator. */
+  /** May use the developer tools: a GitHub or GitLab identity, or an account type that does not need one (developer_identity_ok). */
   developerVerified: boolean;
+  /** What is really connected. */
+  identity: { verified: boolean; providers: string[] };
 };
 export type DataEnv = { Variables: { authUser?: AuthUser; caller?: Caller; /** What staff wrote for each other with a decision. */ staffNote?: string } };
 
@@ -90,6 +92,7 @@ export async function loadAccess(uid: string): Promise<{
   suspendedReason: string | null;
   features: Feature[];
   developerVerified: boolean;
+  identity: Caller['identity'];
   /** True for a non-exempt account that hasn't finished onboarding (ADMIN / SUPER_ADMIN are exempt). */
   onboardingRequired: boolean;
   /** True when they signed in with Google after phone_required_since and have no number on file. */
@@ -105,6 +108,8 @@ export async function loadAccess(uid: string): Promise<{
              AND EXISTS (SELECT 1 FROM neon_auth.session s WHERE s."userId"::text = ${uid} AND s."createdAt" >= ${phoneSince}::timestamptz)
            END AS phone_required,
            developer_identity_ok(${uid}) AS developer_verified,
+           EXISTS (SELECT 1 FROM developer_verifications WHERE user_id = ${uid} AND status = 'verified') AS identity_verified,
+           ARRAY(SELECT provider FROM developer_identities WHERE user_id = ${uid} ORDER BY created_at) AS identity_providers,
            (SELECT access FROM api_accounts WHERE user_id = ${uid}) AS api_access,
            EXISTS (SELECT 1 FROM organization_members WHERE user_id = ${uid}) AS org_member
     FROM (SELECT 1) one LEFT JOIN app_users u ON u.id = ${uid}`;
@@ -122,6 +127,7 @@ export async function loadAccess(uid: string): Promise<{
       adminRole,
     }),
     developerVerified: r?.developer_verified === true,
+    identity: { verified: r?.identity_verified === true, providers: (r?.identity_providers as string[] | undefined) ?? [] },
     onboardingRequired: !hasGlobalDataAccess(adminRole) && !r?.onboarding_completed_at,
     phoneRequired: r?.phone_required === true,
   };
@@ -129,11 +135,12 @@ export async function loadAccess(uid: string): Promise<{
 
 /**
  * Data routes a signed-in user may call before finishing onboarding: loading
- * the profile, submitting onboarding, recording the sign-in event. Everything
+ * the profile, submitting onboarding, connecting GitHub or GitLab (a step of a
+ * developer's onboarding), recording the sign-in event. Everything
  * else under /api/data answers 403 onboarding_required until it is done. The
  * same routes stay open while a phone number is still needed (phone_required).
  */
-const ONBOARDING_OPEN = new Set(['/me/sync', '/me/onboarding', '/me/phone', '/me/phone/google', '/me/preferences', '/audit-logs']);
+const ONBOARDING_OPEN = new Set(['/me/sync', '/me/onboarding', '/me/phone', '/me/phone/google', '/me/preferences', '/audit-logs', '/developer/identity', '/developer/identity/connect', '/developer/identity/disconnect']);
 
 /** True when the uid holds an admin role (used by non-data routes, e.g. provider probes). */
 export async function isAdminUser(uid: string): Promise<boolean> {
@@ -207,6 +214,7 @@ export const requireUser: MiddlewareHandler<DataEnv> = async (c, next) => {
     adminRole: access.adminRole,
     features: access.features,
     developerVerified: access.developerVerified,
+    identity: access.identity,
   });
   await next();
 };
@@ -227,11 +235,16 @@ export function requireFeature(feature: Feature): MiddlewareHandler<DataEnv> {
   };
 }
 
-/** Use after requireFeature('developer'), on everything that gives or widens API access. Reading and turning off stay open. */
-export const requireDeveloperIdentity: MiddlewareHandler<DataEnv> = async (c, next) => {
-  if (!c.get('caller')?.developerVerified) {
-    return c.json({ error: 'Verify your developer identity with GitHub or GitLab first.', code: 'developer_identity_required' }, 403);
-  }
+/**
+ * The one guard for everything on the Developers pages, reading included. Use
+ * after requireUser, which already refused accounts that did not finish setup.
+ * Every answer comes from the database on this request: nothing in the browser
+ * or an old sign-in can change it.
+ */
+export const requireDeveloper: MiddlewareHandler<DataEnv> = async (c, next) => {
+  const me = c.get('caller');
+  if (!me?.features.includes('developer')) return c.json({ error: FEATURE_DENIED.developer, code: 'feature_not_enabled', feature: 'developer' }, 403);
+  if (!me.developerVerified) return c.json({ error: 'Verify your developer identity with GitHub or GitLab first.', code: 'developer_identity_required' }, 403);
   await next();
 };
 
@@ -263,6 +276,7 @@ function profileOut(r: Record<string, unknown>, me: Caller, onboarding?: Onboard
     features: me.features,
     developerEnabled: r.developer_enabled === true,
     developerVerified: me.developerVerified,
+    developerIdentity: me.identity,
     accountType: (r.account_type as string | null) ?? null,
     onboarding,
     orgId: r.org_id || '',
@@ -288,7 +302,8 @@ async function onboardingFor(r: Record<string, unknown>, uid: string, required: 
     const [org] = await sql`SELECT account_category FROM organizations WHERE owner_id = ${uid} ORDER BY created_at LIMIT 1`;
     const owned = org ? (org.account_category === 'institution' ? 'institution' : 'business') : null;
     if (owned && held.includes(owned)) suggestedType = owned;
-    else if (r.developer_enabled === true) suggestedType = 'developer';
+    // Only someone who chose Developer starts connecting GitHub or GitLab during setup.
+    else if (r.developer_enabled === true || (await sql`SELECT 1 FROM developer_verifications WHERE user_id = ${uid}`).length) suggestedType = 'developer';
   }
   const name = String(r.display_name ?? '').trim().split(/\s+/);
   return {
@@ -325,15 +340,15 @@ data.post('/me/sync', requireUser, async (c) => {
     VALUES (${me.uid}, ${me.email}, ${(me.name || 'ChekueIT User').slice(0, 120)}, ${me.adminRole ? 'admin' : 'user'})
     ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, last_seen_at = now()
     RETURNING *`;
-  const { features, developerVerified, onboardingRequired } = await loadAccess(me.uid);
-  return c.json({ profile: profileOut(row, { ...me, features, developerVerified }, await onboardingFor(row, me.uid, onboardingRequired)) });
+  const { features, developerVerified, identity, onboardingRequired } = await loadAccess(me.uid);
+  return c.json({ profile: profileOut(row, { ...me, features, developerVerified, identity }, await onboardingFor(row, me.uid, onboardingRequired)) });
 });
 
 /** The caller's full profile, re-read after a change. */
 async function freshProfile(me: Caller) {
   const [row] = await db()`SELECT * FROM app_users WHERE id = ${me.uid}`;
-  const { features, developerVerified, onboardingRequired } = await loadAccess(me.uid);
-  return profileOut(row, { ...me, features, developerVerified }, await onboardingFor(row, me.uid, onboardingRequired));
+  const { features, developerVerified, identity, onboardingRequired } = await loadAccess(me.uid);
+  return profileOut(row, { ...me, features, developerVerified, identity }, await onboardingFor(row, me.uid, onboardingRequired));
 }
 
 // ─── Language, country, time zone, currency ───────────────────────────────────────────────────────────────
@@ -434,6 +449,10 @@ data.post('/me/onboarding', requireUser, async (c) => {
   // Nobody makes themselves a business or institution: an administrator approves an application first.
   if (v.organization && !(await heldOrgTypes(me.uid)).includes(v.organization.category)) {
     return c.json({ error: 'An administrator must approve organisation accounts. Finish as a personal account, then apply in Settings.', field: 'accountType', code: 'approval_required' }, 403);
+  }
+  // Identity first, then the developer questions. Also for administrators, and for someone who was let in under another account type.
+  if (v.accountType === 'developer' && !access.identity.verified) {
+    return c.json({ error: 'Verify your developer identity with GitHub or GitLab first.', field: 'accountType', code: 'developer_identity_required' }, 403);
   }
   let phone = v.person.phone;
   if (phone && phone !== current.phone) {
@@ -561,8 +580,8 @@ data.post('/me/onboarding', requireUser, async (c) => {
   }
 
   const [row] = await sql`SELECT * FROM app_users WHERE id = ${me.uid}`;
-  const { features, developerVerified, onboardingRequired } = await loadAccess(me.uid);
-  return c.json({ profile: profileOut(row, { ...me, features, developerVerified }, await onboardingFor(row, me.uid, onboardingRequired)), orgId });
+  const { features, developerVerified, identity, onboardingRequired } = await loadAccess(me.uid);
+  return c.json({ profile: profileOut(row, { ...me, features, developerVerified, identity }, await onboardingFor(row, me.uid, onboardingRequired)), orgId });
 });
 
 // Self-service developer tools. Turning them off keeps keys and webhooks but
@@ -605,8 +624,8 @@ data.post('/me/developer', requireUser, async (c) => {
     me.uid,
     body.enabled ? 'Turned on developer tools.' : 'Turned off developer tools. Existing API keys stop working until they are turned back on.'
   );
-  const { features, developerVerified } = await loadAccess(me.uid);
-  return c.json({ profile: profileOut(row, { ...me, features, developerVerified }) });
+  const { features, developerVerified, identity } = await loadAccess(me.uid);
+  return c.json({ profile: profileOut(row, { ...me, features, developerVerified, identity }) });
 });
 
 data.patch('/me', requireUser, async (c) => {
@@ -944,7 +963,7 @@ async function manageableKey(me: Caller, id: string) {
   return row ?? null;
 }
 
-data.get('/api-keys', requireUser, requireFeature('developer'), async (c) => {
+data.get('/api-keys', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const sql = db();
   const rows = await sql`
@@ -988,7 +1007,7 @@ async function issueKey(
 }
 
 // The raw secret is generated here and returned once; only its SHA-256 is stored.
-data.post('/api-keys', requireUser, requireFeature('developer'), requireDeveloperIdentity, async (c) => {
+data.post('/api-keys', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const name = str(b.name, 100);
@@ -1022,7 +1041,7 @@ data.post('/api-keys', requireUser, requireFeature('developer'), requireDevelope
 });
 
 /** The name and note only: permissions and the end date of a key never change. */
-data.patch('/api-keys/:id', requireUser, requireFeature('developer'), async (c) => {
+data.patch('/api-keys/:id', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
@@ -1045,7 +1064,7 @@ function renewedExpiry(old: Record<string, unknown>): string | null {
 }
 
 /** Rotation: a new key with the same settings; the old one stops working now. */
-data.post('/api-keys/:id/rotate', requireUser, requireFeature('developer'), requireDeveloperIdentity, async (c) => {
+data.post('/api-keys/:id/rotate', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
@@ -1067,7 +1086,7 @@ data.post('/api-keys/:id/rotate', requireUser, requireFeature('developer'), requ
   return c.json({ record: keyOut(row), rawSecret: secret });
 });
 
-data.post('/api-keys/:id/revoke', requireUser, requireFeature('developer'), async (c) => {
+data.post('/api-keys/:id/revoke', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   if (!ID.test(id)) return c.json({ error: 'Invalid id.' }, 400);
@@ -1081,7 +1100,7 @@ data.post('/api-keys/:id/revoke', requireUser, requireFeature('developer'), asyn
 
 // ─── Developer dashboard: usage, request log, webhooks ─────────────────────
 
-data.get('/developer/overview', requireUser, requireFeature('developer'), async (c) => {
+data.get('/developer/overview', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const env: ApiEnvironment = c.req.query('environment') === 'live' ? 'live' : 'test';
   const sql = db();
@@ -1172,7 +1191,7 @@ export function webhookOut(r: Record<string, unknown>) {
   };
 }
 
-data.get('/developer/webhooks', requireUser, requireFeature('developer'), async (c) => {
+data.get('/developer/webhooks', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const sql = db();
   const [endpoints, deliveries] = await Promise.all([
@@ -1188,7 +1207,7 @@ data.get('/developer/webhooks', requireUser, requireFeature('developer'), async 
   });
 });
 
-data.post('/developer/webhooks', requireUser, requireFeature('developer'), requireDeveloperIdentity, async (c) => {
+data.post('/developer/webhooks', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const check = await validateWebhookUrl(b.url);
@@ -1203,7 +1222,7 @@ data.post('/developer/webhooks', requireUser, requireFeature('developer'), requi
   return c.json({ endpoint: webhookOut(added.row), secret: added.secret });
 });
 
-data.post('/developer/webhooks/:id/enable', requireUser, requireFeature('developer'), requireDeveloperIdentity, async (c) => {
+data.post('/developer/webhooks/:id/enable', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -1213,7 +1232,7 @@ data.post('/developer/webhooks/:id/enable', requireUser, requireFeature('develop
   return c.json({ endpoint: webhookOut(rows[0]) });
 });
 
-data.post('/developer/webhooks/:id/disable', requireUser, requireFeature('developer'), async (c) => {
+data.post('/developer/webhooks/:id/disable', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -1223,7 +1242,7 @@ data.post('/developer/webhooks/:id/disable', requireUser, requireFeature('develo
   return c.json({ endpoint: webhookOut(rows[0]) });
 });
 
-data.delete('/developer/webhooks/:id', requireUser, requireFeature('developer'), async (c) => {
+data.delete('/developer/webhooks/:id', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -1233,7 +1252,7 @@ data.delete('/developer/webhooks/:id', requireUser, requireFeature('developer'),
   return c.json({ ok: true });
 });
 
-data.post('/developer/webhooks/:id/test', requireUser, requireFeature('developer'), requireDeveloperIdentity, async (c) => {
+data.post('/developer/webhooks/:id/test', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -1245,7 +1264,7 @@ data.post('/developer/webhooks/:id/test', requireUser, requireFeature('developer
 });
 
 /** Manual retry of a failed delivery (resets the schedule). */
-data.post('/developer/deliveries/:id/retry', requireUser, requireFeature('developer'), requireDeveloperIdentity, async (c) => {
+data.post('/developer/deliveries/:id/retry', requireUser, requireDeveloper, async (c) => {
   const me = c.get('caller')!;
   const id = c.req.param('id');
   const sql = db();
@@ -1326,7 +1345,7 @@ data.post('/feedback', async (c) => {
     VALUES (${id}, ${u?.uid ?? 'guest'}, ${email}, ${category}, ${priority}, ${subject}, ${message}, ${page})`;
   if (u?.email) {
     await audit(
-      { uid: u.uid, email: u.email.toLowerCase(), name: u.name || '', isAdmin: false, adminRole: null, features: [], developerVerified: false },
+      { uid: u.uid, email: u.email.toLowerCase(), name: u.name || '', isAdmin: false, adminRole: null, features: [], developerVerified: false, identity: { verified: false, providers: [] } },
       'FEEDBACK_SUBMITTED', 'feedback', id, `[${category}] (${priority}) ${subject}`
     ).catch(() => {});
   }

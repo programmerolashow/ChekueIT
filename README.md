@@ -381,6 +381,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0034_plan_structure.sql` | New plan limits, Sentry message limits, usage months that follow the subscription |
 | `0035_language_preference.sql` | The language saved on each account |
 | `0054_developer_identity.sql` | Developer identity: connected GitHub and GitLab accounts, status and history |
+| `0055_developer_identity_mandatory.sql` | Every Developer account must connect GitHub or GitLab, staff included |
 
 ---
 

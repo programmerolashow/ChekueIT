@@ -36,16 +36,18 @@ for (const k of ['log', 'warn', 'error'] as const) {
   console[k] = (...a: unknown[]) => { logged.push(a.map(String).join(' ')); say(...a); };
 }
 
-const [ann, bob, cat, org, boss, plain, slow] = (await Promise.all(['ann', 'bob', 'cat', 'org', 'boss', 'plain', 'slow'].map(user))) as [User, User, User, User, User, User, User];
+const [ann, bob, cat, org, boss, plain, slow, neu, lab, old, clerk] = (await Promise.all(['ann', 'bob', 'cat', 'org', 'boss', 'plain', 'slow', 'neu', 'lab', 'old', 'clerk'].map(user))) as User[] as [User, User, User, User, User, User, User, User, User, User, User];
 await sql`DELETE FROM developer_verifications WHERE user_id = ANY(${users})`;
-await sql`UPDATE app_users SET account_type = 'developer', developer_enabled = true WHERE id = ANY(${[ann.id, bob.id, cat.id, slow.id]})`;
+await sql`UPDATE app_users SET account_type = 'developer', developer_enabled = true WHERE id = ANY(${[ann.id, bob.id, cat.id, slow.id, old.id, clerk.id]})`;
+// Two people who just signed in with Google for the first time.
+await sql`UPDATE app_users SET onboarding_completed_at = NULL WHERE id = ANY(${[neu.id, lab.id]})`;
 await sql`UPDATE app_users SET account_type = 'business', role = 'business', developer_enabled = true WHERE id = ${org.id}`;
-await makeAdmin(boss, 'SUPER_ADMIN');
+await Promise.all([makeAdmin(boss, 'SUPER_ADMIN'), makeAdmin(clerk, 'ADMIN')]);
 const signIn = async (u: User) => {
   await sql`INSERT INTO neon_auth."user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES (${u.id}, 'Test', ${`${u.id}@example.com`}, true, now(), now()) ON CONFLICT DO NOTHING`;
   await sql`INSERT INTO neon_auth.session (id, token, "userId", "expiresAt", "createdAt", "updatedAt") VALUES (${crypto.randomUUID()}, ${crypto.randomUUID()}, ${u.id}, now() + interval '1 hour', now(), now())`;
 };
-await Promise.all([ann, bob, cat].map(signIn));
+await Promise.all([ann, bob, cat, neu, lab, old, clerk, plain].map(signIn));
 
 const ID = '/api/data/developer/identity';
 const view = async (u: User) => (await call(u, 'GET', ID)).json;
@@ -77,7 +79,6 @@ try {
   await t('nobody signed out; no keys or webhooks before verifying, whatever the browser says', async () => {
     assert.equal((await call(null, 'GET', ID)).status, 401);
     assert.equal((await call(null, 'POST', `${ID}/connect`, { provider: 'github' })).status, 401);
-    assert.equal((await call(plain, 'POST', `${ID}/connect`, { provider: 'github' })).status, 403);
     const v = await view(ann);
     assert.deepEqual([v.status, v.allowed, v.connections, v.available], ['not_started', false, [], ['github', 'gitlab']]);
     const tries: Array<[string, string, object?]> = [
@@ -89,7 +90,12 @@ try {
       const r = await call(ann, m, p, b);
       assert.deepEqual([r.status, r.json.code], [403, 'developer_identity_required'], `${m} ${p}`);
     }
-    assert.equal((await call(ann, 'GET', '/api/data/api-keys')).status, 200); // reading stays open
+    // The pages themselves, opened by address or asked directly.
+    for (const p of ['/api-keys', '/developer/overview', '/developer/checklist', '/developer/analytics', '/developer/requests', '/developer/verifications', '/developer/webhooks', '/developer/webhooks/whk_x', '/developer/deliveries/evt_x', '/developer/alerts']) {
+      const r = await call(ann, 'GET', `/api/data${p}`);
+      assert.deepEqual([r.status, r.json.code], [403, 'developer_identity_required'], p);
+    }
+    assert.equal((await fetchRaw(null, 'GET', '/api/v1/openapi.json')).status, 200); // the public description stays public
     assert.equal((await call(ann, 'POST', '/api/data/me/sync')).json.profile.developerVerified, false);
   });
   await t('personal accounts go on as before; organisations and platform admins need no GitHub', async () => {
@@ -99,6 +105,56 @@ try {
     // Allowed is not the same as connected: Get started must not tick it.
     assert.equal((await call(boss, 'GET', '/api/data/developer/checklist')).json.steps.identity, false);
     assert.notEqual((await newKey(org)).json.code, 'developer_identity_required');
+  });
+  const person = { firstName: 'Ada', lastName: 'Obi', displayName: 'Ada O', country: 'NG', region: 'Lagos', phone: '+234 803 000 0000' };
+  const developer = { developerType: 'independent', primaryRole: 'backend', primaryTechnology: 'python', intents: ['backend'], expectedUsage: 'testing' };
+  const setUp = (u: User, b: object) => call(u, 'POST', '/api/data/me/onboarding', { person, ...b });
+  for (const [who, provider, answer] of [[neu, 'github', gh(60)], [lab, 'gitlab', gl(61)]] as const) {
+    await t(`new user: Google, Developer, ${provider}, the questions, then the dashboard`, async () => {
+      const refused = await setUp(who, { accountType: 'developer', developer });
+      assert.deepEqual([refused.status, refused.json.code, refused.json.field], [403, 'developer_identity_required', 'accountType']);
+      const [row] = await sql`SELECT account_type, onboarding_completed_at, developer_enabled FROM app_users WHERE id = ${who.id}`;
+      assert.deepEqual([row!.account_type, row!.onboarding_completed_at, row!.developer_enabled], [null, null, false], 'a refused choice saves nothing');
+      assert.equal(await link(who, provider, answer), 'connected');
+      // Verified, questions still open: back to the setup, no dashboard yet.
+      const p = (await call(who, 'POST', '/api/data/me/sync')).json.profile;
+      assert.deepEqual([p.onboarding.required, p.onboarding.suggestedType, p.developerIdentity], [true, 'developer', { verified: true, providers: [provider] }]);
+      assert.equal((await call(who, 'GET', '/api/data/developer/overview')).json.code, 'onboarding_required');
+      const done = await setUp(who, { accountType: 'developer', developer });
+      assert.deepEqual([done.status, done.json.profile?.accountType, done.json.profile?.developerVerified], [200, 'developer', true]);
+      assert.equal((await call(who, 'GET', '/api/data/developer/overview')).status, 200);
+    });
+  }
+  await t('personal and organisation sign-up: no GitHub asked; choosing Developer later does ask', async () => {
+    await sql`UPDATE app_users SET onboarding_completed_at = NULL WHERE id = ${plain.id}`;
+    assert.deepEqual([(await setUp(plain, { accountType: 'personal' })).status, (await setUp(plain, { accountType: 'business', organization: {}, representative: {} })).json.code], [200, 'invalid_onboarding']);
+    assert.equal((await call(plain, 'POST', '/api/data/me/sync')).json.profile.onboarding.required, false);
+    assert.equal((await setUp(plain, { accountType: 'developer', developer })).json.code, 'developer_identity_required');
+  });
+  await t('existing developer: refused, connects, and finds everything as it was', async () => {
+    await sql`INSERT INTO developer_profiles (user_id, developer_type, primary_role, primary_technology, intents, expected_usage) VALUES (${old.id}, 'independent', 'backend', 'python', ARRAY['backend'], 'testing')`;
+    await sql`INSERT INTO developer_verifications (user_id, status) VALUES (${old.id}, 'verified')`;
+    const key = (await newKey(old)).json.rawSecret as string;
+    await sql`DELETE FROM developer_verifications WHERE user_id = ${old.id}`;
+    const [plan] = await sql`SELECT id FROM api_plans WHERE id = 'developer_plus'`;
+    await sql`INSERT INTO subscriptions (id, user_id, plan_id, billing_interval, status, current_period_start, current_period_end) VALUES (${`sub_${crypto.randomBytes(12).toString('hex')}`}, ${old.id}, ${plan!.id}, 'monthly', 'active', now(), now() + interval '20 days')`;
+    const state = async () => JSON.stringify(await Promise.all([
+      sql`SELECT * FROM developer_profiles WHERE user_id = ${old.id}`, sql`SELECT id, status, scopes, key_prefix FROM api_keys WHERE owner_id = ${old.id}`,
+      sql`SELECT account_type, developer_enabled, onboarding_completed_at, country, phone, retention_days FROM app_users WHERE id = ${old.id}`, sql`SELECT * FROM subscriptions WHERE user_id = ${old.id}`]));
+    const before = await state();
+    assert.deepEqual([(await call(old, 'GET', '/api/data/developer/overview')).status, (await usage(key)).code], [403, 'DEVELOPER_NOT_VERIFIED']);
+    const s = await start(old, 'gitlab');
+    assert.equal(await back('gitlab', { error: 'access_denied', state: s.url.searchParams.get('state')! }, s.cookie), 'cancelled');
+    assert.equal((await call(old, 'GET', '/api/data/developer/overview')).status, 403, 'a failed try opens nothing');
+    assert.equal(await link(old, 'gitlab', gl(52)), 'connected');
+    assert.deepEqual([(await call(old, 'GET', '/api/data/developer/overview')).status, (await usage(key)).status], [200, 200]);
+    assert.equal(await state(), before);
+    assert.equal(Number((await sql`SELECT count(*) AS n FROM app_users WHERE email = (SELECT email FROM app_users WHERE id = ${old.id})`)[0]!.n), 1);
+  });
+  await t('staff with a Developer account verify too', async () => {
+    assert.deepEqual([(await view(clerk)).allowed, (await call(clerk, 'GET', '/api/data/developer/overview')).status], [false, 403]);
+    assert.equal(await link(clerk, 'github', gh(53)), 'connected');
+    assert.equal((await call(clerk, 'GET', '/api/data/developer/overview')).status, 200);
   });
   await t('GitHub: PKCE, state, no scope; verified, then keys work', async () => {
     sent.length = 0;

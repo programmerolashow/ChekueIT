@@ -20,6 +20,10 @@ import { LanguageGrid, LanguagePreview } from '../settings/LanguagePicker';
 import { saveLanguage, submitOnboarding, type UserProfileDoc } from '../../lib/storageService';
 import { AlertCircle, ArrowLeft, ArrowRight, Building2, CheckCircle2, Diploma, Terminal, UserCheck, type IconComponent } from '../ui/icons';
 import { Button, cx, Field, Input, Notice, Select } from '../ui/primitives';
+import { developerIdentity } from '../../lib/developerApi';
+import { ConnectStep } from '../developer/ConnectStep';
+import { providerNames } from '../developer/IdentityTab';
+import { LoadGate, useLoad } from '../organization/shared';
 import { LogoMark } from '../shell/Shell';
 import { deviceZone, suggestCountry } from '../../shared/regions';
 import { Chips, Choice, Grid, Region, Section, Text, useCountries, ZoneChoice, type Errors } from './fields';
@@ -31,7 +35,7 @@ import { Chips, Choice, Grid, Region, Section, Text, useCountries, ZoneChoice, t
  * it can be cancelled.
  */
 
-type Step = 'language' | 'type' | 'details' | 'review';
+type Step = 'language' | 'type' | 'identity' | 'details' | 'review';
 
 const TYPE_TEXT: Record<AccountType, { title: string; text: string; Icon: IconComponent }> = {
   personal: {
@@ -61,6 +65,7 @@ const labelOf = (list: Option[], v?: string) => list.find((o) => o.value === v)?
 export function OnboardingOverlay({
   profile,
   mode,
+  identityResult,
   onDone,
   onCancel,
   onApply,
@@ -68,6 +73,8 @@ export function OnboardingOverlay({
 }: {
   profile: UserProfileDoc;
   mode: 'required' | 'change';
+  /** Back from GitHub or GitLab, which a developer connects before the questions: how it ended. */
+  identityResult?: string;
   onDone: (next: UserProfileDoc, accountType: AccountType) => void;
   onCancel?: () => void;
   /** Change mode: open the application for an organisation account. */
@@ -77,7 +84,14 @@ export function OnboardingOverlay({
 }) {
   const pre = profile.onboarding?.prefill;
   const countries = useCountries();
-  const [step, setStep] = useState<Step>(mode === 'required' && !profile.languageChosen ? 'language' : 'type');
+  const identityVerified = profile.developerIdentity?.verified === true;
+  const [step, setStep] = useState<Step>(() => {
+    if (mode === 'required' && !profile.languageChosen) return 'language';
+    if (identityResult) return identityVerified ? 'details' : 'identity';
+    // Verified, then left before answering the questions: no need to choose again.
+    return mode === 'required' && identityVerified && profile.onboarding?.suggestedType === 'developer' ? 'details' : 'type';
+  });
+  const providers = useLoad(() => developerIdentity.get(), []);
   const askLanguage = mode === 'required';
   const [language, setLanguage] = useState(currentLanguage());
   const [languageError, setLanguageError] = useState(false);
@@ -97,7 +111,7 @@ export function OnboardingOverlay({
     }
   };
   const [accountType, setAccountType] = useState<AccountType | null>(
-    (mode === 'change' ? (profile.accountType as AccountType | null) : profile.onboarding?.suggestedType) ?? null
+    identityResult ? 'developer' : (mode === 'change' ? (profile.accountType as AccountType | null) : profile.onboarding?.suggestedType) ?? null
   );
   const [person, setPerson] = useState({
     firstName: pre?.firstName ?? '',
@@ -268,7 +282,7 @@ export function OnboardingOverlay({
     }
   };
 
-  const steps: Array<[Step, string]> = [...(askLanguage ? ([['language', 'Language']] as Array<[Step, string]>) : []), ['type', 'Account type'], ['details', 'Your details'], ['review', 'Review']];
+  const steps: Array<[Step, string]> = [...(askLanguage ? ([['language', 'Language']] as Array<[Step, string]>) : []), ['type', 'Account type'], ...(accountType === 'developer' ? ([['identity', 'Identity']] as Array<[Step, string]>) : []), ['details', 'Your details'], ['review', 'Review']];
   const stepIndex = steps.findIndex(([s]) => s === step);
 
   return (
@@ -299,16 +313,20 @@ export function OnboardingOverlay({
               )
             )}
           </div>
-          <ol className={cx('mt-4 grid gap-2', askLanguage ? 'grid-cols-4' : 'grid-cols-3')} aria-label="Progress">
+          <ol className={cx('mt-4 grid gap-2', { 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' }[steps.length])} aria-label="Progress">
             {steps.map(([, label], i) => (
               <li key={label} className="min-w-0">
                 <div className={cx('h-1.5 rounded-full', i <= stepIndex ? 'bg-brand' : 'bg-sunken')} />
-                <span className={cx('block mt-1.5 text-xs truncate', i === stepIndex ? 'text-ink font-medium' : 'text-ink-faint')} aria-current={i === stepIndex ? 'step' : undefined}>
+                <span className={cx('block mt-1.5 text-xs truncate', steps.length > 3 && 'max-sm:sr-only', i === stepIndex ? 'text-ink font-medium' : 'text-ink-faint')} aria-current={i === stepIndex ? 'step' : undefined}>
                   {i + 1}. {label}
                 </span>
               </li>
             ))}
           </ol>
+          {/* More than three names do not fit next to each other on a phone. */}
+          {steps.length > 3 && steps[stepIndex] && (
+            <p aria-hidden="true" className="sm:hidden mt-1.5 text-xs text-ink font-medium">{stepIndex + 1}. {steps[stepIndex][1]}</p>
+          )}
         </div>
 
         <div className="px-5 sm:px-8 py-6">
@@ -375,15 +393,32 @@ export function OnboardingOverlay({
                 </p>
               )}
               <div className="mt-6 flex justify-end">
-                <Button variant="primary" iconRight={ArrowRight} disabled={!accountType} onClick={() => (needsApproval && mode === 'change' ? onApply?.() : setStep('details'))}>
+                <Button variant="primary" iconRight={ArrowRight} disabled={!accountType} onClick={() => (needsApproval && mode === 'change' ? onApply?.() : setStep(accountType === 'developer' && !identityVerified ? 'identity' : 'details'))}>
                   {needsApproval && mode === 'change' ? 'Apply' : 'Continue'}
                 </Button>
               </div>
             </>
           )}
 
+          {step === 'identity' && (
+            <>
+              <h2 id="ob-title" className="text-xl font-semibold text-ink">Connect your developer account</h2>
+              <p className="text-sm text-ink-muted mt-1 mb-5">To activate your ChekueIT Developer account, connect a GitHub or GitLab account. One is enough.</p>
+              {providers.data ? <ConnectStep available={providers.data.available} result={identityResult} setup /> : <LoadGate error={providers.error} onRetry={providers.reload} />}
+              <div className="mt-6">
+                <Button variant="ghost" icon={ArrowLeft} onClick={() => setStep('type')}>Back</Button>
+              </div>
+            </>
+          )}
+
           {step === 'details' && accountType && (
             <>
+              {accountType === 'developer' && identityResult === 'connected' && identityVerified && (
+                <Notice tone="low" icon={CheckCircle2} className="mb-5">
+                  <strong className="block font-semibold">Developer identity verified!</strong>
+                  {`Your ${providerNames(profile.developerIdentity?.providers)} account has been successfully connected. Let's complete your Developer onboarding.`}
+                </Notice>
+              )}
               <h2 id="ob-title" className="text-xl font-semibold text-ink">{needsApproval ? 'First, about you' : TYPE_TEXT[accountType].title}</h2>
               <p className="text-sm text-ink-muted mt-1">Fields marked Optional can be left empty.</p>
 

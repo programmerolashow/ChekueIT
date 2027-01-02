@@ -42,7 +42,7 @@ export function GettingStarted({ identity, onOpen }: { identity: DevIdentity | n
           <li key={s.id} className="py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             {data[s.id] ? <CheckCircle2 weight="bold" className="size-5 shrink-0 text-risk-low-ink" /> : <Checklist className="size-5 shrink-0 text-ink-faint" />}
             <span className="min-w-0 flex-1 basis-56">
-              <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">{s.title}{s.optional && <Badge>Optional</Badge>}{s.id === 'identity' && !data.identity && identity?.allowed === false && <Badge tone="elevated">Required</Badge>}</span>
+              <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">{s.title}{s.optional && <Badge>Optional</Badge>}</span>
               <span className="block text-[13px] text-ink-muted">{textOf(s)}</span>
             </span>
             {s.id === 'identity' && offered.length > 0 && (

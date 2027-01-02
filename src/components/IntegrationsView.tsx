@@ -127,11 +127,14 @@ export function IntegrationsView({
   uid,
   role: _role,
   onSignIn,
+  onVerifiedChange,
 }: {
   uid: string | null;
   email: string | null;
   role: UserRole;
   onSignIn: () => void;
+  /** After an account was disconnected: may this person still use the developer tools? */
+  onVerifiedChange: (verified: boolean) => void;
 }) {
   const [segments, openSection] = useSection('integrations');
   const tab: TabId = TABS.find((t) => t.value === segments[0])?.value ?? 'overview';
@@ -140,6 +143,8 @@ export function IntegrationsView({
   // A test key issued in this session, offered to the playground. Memory only, never persisted.
   const identity = useLoad(uid ? () => developerIdentity.get() : null, [uid]);
   const [playgroundKey, setPlaygroundKey] = useState('');
+  /** Until the server says this account is verified, only the Identity section is here. */
+  const locked = Boolean(uid) && identity.data?.allowed !== true;
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -157,9 +162,9 @@ export function IntegrationsView({
         }
       />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <SegmentedControl label="Developer sections" value={tab} onChange={setTab} options={TABS} />
+        {!locked && <SegmentedControl label="Developer sections" value={tab} onChange={setTab} options={TABS} />}
         {/* Alerts cover both environments; a single item belongs to one already. */}
-        {SIGNED_IN_TABS.includes(tab) && tab !== 'alerts' && tab !== 'identity' && !segments[1] && (
+        {!locked && SIGNED_IN_TABS.includes(tab) && tab !== 'alerts' && tab !== 'identity' && !segments[1] && (
           <SegmentedControl
             label="Environment"
             value={env}
@@ -185,22 +190,24 @@ export function IntegrationsView({
         />
       ) : (
         <>
-          {identity.data && !identity.data.allowed && tab !== 'identity' && (
-            <BaseNotice tone="elevated" icon={UserCheck} action={<Button size="sm" onClick={() => setTab('identity')}>Verify</Button>}>
-              Verify your developer identity with GitHub or GitLab to create and use API keys and webhooks.
-            </BaseNotice>
-          )}
-          {tab === 'identity' &&
+          {(tab === 'identity' || locked) &&
             (identity.data ? (
-              <IdentityTab identity={identity.data} result={segments[1]} onChanged={identity.setData} onLater={() => setTab('overview')} />
+              <IdentityTab
+                identity={identity.data}
+                result={tab === 'identity' ? segments[1] : undefined}
+                onChanged={(next) => {
+                  identity.setData(next);
+                  onVerifiedChange(next.allowed);
+                }}
+              />
             ) : identity.error ? (
               <ErrorNotice error={identity.error} onRetry={identity.reload} />
             ) : (
               <Skeleton className="h-64 rounded-2xl" />
             ))}
-          {tab === 'overview' && <OverviewTab env={env} identity={identity.data ?? null} onOpen={setTab} />}
-          {tab === 'usage' && <UsageTab env={env} />}
-          {tab === 'keys' && (
+          {!locked && tab === 'overview' && <OverviewTab env={env} identity={identity.data ?? null} onOpen={setTab} />}
+          {!locked && tab === 'usage' && <UsageTab env={env} />}
+          {!locked && tab === 'keys' && (
             <KeysTab
               uid={uid!}
               env={env}
@@ -210,15 +217,15 @@ export function IntegrationsView({
               }}
             />
           )}
-          {tab === 'requests' && (
+          {!locked && tab === 'requests' && (
             <RequestsTab env={env} id={segments[1]} onOpen={(id) => (id ? openSection('requests', id) : openSection('requests'))} onOpenVerification={(id) => openSection('verifications', id)} />
           )}
-          {tab === 'verifications' && (
+          {!locked && tab === 'verifications' && (
             <VerificationsTab env={env} id={segments[1]} onOpen={(id) => (id ? openSection('verifications', id) : openSection('verifications'))} onOpenRequest={(id) => openSection('requests', id)} />
           )}
-          {tab === 'webhooks' && <WebhooksTab env={env} id={segments[1]} onOpen={(id) => (id ? openSection('webhooks', id) : openSection('webhooks'))} />}
-          {tab === 'alerts' && <AlertsTab />}
-          {tab === 'playground' && <PlaygroundTab apiKey={playgroundKey} onKeyChange={setPlaygroundKey} />}
+          {!locked && tab === 'webhooks' && <WebhooksTab env={env} id={segments[1]} onOpen={(id) => (id ? openSection('webhooks', id) : openSection('webhooks'))} />}
+          {!locked && tab === 'alerts' && <AlertsTab />}
+          {!locked && tab === 'playground' && <PlaygroundTab apiKey={playgroundKey} onKeyChange={setPlaygroundKey} />}
         </>
       )}
     </div>

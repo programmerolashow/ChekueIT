@@ -8,7 +8,7 @@ import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { publicOrigin } from '../server/config.ts';
 import { disconnect, hasLiveSession, identityOf, isProvider, PROVIDER_NAME, PROVIDERS, providerSetup, readProfile, recordFailure, saveIdentity, startLink, STATE_MINUTES, takeState, type LinkResult } from '../server/developerIdentity.ts';
-import { audit, loadAccess, optionalAuth, requireFeature, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
+import { audit, loadAccess, optionalAuth, requireUser, type Caller, type DataEnv } from './dataRoutes.ts';
 import { db } from '../server/db.ts';
 
 export const developerIdentityData = new Hono<DataEnv>();
@@ -23,7 +23,7 @@ async function view(c: Context<DataEnv>) {
   const origin = publicOrigin(c.req.url);
   return {
     ...(await identityOf(me.uid)),
-    /** What the server will allow: also true for approved organisations and platform administrators. */
+    /** What the server will allow: also true for account types that need no GitHub or GitLab. */
     allowed: me.developerVerified,
     available: PROVIDERS.filter((p) => providerSetup(p, origin) !== null),
   };
@@ -32,7 +32,8 @@ async function view(c: Context<DataEnv>) {
 // Reading and disconnecting stay open after developer tools are turned off: it is the person's own data.
 developerIdentityData.get('/', async (c) => c.json(await view(c)));
 
-developerIdentityData.post('/connect', requireFeature('developer'), async (c) => {
+// Open to every signed-in account: choosing Developer, at sign-up or later, starts here. Connecting turns nothing on by itself.
+developerIdentityData.post('/connect', async (c) => {
   const me = c.get('caller')!;
   const { provider } = await readBody(c);
   if (!isProvider(provider)) return c.json({ error: 'Choose GitHub or GitLab.' }, 400);
@@ -51,7 +52,8 @@ developerIdentityData.post('/disconnect', async (c) => {
   if (confirm !== true) return c.json({ error: 'Confirm that you want to disconnect this account.', code: 'confirmation_required' }, 400);
   if (!(await disconnect(me.uid, provider))) return c.json({ error: 'This account is not connected.' }, 404);
   await audit(me, 'DEVELOPER_IDENTITY_DISCONNECTED', 'userProfile', me.uid, `Disconnected ${PROVIDER_NAME[provider]}.`);
-  c.set('caller', { ...me, developerVerified: (await loadAccess(me.uid)).developerVerified });
+  const { developerVerified, identity } = await loadAccess(me.uid);
+  c.set('caller', { ...me, developerVerified, identity });
   return c.json(await view(c));
 });
 
@@ -77,7 +79,7 @@ developerOauth.get('/:provider/callback', async (c) => {
     if (!started) return back('expired');
     uid = started.uid;
     const [access, signedIn] = await Promise.all([loadAccess(uid), hasLiveSession(uid)]);
-    if (!signedIn || access.suspended || access.deleted || !access.features.includes('developer')) return fail('signed_out');
+    if (!signedIn || access.suspended || access.deleted) return fail('signed_out');
     if (c.req.query('error')) return fail(c.req.query('error') === 'access_denied' ? 'cancelled' : 'provider_error');
     const code = c.req.query('code');
     const setup = providerSetup(provider, origin);

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { developerIdentity, type IdentityProvider } from '../../lib/developerApi';
+import { rememberReturn } from '../../lib/identityReturn';
 
-/** Sends the browser to GitHub or GitLab. `busy` is the one being opened. */
-export function useConnect() {
+/** Sends the browser to GitHub or GitLab. `busy` is the one being opened. `setup`: part of the account setup, which continues afterwards. */
+export function useConnect(setup = false) {
   const [busy, setBusy] = useState<IdentityProvider | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -17,7 +18,9 @@ export function useConnect() {
     setBusy(provider);
     setError(null);
     try {
-      window.location.assign((await developerIdentity.connect(provider)).url);
+      const { url } = await developerIdentity.connect(provider);
+      rememberReturn(setup);
+      window.location.assign(url);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong.');
       setBusy(null);

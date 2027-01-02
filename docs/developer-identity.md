@@ -1,6 +1,6 @@
 # Developer identity: GitHub and GitLab
 
-Creating and using API keys and webhooks needs a verified developer identity: a GitHub or GitLab account that the person proves is theirs by signing in to it. One of the two is enough.
+Every Developer account needs a verified developer identity: a GitHub or GitLab account that the person proves is theirs by signing in to it. One of the two is enough.
 
 Neon Auth (Google) stays the only way to sign in to ChekueIT. Connecting GitHub or GitLab never signs anyone in, creates an account or merges accounts, also not when the email addresses match.
 
@@ -10,20 +10,28 @@ The database function `developer_identity_ok(user_id)` is the one rule. It is tr
 
 - an account with status `verified`
 - a business or institution account (an administrator approved it)
-- a platform SUPER_ADMIN or ADMIN
+- a platform SUPER_ADMIN or ADMIN whose own account is not of the type Developer
 
-Everyone else who uses developer tools needs it, including a personal account that turned them on. Checking links, messages and documents in the app, and Browser Guard, do not.
+For an account of the type Developer there is no exception, staff included (since migration `0055`).
 
-Without it, creating or changing keys and webhooks is refused, and requests with an existing key answer `403 DEVELOPER_NOT_VERIFIED`. Keys and webhooks are kept and work again after verification.
+| Account | Without GitHub or GitLab |
+|---|---|
+| Developer | A screen that cannot be closed covers the app, with GitHub, GitLab and Sign out. Staff can still go to Administration |
+| Personal with developer tools on | The app works. Developers shows only the Identity section |
+| Personal, business, institution | Nothing changes |
+
+On the server, `requireDeveloper` in `src/worker/dataRoutes.ts` guards every developer route, reading included: session, finished onboarding, developer access and verified identity, all from the database on each request. It answers `403 developer_identity_required`. Requests with an existing API key answer `403 DEVELOPER_NOT_VERIFIED`. Keys, webhooks, usage, plan and settings are kept and work again after verification. The public documentation at `/developers` stays open to everyone.
 
 ## The flow
 
-1. The person chooses Developer in onboarding, or opens Developers → Identity. "Do this later" leads to the dashboard, without keys.
+1. The person chooses Developer in onboarding (or later in Settings), sees the screen for existing developers, or opens Developers → Identity.
 2. `POST /api/data/developer/identity/connect` makes a random state and a PKCE verifier, sets a cookie and returns the address of the provider.
 3. The person signs in at GitHub or GitLab and agrees.
 4. The provider sends the browser to `/api/developer/oauth/<provider>/callback`.
 5. The Worker uses up the state, exchanges the code, reads the public profile once, revokes the token and saves the identity.
-6. The browser goes to `/#/integrations/identity/<result>`.
+6. The browser goes to `/#/integrations/identity/<result>`, and the app continues where the person was: the onboarding questions, or the page they had opened. After a cancelled or failed attempt they see why, with the buttons again.
+
+`POST /api/data/me/onboarding` refuses the type Developer until the identity is verified, so the questions cannot be sent first. Where to go back to is kept in the browser tab (`src/lib/identityReturn.ts`). It only chooses the screen; access always comes from the server.
 
 | Status | Meaning |
 |---|---|
@@ -36,7 +44,7 @@ Without it, creating or changing keys and webhooks is refused, and requests with
 
 Starting a new attempt never takes `verified` away.
 
-Developers who are not verified, including those who signed up before this existed, are asked when they open ChekueIT (`src/components/onboarding/DeveloperIdentityOverlay.tsx`). "Do this later" hides the question until they open it again. It is not shown to accounts that do not need it, or while neither provider is set up.
+Developers who are not verified, including those who signed up before this existed, see `src/components/onboarding/DeveloperIdentityOverlay.tsx` when they open ChekueIT. It also comes back as soon as the last account is disconnected or an administrator asks for verification again. While neither provider is set up it still blocks, and says that connecting is not available.
 
 "Get started" on the Developers page puts this step first. It is ticked only when an account is really connected, also for administrators and organisations that may use the API without one.
 
@@ -47,7 +55,8 @@ Developers who are not verified, including those who signed up before this exist
 | Rules and provider calls | `src/server/developerIdentity.ts` |
 | Routes | `src/worker/developerIdentityRoutes.ts` |
 | Page | `src/components/developer/IdentityTab.tsx` |
-| Tables and rule | `migrations/0054_developer_identity.sql` |
+| Buttons in onboarding and on the blocking screen | `src/components/developer/ConnectStep.tsx` |
+| Tables and rule | `migrations/0054_developer_identity.sql`, `migrations/0055_developer_identity_mandatory.sql` |
 
 | Route | Who | Does |
 |---|---|---|
@@ -100,8 +109,8 @@ For a local server, register separate apps with `http://localhost:3000/api/devel
    npx wrangler secret put GITLAB_CLIENT_SECRET
    ```
 
-3. Run migration `0054` on the live database, before the code is deployed.
-4. Deploy. If the code is live without the secrets, developers cannot verify and their keys are refused.
+3. Run migrations `0054` and `0055` on the live database, before the code is deployed.
+4. Deploy. If the code is live without the secrets, developers cannot verify and cannot pass the blocking screen.
 5. Connect and disconnect one real GitHub and one real GitLab account.
 
 ## Security
@@ -120,4 +129,4 @@ Verification is a check at one moment. ChekueIT keeps no access, so it does not 
 
 ## Tests
 
-`npm run test:developer-identity` uses stand-ins for GitHub and GitLab and the database in `.env`. It needs no real credentials, so it does not prove that the live apps are registered correctly: step 5 above does.
+`npm run test:developer-identity` uses stand-ins for GitHub and GitLab and the database in `.env`. `npm run build && npm run test:developer-chrome` walks through sign-up, the blocking screen, changing the account type and disconnecting in a real Chrome. They need no real credentials, so they do not prove that the live apps are registered correctly: step 5 above does.
