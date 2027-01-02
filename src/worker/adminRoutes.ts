@@ -43,6 +43,7 @@ import { paymentOut, settleByReference, tellRefunded } from '../server/billing/s
 import { invoiceOut } from './billingRoutes.ts';
 import { churn, last30Rows, revenueFigures } from '../server/billing/figures.ts';
 import { auditEntry, auditedChange, type AuditEntry, type Outcome } from '../server/adminAudit.ts';
+import { identityOf } from '../server/developerIdentity.ts';
 import { statusAdminRoutes } from './statusAdminRoutes.ts';
 import { tellOrganisation, type OrgNews } from '../server/orgNews.ts';
 import { complaintAdminRoutes, developerQueueRoutes } from './adminComplaintRoutes.ts';
@@ -524,6 +525,7 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     logs ? sql`SELECT id, action, actor_email, reason, metadata->>'staffNote' AS note, result, created_at FROM admin_audit_logs WHERE target_type = 'user' AND target_id = ${id} ORDER BY created_at DESC LIMIT 10` : [],
     logs ? sql`SELECT id, action, details, created_at FROM audit_logs WHERE actor_id = ${id} ORDER BY created_at DESC LIMIT 10` : [],
   ]);
+  const identity = await identityOf(id);
   // Session data lives in Neon Auth; tolerate its absence (e.g. schema change).
   let sessions: { active: number; lastLoginIso: string | null } | null = null;
   try {
@@ -549,6 +551,7 @@ admin.get('/users/:id', can('users.read'), async (c) => {
     legalHoldAtIso: may.includes('users.hold') ? iso(u.legal_hold_at) : null,
     usage,
     emails: emails.map((e) => ({ kind: e.kind, subject: e.subject, status: e.status, error: e.error ?? null, attempts: Number(e.attempts), updatedAtIso: iso(e.updated_at) })),
+    developerIdentity: { status: identity.status, accounts: identity.connections.map((x) => ({ provider: x.provider, username: x.username, profileUrl: x.profileUrl, verifiedAtIso: x.verifiedAtIso })) },
     developerProfile: devProfile[0]
       ? {
           developerType: devProfile[0].developer_type,
@@ -675,6 +678,23 @@ admin.post('/users/:id/api-access', can('users.suspend'), async (c) => {
   await notifyUser(id, body.suspended
     ? { kind: 'support', title: 'Your API access was suspended', body: `Your API keys are refused until ChekueIT restores access. Reason: ${reason}`, page: 'support' }
     : { kind: 'support', title: 'Your API access was restored', body: 'Your API keys work again.', page: 'integrations' });
+  return c.json({ ok: true });
+});
+
+/** The person has to sign in to GitHub or GitLab again before their API keys work. */
+admin.post('/users/:id/developer-identity', can('users.suspend'), async (c) => {
+  const id = c.req.param('id');
+  const reason = requireReason(await readBody(c));
+  if (!ID.test(id)) return c.json({ error: 'Invalid user id.' }, 400);
+  if (!reason) return c.json({ error: 'A reason of at least 5 characters is required.' }, 400);
+  const refused = await refuseAdminTarget(c, 'USER_IDENTITY_RECHECK', id, reason);
+  if (refused) return refused;
+  const rows = await changeAndAudit(c, db()`
+    UPDATE developer_verifications SET status = 'requires_reverification', updated_at = now() WHERE user_id = ${id} AND status = 'verified' RETURNING user_id`,
+    'USER_IDENTITY_RECHECK', 'user', id, { reason });
+  if (!rows.length) return c.json({ error: 'This account has no verified developer identity.' }, 409);
+  await db()`INSERT INTO developer_verification_events (user_id, event_type) VALUES (${id}, 'reverification_required')`;
+  await notifyUser(id, { kind: 'support', title: 'Verify your developer identity again', body: 'Your API keys are refused until you connect GitHub or GitLab again.', page: 'integrations' });
   return c.json({ ok: true });
 });
 

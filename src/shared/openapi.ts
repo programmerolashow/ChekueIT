@@ -36,6 +36,7 @@ export const ERROR_CODES: Array<{ code: string; status: number; description: str
   { code: 'API_KEY_EXPIRED', status: 401, description: 'The key passed its expiry date.', retry: 'No. Create or rotate a key.' },
   { code: 'ACCOUNT_SUSPENDED', status: 403, description: 'The account or organisation that owns the key is suspended.', retry: 'No. Contact support.' },
   { code: 'API_ACCESS_SUSPENDED', status: 403, description: 'API access is off for this account: developer tools are turned off, or an administrator suspended access.', retry: 'No. Turn developer tools back on in Settings, or contact support.' },
+  { code: 'DEVELOPER_NOT_VERIFIED', status: 403, description: 'The owner of this key has no verified GitHub or GitLab account.', retry: 'No. Verify in the dashboard under Developers, Identity. The key then works again.' },
   { code: 'INSUFFICIENT_PERMISSIONS', status: 403, description: 'The key lacks the scope this endpoint needs (details.required_scope).', retry: 'No. Use a key with the scope.' },
   { code: 'RATE_LIMIT_EXCEEDED', status: 429, description: 'Too many requests for this key in the last minute.', retry: 'Yes, after Retry-After seconds.' },
   { code: 'QUOTA_EXCEEDED', status: 429, description: 'The monthly request quota for this environment is used up.', retry: 'After the reset date (details.resets_at).' },

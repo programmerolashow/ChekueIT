@@ -136,6 +136,26 @@ export const developerApi = {
     call<{ status: string; responseStatus: number | null }>(`/developer/deliveries/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
 };
 
+// ─── Identity (GitHub / GitLab) ──────────────────────────────────────────────
+
+export type IdentityProvider = 'github' | 'gitlab';
+export type IdentityStatus = 'not_started' | 'pending' | 'verified' | 'failed' | 'disconnected' | 'requires_reverification';
+export interface DevIdentity {
+  status: IdentityStatus;
+  primaryProvider: IdentityProvider | null;
+  connections: Array<{ provider: IdentityProvider; instance: string; username: string; displayName: string | null; avatarUrl: string | null; profileUrl: string | null; verifiedAtIso: string }>;
+  /** May create keys and webhooks. The server checks again on every request. */
+  allowed: boolean;
+  /** Providers that are set up on this server. */
+  available: IdentityProvider[];
+}
+export const developerIdentity = {
+  get: () => call<DevIdentity>('/developer/identity'),
+  /** The address at GitHub or GitLab to go to. */
+  connect: (provider: IdentityProvider) => call<{ url: string }>('/developer/identity/connect', { method: 'POST', body: { provider } }),
+  disconnect: (provider: IdentityProvider) => call<DevIdentity>('/developer/identity/disconnect', { method: 'POST', body: { provider, confirm: true } }),
+};
+
 // ─── Details ────────────────────────────────────────────────────────────────
 
 export interface DevRequestRow extends DevRequest { keyName: string | null; billable: boolean; environment: ApiEnvironment }
@@ -171,7 +191,7 @@ export interface DevAnalytics {
   endpoints: string[];
 }
 export interface DevAttempt { attempt: number; statusCode: number | null; error: string | null; durationMs: number; atIso: string }
-export type ChecklistStep = 'profile' | 'terms' | 'key' | 'request' | 'webhook' | 'live';
+export type ChecklistStep = 'identity' | 'profile' | 'terms' | 'key' | 'request' | 'webhook' | 'live';
 
 export const developerDetails = {
   checklist: () => call<{ steps: Record<ChecklistStep, boolean> }>('/developer/checklist').then((d) => d.steps),

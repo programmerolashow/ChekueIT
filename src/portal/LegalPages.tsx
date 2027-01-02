@@ -144,6 +144,7 @@ export function PrivacyPage() {
         <li><strong>What you check:</strong> the links, QR contents, files and text you submit, and the reports we produce from them.</li>
         <li><strong>Security checks:</strong> your answers about a Wi-Fi network or device become a report, which can include the network’s name. We never ask for the Wi-Fi password.</li>
         <li><strong>Document records:</strong> issuers register a reference number, recipient name, issue date, document type and file fingerprint. If an issuer allows public checks, anyone with a reference number can see its document type, issue date and whether it was revoked, and can ask if a name matches. We do not show the name.</li>
+        <li><strong>Developer identity:</strong> if you connect GitHub or GitLab, your public profile there: account number, username, name, picture, profile link and public email address. We do not see your code and do not keep access to your account. You can disconnect it at any time.</li>
         <li><strong>Community reports:</strong> the details and screenshots you choose to submit.</li>
         <li><strong>Usage and security records:</strong> API requests, IP addresses, sign-ins and changes made to accounts.</li>
         <li><strong>Billing records:</strong> plans, payments and invoices. Card details go to Paystack, Flutterwave or Paddle, whichever you pay with; we do not receive the full card number.</li>
@@ -167,6 +168,7 @@ export function PrivacyPage() {
         <li><strong>Google</strong> provides sign-in, AI analysis (files and text you submit for analysis are sent to its Gemini API, and so are the results of your security checks, without network names, when you ask Sentry about them) and Safe Browsing.</li>
         <li><strong>Veryfi</strong>, when we turn it on, reads the receipts, invoices and bills you submit for a second check. We ask it to delete its copy as soon as it has answered.</li>
         <li><strong>VirusTotal and URLhaus</strong> receive links so that they can be compared with known threats.</li>
+        <li><strong>GitHub and GitLab</strong> confirm a developer’s account when that person chooses to connect it.</li>
         <li><strong>Paystack</strong>, <strong>Flutterwave</strong> and <strong>Paddle</strong> take payments, and <strong>Resend</strong> delivers email.</li>
       </UL>
       <P>These providers may process data outside the country you live in, including in the European Union and the United States.</P>

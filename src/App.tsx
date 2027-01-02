@@ -468,6 +468,7 @@ export default function App() {
     setAccountTypeChangeOpen(false);
     // Chosen at sign-up, but an administrator approves it: the application comes next.
     if ((accountType === 'business' || accountType === 'institution') && next.accountType !== accountType) window.location.hash = sectionHref('settings', 'organization');
+    else if (accountType === 'developer' && next.developerVerified === false) window.location.hash = sectionHref('integrations', 'identity');
     else setActivePage(accountType === 'developer' ? 'integrations' : accountType === 'business' || accountType === 'institution' ? 'organization' : 'dashboard', { replace: true });
     if (authUser) {
       try {

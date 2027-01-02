@@ -191,6 +191,7 @@ A public page for every verified organisation. If the owner turns it on, anyone 
 ### Developers
 
 - Versioned public API `v1` with API keys, scopes, quotas and signed webhooks; OpenAPI 3.1 spec as the source of truth (`src/shared/openapi.ts`) with contract tests.
+- Developer identity: a developer connects GitHub or GitLab before creating or using keys. Setup and rules: `docs/developer-identity.md`.
 - Developer dashboard: keys, usage, a searchable request log, verification results, webhook settings with payloads and retries, alerts for quota and webhook failures, and a playground.
 - Public portal: documentation, pricing and limits, support, and a status page.
 - SDKs for JavaScript/TypeScript and Python in [`sdks/`](sdks/README.md) (not yet published).
@@ -379,6 +380,7 @@ Migrations live in `migrations/` and are applied in name order by `npm run db:mi
 | `0033_security_checklists_reminders.sql` | DNS, app privacy and Bluetooth checks; reminder to check again |
 | `0034_plan_structure.sql` | New plan limits, Sentry message limits, usage months that follow the subscription |
 | `0035_language_preference.sql` | The language saved on each account |
+| `0054_developer_identity.sql` | Developer identity: connected GitHub and GitLab accounts, status and history |
 
 ---
 
@@ -423,6 +425,7 @@ npm run test:billing         # plans and billing
 npm run test:paddle          # Paddle payments, renewals and refunds (uses the database in .env)
 npm run test:org             # organisation workspace and certificate check (uses the database in .env)
 npm run test:developer       # developer dashboard details and alerts (uses the database in .env)
+npm run test:developer-identity  # connecting GitHub and GitLab, with stand-ins for both (uses the database in .env)
 npm run test:email           # email templates
 npm run test:retention       # report retention (uses the database in .env)
 npm run test:org-requests    # applying for an organisation account (uses the database in .env)

@@ -31,6 +31,7 @@ const KNOWN: Record<string, string> = {
   INTERNAL_SERVER_ERROR: 'Server error',
   ACCOUNT_SUSPENDED: 'Account suspended',
   API_ACCESS_SUSPENDED: 'Developer access suspended',
+  DEVELOPER_NOT_VERIFIED: 'Developer identity not verified',
   VERIFICATION_FAILED: 'Verification failed',
   VERIFICATION_TIMEOUT: 'Verification timed out',
 };

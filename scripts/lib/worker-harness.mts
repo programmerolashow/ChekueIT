@@ -55,6 +55,8 @@ export async function user(name: string): Promise<User> {
   // A phone number on file, so the phone step doesn't apply.
   await sql`INSERT INTO app_users (id, email, display_name, phone, onboarding_completed_at) VALUES (${id}, ${email}, ${`Test ${name}`}, '+2348030000000', now())`;
   await sql`INSERT INTO api_terms_acceptances (user_id, version) VALUES (${id}, ${API_TERMS_VERSION})`;
+  // A developer identity on file too; developer-identity-test.mts covers accounts without one.
+  await sql`INSERT INTO developer_verifications (user_id, status) VALUES (${id}, 'verified')`;
   const token = await new SignJWT({ email, name: `Test ${name}`, emailVerified: true })
     .setProtectedHeader({ alg: 'EdDSA', kid: 'test' }).setSubject(id).setIssuer(origin).setAudience(origin).setIssuedAt().setExpirationTime('10m').sign(privateKey);
   return { id, token };

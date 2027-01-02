@@ -190,6 +190,7 @@ const authenticate: MiddlewareHandler<V1Env> = async (c, next) => {
       API_KEY_EXPIRED: 'This API key has expired. Create or rotate a key in the developer dashboard.',
       ACCOUNT_SUSPENDED: 'The account that owns this key is suspended.',
       API_ACCESS_SUSPENDED: 'API access is off for this account. Turn on developer tools in Settings, or contact support if an administrator suspended it.',
+      DEVELOPER_NOT_VERIFIED: 'The owner of this key has to verify a GitHub or GitLab account first: Developers, then Identity, in the dashboard.',
     };
     throw new ApiError(resolved.problem, messages[resolved.problem]);
   }

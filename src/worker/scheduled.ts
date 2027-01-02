@@ -48,6 +48,7 @@ export async function runScheduledMaintenance(now = new Date()): Promise<void> {
     tasks.push(sql`DELETE FROM api_job_inputs i USING api_verifications v WHERE v.id = i.verification_id AND v.status <> 'queued'`);
     tasks.push(sql`DELETE FROM api_idempotency WHERE created_at < now() - interval '24 hours'`);
     tasks.push(sql`DELETE FROM service_checks WHERE checked_at < now() - interval '90 days'`);
+    tasks.push(sql`DELETE FROM developer_oauth_states WHERE expires_at < now()`);
     tasks.push(sql`DELETE FROM site_scans WHERE expires_at < now()`);
     tasks.push(warnBeforeDeletion());
     tasks.push(

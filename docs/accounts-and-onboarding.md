@@ -23,6 +23,8 @@ The Worker enforces these with `requireFeature()` on `/api/data/api-keys*`, `/de
 
 Developer tools turn on with a developer onboarding, the Settings switch (audited), or an admin (`POST /api/admin/users/:id/developer`, reason required). Turning them off keeps keys and webhooks, but they stop working. To stop only the API for one account, an administrator who may suspend users uses "Suspend API access" on the user (`POST /api/admin/users/:id/api-access`, reason required, audited, the user is told); the user cannot switch it back on.
 
+Developer tools alone are not enough to create or use keys and webhooks: the developer also connects a GitHub or GitLab account. Approved organisations and platform ADMIN/SUPER_ADMIN do not need it. See `docs/developer-identity.md`.
+
 ## Onboarding
 
 - `POST /api/data/me/sync` returns `profile.onboarding = { required, completedAtIso, suggestedType, prefill }`. `required` is false for ADMIN and SUPER_ADMIN; the server decides this from `admin_roles`.
