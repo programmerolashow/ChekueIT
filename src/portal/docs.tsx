@@ -250,6 +250,9 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
         <H1 lead="Make your first verification in about five minutes.">Quickstart</H1>
         <H2>1. Create a test key</H2>
         <P>
+          First connect a GitHub or GitLab account under <a className="text-brand underline" href="/#/integrations/identity">Developers → Identity</a>. We read your public profile only.
+        </P>
+        <P>
           Sign in, open <a className="text-brand underline" href="/#/integrations/keys">Developers → API keys</a> and create a <strong>test</strong> key. It starts with{' '}
           <C>chk_test_</C> and is shown once. Keep it in your server’s secret settings (the examples read it as <C>CHEKUEIT_API_KEY</C>); never put it in browser or mobile code.
         </P>
@@ -652,6 +655,7 @@ export const DOC_PAGES: Record<string, { title: string; render: () => ReactNode 
             Webhooks: after you replace a secret, the old one can keep working for 24 hours. <C>ChekueIT-Signature</C> then has two <C>v1</C> values.
           </li>
           <li>Dashboard: usage with response times and filters, a note on each key, and every webhook attempt.</li>
+          <li>Creating and using keys needs a verified GitHub or GitLab account. Without one, requests answer <C>DEVELOPER_NOT_VERIFIED</C>. Approved organisations do not need this.</li>
           <li>You accept the API terms once, before you create a new key. Existing keys keep working.</li>
         </UL>
         <H2>{API_VERSION_DATE}</H2>

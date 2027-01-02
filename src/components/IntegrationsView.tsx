@@ -4,6 +4,7 @@ import { copyText, relativeTime } from '../lib/clipboard';
 import { humanizeCode } from '../lib/labels';
 import {
   developerApi,
+  developerIdentity,
   type ApiEnvironment,
   type DevApiKey,
   type DevDelivery,
@@ -16,6 +17,7 @@ import { orgApi, type Org } from '../lib/orgApi';
 import { AlertsTab } from './developer/AlertsTab';
 import { DailyChart } from './developer/DailyChart';
 import { GettingStarted } from './developer/GettingStarted';
+import { IdentityTab } from './developer/IdentityTab';
 import { RequestsTab } from './developer/RequestsTab';
 import { UsageTab } from './developer/UsageTab';
 import { VerificationsTab } from './developer/VerificationsTab';
@@ -41,6 +43,7 @@ import {
   ShieldCheck,
   Terminal,
   Trash2,
+  UserCheck,
 } from './ui/icons';
 import {
   Badge,
@@ -103,10 +106,11 @@ function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[]) {
 const fmt = (n: number) => n.toLocaleString('en-US');
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
 
-type TabId = 'overview' | 'usage' | 'keys' | 'requests' | 'verifications' | 'webhooks' | 'alerts' | 'playground';
+type TabId = 'overview' | 'identity' | 'usage' | 'keys' | 'requests' | 'verifications' | 'webhooks' | 'alerts' | 'playground';
 
 const TABS: Array<{ value: TabId; label: string; icon: typeof Chart }> = [
   { value: 'overview', label: 'Overview', icon: Chart },
+  { value: 'identity', label: 'Identity', icon: UserCheck },
   { value: 'usage', label: 'Usage', icon: Layers },
   { value: 'keys', label: 'API keys', icon: KeyRound },
   { value: 'requests', label: 'Requests', icon: Terminal },
@@ -116,7 +120,7 @@ const TABS: Array<{ value: TabId; label: string; icon: typeof Chart }> = [
   { value: 'playground', label: 'Playground', icon: Send },
 ];
 
-const SIGNED_IN_TABS: TabId[] = ['overview', 'usage', 'keys', 'requests', 'verifications', 'webhooks', 'alerts'];
+const SIGNED_IN_TABS: TabId[] = ['overview', 'identity', 'usage', 'keys', 'requests', 'verifications', 'webhooks', 'alerts'];
 
 export function IntegrationsView({
   uid,
@@ -133,6 +137,7 @@ export function IntegrationsView({
   const setTab = (t: TabId) => openSection(t);
   const [env, setEnv] = useState<ApiEnvironment>('test');
   // A test key issued in this session, offered to the playground. Memory only, never persisted.
+  const identity = useLoad(uid ? () => developerIdentity.get() : null, [uid]);
   const [playgroundKey, setPlaygroundKey] = useState('');
 
   return (
@@ -153,7 +158,7 @@ export function IntegrationsView({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <SegmentedControl label="Developer sections" value={tab} onChange={setTab} options={TABS} />
         {/* Alerts cover both environments; a single item belongs to one already. */}
-        {SIGNED_IN_TABS.includes(tab) && tab !== 'alerts' && !segments[1] && (
+        {SIGNED_IN_TABS.includes(tab) && tab !== 'alerts' && tab !== 'identity' && !segments[1] && (
           <SegmentedControl
             label="Environment"
             value={env}
@@ -179,6 +184,19 @@ export function IntegrationsView({
         />
       ) : (
         <>
+          {identity.data && !identity.data.allowed && tab !== 'identity' && (
+            <BaseNotice tone="elevated" icon={UserCheck} action={<Button size="sm" onClick={() => setTab('identity')}>Verify</Button>}>
+              Verify your developer identity with GitHub or GitLab to create and use API keys and webhooks.
+            </BaseNotice>
+          )}
+          {tab === 'identity' &&
+            (identity.data ? (
+              <IdentityTab identity={identity.data} result={segments[1]} onChanged={identity.setData} onLater={() => setTab('overview')} />
+            ) : identity.error ? (
+              <ErrorNotice error={identity.error} onRetry={identity.reload} />
+            ) : (
+              <Skeleton className="h-64 rounded-2xl" />
+            ))}
           {tab === 'overview' && <OverviewTab env={env} onOpen={setTab} />}
           {tab === 'usage' && <UsageTab env={env} />}
           {tab === 'keys' && (

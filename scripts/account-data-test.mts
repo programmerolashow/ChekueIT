@@ -74,6 +74,7 @@ await t('every table that names a person is in the download, or left out for a r
     community_indicators: 'staff review', organization_application_notes: 'staff notes', complaint_notes: 'staff notes', complaint_escalations: 'staff',
     complaint_events: 'staff history of a complaint', system_settings: 'staff', status_incidents: 'staff',
     authoritative_records: 'organisation', issuer_profiles: 'organisation', issuer_signing_keys: 'organisation',
+    developer_oauth_states: 'hashed codes that expire in minutes',
     extension_link_codes: 'hashed codes that expire in minutes',
   };
   const { PAGED, SECTIONS } = await import('../src/server/accountData.ts'); // here, so the harness has set everything up

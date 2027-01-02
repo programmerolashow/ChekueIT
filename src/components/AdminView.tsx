@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { humanizeCode } from '../lib/labels';
+import { IDENTITY_STATUS } from './developer/IdentityTab';
+import type { IdentityProvider, IdentityStatus } from '../lib/developerApi';
 import { useSection } from '../lib/router';
 import { adminIssuerApi, type AdminIssuerProfile } from '../lib/issuerApi';
 import { adminCommunityApi, communityApi } from '../lib/communityApi';
@@ -648,6 +650,7 @@ interface UserDetail {
   activeApiKeys: number; apiSuspended: boolean; legalHoldAtIso: string | null;
   usage: AdminUsage;
   emails: Array<{ kind: string; subject: string; status: 'sending' | 'sent' | 'failed' | 'skipped'; error: string | null; attempts: number; updatedAtIso: string | null }>;
+  developerIdentity: { status: IdentityStatus; accounts: Array<{ provider: IdentityProvider; username: string; profileUrl: string | null; verifiedAtIso: string }> };
   developerProfile: {
     developerType: string;
     primaryRole: string;
@@ -718,6 +721,8 @@ function UserDetailSheet({
             <Row k="Checks this month" v={usageLabel(detail.usage, u.adminRole !== null)} />
             <Row k="Active API keys" v={detail.activeApiKeys} />
             <Row k="Developer tools" v={u.developerEnabled ? 'On' : 'Off'} />
+            <Row k="Developer identity" v={detail.developerIdentity.accounts.length ? detail.developerIdentity.accounts.map((a) => `${a.provider === 'github' ? 'GitHub' : 'GitLab'} @${a.username}`).join(', ') : 'Not connected'} />
+            {detail.developerIdentity.status !== 'not_started' && <Row k="Identity status" v={IDENTITY_STATUS[detail.developerIdentity.status].label} />}
             <Row k="API access" v={detail.apiSuspended ? 'Suspended' : 'Allowed'} />
             <Row k="Name" v={[u.firstName, u.lastName].filter(Boolean).join(' ') || '—'} />
             <Row k="Location" v={[u.region, u.country].filter(Boolean).join(', ') || '—'} />
@@ -917,6 +922,27 @@ function UserDetailSheet({
                   }
                 >
                   {u.developerEnabled ? 'Turn off developer tools' : 'Turn on developer tools'}
+                </Button>
+              )}
+              {can('users.suspend') && detail.developerIdentity.status === 'verified' && (
+                <Button
+                  size="sm"
+                  icon={UserCheck}
+                  onClick={() =>
+                    ask({
+                      title: `Ask ${u.email} to verify again?`,
+                      description: 'Their API keys are refused until they connect GitHub or GitLab again. They are told.',
+                      confirmLabel: 'Ask to verify again',
+                      tone: 'danger',
+                      run: async (reason) => {
+                        await adminApi(`/users/${u.id}/developer-identity`, { method: 'POST', body: { reason } });
+                        load();
+                        onChanged();
+                      },
+                    })
+                  }
+                >
+                  Ask to verify identity again
                 </Button>
               )}
               {can('users.suspend') && u.adminRole !== 'SUPER_ADMIN' && (u.developerEnabled || detail.apiSuspended) && (

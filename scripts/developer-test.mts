@@ -95,14 +95,14 @@ try {
     const steps = async () => (await get(fresh, '/checklist')).steps;
     const keys = (b: object) => call(fresh, 'POST', '/api/data/api-keys', { name: 'First', environment: 'test', ...b });
     await sql`DELETE FROM api_terms_acceptances WHERE user_id = ${fresh.id}`;
-    assert.deepEqual(await steps(), { profile: false, terms: false, key: false, request: false, webhook: false, live: false });
+    assert.deepEqual(await steps(), { identity: true, profile: false, terms: false, key: false, request: false, webhook: false, live: false });
     const refused = await keys({});
     assert.deepEqual([refused.status, refused.json.code], [409, 'api_terms']);
     eq((await keys({ acceptTerms: 'yes' })).status, 409);
     const made = await keys({ acceptTerms: true, description: 'Payments server' });
     assert.deepEqual([made.status, made.json.record.description], [200, 'Payments server']);
     assert.notEqual((await keys({})).json.code, 'api_terms'); // accepted once is enough (the free plan allows one key)
-    assert.deepEqual(await steps(), { profile: false, terms: true, key: true, request: false, webhook: false, live: false });
+    assert.deepEqual(await steps(), { identity: true, profile: false, terms: true, key: true, request: false, webhook: false, live: false });
     eq((await get(dev, '/checklist')).steps.request, true);
 
     const id = made.json.record.id;

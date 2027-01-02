@@ -67,7 +67,7 @@ export interface ResolvedKey {
   orgClosed?: boolean;
 }
 
-export type KeyProblem = 'INVALID_API_KEY' | 'API_KEY_REVOKED' | 'API_KEY_EXPIRED' | 'ACCOUNT_SUSPENDED' | 'API_ACCESS_SUSPENDED';
+export type KeyProblem = 'INVALID_API_KEY' | 'API_KEY_REVOKED' | 'API_KEY_EXPIRED' | 'ACCOUNT_SUSPENDED' | 'API_ACCESS_SUSPENDED' | 'DEVELOPER_NOT_VERIFIED';
 
 export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey } | { problem: KeyProblem }> {
   const sql = db();
@@ -76,7 +76,7 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
            (k.org_id IS NULL OR EXISTS (SELECT 1 FROM organization_members m
               WHERE m.org_id = k.org_id AND m.user_id = k.owner_id AND m.suspended_at IS NULL AND m.member_role = ANY(${KEY_ROLES}))) AS org_ok,
            EXISTS (SELECT 1 FROM organizations o WHERE o.id = k.org_id AND o.verification_status = ANY(${CLOSED_STATUSES})) AS org_closed,
-           u.status AS user_status, a.access AS api_access,
+           developer_identity_ok(k.owner_id) AS identity_ok, u.status AS user_status, a.access AS api_access,
            (u.developer_enabled OR EXISTS (SELECT 1 FROM admin_roles ar WHERE ar.user_id = k.owner_id AND ar.role IN ('SUPER_ADMIN', 'ADMIN'))) AS developer_ok
     FROM api_keys k
     JOIN app_users u ON u.id = k.owner_id
@@ -89,6 +89,7 @@ export async function resolveApiKey(secret: string): Promise<{ key: ResolvedKey 
   if (r.user_status === 'suspended') return { problem: 'ACCOUNT_SUSPENDED' };
   // Developer tools turned off (by the user or an admin): keys are kept but refused.
   if (r.api_access === 'suspended' || r.developer_ok !== true) return { problem: 'API_ACCESS_SUSPENDED' };
+  if (r.identity_ok !== true) return { problem: 'DEVELOPER_NOT_VERIFIED' };
   // The key's environment prefix must agree with the stored environment.
   const env = secret.startsWith('chk_test_') ? 'test' : 'live';
   if (env !== r.environment) return { problem: 'INVALID_API_KEY' };
@@ -204,6 +205,7 @@ export const ERROR_STATUS = {
   API_KEY_EXPIRED: 401,
   ACCOUNT_SUSPENDED: 403,
   API_ACCESS_SUSPENDED: 403,
+  DEVELOPER_NOT_VERIFIED: 403,
   INSUFFICIENT_PERMISSIONS: 403,
   RATE_LIMIT_EXCEEDED: 429,
   QUOTA_EXCEEDED: 429,

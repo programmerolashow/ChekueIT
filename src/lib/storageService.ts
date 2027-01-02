@@ -24,6 +24,8 @@ export interface UserProfileDoc {
   features?: string[];
   /** True when the user (or an admin) turned on developer tools. */
   developerEnabled?: boolean;
+  /** False until a GitHub or GitLab account is connected (or the account does not need one). */
+  developerVerified?: boolean;
   /** personal | developer | business | institution; null until onboarding is done. */
   accountType?: string | null;
   /** Server-decided onboarding state; `required` is false for ADMIN / SUPER_ADMIN. */

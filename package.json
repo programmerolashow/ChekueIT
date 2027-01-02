@@ -58,6 +58,7 @@
     "test:experience": "tsx scripts/experience-test.mts",
     "test:retention": "tsx scripts/retention-test.mts",
     "test:developer": "tsx scripts/developer-test.mts",
+    "test:developer-identity": "node --import tsx scripts/developer-identity-test.mts",
     "test:identity": "tsx scripts/identity-test.mts",
     "test:qr": "tsx scripts/qr-payload-test.mts",
     "test:veryfi-webhook": "tsx scripts/veryfi-webhook-test.mts",

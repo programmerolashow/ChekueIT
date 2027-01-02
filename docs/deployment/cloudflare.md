@@ -57,6 +57,10 @@ npx wrangler secret put NEON_AUTH_BASE_URL
 npx wrangler secret put URLHAUS_AUTH_KEY           # optional
 npx wrangler secret put GOOGLE_SAFE_BROWSING_API_KEY  # optional
 npx wrangler secret put VIRUSTOTAL_API_KEY         # optional
+npx wrangler secret put GITHUB_CLIENT_ID           # developer identity, docs/developer-identity.md
+npx wrangler secret put GITHUB_CLIENT_SECRET
+npx wrangler secret put GITLAB_CLIENT_ID
+npx wrangler secret put GITLAB_CLIENT_SECRET
 npx wrangler secret put VERYFI_CLIENT_SECRET_KEY   # checks Veryfi webhook signatures
 ```
 

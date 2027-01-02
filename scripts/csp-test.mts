@@ -24,7 +24,7 @@ const TYPES: Record<string, string> = { '.js': 'text/javascript', '.mjs': 'text/
 const site = http.createServer((req, res) => {
   const p = new URL(req.url!, 'http://x').pathname;
   res.setHeader('content-security-policy', csp);
-  if (p.startsWith('/api/')) return void res.setHeader('content-type', 'application/json').end(p === '/api/public-config' ? '{"neonAuthUrl":"https://csp-test.neonauth.eu.aws.neon.tech/neondb/auth","supportEmail":null,"googlePhone":false}' : '{"plans":[]}');
+  if (p.startsWith('/api/')) return void res.setHeader('content-type', 'application/json').end(p === '/api/public-config' ? '{"neonAuthUrl":"https://csp-test.neonauth.eu.aws.neon.tech/neondb/auth","supportEmail":null,"googlePhone":false}' : p === '/api/status' ? '{"overall":"unknown","generatedAt":"2027-01-01T00:00:00Z","components":[],"incidents":[]}' : '{"plans":[]}');
   const file = path.join(root, p);
   const found = file.startsWith(root) && fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(root, 'index.html');
   res.setHeader('content-type', TYPES[path.extname(found)] ?? 'application/octet-stream').end(fs.readFileSync(found));
@@ -77,7 +77,8 @@ async function visit(where: string, act = '0') {
 }
 
 const assets = fs.readdirSync(path.join(root, 'assets'));
-const pdfWorker = assets.find((f) => /^pdf\.worker/.test(f));
+// The worker itself: a small .js file with a similar name only holds its address.
+const pdfWorker = assets.find((f) => /^pdf\.worker.*\.mjs$/.test(f));
 await Promise.all(['/', '/developers', '/issuers', '/status', '/privacy'].map((p) => visit(p)));
 // What the pages do later: PDF worker, QR pictures and downloads from memory, WebAssembly, the sign-in service.
 await visit('/', `(async () => {

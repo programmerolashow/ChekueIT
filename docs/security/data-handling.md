@@ -15,6 +15,7 @@ ChekueIT holds no security or privacy certificate, and this page does not claim 
 | Registered documents | Neon: reference, recipient name, dates, file fingerprint. Never the file | While the organisation exists |
 | QR codes an organisation made | Neon: reference and fingerprint. Never the names inside a signed code | While the organisation exists |
 | API requests | Neon: endpoint, result, time, IP address. Never bodies, files or keys | 13 months, then deleted hourly (`deleteOldRequestLogs`). Sooner with the account. Longer only under a legal hold, which the Super admin sets with a reason |
+| Connected GitHub or GitLab accounts | Neon: account number, username, name, picture and profile links, public email address, and the history of connecting. Never an access token | Until disconnected. The history stays while the account is open |
 | Payments and invoices | Neon, with the billing details the customer entered. Full card numbers never reach us. The database refuses changes to issued invoices and to the amounts of received payments | As long as tax law requires |
 | Administrator actions | Neon, append-only | No limit |
 
@@ -30,6 +31,7 @@ ChekueIT holds no security or privacy certificate, and this page does not claim 
 | Veryfi | The receipt, invoice or bill. We ask it to delete its copy after answering | Only while it is switched on |
 | Paystack, Flutterwave, Paddle | Email address, amount, and the card the person types on their page | A payment |
 | Resend | Email address and the message | An email |
+| GitHub, GitLab | That the person connects their account to ChekueIT. Nothing else from us | A developer chooses to connect it |
 
 ## Secrets
 

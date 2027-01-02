@@ -4,9 +4,10 @@ import { useLoad } from '../organization/shared';
 import { ArrowRight, CheckCircle2, Checklist } from '../ui/icons';
 import { Badge, Button, Card, CardHeader } from '../ui/primitives';
 
-type Target = 'keys' | 'playground' | 'webhooks';
+type Target = 'identity' | 'keys' | 'playground' | 'webhooks';
 const STEPS: Array<{ id: ChecklistStep; title: string; text: string; optional?: boolean; go?: { to: Target; label: string } }> = [
   { id: 'profile', title: 'Tell us what you are building', text: 'You did this when you joined.' },
+  { id: 'identity', title: 'Verify your developer identity', text: 'Connect GitHub or GitLab. One is enough.', go: { to: 'identity', label: 'Verify' } },
   { id: 'terms', title: 'Accept the API terms', text: 'You do this once, when you create your first key.', go: { to: 'keys', label: 'Open API keys' } },
   { id: 'key', title: 'Create a key and choose its permissions', text: 'Start with a test key. Give it only the permissions your app needs.', go: { to: 'keys', label: 'Open API keys' } },
   { id: 'request', title: 'Make a request that succeeds', text: 'Use the playground, or the code in the quickstart.', go: { to: 'playground', label: 'Open the playground' } },
