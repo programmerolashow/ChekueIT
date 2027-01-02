@@ -5,7 +5,7 @@ import { day } from '../organization/shared';
 import { AlertTriangle, ArrowRight, ArrowUpRight, CheckCircle2, GitHubMark, GitLabMark } from '../ui/icons';
 import { Badge, Button, Card, CardHeader, ConfirmDialog, Notice, type Tone } from '../ui/primitives';
 
-const PROVIDERS: Array<{ id: IdentityProvider; name: string; Icon: typeof GitHubMark }> = [
+export const PROVIDERS: Array<{ id: IdentityProvider; name: string; Icon: typeof GitHubMark }> = [
   { id: 'github', name: 'GitHub', Icon: GitHubMark },
   { id: 'gitlab', name: 'GitLab', Icon: GitLabMark },
 ];

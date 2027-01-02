@@ -31,6 +31,8 @@ import { LanguagePrompt } from './components/settings/LanguagePicker';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import { PhoneOverlay } from './components/onboarding/PhoneOverlay';
 import { RegionOverlay } from './components/onboarding/RegionOverlay';
+import { DeveloperIdentityOverlay } from './components/onboarding/DeveloperIdentityOverlay';
+import { identityAsked } from './lib/identityPrompt';
 import { NAV, canSee } from './components/shell/nav';
 import { NotificationBell } from './components/shell/NotificationBell';
 import { SharedReportPage } from './components/SharedReportPage';
@@ -276,6 +278,7 @@ export default function App() {
     if (authUser && profile) {
       try {
         sessionStorage.removeItem(`chekueit_login_logged_${authUser.uid}`);
+        identityAsked.clear(authUser.uid);
         await writeAuditLog({
           actorUid: authUser.uid,
           actorEmail: profile.email,
@@ -483,6 +486,10 @@ export default function App() {
   const regionRequired = !onboardingRequired && profile?.regionConfirmed === false;
   const phoneRequired = !onboardingRequired && profile?.onboarding?.phoneRequired === true;
 
+  /** Developers who are not verified yet are asked once each time they open ChekueIT, after the questions above. */
+  const askDeveloperIdentity = !onboardingRequired && !regionRequired && !phoneRequired && !accountTypeChangeOpen && profile?.developerVerified === false && profile.features?.includes('developer') === true;
+  const [developerPromptOpen, setDeveloperPromptOpen] = useState(false);
+
   const handlePhoneDone = async (next: UserProfileDoc) => {
     setProfile(next);
     try {
@@ -537,7 +544,7 @@ export default function App() {
   return (
     <>
     {/* While setup is required the app behind the overlay is inert: no clicks, focus or screen-reader access. */}
-    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || regionRequired || phoneRequired || accountTypeChangeOpen}>
+    <div className="min-h-dvh flex bg-canvas text-ink" inert={onboardingRequired || regionRequired || phoneRequired || accountTypeChangeOpen || developerPromptOpen}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[80] focus:px-4 focus:py-2 focus:rounded-full focus:bg-brand focus:text-brand-ink"
@@ -783,7 +790,7 @@ export default function App() {
           <FeedbackPrompt
             page={activePage}
             activity={records.length}
-            busy={rating.open || feedbackOpen || accountTypeChangeOpen || riskAlerts.length > 0 || bulkJobs.some((j) => j.status === 'running')}
+            busy={developerPromptOpen || rating.open || feedbackOpen || accountTypeChangeOpen || riskAlerts.length > 0 || bulkJobs.some((j) => j.status === 'running')}
             chatOpen={sentryOpen}
             onGiveFeedback={giveFeedback}
           />
@@ -806,6 +813,7 @@ export default function App() {
         onSignOut={handleSignOut}
       />
     )}
+    {authUser && askDeveloperIdentity && <DeveloperIdentityOverlay key={authUser.uid} uid={authUser.uid} onOpenChange={setDeveloperPromptOpen} />}
     {profile && phoneRequired && !regionRequired && <PhoneOverlay email={profile.email} country={profile.country} onDone={handlePhoneDone} onSignOut={handleSignOut} />}
     {profile && !phoneRequired && !regionRequired && (onboardingRequired || accountTypeChangeOpen) && (
       <OnboardingOverlay

@@ -36,6 +36,8 @@ Without it, creating or changing keys and webhooks is refused, and requests with
 
 Starting a new attempt never takes `verified` away.
 
+Developers who are not verified, including those who signed up before this existed, are asked when they open ChekueIT (`src/components/onboarding/DeveloperIdentityOverlay.tsx`). "Do this later" hides the question until they open it again. It is not shown to accounts that do not need it, or while neither provider is set up.
+
 ## Code and routes
 
 | Part | Where |
