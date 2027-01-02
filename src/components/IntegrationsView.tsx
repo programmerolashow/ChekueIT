@@ -8,6 +8,7 @@ import {
   type ApiEnvironment,
   type DevApiKey,
   type DevDelivery,
+  type DevIdentity,
   type DevOverview,
   type DevRequest,
   type DevWebhook,
@@ -197,7 +198,7 @@ export function IntegrationsView({
             ) : (
               <Skeleton className="h-64 rounded-2xl" />
             ))}
-          {tab === 'overview' && <OverviewTab env={env} onOpen={setTab} />}
+          {tab === 'overview' && <OverviewTab env={env} identity={identity.data ?? null} onOpen={setTab} />}
           {tab === 'usage' && <UsageTab env={env} />}
           {tab === 'keys' && (
             <KeysTab
@@ -332,7 +333,7 @@ function SecretSheet({
 
 /* --------------------------------------------------------------- Overview */
 
-function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) => void }) {
+function OverviewTab({ env, identity, onOpen }: { env: ApiEnvironment; identity: DevIdentity | null; onOpen: (t: TabId) => void }) {
   const { data, error, loading, reload } = useLoad(() => developerApi.overview(env), [env]);
   if (error) return <ErrorNotice error={error} onRetry={reload} />;
   if (!data || loading)
@@ -351,7 +352,7 @@ function OverviewTab({ env, onOpen }: { env: ApiEnvironment; onOpen: (t: TabId) 
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      <GettingStarted onOpen={onOpen} />
+      <GettingStarted identity={identity} onOpen={onOpen} />
       {totals.requests === 0 && data.activeKeys > 0 && (
         <BaseNotice
           tone="neutral"

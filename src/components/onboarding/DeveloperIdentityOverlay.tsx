@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { developerIdentity, type DevIdentity, type IdentityProvider } from '../../lib/developerApi';
+import { developerIdentity, type DevIdentity } from '../../lib/developerApi';
 import { currentHashIsIdentity, identityAsked } from '../../lib/identityPrompt';
 import { IDENTITY_STATUS, PROVIDERS } from '../developer/IdentityTab';
+import { useConnect } from '../developer/useConnect';
 import { LogoMark } from '../shell/Shell';
 import { AlertTriangle, ArrowRight } from '../ui/icons';
 import { Button, Notice } from '../ui/primitives';
@@ -13,8 +14,7 @@ import { Button, Notice } from '../ui/primitives';
  */
 export function DeveloperIdentityOverlay({ uid, onOpenChange }: { uid: string; onOpenChange: (open: boolean) => void }) {
   const [identity, setIdentity] = useState<DevIdentity | null>(null);
-  const [busy, setBusy] = useState<IdentityProvider | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, connect } = useConnect();
   const title = useRef<HTMLHeadingElement>(null);
   const open = identity !== null;
 
@@ -45,30 +45,15 @@ export function DeveloperIdentityOverlay({ uid, onOpenChange }: { uid: string; o
     const before = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && later();
-    // Coming back from GitHub with the browser's Back button: the buttons work again.
-    const onShow = () => setBusy(null);
     window.addEventListener('keydown', onKey);
-    window.addEventListener('pageshow', onShow);
     return () => {
       onOpenChange(false);
       document.body.style.overflow = before;
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('pageshow', onShow);
     };
   }, [open]);
 
   if (!identity) return null;
-
-  const connect = async (provider: IdentityProvider) => {
-    setBusy(provider);
-    setError(null);
-    try {
-      window.location.assign((await developerIdentity.connect(provider)).url);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong.');
-      setBusy(null);
-    }
-  };
 
   return (
     <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm sm:p-6" role="presentation">

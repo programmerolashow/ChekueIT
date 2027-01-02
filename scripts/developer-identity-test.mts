@@ -96,6 +96,8 @@ try {
     assert.equal((await call(plain, 'GET', '/api/data/verifications')).status, 200);
     assert.equal((await call(plain, 'POST', '/api/data/me/sync')).status, 200);
     assert.deepEqual([(await view(org)).allowed, (await view(boss)).allowed], [true, true]);
+    // Allowed is not the same as connected: Get started must not tick it.
+    assert.equal((await call(boss, 'GET', '/api/data/developer/checklist')).json.steps.identity, false);
     assert.notEqual((await newKey(org)).json.code, 'developer_identity_required');
   });
   await t('GitHub: PKCE, state, no scope; verified, then keys work', async () => {

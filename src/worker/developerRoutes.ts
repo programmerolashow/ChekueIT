@@ -55,12 +55,14 @@ developerData.get('/checklist', async (c) => {
   const uid = c.get('caller')!.uid;
   const [r] = await db()`SELECT
     EXISTS (SELECT 1 FROM developer_profiles WHERE user_id = ${uid}) AS profile,
+    -- A real connection: accounts that may use the API without one do not get this tick.
+    EXISTS (SELECT 1 FROM developer_verifications WHERE user_id = ${uid} AND status = 'verified') AS identity,
     EXISTS (SELECT 1 FROM api_terms_acceptances WHERE user_id = ${uid} AND version = ${API_TERMS_VERSION}) AS terms,
     EXISTS (SELECT 1 FROM api_keys WHERE owner_id = ${uid}) AS key,
     EXISTS (SELECT 1 FROM api_requests WHERE owner_id = ${uid} AND status_code BETWEEN 200 AND 299) AS request,
     EXISTS (SELECT 1 FROM webhook_deliveries WHERE owner_id = ${uid} AND status = 'succeeded') AS webhook,
     EXISTS (SELECT 1 FROM api_requests WHERE owner_id = ${uid} AND environment = 'live' AND status_code BETWEEN 200 AND 299) AS live`;
-  return c.json({ steps: { ...r, identity: c.get('caller')!.developerVerified } });
+  return c.json({ steps: r });
 });
 
 const MAX_DAYS = 92;

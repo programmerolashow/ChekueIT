@@ -4,6 +4,7 @@ import { developerIdentity, type DevIdentity, type IdentityProvider, type Identi
 import { day } from '../organization/shared';
 import { AlertTriangle, ArrowRight, ArrowUpRight, CheckCircle2, GitHubMark, GitLabMark } from '../ui/icons';
 import { Badge, Button, Card, CardHeader, ConfirmDialog, Notice, type Tone } from '../ui/primitives';
+import { useConnect } from './useConnect';
 
 export const PROVIDERS: Array<{ id: IdentityProvider; name: string; Icon: typeof GitHubMark }> = [
   { id: 'github', name: 'GitHub', Icon: GitHubMark },
@@ -32,8 +33,7 @@ const RESULT: Record<string, { text: string; tone: 'low' | 'neutral' | 'elevated
 };
 
 export function IdentityTab({ identity, result, onChanged, onLater }: { identity: DevIdentity; result?: string; onChanged: (next: DevIdentity) => void; onLater: () => void }) {
-  const [busy, setBusy] = useState<IdentityProvider | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, setBusy, error, setError, connect } = useConnect();
   const [removing, setRemoving] = useState<IdentityProvider | null>(null);
   const [changed, setChanged] = useState(false);
   const nameOf = (id: IdentityProvider | null) => PROVIDERS.find((p) => p.id === id)?.name ?? '';
@@ -42,16 +42,6 @@ export function IdentityTab({ identity, result, onChanged, onLater }: { identity
   const state = IDENTITY_STATUS[identity.status];
   const exempt = identity.allowed && identity.status !== 'verified';
 
-  const connect = async (provider: IdentityProvider) => {
-    setBusy(provider);
-    setError(null);
-    try {
-      window.location.assign((await developerIdentity.connect(provider)).url);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong.');
-      setBusy(null);
-    }
-  };
   const disconnect = async () => {
     const provider = removing!;
     setBusy(provider);

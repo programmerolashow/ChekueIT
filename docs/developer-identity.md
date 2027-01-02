@@ -38,6 +38,8 @@ Starting a new attempt never takes `verified` away.
 
 Developers who are not verified, including those who signed up before this existed, are asked when they open ChekueIT (`src/components/onboarding/DeveloperIdentityOverlay.tsx`). "Do this later" hides the question until they open it again. It is not shown to accounts that do not need it, or while neither provider is set up.
 
+"Get started" on the Developers page puts this step first. It is ticked only when an account is really connected, also for administrators and organisations that may use the API without one.
+
 ## Code and routes
 
 | Part | Where |
